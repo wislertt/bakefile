@@ -28,11 +28,15 @@ GIT_ENV = {
 }
 
 
-def _git(cwd: Path, *args: str) -> str:
+# a stray's age falls back to the commit that added it, so most stores are committed long ago
+LONG_AGO = {"GIT_COMMITTER_DATE": (datetime.now(UTC) - timedelta(days=400)).isoformat()}
+
+
+def _git(cwd: Path, *args: str, env: dict[str, str] = LONG_AGO) -> str:
     done = subprocess.run(
         ["git", *args],
         cwd=cwd,
-        env=os.environ | GIT_ENV,
+        env=os.environ | GIT_ENV | env,
         check=True,
         capture_output=True,
         text=True,
@@ -123,6 +127,11 @@ def _storage_branch(tmp_path: Path, origin: Path, files: dict[str, str]) -> None
     _git(data, "push", "--quiet", str(origin), BRANCH)
 
 
+def _stray_blob(tmp_path: Path) -> str:
+    (tmp_path / "stray").write_text("not an event")
+    return _git(tmp_path / "data", "hash-object", "-w", str(tmp_path / "stray"))
+
+
 class PyPiEvents(RootDeployEventsSpace):
     def _get_production_envs(self) -> set[str]:
         return {"pypi"}
@@ -148,9 +157,9 @@ def _canonical(text: str) -> str:
     return storage_path(DeployEvent.from_json(text))
 
 
-def _push_data(tmp_path: Path, origin: Path, message: str) -> None:
+def _push_data(tmp_path: Path, origin: Path, message: str, env: dict[str, str] = LONG_AGO) -> None:
     data = tmp_path / "data"
-    _git(data, "commit", "--quiet", "-m", message)
+    _git(data, "commit", "--quiet", "-m", message, env=env)
     _git(data, "push", "--quiet", str(origin), BRANCH)
 
 
@@ -164,7 +173,7 @@ def events(tmp_path: Path, origin: Path) -> dict[str, str]:
     # stored before the unit, so read as unit default and pruned only by age
     old_layout = _event("0.8.0", now - timedelta(days=200), run_id="3")
     young_layout = _event("0.8.1", last_month - timedelta(days=20), run_id="4")
-    missing_field = json.loads(_event("1.0.2", last_month))
+    missing_field = json.loads(_event("1.0.2", now - timedelta(days=200)))
     del missing_field["env"]
     files = {
         _canonical(old): old,
@@ -172,9 +181,11 @@ def events(tmp_path: Path, origin: Path) -> dict[str, str]:
         _canonical(fix): fix,
         "deploys/default/pypi/broken.json": "{",
         "deploys/default/pypi/no-env.json": json.dumps(missing_field),
-        "deploys/api/pypi/" + _canonical(new).rpartition("/")[2]: new,
-        "deploys/default/npm/" + _canonical(new).rpartition("/")[2]: new,
-        "deploys/default/pypi/renamed.json": new,
+        "deploys/api/pypi/" + _canonical(old).rpartition("/")[2]: old,
+        "deploys/default/npm/" + _canonical(old).rpartition("/")[2]: old,
+        "deploys/default/pypi/renamed.json": old,
+        # misplaced, but younger than deploy_events_keep_days
+        "deploys/default/pypi/young.json": new,
         "deploys/pypi/" + _canonical(old_layout).rpartition("/")[2]: old_layout,
         "deploys/pypi/" + _canonical(young_layout).rpartition("/")[2]: young_layout,
         "deploys/default/pypi/newer.json": json.dumps({"schema": 99}),
@@ -189,6 +200,7 @@ def events(tmp_path: Path, origin: Path) -> dict[str, str]:
 KEPT = [
     "deploys.json",
     "deploys/default/pypi/newer.json",
+    "deploys/default/pypi/young.json",
     "notes/keep.txt",
     "notes/old.json",
 ]
@@ -289,8 +301,10 @@ def test_an_entry_git_cannot_read_by_its_name_is_left_out_and_pruned(
         head = _git(data, "rev-parse", "HEAD")
         _add_entry(data, f"160000 {head}\tdeploys/default/pypi/sub".encode())
     else:
-        blob = _git(data, "rev-parse", f"HEAD:{_canonical(deploy)}")
-        _add_entry(data, f"100644 {blob}\tdeploys/default/pypi/bad".encode() + b"\xff.json")
+        _add_entry(
+            data,
+            f"100644 {_stray_blob(tmp_path)}\tdeploys/default/pypi/bad".encode() + b"\xff.json",
+        )
     _push_data(tmp_path, origin, kind)
 
     _report(repo, prune=prune)
@@ -299,13 +313,30 @@ def test_an_entry_git_cannot_read_by_its_name_is_left_out_and_pruned(
     assert len(_stored(origin)) == (1 if prune else 2)
 
 
+def test_prune_keeps_a_stray_added_within_deploy_events_keep_days(
+    tmp_path: Path, repo: Path, origin: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deploy = _event("1.0.0", datetime.now(UTC).replace(microsecond=0))
+    _storage_branch(tmp_path, origin, {_canonical(deploy): deploy})
+    data = tmp_path / "data"
+    (data / "deploys" / "notes.txt").write_text("not an event")
+    _git(data, "add", "deploys/notes.txt")
+    _push_data(tmp_path, origin, "a stray", env={})
+    before = _git(origin, "rev-parse", BRANCH)
+
+    _report(repo, prune=True)
+
+    assert "### Pruned" not in capsys.readouterr().out
+    assert _git(origin, "rev-parse", BRANCH) == before
+
+
 def test_prune_deletes_a_stray_whose_name_holds_a_backslash(
     tmp_path: Path, repo: Path, origin: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     deploy = _event("1.0.0", datetime.now(UTC).replace(microsecond=0))
     _storage_branch(tmp_path, origin, {_canonical(deploy): deploy})
     data = tmp_path / "data"
-    blob = _git(data, "rev-parse", f"HEAD:{_canonical(deploy)}")
+    blob = _stray_blob(tmp_path)
     # by plumbing: Git for Windows refuses a backslash path in an index
     deploys = _mktree(data, [*_tree_lines(data, "HEAD:deploys"), f"100644 blob {blob}\ta\\b.json"])
     root = [line for line in _tree_lines(data, "HEAD") if not line.endswith("\tdeploys")]
@@ -332,7 +363,7 @@ def test_prune_leaves_a_file_rewritten_after_its_read(
     origin: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    deploy = _event("1.0.0", datetime.now(UTC).replace(microsecond=0))
+    deploy = _event("1.0.0", datetime.now(UTC).replace(microsecond=0) - timedelta(days=400))
     path = _canonical(deploy)
     _storage_branch(tmp_path, origin, {path: "{"})
     real_write = space_module.write_data_branch
@@ -358,7 +389,7 @@ def test_prune_reports_only_what_it_deleted_when_a_file_is_rewritten_after_its_r
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    deploy = _event("1.0.0", datetime.now(UTC).replace(microsecond=0))
+    deploy = _event("1.0.0", datetime.now(UTC).replace(microsecond=0) - timedelta(days=400))
     path = _canonical(deploy)
     stray = "deploys/default/pypi/stray.json"
     _storage_branch(tmp_path, origin, {path: "{", stray: "{"})
@@ -393,7 +424,7 @@ def test_a_stray_name_s_control_characters_reach_the_log_as_visible_escapes(
     deploy = _event("1.0.0", datetime.now(UTC).replace(microsecond=0))
     _storage_branch(tmp_path, origin, {_canonical(deploy): deploy})
     data = tmp_path / "data"
-    blob = _git(data, "rev-parse", f"HEAD:{_canonical(deploy)}")
+    blob = _stray_blob(tmp_path)
     name = "x\x1b[2J\n::stop-commands::t\n.json"
     deploys = _mktree(data, [*_tree_lines(data, "HEAD:deploys"), f"100644 blob {blob}\t{name}"])
     tree = _mktree(data, [f"040000 tree {deploys}\tdeploys"])

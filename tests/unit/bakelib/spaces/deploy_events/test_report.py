@@ -1118,11 +1118,30 @@ class TestPrunePaths:
 
         assert prune_paths(_stored_events({path: event}), _at(2)) == {path: "older than 2026-12-02"}
 
-    def test_deletes_a_file_the_read_left_out(self) -> None:
+    def test_deletes_a_file_the_read_left_out_once_older_than_the_cutoff(self) -> None:
         bad, misplaced = "deploys/default/pypi/bad.json", "deploys/pypi/a.json"
-        stored = _stored_events({}, strays={misplaced: MISPLACED, bad: UNREADABLE})
+        stored = _stored_events(
+            {},
+            strays={misplaced: MISPLACED, bad: UNREADABLE},
+            stray_times={misplaced: _at(1), bad: _at(1, hour=23)},
+        )
 
         assert prune_paths(stored, _at(2)) == {bad: UNREADABLE, misplaced: MISPLACED}
+
+    def test_keeps_a_file_the_read_left_out_younger_than_the_cutoff(self) -> None:
+        bad, misplaced = "deploys/default/pypi/bad.json", "deploys/pypi/a.json"
+        stored = _stored_events(
+            {},
+            strays={misplaced: MISPLACED, bad: UNREADABLE},
+            stray_times={misplaced: _at(2), bad: _at(3)},
+        )
+
+        assert prune_paths(stored, _at(2)) == {}
+
+    def test_keeps_a_file_the_read_left_out_with_no_age(self) -> None:
+        stored = _stored_events({}, strays={"deploys/pypi/a.json": UNREADABLE})
+
+        assert prune_paths(stored, _at(2)) == {}
 
 
 def _entries(*paths: str) -> dict[str, TreeEntry]:
@@ -1130,10 +1149,18 @@ def _entries(*paths: str) -> dict[str, TreeEntry]:
 
 
 def _stored_events(
-    events: dict[str, DeployEvent], strays: dict[str, str] | None = None
+    events: dict[str, DeployEvent],
+    strays: dict[str, str] | None = None,
+    stray_times: dict[str, datetime] | None = None,
 ) -> StoredEvents:
     strays = strays or {}
-    return StoredEvents(TIP, events, strays=strays, entries=_entries(*events, *strays))
+    return StoredEvents(
+        TIP,
+        events,
+        strays=strays,
+        stray_times=stray_times or {},
+        entries=_entries(*events, *strays),
+    )
 
 
 def test_report_renders_every_metric_and_note() -> None:
@@ -1296,11 +1323,18 @@ def test_figures_are_final_once_the_fix_window_after_the_month_has_passed(
 
 class FakeGit:
     def __init__(
-        self, files: dict[str, str] | None, gitlinks: tuple[str, ...] = (), lost: str | None = None
+        self,
+        files: dict[str, str] | None,
+        gitlinks: tuple[str, ...] = (),
+        lost: str | None = None,
+        log: str = "",
+        shallow: bool = False,
     ) -> None:
         self.files = files
         self.gitlinks = gitlinks
         self.lost = lost
+        self.log = log
+        self.shallow = shallow
         self.commands: list[tuple[str, ...]] = []
 
     def run(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -1309,8 +1343,12 @@ class FakeGit:
         out, code = "", 0
         if args[0] == "ls-remote":
             out, code = (f"{TIP}\trefs/heads/{BRANCH}\n", 0) if self.files is not None else ("", 2)
+        elif args[:2] == ("rev-parse", "--is-shallow-repository"):
+            out = "true" if self.shallow else "false"
         elif args[0] == "rev-parse":
             out = TIP
+        elif args[0] == "log":
+            out = self.log
         elif args[0] == "ls-tree":
             blobs = [f"100644 blob id-{path}\t{path}\0" for path in self.files or {}]
             links = [f"160000 commit {'c' * 40}\t{path}\0" for path in self.gitlinks]
@@ -1324,9 +1362,13 @@ class FakeGit:
 
 
 def _read(
-    files: dict[str, str] | None, gitlinks: tuple[str, ...] = (), lost: str | None = None
+    files: dict[str, str] | None,
+    gitlinks: tuple[str, ...] = (),
+    lost: str | None = None,
+    log: str = "",
+    shallow: bool = False,
 ) -> tuple[StoredEvents, FakeGit]:
-    git = FakeGit(files, gitlinks, lost)
+    git = FakeGit(files, gitlinks, lost, log, shallow)
     ctx = context()
     with patch.object(type(ctx), "run", lambda _self, cmd, **kw: git.run(cmd, **kw)):
         return read_stored_events(ctx, BRANCH), git
@@ -1413,20 +1455,42 @@ def test_read_stored_events_stops_when_git_cannot_read_a_blob() -> None:
 
 
 @pytest.mark.parametrize(
-    "fields",
+    "text",
     [
-        {"schema": 1, "env": 3},
-        {"schema": True},
-        {"schema": "2"},
-        {"schema": 2.5},
+        json.dumps({"schema": 1, "env": 3}),
+        json.dumps({"schema": 0}),
+        json.dumps({"env": 3}),
+        "[]",
+        '{"schema": 1, "kind": ',
     ],
 )
-def test_read_stored_events_reads_a_bad_file_of_no_newer_schema_as_unreadable(
-    fields: dict[str, Any],
-) -> None:
-    stored, _ = _read({"deploys/pypi/a.json": json.dumps(fields)})
+def test_read_stored_events_reads_a_bad_file_of_no_newer_schema_as_unreadable(text: str) -> None:
+    stored, _ = _read({"deploys/pypi/a.json": text})
 
     assert (stored.events, stored.strays) == ({}, {"deploys/pypi/a.json": UNREADABLE})
+
+
+@pytest.mark.parametrize(
+    ("text", "schema"),
+    [
+        ('{"schema": 2.0}', "2.0"),
+        ('{"schema": 1.0}', "1.0"),
+        ('{"schema": "2"}', '"2"'),
+        ('{"schema": true}', "true"),
+        ('{"schema": null}', "null"),
+        ('{"schema": [2]}', "[2]"),
+        ('{"schema": "2", "kind": ', '"2"'),
+        ('{"schema": ', "?"),
+    ],
+)
+def test_read_stored_events_skips_a_schema_it_cannot_read_as_newer(text: str, schema: str) -> None:
+    stored, _ = _read({"deploys/pypi/new.json": text})
+
+    assert (stored.events, stored.strays) == ({}, {})
+    assert stored.warnings == (
+        f"skipped deploys/pypi/new.json, of schema {schema}, newer than the 1 this bake reads: "
+        "a newer bake reads it, and --prune leaves it",
+    )
 
 
 @pytest.mark.parametrize(
@@ -1450,6 +1514,84 @@ def test_read_stored_events_skips_a_newer_schema_whatever_it_holds(newer: str, t
         "skipped deploys/pypi/new.json, of schema 99, newer than the 1 this bake reads: "
         "a newer bake reads it, and --prune leaves it"
     )
+
+
+class TestStrayTimes:
+    def test_come_from_the_content_time(self) -> None:
+        moved = "deploys/api/pypi/20261203T000000Z-1.0.0-deployed-1.json"
+        late = "deploys/pypi/20261203T000000Z-x.json"
+        files = {
+            moved: _deployed("1.0.0", 3).to_json(),
+            late: json.dumps({"time": "2026-12-20T07:00:00+07:00"}),
+        }
+
+        stored, git = _read(files)
+
+        assert stored.stray_times == {moved: _at(3), late: _at(20)}
+        assert not [args for args in git.commands if args[0] == "log"]
+
+    @pytest.mark.parametrize(
+        "text", ["{", "[]", '{"time": "garbage"}', '{"time": "2026-12-20T00:00:00"}', '{"time": 1}']
+    )
+    def test_come_from_the_name_s_stamp_when_the_content_time_does_not_parse(
+        self, text: str
+    ) -> None:
+        path = "deploys/pypi/20261203T040506Z-x.json"
+
+        stored, _ = _read({path: text})
+
+        assert stored.stray_times == {path: datetime(2026, 12, 3, 4, 5, 6, tzinfo=UTC)}
+
+    def test_come_from_the_commit_that_added_the_file_last(self) -> None:
+        bad, other = "deploys/pypi/20261399T000000Z-x.json", "deploys/pypi/other.json"
+        log = (
+            f"commit {int(_at(9).timestamp())}\0\n{bad}\0{other}\0"
+            f"commit {int(_at(4).timestamp())}\0\n{bad}\0deploys/gone.json\0"
+        )
+
+        stored, git = _read({bad: "{", other: "{"}, gitlinks=("deploys/sub",), log=log)
+
+        assert stored.stray_times == {bad: _at(9), other: _at(9)}
+        assert (
+            "log",
+            "-z",
+            "--root",
+            "--no-renames",
+            "--no-relative",
+            "--diff-filter=A",
+            "--format=commit %ct",
+            "--name-only",
+            TIP,
+            "--",
+            ":(top,literal)deploys/",
+        ) in git.commands
+
+    def test_are_unknown_in_a_shallow_clone(self) -> None:
+        log = f"commit {int(_at(1).timestamp())}\0\ndeploys/pypi/a.json\0"
+
+        stored, git = _read({"deploys/pypi/a.json": "{"}, log=log, shallow=True)
+
+        assert stored.stray_times == {}
+        assert not [args for args in git.commands if args[0] == "log"]
+
+
+@pytest.mark.parametrize("old_first", [True, False])
+def test_read_stored_events_counts_an_event_stored_in_both_layouts_once(old_first: bool) -> None:
+    deploy = _deployed(None, 3, run_id="")
+    path = storage_path(deploy)
+    old = f"deploys/pypi/{path.rpartition('/')[2]}"
+    files = dict.fromkeys([old, path] if old_first else [path, old], deploy.to_json())
+
+    stored, _ = _read(files)
+
+    assert (stored.events, stored.strays) == ({path: deploy}, {old: f"the same event as {path}"})
+    assert stored.stray_times == {old: _at(3)}
+    assert stored.warnings == (
+        f"skipped {old}: the same event is at {path}",
+        f"the deploy {path} has no run_id, so it is counted on its own",
+    )
+    report = build_report(stored.events.values(), DECEMBER, WINDOW, NOW)
+    assert dict(report.by_source) == {"github-actions": 1}
 
 
 def test_read_stored_events_warns_about_a_deploy_with_no_run() -> None:
@@ -1491,6 +1633,7 @@ def stored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Generator[MagicMo
         ("skipped the unreadable deploy event x",),
         strays={BAD: UNREADABLE, MOVED: MISPLACED},
         entries=ENTRIES,
+        stray_times=dict.fromkeys([BAD, MOVED], OLD_EVENT.time),
     )
     with (
         patch.object(space_module, "read_stored_events", return_value=stored) as read,

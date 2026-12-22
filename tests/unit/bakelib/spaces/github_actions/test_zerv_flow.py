@@ -3991,7 +3991,18 @@ class TestReleasercHeaderPattern:
 
         assert bool(re.match(found.group(1), header)) is breaking
 
-    @pytest.mark.parametrize(("mention", "issue"), [("#280", True), ("#N", False), ("#abc", False)])
+    @pytest.mark.parametrize(
+        ("mention", "issue"),
+        [
+            ("#123", True),
+            ("#123.", True),
+            ("#123-", True),
+            ("#N", False),
+            ("#abc", False),
+            ("#12abc", False),
+            ("#12_3", False),
+        ],
+    )
     def test_only_a_numbered_mention_links_as_an_issue(
         self, tmp_path: Path, mention: str, issue: bool
     ) -> None:
