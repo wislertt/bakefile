@@ -181,6 +181,7 @@ def _event(sha: str, day: int, **fields: object) -> str:
     return DeployEvent.model_validate(
         {
             "repo": "octo/widgets",
+            "unit": "default",
             "env": "pypi",
             "version": "1.1.0",
             "sha": sha,

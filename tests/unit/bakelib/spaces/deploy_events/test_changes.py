@@ -17,6 +17,7 @@ from bakelib.spaces.deploy_events.changes import (
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.utils.data_branch import UPLOAD_PACK
+from tests.utils.deploy_events import older_format
 from tests.utils.git import without_git_options
 
 HEAD = "1" * 40
@@ -117,6 +118,7 @@ def _event(sha: str, day: int, **fields: Any) -> str:
     return DeployEvent.model_validate(
         {
             "repo": "octo/widgets",
+            "unit": "default",
             "env": "pypi",
             "version": "1.4.0",
             "sha": sha,
@@ -287,6 +289,33 @@ def test_the_range_starts_at_the_newest_deploy_of_the_same_unit_and_env(
     git.first_parents(OLDER)
 
     assert _shipped(tmp_path, unit="api").range_start == OLDER
+
+
+@pytest.mark.parametrize(
+    ("readable", "start"), [(True, OLDER), (False, HEAD)], ids=["then-a-current-one", "only-older"]
+)
+def test_the_range_skips_events_of_an_older_format_in_one_warning(
+    tmp_path: Path, git: FakeGit, readable: bool, start: str
+) -> None:
+    folder = "deploys/default/pypi"
+    files = {
+        f"{folder}/20261210T000000Z-1.4.0-deployed-2.json": older_format(_event(DEPLOYED, 10)),
+        f"{folder}/20261211T000000Z-1.4.1-deployed-3.json": older_format(_event(DEPLOYED, 11)),
+    }
+    if readable:
+        files[f"{folder}/20261205T000000Z-1.3.0-deployed-1.json"] = _event(OLDER, 5)
+    _storage_branch(git, files)
+    _ancestors(git, yes=(DEPLOYED, OLDER))
+    git.first_parents(OLDER)
+    git.on("log", "-1", "--format=%P", HEAD, out="\n")
+    git.commit(HEAD, "feat: first", at=DEC_1, parents="")
+
+    shipped = _shipped(tmp_path)
+
+    assert shipped.range_start == start
+    assert shipped.warnings == (
+        "skipped 2 deploy events of an older format this bake no longer reads",
+    )
 
 
 def test_a_local_deploy_named_by_its_uuid_run_starts_the_range(
