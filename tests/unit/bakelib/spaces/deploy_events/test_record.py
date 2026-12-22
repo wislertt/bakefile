@@ -16,6 +16,7 @@ from bakelib.utils.data_branch import (
     DataBranchWrite,
     ExistingPathsError,
 )
+from tests.utils.deploy_events import older_format
 
 SHA = "a" * 40
 PYPI_PATH = "deploys/default/pypi/20261219T103000Z-1.2.3-deployed-123456.json"
@@ -26,6 +27,7 @@ BOT = CommitIdentity("bot", "bot@example.com")
 def _event(**changes: Any) -> DeployEvent:
     fields: dict[str, Any] = {
         "repo": "octo/widgets",
+        "unit": "default",
         "env": "pypi",
         "version": "1.2.3",
         "sha": SHA,
@@ -228,6 +230,22 @@ def test_a_pending_entry_that_is_not_a_small_regular_file_is_kept(
     (warning,) = record.push_event(real_ctx, "bake-data", _event(), pending=pending)
 
     assert warning.startswith(f"Kept {entry}, which is not a deploy event:")
+    assert list(helper.calls[0]["files"]) == [PYPI_PATH]
+
+
+@pytest.mark.parametrize(("count", "phrase"), [(1, "1 deploy event"), (2, "2 deploy events")])
+def test_pending_events_of_an_older_format_are_kept_and_counted_in_one_warning(
+    real_ctx: Context, helper: FakeHelper, pending: Path, count: int, phrase: str
+) -> None:
+    pending.mkdir(parents=True)
+    older = [pending / f"{n}.json" for n in range(count)]
+    for path in older:
+        path.write_text(older_format(_event().to_json()))
+
+    (warning,) = record.push_event(real_ctx, "bake-data", _event(), pending=pending)
+
+    assert warning == f"Kept {phrase} of an older format this bake no longer reads in {pending}"
+    assert sorted(pending.iterdir()) == older
     assert list(helper.calls[0]["files"]) == [PYPI_PATH]
 
 

@@ -18,6 +18,6 @@ develop ──PR, pre-release label──▶ main        beta:              0.0.
 3. From then on every push to the pull request publishes a new one, a merged ticket branch included. Remove the label to pause publishing, and add it again to resume.
 4. To release, remove the label and squash-merge the pull request into `main`.
 
-Release notes come from the commit messages (`.releaserc.mjs`, angular preset), so a spec line asking the release note to list a breaking change means the squash commit's `BREAKING CHANGE:` footer.
+Release notes come from the commit messages (`.releaserc.mjs`, angular preset). A breaking change lists under "BREAKING CHANGES" from a `!` header, such as `feat(scope)!:`, or a `BREAKING CHANGE:` footer, which also carries its own text; a release stays a patch. Only `#` and a number links as an issue.
 
 The version is zerv's as it comes: the next patch, then `b1` on `develop`, `b` plus the branch number on `beta/N` or `rc` plus the branch number on `release/N`, then `post` plus the commit distance, for example `0.0.95b1.post3` or `0.0.95rc1.post3`. PEP 440 orders them beta, release candidate, final. Published versions have gaps. A beta or release candidate gets its git tag and no GitHub release.

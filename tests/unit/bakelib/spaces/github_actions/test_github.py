@@ -1,9 +1,9 @@
+import json
 import shlex
 import tomllib
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import orjson
 import pytest
 
 from bake import Context
@@ -62,7 +62,7 @@ def _mise_tools_run(tools: list[str], calls: list[tuple[str, dict[str, object]]]
     def capture_run(cmd: str, **kwargs: object) -> object:
         calls.append((cmd, kwargs))
         result = MagicMock()
-        result.stdout = orjson.dumps({tool: {} for tool in tools})
+        result.stdout = json.dumps({tool: {} for tool in tools})
         return result
 
     return capture_run

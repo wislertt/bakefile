@@ -13,16 +13,26 @@ from bakelib.spaces.base._versioning import semver_normalize
 from bakelib.utils.data_branch import TreeEntry, run_git, shown_path, tree_entries
 
 from .changes import UNLINKED_SOURCE, Git, fetch_storage_tip, is_from_pull_request
-from .event import NO_LEAD_TIME, DeployEvent, EventSource, is_pre_release
-from .record import STORAGE_FOLDER, storage_path
+from .event import (
+    KNOWN_SCHEMA,
+    NO_LEAD_TIME,
+    OLDER_FORMAT,
+    DeployEvent,
+    EventSource,
+    OlderFormatError,
+    is_pre_release,
+)
+from .record import STORAGE_FOLDER, older_format_notes, storage_path
 from .regressed_in import unit_and_tag
 
 _GITHUB_ACTIONS: EventSource = "github-actions"
-_KNOWN_SCHEMA: int = DeployEvent.model_fields["schema_"].default
-_DECLARED_SCHEMA = re.compile(r'"schema"\s*:\s*(\d+)', re.ASCII)
+_DECLARED_SCHEMA = re.compile(r'"schema"\s*:\s*([^\s,}\]]{0,40})', re.ASCII)
+_INTEGER = re.compile(r"-?\d+", re.ASCII)
+_SHOWN_SCHEMA = 40
 _BLOB = "blob"
 UNREADABLE = "not a readable deploy event"
 MISPLACED = "not at the path its content gives"
+OLDER_EVENT = f"an event {OLDER_FORMAT}"
 _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])", re.ASCII)
 _SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", re.ASCII)
 
@@ -45,6 +55,8 @@ class StoredEvents:
     events: Mapping[str, DeployEvent]
     warnings: tuple[str, ...] = ()
     strays: Mapping[str, str] = field(default_factory=dict)
+    stray_times: Mapping[str, datetime] = field(default_factory=dict)
+    older: tuple[str, ...] = ()
     entries: Mapping[str, TreeEntry] = field(default_factory=dict)
 
 
@@ -90,19 +102,122 @@ class EnvDeploys:
     from_prs: int = 0
 
 
-# Decimal, as an int past 4300 digits fails to parse; a BOM or broken JSON still declares one
-def _newer_schema(text: str) -> Decimal | None:
-    text = text.removeprefix("\ufeff")
+class _Unparsed:
+    pass
+
+
+_UNPARSED = _Unparsed()
+
+
+# Decimal, as an int past 4300 digits fails to parse
+def _parsed(text: str) -> object:
     try:
-        held = json.loads(text, parse_int=Decimal)
+        return json.loads(text.removeprefix("\ufeff"), parse_int=Decimal)
     except (ValueError, RecursionError):
+        return _UNPARSED
+
+
+# a schema this bake cannot read, such as 2.0 or "2", counts as newer, so --prune leaves it
+def _newer_schema(text: str, held: object) -> str | None:
+    if isinstance(held, _Unparsed):
         declared = _DECLARED_SCHEMA.search(text)
-        schema = Decimal(declared[1]) if declared else None
-    else:
-        schema = held.get("schema") if isinstance(held, dict) else None
-    if isinstance(schema, Decimal) and schema > _KNOWN_SCHEMA:
-        return schema
-    return None
+        if declared is None:
+            return None
+        value = declared[1]
+        readable = _INTEGER.fullmatch(value) and Decimal(value) <= KNOWN_SCHEMA
+        return None if readable else (value or "?")
+    if not isinstance(held, dict) or "schema" not in held:
+        return None
+    schema = held["schema"]
+    if isinstance(schema, Decimal):
+        return None if schema <= KNOWN_SCHEMA else str(schema)[:_SHOWN_SCHEMA]
+    try:
+        return json.dumps(schema, default=int)[:_SHOWN_SCHEMA]
+    except (ValueError, RecursionError):
+        return "?"
+
+
+# git shows a shallow clone's boundary commit as a root, but its stored object still names a parent
+def _is_history_cut(git: Git, tip: str) -> bool:
+    roots = git.lines("rev-list", "--max-parents=0", tip)
+    headers = (git.out("cat-file", "commit", root).partition("\n\n")[0] for root in roots)
+    return any("\nparent " in header for header in headers)
+
+
+# a boundary commit shows every file as added, so its time says nothing
+def _added_times(ctx: Context, git: Git, tip: str) -> dict[str, datetime]:
+    if _is_history_cut(git, tip):
+        return {}
+    listed = run_git(
+        ctx,
+        "log",
+        "-z",
+        "--root",
+        "--no-show-signature",
+        # a merge counts too, or a file it adds would take the time of an older add
+        "--full-history",
+        "--diff-merges=separate",
+        "--no-renames",
+        "--no-relative",
+        "--diff-filter=A",
+        "--format=commit %ct",
+        "--name-only",
+        tip,
+        "--",
+        f":(top,literal){STORAGE_FOLDER}/",
+        check=True,
+        paths=True,
+    )
+    added: dict[str, datetime] = {}
+    when: datetime | None = None
+    for token in (listed.stdout or "").split("\0"):
+        name = token.removeprefix("\n")
+        if name.startswith("commit "):
+            when = datetime.fromtimestamp(int(name.removeprefix("commit ")), UTC)
+        elif name and when is not None:
+            added[name] = max(added.get(name, when), when)
+    return added
+
+
+class _Reader:
+    def __init__(self, git: Git) -> None:
+        self.git = git
+        self.events: dict[str, DeployEvent] = {}
+        self.strays: dict[str, str] = {}
+        self.warnings: list[str] = []
+        self.older: list[str] = []
+
+    def stray(self, path: str, why: str, warning: str) -> None:
+        self.strays[path] = why
+        self.warnings.append(warning)
+
+    def read(self, path: str, entry: TreeEntry) -> None:
+        shown = shown_path(path)
+        if entry.object_type != _BLOB:
+            warning = f"skipped {shown}, a {entry.object_type} entry, not a deploy event"
+            self.stray(path, UNREADABLE, warning)
+            return
+        text = self.git.out("cat-file", "blob", entry.object_id)
+        held = _parsed(text)
+        if (schema := _newer_schema(text, held)) is not None:
+            self.warnings.append(
+                f"skipped {shown}, of schema {schema}, newer than the {KNOWN_SCHEMA} this bake "
+                "reads: a newer bake reads it, and --prune leaves it"
+            )
+            return
+        try:
+            event = DeployEvent.from_json(text)
+        except OlderFormatError:
+            self.older.append(path)
+            return
+        except ValueError as exc:
+            self.stray(path, UNREADABLE, f"skipped the unreadable deploy event {shown}: {exc}")
+            return
+        key = storage_path(event)
+        if key != path:
+            self.stray(path, MISPLACED, f"skipped {shown}: its content belongs at {key}")
+            return
+        self.events[path] = event
 
 
 def read_stored_events(ctx: Context, branch: str) -> StoredEvents:
@@ -123,42 +238,33 @@ def read_stored_events(ctx: Context, branch: str) -> StoredEvents:
         paths=True,
     )
     entries = tree_entries(listed.stdout or "")
-    events: dict[str, DeployEvent] = {}
-    strays: dict[str, str] = {}
-    warnings: list[str] = []
+    reader = _Reader(git)
     for path, entry in entries.items():
-        shown = shown_path(path)
-        if entry.object_type != _BLOB:
-            strays[path] = UNREADABLE
-            warnings.append(f"skipped {shown}, a {entry.object_type} entry, not a deploy event")
-            continue
-        text = git.out("cat-file", "blob", entry.object_id)
-        if (schema := _newer_schema(text)) is not None:
-            warnings.append(
-                f"skipped {shown}, of schema {schema}, newer than the {_KNOWN_SCHEMA} this bake "
-                "reads: a newer bake reads it, and --prune leaves it"
-            )
-            continue
-        try:
-            event = DeployEvent.from_json(text)
-        except ValueError as exc:
-            strays[path] = UNREADABLE
-            warnings.append(f"skipped the unreadable deploy event {shown}: {exc}")
-            continue
-        if path != storage_path(event):
-            strays[path] = MISPLACED
-            warnings.append(f"skipped {shown}: its content belongs at {storage_path(event)}")
-            continue
-        events[path] = event
+        reader.read(path, entry)
+    added = _added_times(ctx, git, tip) if reader.strays else {}
+    for path, event in reader.events.items():
         if event.kind == "deployed" and deploy_key(event) is None:
-            warnings.append(f"the deploy {shown} has no run_id, so it is counted on its own")
+            reader.warnings.append(
+                f"the deploy {shown_path(path)} has no run_id, so it is counted on its own"
+            )
     return StoredEvents(
-        tip=tip, events=events, warnings=tuple(warnings), strays=strays, entries=entries
+        tip=tip,
+        events=reader.events,
+        warnings=(*reader.warnings, *older_format_notes(len(reader.older))),
+        strays=reader.strays,
+        stray_times={path: added[path] for path in reader.strays if path in added},
+        older=tuple(reader.older),
+        entries=entries,
     )
 
 
 def prune_paths(stored: StoredEvents, cutoff: datetime) -> dict[str, str]:
-    doomed = dict(stored.strays)
+    doomed = {
+        path: why
+        for path, why in stored.strays.items()
+        if (time := stored.stray_times.get(path)) is not None and time < cutoff
+    }
+    doomed |= dict.fromkeys(stored.older, OLDER_EVENT)
     for path, event in stored.events.items():
         if event.time < cutoff:
             doomed[path] = f"older than {cutoff:%Y-%m-%d}"

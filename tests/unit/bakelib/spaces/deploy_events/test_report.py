@@ -18,6 +18,7 @@ from bakelib.spaces.deploy_events.event import Change, DeployEvent
 from bakelib.spaces.deploy_events.record import storage_path
 from bakelib.spaces.deploy_events.report import (
     MISPLACED,
+    OLDER_EVENT,
     UNREADABLE,
     Pair,
     Period,
@@ -37,6 +38,7 @@ from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.spaces.github_actions.zerv_flow import DEPLOY_REPORT
 from bakelib.spaces.python import PythonLibSpace
 from bakelib.utils.data_branch import DataBranchError, DataBranchWrite, TreeEntry
+from tests.utils.deploy_events import older_format
 from tests.utils.git import without_git_options
 
 WINDOW = timedelta(days=14)
@@ -79,6 +81,7 @@ def _event(
     return DeployEvent.model_validate(
         {
             "repo": "octo/widgets",
+            "unit": "default",
             "env": "pypi",
             "version": version,
             "sha": "",
@@ -963,10 +966,7 @@ class TestDeployUnits:
         assert (metrics.deploys, len(metrics.failures), metrics.rework) == (4, 2, 2)
 
     def test_a_pep440_event_and_a_semver_one_of_the_same_run_are_one_deploy(self) -> None:
-        legacy = _deployed("1.2.3rc1", 2)
-        event = legacy.model_dump(by_alias=True) | {"time": _at(2, hour=1)}
-        del event["unit"]
-        events = [legacy, DeployEvent.model_validate(event | {"version": "1.2.3-rc.1"})]
+        events = [_deployed("1.2.3rc1", 2), _deployed("1.2.3-rc.1", 2, hour=1)]
 
         assert dora_metrics(events, DECEMBER, WINDOW).deploys == 1
         assert list(deploys_per_env(events, DECEMBER)) == [Pair("default", "pypi")]
@@ -1118,11 +1118,35 @@ class TestPrunePaths:
 
         assert prune_paths(_stored_events({path: event}), _at(2)) == {path: "older than 2026-12-02"}
 
-    def test_deletes_a_file_the_read_left_out(self) -> None:
+    def test_deletes_a_file_the_read_left_out_once_older_than_the_cutoff(self) -> None:
         bad, misplaced = "deploys/default/pypi/bad.json", "deploys/pypi/a.json"
-        stored = _stored_events({}, strays={misplaced: MISPLACED, bad: UNREADABLE})
+        stored = _stored_events(
+            {},
+            strays={misplaced: MISPLACED, bad: UNREADABLE},
+            stray_times={misplaced: _at(1), bad: _at(1, hour=23)},
+        )
 
         assert prune_paths(stored, _at(2)) == {bad: UNREADABLE, misplaced: MISPLACED}
+
+    def test_keeps_a_file_the_read_left_out_younger_than_the_cutoff(self) -> None:
+        bad, misplaced = "deploys/default/pypi/bad.json", "deploys/pypi/a.json"
+        stored = _stored_events(
+            {},
+            strays={misplaced: MISPLACED, bad: UNREADABLE},
+            stray_times={misplaced: _at(2), bad: _at(3)},
+        )
+
+        assert prune_paths(stored, _at(2)) == {}
+
+    def test_keeps_a_file_the_read_left_out_with_no_age(self) -> None:
+        stored = _stored_events({}, strays={"deploys/pypi/a.json": UNREADABLE})
+
+        assert prune_paths(stored, _at(2)) == {}
+
+    def test_deletes_an_event_of_an_older_format_whatever_its_age(self) -> None:
+        path = "deploys/pypi/a.json"
+
+        assert prune_paths(_stored_events({}, older=(path,)), _at(2)) == {path: OLDER_EVENT}
 
 
 def _entries(*paths: str) -> dict[str, TreeEntry]:
@@ -1130,10 +1154,20 @@ def _entries(*paths: str) -> dict[str, TreeEntry]:
 
 
 def _stored_events(
-    events: dict[str, DeployEvent], strays: dict[str, str] | None = None
+    events: dict[str, DeployEvent],
+    strays: dict[str, str] | None = None,
+    stray_times: dict[str, datetime] | None = None,
+    older: tuple[str, ...] = (),
 ) -> StoredEvents:
     strays = strays or {}
-    return StoredEvents(TIP, events, strays=strays, entries=_entries(*events, *strays))
+    return StoredEvents(
+        TIP,
+        events,
+        strays=strays,
+        stray_times=stray_times or {},
+        older=older,
+        entries=_entries(*events, *strays, *older),
+    )
 
 
 def test_report_renders_every_metric_and_note() -> None:
@@ -1294,13 +1328,23 @@ def test_figures_are_final_once_the_fix_window_after_the_month_has_passed(
     )
 
 
+ROOT = "a" * 40
+
+
 class FakeGit:
     def __init__(
-        self, files: dict[str, str] | None, gitlinks: tuple[str, ...] = (), lost: str | None = None
+        self,
+        files: dict[str, str] | None,
+        gitlinks: tuple[str, ...] = (),
+        lost: str | None = None,
+        log: str = "",
+        cut: bool = False,
     ) -> None:
         self.files = files
         self.gitlinks = gitlinks
         self.lost = lost
+        self.log = log
+        self.cut = cut
         self.commands: list[tuple[str, ...]] = []
 
     def run(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -1309,8 +1353,15 @@ class FakeGit:
         out, code = "", 0
         if args[0] == "ls-remote":
             out, code = (f"{TIP}\trefs/heads/{BRANCH}\n", 0) if self.files is not None else ("", 2)
+        elif args[0] == "rev-list":
+            out = f"{ROOT}\n"
+        elif args == ("cat-file", "commit", ROOT):
+            parent = f"parent {TIP}\n" if self.cut else ""
+            out = f"tree {TIP}\n{parent}author a\n\nevents\n\nparent of all\n"
         elif args[0] == "rev-parse":
             out = TIP
+        elif args[0] == "log":
+            out = self.log
         elif args[0] == "ls-tree":
             blobs = [f"100644 blob id-{path}\t{path}\0" for path in self.files or {}]
             links = [f"160000 commit {'c' * 40}\t{path}\0" for path in self.gitlinks]
@@ -1324,9 +1375,13 @@ class FakeGit:
 
 
 def _read(
-    files: dict[str, str] | None, gitlinks: tuple[str, ...] = (), lost: str | None = None
+    files: dict[str, str] | None,
+    gitlinks: tuple[str, ...] = (),
+    lost: str | None = None,
+    log: str = "",
+    cut: bool = False,
 ) -> tuple[StoredEvents, FakeGit]:
-    git = FakeGit(files, gitlinks, lost)
+    git = FakeGit(files, gitlinks, lost, log, cut)
     ctx = context()
     with patch.object(type(ctx), "run", lambda _self, cmd, **kw: git.run(cmd, **kw)):
         return read_stored_events(ctx, BRANCH), git
@@ -1349,7 +1404,8 @@ def test_read_stored_events_reads_every_file_under_deploys() -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        "deploys/pypi/20261203T000000Z-1.0.0-deployed-1.json",
+        "deploys/npm/20261203T000000Z-1.0.0-deployed-1.json",
+        "deploys/pypi/20261203T000000Z-1.0.1-deployed-1.json",
         "deploys/api/pypi/20261203T000000Z-1.0.0-deployed-1.json",
         "deploys/default/npm/20261203T000000Z-1.0.0-deployed-1.json",
         "deploys/default/pypi/20261203T000000Z-1.0.1-deployed-1.json",
@@ -1363,6 +1419,45 @@ def test_read_stored_events_leaves_out_an_event_not_at_its_canonical_path(path: 
 
     assert (stored.events, stored.strays) == ({}, {path: MISPLACED})
     assert stored.warnings == (f"skipped {path}: its content belongs at {storage_path(event)}",)
+
+
+OLD_LAYOUT = "deploys/pypi/20261203T000000Z-1.0.0-deployed-1.json"
+
+
+def test_read_stored_events_skips_events_of_an_older_format_in_one_warning() -> None:
+    event = _deployed("1.0.0", 3)
+    files = {
+        OLD_LAYOUT: older_format(event.to_json()),
+        "deploys/pypi/b.json": older_format(event.to_json(), schema=0),
+        "deploys/default/pypi/c.json": older_format(event.to_json(), schema=0, unit="default"),
+        storage_path(event): event.to_json(),
+    }
+
+    stored, git = _read(files)
+
+    assert (stored.events, stored.strays) == ({storage_path(event): event}, {})
+    assert stored.older == tuple(files)[:3]
+    assert stored.warnings == (
+        "skipped 3 deploy events of an older format this bake no longer reads",
+    )
+    assert not [args for args in git.commands if args[0] == "log"]
+
+
+def test_read_stored_events_leaves_out_an_event_with_a_unit_in_the_old_layout() -> None:
+    event = _deployed("1.0.0", 3)
+
+    stored, _ = _read({OLD_LAYOUT: event.to_json()})
+
+    assert (stored.events, stored.strays, stored.older) == ({}, {OLD_LAYOUT: MISPLACED}, ())
+
+
+def test_read_stored_events_never_takes_a_truncated_file_for_an_older_event() -> None:
+    text = older_format(_deployed("1.0.0", 3).to_json())
+
+    stored, _ = _read({OLD_LAYOUT: text[:-1]})
+
+    assert (stored.strays, stored.older) == ({OLD_LAYOUT: UNREADABLE}, ())
+    assert prune_paths(stored, _at(9)) == {}
 
 
 def test_read_stored_events_leaves_out_an_entry_that_is_not_a_file() -> None:
@@ -1383,20 +1478,53 @@ def test_read_stored_events_stops_when_git_cannot_read_a_blob() -> None:
 
 
 @pytest.mark.parametrize(
-    "fields",
+    "text",
     [
-        {"schema": 1, "env": 3},
-        {"schema": True},
-        {"schema": "2"},
-        {"schema": 2.5},
+        json.dumps({"schema": 1, "env": 3}),
+        json.dumps({"schema": 0}),
+        json.dumps({"env": 3}),
+        "[]",
+        '{"schema": 1, "kind": ',
     ],
 )
-def test_read_stored_events_reads_a_bad_file_of_no_newer_schema_as_unreadable(
-    fields: dict[str, Any],
-) -> None:
-    stored, _ = _read({"deploys/pypi/a.json": json.dumps(fields)})
+def test_read_stored_events_reads_a_bad_file_of_no_newer_schema_as_unreadable(text: str) -> None:
+    stored, _ = _read({"deploys/pypi/a.json": text})
 
     assert (stored.events, stored.strays) == ({}, {"deploys/pypi/a.json": UNREADABLE})
+
+
+@pytest.mark.parametrize(
+    ("text", "schema"),
+    [
+        ('{"schema": 2.0}', "2.0"),
+        ('{"schema": 1.0}', "1.0"),
+        ('{"schema": "2"}', '"2"'),
+        ('{"schema": true}', "true"),
+        ('{"schema": null}', "null"),
+        ('{"schema": [2]}', "[2]"),
+        ('{"schema": "2", "kind": ', '"2"'),
+        ('{"schema": ', "?"),
+        pytest.param('{"schema": [' + "1" * 5000 + "]}", "?", id="long-int-in-a-list"),
+    ],
+)
+def test_read_stored_events_skips_a_schema_it_cannot_read_as_newer(text: str, schema: str) -> None:
+    stored, _ = _read({"deploys/pypi/new.json": text})
+
+    assert (stored.events, stored.strays) == ({}, {})
+    assert stored.warnings == (
+        f"skipped deploys/pypi/new.json, of schema {schema}, newer than the 1 this bake reads: "
+        "a newer bake reads it, and --prune leaves it",
+    )
+
+
+def test_read_stored_events_skips_a_deeply_nested_schema() -> None:
+    # at this depth Python 3.15 parses the file but cannot render its schema
+    nested = "[" * 60_000 + "]" * 60_000
+    stored, _ = _read({"deploys/pypi/deep.json": f'{{"schema": {nested}}}'})
+
+    assert (stored.events, stored.strays) == ({}, {})
+    assert len(stored.warnings) == 1
+    assert stored.warnings[0].startswith("skipped deploys/pypi/deep.json, of schema ")
 
 
 @pytest.mark.parametrize(
@@ -1420,6 +1548,53 @@ def test_read_stored_events_skips_a_newer_schema_whatever_it_holds(newer: str, t
         "skipped deploys/pypi/new.json, of schema 99, newer than the 1 this bake reads: "
         "a newer bake reads it, and --prune leaves it"
     )
+
+
+class TestStrayTimes:
+    @pytest.mark.parametrize("year", [1970, 2999])
+    def test_ignore_the_content_time_and_the_name_s_stamp(self, year: int) -> None:
+        path = f"deploys/pypi/{year}0101T000000Z-x.json"
+        files = {path: json.dumps({"time": f"{year}-01-01T00:00:00Z"})}
+
+        known, _ = _read(files, log=f"commit {int(_at(9).timestamp())}\0\n{path}\0")
+        unknown, _ = _read(files)
+
+        assert (known.stray_times, unknown.stray_times) == ({path: _at(9)}, {})
+
+    def test_come_from_the_commit_that_added_the_file_last(self) -> None:
+        bad, other = "deploys/pypi/20261399T000000Z-x.json", "deploys/pypi/other.json"
+        log = (
+            f"commit {int(_at(9).timestamp())}\0\n{bad}\0{other}\0"
+            f"commit {int(_at(4).timestamp())}\0\n{bad}\0deploys/gone.json\0"
+        )
+
+        stored, git = _read({bad: "{", other: "{"}, gitlinks=("deploys/sub",), log=log)
+
+        assert stored.stray_times == {bad: _at(9), other: _at(9)}
+        assert (
+            "log",
+            "-z",
+            "--root",
+            "--no-show-signature",
+            "--full-history",
+            "--diff-merges=separate",
+            "--no-renames",
+            "--no-relative",
+            "--diff-filter=A",
+            "--format=commit %ct",
+            "--name-only",
+            TIP,
+            "--",
+            ":(top,literal)deploys/",
+        ) in git.commands
+
+    def test_are_unknown_when_the_branch_s_own_history_is_cut(self) -> None:
+        log = f"commit {int(_at(1).timestamp())}\0\ndeploys/pypi/a.json\0"
+
+        stored, git = _read({"deploys/pypi/a.json": "{"}, log=log, cut=True)
+
+        assert stored.stray_times == {}
+        assert not [args for args in git.commands if args[0] == "log"]
 
 
 def test_read_stored_events_warns_about_a_deploy_with_no_run() -> None:
@@ -1446,9 +1621,9 @@ OLD_EVENT = _deployed("0.9.0", 1, month=1)
 NEW_EVENT = _deployed("1.0.0", 2)
 OLD = storage_path(OLD_EVENT)
 NEW = storage_path(NEW_EVENT)
-LEGACY = "deploys/pypi/20261202T000000Z-1.0.0-deployed-1.json"
+MOVED = "deploys/default/pypi/event.json"
 BAD = "deploys/default/pypi/bad.json"
-ENTRIES = _entries(OLD, NEW, LEGACY, BAD)
+ENTRIES = _entries(OLD, NEW, MOVED, BAD)
 
 
 @pytest.fixture
@@ -1459,8 +1634,9 @@ def stored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Generator[MagicMo
         TIP,
         {OLD: OLD_EVENT, NEW: NEW_EVENT},
         ("skipped the unreadable deploy event x",),
-        strays={BAD: UNREADABLE, LEGACY: MISPLACED},
+        strays={BAD: UNREADABLE, MOVED: MISPLACED},
         entries=ENTRIES,
+        stray_times=dict.fromkeys([BAD, MOVED], OLD_EVENT.time),
     )
     with (
         patch.object(space_module, "read_stored_events", return_value=stored) as read,
@@ -1473,7 +1649,7 @@ def stored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Generator[MagicMo
 @pytest.fixture
 def write() -> Generator[MagicMock]:
     with patch.object(space_module, "write_data_branch") as write:
-        write.return_value = DataBranchWrite("c" * 40, (), (OLD, BAD, LEGACY))
+        write.return_value = DataBranchWrite("c" * 40, (), (OLD, BAD, MOVED))
         yield write
 
 
@@ -1492,7 +1668,7 @@ PRETTY_TITLE = "= Deploy report 2026-12: Early figures (can change until 2027-01
 PRETTY_PRUNED = (
     f"  {OLD:<{len(OLD)}}  older than 2026-07-06\n"
     f"  {BAD:<{len(OLD)}}  not a readable deploy event\n"
-    f"  {LEGACY:<{len(OLD)}}  not at the path its content gives\n"
+    f"  {MOVED:<{len(OLD)}}  not at the path its content gives\n"
     f"{'=' * 70}\n"
 )
 
@@ -1500,7 +1676,7 @@ PRETTY_PRUNED = (
 PRUNED = (
     f"- `{OLD}`: older than 2026-07-06\n"
     f"- `{BAD}`: not a readable deploy event\n"
-    f"- `{LEGACY}`: not at the path its content gives\n"
+    f"- `{MOVED}`: not at the path its content gives\n"
 )
 
 
@@ -1529,7 +1705,7 @@ def test_prune_deletes_the_cleanup_set_in_one_write_and_lists_each_path(
     write.assert_called_once()
     kwargs = write.call_args.kwargs
     delete = kwargs["delete"]
-    assert [path for path, entry in ENTRIES.items() if delete(entry)] == [OLD, LEGACY, BAD]
+    assert [path for path, entry in ENTRIES.items() if delete(entry)] == [OLD, MOVED, BAD]
     assert not delete(ENTRIES[OLD]._replace(object_id="another blob at the same path"))
     assert kwargs["message"]((), [OLD, BAD]) == "chore(deploy-events): prune 2 files from deploys/"
     assert out.endswith(
@@ -1621,15 +1797,15 @@ def test_prune_lists_only_the_files_its_write_removed(
 ) -> None:
     _ = stored
     # another session rewrote OLD into a valid event between the scan and the write
-    write.return_value = DataBranchWrite("c" * 40, (), (BAD, LEGACY))
+    write.return_value = DataBranchWrite("c" * 40, (), (BAD, MOVED))
 
     _report(prune=True)
 
     out, err = capsys.readouterr()
     assert out.endswith(
         "Deleted 2 files under deploys/ in cccccccccccc:\n"
-        f"  {BAD:<{len(LEGACY)}}  not a readable deploy event\n"
-        f"  {LEGACY:<{len(LEGACY)}}  not at the path its content gives\n"
+        f"  {BAD:<{len(MOVED)}}  not a readable deploy event\n"
+        f"  {MOVED:<{len(MOVED)}}  not at the path its content gives\n"
         f"{'=' * 70}\n"
     )
     assert "Deleted 2 files under deploys/ from bake-data" in strip_ansi(err)

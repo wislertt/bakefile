@@ -1,10 +1,18 @@
+import json
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
-from bakelib.spaces.deploy_events.event import MAX_EVENT_BYTES, DeployEvent, is_pre_release
+from bakelib.spaces.deploy_events.event import (
+    KNOWN_SCHEMA,
+    MAX_EVENT_BYTES,
+    Change,
+    DeployEvent,
+    OlderFormatError,
+    is_pre_release,
+)
 
 SHA = "a" * 40
 
@@ -12,6 +20,7 @@ SHA = "a" * 40
 def _fields(**changes: Any) -> dict[str, Any]:
     return {
         "repo": "octo/widgets",
+        "unit": "default",
         "env": "pypi",
         "version": "1.2.3",
         "sha": SHA,
@@ -63,6 +72,28 @@ def test_json_form_has_every_field_with_empty_lead_time() -> None:
     }
 
 
+EVENT_FIELDS = """
+    schema repo unit env version sha ref event_name from_pull_request kind time run_id run_attempt
+    run_url production range_start fixes changes lead_time_source source dirty checks failed_checks
+"""
+CHANGE_FIELDS = "pr first_commit_time source"
+FIELDS_BY_SCHEMA = {1: (set(EVENT_FIELDS.split()), set(CHANGE_FIELDS.split()))}
+
+
+def _json_names(model: type[BaseModel]) -> set[str]:
+    return {field.alias or name for name, field in model.model_fields.items()}
+
+
+def test_a_change_to_the_event_fields_raises_the_schema() -> None:
+    fields = (_json_names(DeployEvent), _json_names(Change))
+
+    assert {KNOWN_SCHEMA: fields} == FIELDS_BY_SCHEMA, (
+        "The fields of DeployEvent or Change differ from those pinned for its schema. Raise "
+        "`schema` in event.py, then pin the new number and fields in FIELDS_BY_SCHEMA. Without a "
+        "new schema, an older bake reads the event as corrupt and `--prune` later deletes it."
+    )
+
+
 def test_an_event_stored_before_the_check_names_reads_with_none() -> None:
     event = DeployEvent(**_fields(kind="check-failed")).model_dump(mode="json", by_alias=True)
     del event["checks"], event["failed_checks"]
@@ -85,11 +116,60 @@ def test_json_round_trip_keeps_the_unit(unit: str) -> None:
     assert DeployEvent.from_json(event.to_json()).unit == unit
 
 
-def test_an_event_stored_before_the_unit_reads_as_unit_default() -> None:
-    event = DeployEvent(**_fields()).model_dump(mode="json", by_alias=True)
-    del event["unit"]
+def _stored(**fields: Any) -> dict[str, Any]:
+    return DeployEvent(**_fields(**fields)).model_dump(mode="json", by_alias=True)
 
-    assert DeployEvent.model_validate(event).unit == "default"
+
+def _without(event: dict[str, Any], field: str) -> dict[str, Any]:
+    return {name: value for name, value in event.items() if name != field}
+
+
+def test_an_event_needs_a_unit() -> None:
+    with pytest.raises(ValidationError, match="unit"):
+        DeployEvent.model_validate(_without(_stored(), "unit"))
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        _without(_stored(), "unit"),
+        _stored() | {"schema": 0},
+        _without(_stored(), "unit") | {"schema": 0},
+    ],
+    ids=["schema-1-without-unit", "lower-schema", "lower-schema-without-unit"],
+)
+def test_an_event_of_an_older_format_is_refused_as_one(event: dict[str, Any]) -> None:
+    with pytest.raises(OlderFormatError, match=r"^of an older format this bake no longer reads$"):
+        DeployEvent.from_json(json.dumps(event))
+
+
+OLD_TEXT = json.dumps(_without(_stored(), "unit"), indent=2)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(OLD_TEXT[:-2], id="truncated"),
+        pytest.param(OLD_TEXT + " " * MAX_EVENT_BYTES, id="over-the-size-cap"),
+        pytest.param(json.dumps([json.loads(OLD_TEXT)]), id="a-list"),
+        pytest.param('{"schema": 1, "name": "x"}', id="foreign"),
+        pytest.param("[" * 100_000, id="deeply-nested"),
+        pytest.param(json.dumps(_without(json.loads(OLD_TEXT), "schema")), id="no-schema"),
+        pytest.param(json.dumps(_without(json.loads(OLD_TEXT), "env")), id="no-env"),
+        pytest.param(json.dumps(json.loads(OLD_TEXT) | {"kind": "x"}), id="bad-field"),
+        pytest.param(json.dumps(json.loads(OLD_TEXT) | {"extra": 1}), id="unknown-field"),
+        pytest.param(json.dumps(json.loads(OLD_TEXT) | {"repo": "o/x"}), id="run-of-another-repo"),
+        pytest.param(json.dumps(json.loads(OLD_TEXT) | {"unit": None}), id="null-unit"),
+        pytest.param(json.dumps(json.loads(OLD_TEXT) | {"schema": 2}), id="newer-schema"),
+        pytest.param(json.dumps(json.loads(OLD_TEXT) | {"schema": True}), id="schema-true"),
+        pytest.param(json.dumps(json.loads(OLD_TEXT) | {"schema": 0.0}), id="schema-0.0"),
+    ],
+)
+def test_text_not_proven_an_event_of_an_older_format_is_only_refused(text: str) -> None:
+    with pytest.raises(ValueError) as error:
+        DeployEvent.from_json(text)
+
+    assert not isinstance(error.value, OlderFormatError)
 
 
 @pytest.mark.parametrize("source", ["github-actions", "ci", "local"])
@@ -229,7 +309,7 @@ def test_refuses_json_over_the_size_cap() -> None:
 
 
 def test_refuses_json_that_is_not_an_event_naming_each_field_on_one_line() -> None:
-    with pytest.raises(ValueError, match=r"^repo: Field required; env: Field required; ") as error:
+    with pytest.raises(ValueError, match=r"^repo: Field required; unit: Field required; ") as error:
         DeployEvent.from_json('{"schema": 1}')
 
     assert "\n" not in str(error.value)

@@ -1,7 +1,6 @@
+import json
 import logging
 from pathlib import Path
-
-import orjson
 
 from bake.ui.logger import setup_logging
 from bake.utils.constants import CMD_BAKEFILE
@@ -20,7 +19,7 @@ class TestBakefilePip:
         # Check that python version is shown
         assert "Python" in result.err
 
-        packages = orjson.loads(result.out)
+        packages = json.loads(result.out)
         package_names = {package["name"] for package in packages}
         assert "bakefile" in package_names
         assert "pydantic" in package_names

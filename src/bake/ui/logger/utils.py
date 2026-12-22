@@ -5,7 +5,6 @@ from contextvars import ContextVar
 from datetime import tzinfo
 from typing import TYPE_CHECKING, Any, ClassVar, TextIO
 
-import orjson
 from loguru import logger
 from loguru._better_exceptions import ExceptionFormatter
 from loguru._simple_sinks import StreamSink
@@ -16,6 +15,7 @@ from bake.ui.logger.keys import UNPARSABLE_LINE as UNPARSABLE_LINE
 from bake.ui.logger.keys import LogKey as LogKey
 from bake.ui.logger.keys import LogKeyMixin as LogKeyMixin
 from bake.ui.logger.keys import LogType as LogType
+from bake.ui.logger.log_json import to_log_json
 
 if TYPE_CHECKING:
     from loguru import Message, Record
@@ -134,14 +134,14 @@ class PrettyLogFormatter:
         record["extra"] = flatten_extra(record["extra"])
         record["extra"] = {**thread_local_extra, **record["extra"]}
         # Ensure all values are JSON-serializable (e.g., PosixPath -> str)
-        record["extra_json"] = orjson.dumps(record["extra"], default=str).decode()
+        record["extra_json"] = to_log_json(record["extra"])
 
         record["default_extra"] = {
             "process_name": record["process"].name,
             "file_name": record["file"].name,
             "thread_name": record["thread"].name,
         }
-        record["default_extra_json"] = orjson.dumps(record["default_extra"], default=str).decode()
+        record["default_extra_json"] = to_log_json(record["default_extra"])
 
         return (
             "<green>{time:YYYY-MM-DD HH:mm:ss.SSS Z}</green> | "
@@ -174,9 +174,7 @@ class JsonSink(StreamSink):
     def write(self, message: "Message"):
         record = message.record
         log_entry = self.json_formatter(record=record)
-        log_message = orjson.dumps(
-            log_entry, default=str, option=orjson.OPT_APPEND_NEWLINE
-        ).decode()
+        log_message = to_log_json(log_entry) + "\n"
         return super().write(log_message)
 
     def json_formatter(self, record: "Record") -> LogType:
