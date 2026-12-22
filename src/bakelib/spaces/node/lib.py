@@ -37,6 +37,8 @@ NPM_JOB = RegistryJob(
     dist="by-target",
     # npm trusted publishing checks only the calling workflow, so ci and cd share one upload
     reusable=True,
+    # room for setup, uploads, 10 minutes of npm waits and 5 of recording the deploy event
+    timeout_minutes=25,
 )
 # a scoped package is private on its first publish unless told otherwise
 NPM_ARGS = ("--registry", NPM_REGISTRY, "--access", "public")

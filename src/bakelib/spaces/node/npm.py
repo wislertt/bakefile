@@ -29,7 +29,7 @@ MIN_NPM_CLI_TEXT = ".".join(map(str, MIN_NPM_CLI))
 PULL_REQUEST_EVENT = "pull_request"
 # the npm error code of a package that has no such name: an answer, not a failed lookup
 NOT_FOUND = "E404"
-# npm serves an upload minutes later; one deploy's waits share this, inside its 15-minute job
+# npm serves an upload minutes later; one deploy's waits share this, inside its 25-minute job
 NPM_RETRY_SECONDS = 10
 NPM_RETRY_LIMIT_SECONDS = 600
 
@@ -224,15 +224,17 @@ class NpmPublisher(Publisher):
             f"Waiting for {len(names)} packages at {version} to show on {self.registry}",
             highlight=False,
         )
-        missing = self._unserved(ctx, names, version, npm_args)
-        while missing and retry.again(
-            f"{len(missing)} not served yet, checking again in {retry.seconds}s"
-        ):
-            missing = self._unserved(ctx, missing, version, npm_args)
+        with retry.waiting():
+            missing = self._unserved(ctx, names, version, npm_args)
+            while missing and retry.again(
+                f"{len(missing)} not served yet, checking again in {retry.seconds}s"
+            ):
+                missing = self._unserved(ctx, missing, version, npm_args)
         if missing:
             console.error(
-                f"{', '.join(missing)} at {version} not served after {retry.waited}s, so the next "
-                "phase is not published. Re-run the job once npm serves them.",
+                f"{', '.join(missing)} at {version} not served after {retry.waited:.0f}s of "
+                "waiting, summed over the deploy, so the next phase is not published. Re-run the "
+                "job once npm serves them.",
                 markup=False,
             )
             raise typer.Exit(1)

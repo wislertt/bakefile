@@ -190,6 +190,33 @@ def npm(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeNpm:
     return fake
 
 
+class Clock:
+    now = 0.0
+
+    def pass_time(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def clock(npm: FakeNpm, monkeypatch: pytest.MonkeyPatch) -> Clock:
+    _ = npm
+    clock = Clock()
+    monkeypatch.setattr(time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(registry, "_sleep", clock.pass_time)
+    return clock
+
+
+def _slow_down(npm: FakeNpm, clock: Clock, command: str, seconds: float) -> None:
+    run = npm.run
+
+    def slow_run(ctx: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[:2] == ["npm", command]:
+            clock.pass_time(seconds)
+        return run(ctx, cmd, **kwargs)
+
+    npm.run = slow_run
+
+
 def _deploy(ctx: Context, version: str, registry: str = "npm", *extra: str) -> tuple[int, str]:
     args = ["deploy", "--registry", registry, "--version", version, *extra]
     result = invoke(DemoNodeLibSpace(), args, ctx)
@@ -510,7 +537,7 @@ def test_a_package_npm_never_serves_fails_before_the_next_phase(
     assert f"{MAIN}@1.2.3-rc.1" not in npm.attempts
     assert set(npm.sleeps) == {10}
     assert sum(npm.sleeps) == 600
-    assert "not served after 600s" in " ".join(output.split())
+    assert "not served after 600s of waiting, summed over the deploy" in " ".join(output.split())
 
 
 @pytest.mark.usefixtures("in_github_actions")
@@ -816,27 +843,48 @@ def test_the_waits_of_every_phase_and_settle_share_ten_minutes(
 
 @pytest.mark.usefixtures("in_github_actions")
 def test_slow_lookups_count_towards_the_ten_minutes(
-    npm: FakeNpm, real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+    npm: FakeNpm, clock: Clock, real_ctx: Context, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    now = 0.0
-
-    def pass_time(seconds: float) -> None:
-        nonlocal now
-        now += seconds
-
     def slow_lookup(registry_name: str, package: str, version: str) -> RegistryRelease | None:
-        pass_time(20)
+        clock.pass_time(20)
         return npm.lookup(registry_name, package, version)
 
-    monkeypatch.setattr(time, "monotonic", lambda: now)
-    monkeypatch.setattr(registry, "_sleep", pass_time)
     monkeypatch.setattr(registry, "lookup_release", slow_lookup)
     npm.api_lag[f"{MAIN}@1.2.3"] = 10_000
 
     code, _ = _deploy(real_ctx, "1.2.3", "npm")
 
     assert code == 1
-    assert now <= 630
+    assert 600 <= clock.now <= 630
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_slow_lookups_between_phases_count_towards_the_ten_minutes(
+    npm: FakeNpm, clock: Clock, real_ctx: Context
+) -> None:
+    _slow_down(npm, clock, "view", 20)
+    npm.publish_lag = 10_000
+
+    code, output = _deploy(real_ctx, "1.2.3", "npm")
+
+    assert code == 1
+    first_lookup, each_retry = 40, 50
+    assert f"not served after {first_lookup + 12 * each_retry}s" in " ".join(output.split())
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_slow_uploads_use_up_none_of_the_ten_minutes(
+    npm: FakeNpm, clock: Clock, real_ctx: Context
+) -> None:
+    _slow_down(npm, clock, "publish", 600)
+    npm.publish_lag = 1
+    npm.api_lag[f"{MAIN}@1.2.3"] = 1
+
+    code, output = _deploy(real_ctx, "1.2.3", "npm")
+
+    assert code == 0, output
+    assert npm.uploaded == [f"{name}@1.2.3" for name in [*PLATFORMS, MAIN]]
+    assert clock.now == 3 * 600 + 2 * 10
 
 
 @pytest.mark.usefixtures("in_github_actions")

@@ -76,6 +76,7 @@ class RegistryJob:
     env: Mapping[str, str] = field(default_factory=dict)
     reusable: bool = False
     records_events: bool = True
+    timeout_minutes: int = 15
 
 
 @dataclass(frozen=True)

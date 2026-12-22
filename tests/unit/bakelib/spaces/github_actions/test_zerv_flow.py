@@ -2391,7 +2391,7 @@ jobs:
         name: deploy-npm
         if: ${{{{ {OWN_REPO} }}}}
         runs-on: ubuntu-26.04
-        timeout-minutes: 15
+        timeout-minutes: 25
         env:
             REGISTRY: npm
             VERSION: ${{{{ inputs.version }}}}
