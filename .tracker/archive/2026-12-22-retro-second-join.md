@@ -1,0 +1,5 @@
+- **Navigation**: only a stalled read of the storage branch leaves a deploy's fixes unknown; a stalled pull request fetch keeps them (`shipped_changes` and `_pull_request_times` in `src/bakelib/spaces/deploy_events/changes.py`).
+- **Navigation**: `.agents/skills/verify-bakefile/features/` has no page for an npm deploy, since leetcode-py, the repo it drives, is a Python package; the npm wait limit is in `docs/site/bakelib/spaces.mdx`.
+- **Repeated work**: the `de-timeouts` steps of `.agents/skills/verify-bakefile/features/deploy-events.md` need a `git` wrapper written by hand; a helper in the skill's `scripts/` could hold it.
+- **Navigation**: a scratch `bake deploy` outside the verify skill's `env.sh` needs `XDG_CONFIG_HOME` in the scratch folder too: bake's git calls drop `GIT_CONFIG_GLOBAL` and read the user's signing and hook settings.
+- **Read**: `AGENTS.md`, `docs/agents/issue-tracker.md`, `docs/agents/debrief.md`, `docs/agents/steering.md`, `tests/README.md`, `tests/_docs/try-a-space.md`
