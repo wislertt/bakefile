@@ -82,8 +82,8 @@ End the run with one bullet for the PR body's Evidence section, in this form and
 ## Helpers
 
 - `scripts/prepare <run-folder>`: builds and installs the wheel, writes `env.sh`, clones leetcode-py onto the wheel. Shown under Artifact.
-- `scripts/cleanup <run-folder>`: deletes the run folder, by the same rule as `prepare`: it refuses a folder that is neither empty nor prepared from this checkout. Shown under Cleanup.
-- `scripts/run-folder.sh`: that rule, sourced by both.
+- `scripts/cleanup <run-folder>`: deletes the run folder. It deletes only a folder that holds this checkout's marker, so it refuses an empty or missing one too. Shown under Cleanup.
+- `scripts/run-folder.sh`: the marker check, sourced by both.
 
 ## Gates
 

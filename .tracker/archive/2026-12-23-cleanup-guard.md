@@ -1,0 +1,3 @@
+- **Automated checks**: no test covers the scripts of `.agents/skills/verify-bakefile/scripts/`: `cleanup` deleted an empty folder it never made, and `cleanup` and `prepare` both took a folder holding only a file named with a newline for empty.
+- **Repeated work**: the refusal cases of `cleanup` and `prepare` were run by hand on scratch folders, with a stub `uv` that stops `prepare` at the build.
+- **Read**: `AGENTS.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `docs/agents/steering.md`

@@ -2,11 +2,11 @@
 # usage: prepare <run-folder>, run from any folder of the checkout
 set -eu
 . "$(dirname "$0")/run-folder.sh"
-accept_run_folder "${1:-}"
-if [ -z "$run" ]; then
-    mkdir -p -- "$1"
-    accept_run_folder "$1"
-fi
+if [ -n "${1:-}" ] && [ ! -e "$1" ]; then mkdir -p -- "$1"; fi
+open_run_folder "${1:-}"
+# -q prints a newline in a name as ?, which $() would drop
+contents=$(ls -Aq "$run") || refuse "cannot list $run"
+if [ -n "$contents" ]; then require_marker; fi
 printf '%s\n' "$owner" >"$run/$marker"
 # a rerun starts over, since build_bakefile keeps an existing build and its wheel may be stale
 chmod -R u+w "$run/built" "$run/leetcode-py" 2>/dev/null || true
