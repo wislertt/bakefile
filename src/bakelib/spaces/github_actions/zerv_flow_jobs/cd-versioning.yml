@@ -5,7 +5,7 @@ semantic-release:
         contents: write # push the release tag and the GitHub release
         issues: write # comment on the issues a release resolves
         pull-requests: write # comment on the pull requests a release includes
-    uses: wislertt/zerv/.github/workflows/shared-semantic-release.yml@5a6eb131d14e07ba8b2ee838789aeace687e3815 # v0.8.60
+    uses: wislertt/zerv/.github/workflows/shared-semantic-release.yml@0b418ccb61ce9fdf61e6f7fb27fd918b895fff14 # v1.0.0
     with:
         allowed_workflow_dispatch_branches: '["{{ bakefile.release_branch }}"]'
         fail_on_invalid_workflow_dispatch_ref: true
@@ -14,7 +14,7 @@ zerv-versioning:
     name: zerv-versioning
     needs: semantic-release
     if: ${{ needs.semantic-release.outputs.is_valid_semantic_release == 'true' }}
-    uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@5a6eb131d14e07ba8b2ee838789aeace687e3815 # v0.8.60
+    uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@0b418ccb61ce9fdf61e6f7fb27fd918b895fff14 # v1.0.0
 
 create-version-prefix-tags:
     name: create-version-prefix-tags
@@ -22,7 +22,7 @@ create-version-prefix-tags:
     if: ${{ needs.semantic-release.outputs.new_release_published == 'true' && {{ bakefile.own_repo }} }}
     permissions:
         contents: write # push the version prefix tags
-    uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@5a6eb131d14e07ba8b2ee838789aeace687e3815 # v0.8.60
+    uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@0b418ccb61ce9fdf61e6f7fb27fd918b895fff14 # v1.0.0
     with:
         tags: >-
             [
