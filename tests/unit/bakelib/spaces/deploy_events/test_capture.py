@@ -1812,6 +1812,23 @@ def test_the_latest_deploy_skips_an_event_that_is_no_deploy_at_its_own_path() ->
     assert root_checks_module._latest_deploy(cast(Git, git), "tip", "a", "prod") == (None, [])
 
 
+def test_the_latest_deploy_of_unit_default_reads_events_stored_before_the_unit() -> None:
+    older = _deployed("default", "1.0.0")
+    newer = _deployed("default", "1.0.1").model_copy(
+        update={"time": datetime(2026, 12, 2, tzinfo=UTC)}
+    )
+    old_layout = storage_path(newer).replace("deploys/default/", "deploys/", 1)
+    git = FakeStorageGit(
+        [("100644", storage_path(older)), ("100644", old_layout)],
+        {storage_path(older): older.to_json(), old_layout: newer.to_json()},
+    )
+
+    assert root_checks_module._latest_deploy(cast(Git, git), "tip", "default", "prod") == (
+        newer,
+        [],
+    )
+
+
 def _storage(monkeypatch: pytest.MonkeyPatch, tip: str | None, git: FakeStorageGit) -> None:
     monkeypatch.setattr(root_checks_module, "Git", lambda _ctx: git)
     monkeypatch.setattr(root_checks_module, "fetch_storage_tip", lambda _git, _branch: tip)
