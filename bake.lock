@@ -107,7 +107,7 @@ hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
 
 [managed-content."docs/agents/debrief.md"]
 template = "bakelib.factories:debrief.md"
-hash = "sha256:3bbfb70e09509c248aaad55cb614b43424318b90ec499163a67657f5fe412d4a"
+hash = "sha256:43dcf4081d8b0be8c7ef5157892e3ab4f0ea7924a719a417d47e82be6b93a195"
 
 [managed-content."docs/agents/domain.md"]
 template = "bakelib.factories:domain.md"

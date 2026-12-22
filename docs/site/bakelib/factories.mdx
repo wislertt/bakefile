@@ -231,7 +231,7 @@ A Factory adds three fast lint steps. Each failure names the file and the fix.
     - a map row with Load `pointed` is not reachable from `AGENTS.md` within two pointers
     - a debrief is malformed (see below)
 - **`claude-md-link`** fails when `.claude/CLAUDE.md` is missing, is a regular file, or points anywhere but `AGENTS.md`. `bake mc sync --force` fixes it.
-- **`tracker-layout`** (from `LocalMarkdownTrackerFactory`) fails when `.tracker/` has a top-level entry other than `backlog`, `active`, `archive`, `state` and `.scratch` that git does not ignore, a ticket not named `NN-<slug>.md` or without a `Status:` line, a debrief with a name `docs/agents/issue-tracker.md` does not allow, or a review-fix debrief with no review debrief beside it.
+- **`tracker-layout`** (from `LocalMarkdownTrackerFactory`) fails when `.tracker/` has a top-level entry other than `backlog`, `active`, `archive`, `state` and `.scratch` that git does not ignore, a ticket not named `NN-<slug>.md` or without a `Status:` line, a debrief with a name `docs/agents/debrief.md` does not allow, or a review-fix debrief with no review debrief beside it.
 
 The path rules check only text you write: files bake does not manage, editable blocks you have changed, and the lines the pointers and rules seams add. A backticked span is read as a path only when it looks like one, so a command (`bake lint`), a placeholder (`active/<slug>/`) or code (`os.path`) is never reported. Outside `AGENTS.md` a span counts only when it has a `/` and starts with an entry at the repo root.
 
