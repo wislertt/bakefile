@@ -17,10 +17,9 @@ from .npm import (
     LOCAL_NPM,
     MIN_NPM_CLI_TEXT,
     NPM,
-    NPM_RETRY_LIMIT_SECONDS,
-    NPM_RETRY_SECONDS,
     NpmPublisher,
     PhaseReport,
+    npm_retry,
     refuse_build_metadata,
     refuse_release_on_pull_request,
     require_npm_cli,
@@ -56,6 +55,7 @@ class _Upload:
     version: str
     dry_run: bool = False
     phases: list[list[Path]] = field(default_factory=list)
+    retry: Retry = field(default_factory=npm_retry, init=False)
 
     @property
     def npm_args(self) -> Sequence[str]:
@@ -72,6 +72,7 @@ class _Upload:
             self.version,
             self.npm_args,
             dry_run=dry_run,
+            retry=self.retry,
         )
         console.info(f"{step}: {report.summary()}", markup=False)
         mark_step("passed", report.summary())
@@ -159,7 +160,7 @@ class NodeLibSpace(BaseLibSpace):
                         NPM,
                         self._npm_packages()[-1],
                         version,
-                        retry=Retry(NPM_RETRY_SECONDS, NPM_RETRY_LIMIT_SECONDS),
+                        retry=upload.retry,
                     ),
                     at=SETTLE_PHASE,
                     help="Wait until npm has every package of the last Publish phase",

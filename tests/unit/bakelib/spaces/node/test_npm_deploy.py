@@ -4,6 +4,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -796,6 +797,46 @@ def test_settle_fails_after_ten_minutes_when_npm_never_serves_the_last_phase(
     assert code == 1
     assert npm.sleeps == [10] * 60
     assert f"Missing {MAIN}@1.2.3" in output
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_the_waits_of_every_phase_and_settle_share_ten_minutes(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    npm.publish_lag = 41
+    npm.api_lag[f"{MAIN}@1.2.3"] = 10_000
+
+    code, output = _deploy(real_ctx, "1.2.3", "npm")
+
+    assert code == 1
+    assert npm.uploaded[-1] == f"{MAIN}@1.2.3"
+    assert sum(npm.sleeps) == 600
+    assert f"Missing {MAIN}@1.2.3" in output
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_slow_lookups_count_towards_the_ten_minutes(
+    npm: FakeNpm, real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 0.0
+
+    def pass_time(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def slow_lookup(registry_name: str, package: str, version: str) -> RegistryRelease | None:
+        pass_time(20)
+        return npm.lookup(registry_name, package, version)
+
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    monkeypatch.setattr(registry, "_sleep", pass_time)
+    monkeypatch.setattr(registry, "lookup_release", slow_lookup)
+    npm.api_lag[f"{MAIN}@1.2.3"] = 10_000
+
+    code, _ = _deploy(real_ctx, "1.2.3", "npm")
+
+    assert code == 1
+    assert now <= 630
 
 
 @pytest.mark.usefixtures("in_github_actions")

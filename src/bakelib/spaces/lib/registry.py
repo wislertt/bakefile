@@ -33,8 +33,13 @@ class Retry:
     limit_seconds: int
     say: Callable[[str], None] = _info
     waited: int = field(default=0, init=False)
+    _started: float | None = field(default=None, init=False)
 
     def again(self, notice: str) -> bool:
+        if self._started is None:
+            self._started = time.monotonic()
+        # slow lookups use up the limit too, not only the sleeps
+        self.waited = max(self.waited, int(time.monotonic() - self._started))
         if self.waited >= self.limit_seconds:
             return False
         self.say(notice)
