@@ -103,6 +103,7 @@ class DeployEvent(BaseModel):
         extra="forbid", frozen=True, serialize_by_alias=True, validate_by_name=True
     )
 
+    # raise it with any field change here or in Change: an older bake prunes fields it does not know
     schema_: Literal[1] = Field(1, alias="schema")
     repo: Annotated[str, _empty_or(check_repo)]
     unit: Unit
