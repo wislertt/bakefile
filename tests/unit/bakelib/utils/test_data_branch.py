@@ -18,6 +18,7 @@ from bakelib.utils.data_branch import (
     DataBranchWrite,
     ExistingPathsError,
     OutsideStorageFolderError,
+    PushOutcomeUnknownError,
     TreeEntry,
     branch_tip,
     run_git,
@@ -1077,6 +1078,20 @@ def test_a_stalled_remote_stops_the_write_at_the_first_time_limit(
 
     assert len(fake.commands(command)) == 1
     assert sleeps == []
+
+
+def test_a_push_that_times_out_says_its_outcome_is_unknown_and_how_to_check_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    with pytest.raises(PushOutcomeUnknownError) as raised:
+        write(tmp_path, StalledGit("push"), monkeypatch, add={"deploys/a.json": source})
+
+    assert raised.value.branch == BRANCH
+    assert str(raised.value) == (
+        f"May have written to branch '{BRANCH}': git push timed out after 60 seconds. "
+        f"The write landed if `git fetch origin {BRANCH}`, then "
+        "`git merge-base --is-ancestor commit1 FETCH_HEAD`, both exit 0."
+    )
 
 
 def test_a_signer_waiting_for_its_user_has_no_time_limit(

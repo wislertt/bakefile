@@ -1,3 +1,4 @@
+import re
 import socket
 import subprocess
 from collections.abc import Callable, Iterator
@@ -10,7 +11,11 @@ from bake import Context, context
 from bakelib.spaces.deploy_events import changes
 from bakelib.spaces.deploy_events.changes import Git, fetch_storage_tip
 from bakelib.utils import data_branch
-from bakelib.utils.data_branch import DataBranchError, write_data_branch
+from bakelib.utils.data_branch import (
+    DataBranchError,
+    PushOutcomeUnknownError,
+    write_data_branch,
+)
 
 BRANCH = "bake-data"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -746,3 +751,22 @@ def test_a_remote_that_never_answers_fails_the_write_and_the_read(
         write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
     with pytest.raises(subprocess.TimeoutExpired, match="git ls-remote"):
         fetch_storage_tip(Git(context(chdir=checkout)), BRANCH)
+
+
+def test_a_push_that_lands_after_its_time_limit_is_found_by_the_named_check(
+    tmp_path: Path, remote: Path, checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # git runs post-receive once the branch has moved, and the client waits for it to end
+    hook = remote / "hooks" / "post-receive"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nsleep 10\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    monkeypatch.setattr(data_branch, "GIT_TIMEOUT_SECONDS", 5)
+
+    with pytest.raises(PushOutcomeUnknownError) as raised:
+        write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+
+    fetch, check = re.findall(r"`git ([^`]+)`", str(raised.value))
+    git(checkout, *fetch.split())
+    git(checkout, *check.split())
+    assert files_on_branch(remote) == ["deploys/pypi/a.json"]

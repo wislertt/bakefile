@@ -152,13 +152,41 @@ _SCP_LIKE = re.compile(r"(?:[^@/]+@)?(?P<host>[^:/]+):(?P<path>.*)")
 
 
 class DataBranchError(Exception):
-    def __init__(self, branch: str, detail: str, *, hint: bool = True) -> None:
+    def __init__(
+        self,
+        branch: str,
+        detail: str,
+        *,
+        hint: bool = True,
+        outcome: str = "Could not write to",
+    ) -> None:
         advice = (
             f"\nIf a ruleset or branch protection blocks it, set `{BRANCH_SETTING}` "
             "to a branch name they allow."
         )
-        super().__init__(f"Could not write to branch '{branch}': {detail}{advice if hint else ''}")
+        super().__init__(f"{outcome} branch '{branch}': {detail}{advice if hint else ''}")
         self.branch = branch
+
+
+class _GitTimeoutError(DataBranchError):
+    def __init__(self, branch: str, command: str) -> None:
+        super().__init__(branch, _timed_out(command), hint=False)
+
+
+# the remote may have taken the push before the time limit stopped git
+class PushOutcomeUnknownError(DataBranchError):
+    def __init__(self, branch: str, remote: str, commit: str) -> None:
+        super().__init__(
+            branch,
+            f"{_timed_out('push')}. The write landed if `git fetch {remote} {branch}`, then "
+            f"`git merge-base --is-ancestor {commit} FETCH_HEAD`, both exit 0.",
+            hint=False,
+            outcome="May have written to",
+        )
+
+
+def _timed_out(command: str) -> str:
+    return f"git {command} timed out after {GIT_TIMEOUT_SECONDS} seconds"
 
 
 class ExistingPathsError(Exception):
@@ -235,11 +263,7 @@ class _Git:
                     timeout=None if as_user else GIT_TIMEOUT_SECONDS,
                 )
             except subprocess.TimeoutExpired:
-                raise DataBranchError(
-                    self.branch,
-                    f"git {args[0]} timed out after {GIT_TIMEOUT_SECONDS} seconds",
-                    hint=False,
-                ) from None
+                raise _GitTimeoutError(self.branch, args[0]) from None
 
     def wait_to_retry(self, attempt: int, failure: str) -> None:
         if time.monotonic() >= self.retry_until:
@@ -625,9 +649,12 @@ def _lost_race(git: _Git, remote: str, tip: str | None, rejection: str) -> bool:
 
 
 def _push(git: _Git, remote: str, commit: str) -> str | None:
-    pushed = git.run(
-        "push", "--porcelain", _RECEIVE_PACK, remote, f"{commit}:refs/heads/{git.branch}"
-    )
+    try:
+        pushed = git.run(
+            "push", "--porcelain", _RECEIVE_PACK, remote, f"{commit}:refs/heads/{git.branch}"
+        )
+    except _GitTimeoutError:
+        raise PushOutcomeUnknownError(git.branch, remote, commit) from None
     if pushed.returncode == 0:
         return None
     return f"{pushed.stdout.strip()}\n{pushed.stderr.strip()}".strip()
