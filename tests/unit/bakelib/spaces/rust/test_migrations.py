@@ -6,6 +6,7 @@ import pytest
 from bake import Context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
+from bakelib.spaces.rust import RustSpace
 from bakelib.spaces.rust._migrations import RemoveMiseRustup
 from bakelib.utils._mise import local_mise_tools
 
@@ -44,3 +45,10 @@ class TestRemoveMiseRustup:
         err = strip_ansi(capsys.readouterr().err)
         ran = [line.split(" ", 1)[1] for line in err.splitlines() if line.startswith(MARKS.cmd)]
         assert ran == ["mise unuse aqua:rust-lang/rustup"]
+
+
+def test_a_rust_space_ships_the_migration() -> None:
+    migrations = RustSpace().collect_migrations()
+
+    assert isinstance(migrations["remove-mise-rustup"], RemoveMiseRustup)
+    assert "migrate-prettier-config" in migrations

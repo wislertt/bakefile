@@ -14,6 +14,7 @@ from bakelib.spaces.base import (
     BaseSpace,
     CiStep,
     LintSteps,
+    Migration,
     SetupDevSteps,
     UpdateStep,
     UpdateSteps,
@@ -29,6 +30,8 @@ from bakelib.utils._mise import (
 from bakelib.utils._release_age import ReleaseAgeFile, TomlReleaseAge, in_days
 from bakelib.utils.dry_run import echo_would_remove, echo_would_set_version
 from bakelib.utils.project_dir import find_up, folder_and_parents, in_project_dir, project_cwd
+
+from ._migrations import RemoveMiseRustup
 
 if TYPE_CHECKING:
     from tenacity import RetryCallState
@@ -231,6 +234,9 @@ class RustSpace(BaseSpace):
     def _get_gitignore_lines(self) -> set[str]:
         # rust-analyzer's project file, which github/gitignore's Rust template leaves out
         return super()._get_gitignore_lines() | {"rust-project.json"}
+
+    def _get_migrations(self) -> dict[str, Migration]:
+        return {**super()._get_migrations(), "remove-mise-rustup": RemoveMiseRustup()}
 
     def _get_mise_tools(self) -> set[str]:
         return super()._get_mise_tools() | {
