@@ -66,12 +66,24 @@ def test_failed_fetch_shows_one_error_with_its_brackets(
     assert "fake-value" not in output
 
 
-@pytest.mark.parametrize("args", COMMANDS)
-def test_declined_fetch_shows_one_error(monkeypatch: pytest.MonkeyPatch, args: list[str]) -> None:
+NOT_SET = "Secret 'TYPED_KEY' not set: no value given and none stored."
+
+
+@pytest.mark.parametrize(
+    ("args", "error"),
+    [
+        (["secret", "get"], NOT_SET),
+        (["secret", "refresh"], "Secret 'TYPED_KEY' not refreshed: nothing was fetched"),
+        (["deploy"], NOT_SET),
+    ],
+)
+def test_declined_fetch_shows_one_error(
+    monkeypatch: pytest.MonkeyPatch, args: list[str], error: str
+) -> None:
     monkeypatch.delenv("TYPED_KEY", raising=False)
     monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: False)
     output = _error_shown([*args, "TYPED_KEY"])
-    assert "Secret 'TYPED_KEY' not set: no value given and none stored." in output
+    assert error in output
 
 
 def test_declined_fetch_error_reads_the_same_everywhere() -> None:

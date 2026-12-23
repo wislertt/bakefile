@@ -1,5 +1,5 @@
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
@@ -8,6 +8,8 @@ import pytest
 from typer.testing import CliRunner
 
 from bake import Bakebook
+from bake.steps.init import InitStep, base_init_steps
+from bake.steps.steps import Steps
 from bake.ui.logger import strip_ansi
 from bake.utils.exceptions import BakebookError
 from bakelib import DvcSpace, FnoxSpace, PreCommitSpace, SecretUtils
@@ -71,9 +73,9 @@ class DataOnly(FnoxSpace):
 def test_a_data_only_bakebook_lists_and_gets_its_secrets(fnox: FakeFnox) -> None:
     listed = _run(DataOnly(), "list")
     assert [line.split(":")[0].strip() for line in listed.splitlines()[1:]] == [
-        "API_KEY",
-        "DB_KEY",
-        "FNOX_X_TOKEN",
+        "API_KEY (fetched)",
+        "DB_KEY (fetched)",
+        "FNOX_X_TOKEN (typed)",
     ]
     assert _run(DataOnly(), "get", "API_KEY").strip() == "fake-api"
     assert _run(DataOnly(), "get", "API_KEY").strip() == "fake-api"
@@ -84,7 +86,6 @@ def test_a_data_only_bakebook_lists_and_gets_its_secrets(fnox: FakeFnox) -> None
 @pytest.mark.parametrize("stored", ["null", "123"])
 def test_a_stored_value_that_is_not_text_is_fetched_again(fnox: FakeFnox, stored: str) -> None:
     fnox.store["bakebook__API_KEY"] = f'{{"value": {stored}, "timestamp": 1.0}}'
-    assert "API_KEY: not cached" in _run(DataOnly(), "list")
     assert _run(DataOnly(), "get", "API_KEY").strip() == "fake-api"
     assert fnox.fetched == ["API_KEY"]
 
@@ -218,3 +219,22 @@ def test_fnox_with_dvc_is_checked_in_both_base_orders(bases: tuple[type, ...]) -
 def test_an_empty_dvc_remote_url_is_refused_in_both_base_orders(bases: tuple[type, ...]) -> None:
     with pytest.raises(ValueError, match="dvc_remote_url empty"):
         type("NoRemote", (*bases, PreCommitSpace), {"dvc_remote_url": ""})()
+
+
+def _own_init_steps(_self: Bakebook) -> Steps[InitStep]:
+    return base_init_steps()
+
+
+def _own_post_init(_self: Bakebook, _context: Any, /) -> None:
+    pass
+
+
+@pytest.mark.parametrize(
+    ("hook", "override"),
+    [("get_init_steps", _own_init_steps), ("model_post_init", _own_post_init)],
+)
+def test_a_hook_overridden_without_super_keeps_the_dvc_remote_checks(
+    hook: str, override: Callable[..., Any]
+) -> None:
+    with pytest.raises(ValueError, match="dvc_remote_url empty"):
+        type("NoRemote", (OwnDvc, PreCommitSpace), {"dvc_remote_url": "", hook: override})()

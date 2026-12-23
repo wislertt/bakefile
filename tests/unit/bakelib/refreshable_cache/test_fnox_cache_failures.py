@@ -1,0 +1,314 @@
+import errno
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from bakelib.refreshable_cache import FnoxCache, SecretError
+from bakelib.refreshable_cache.fnox import fetch_from_fnox
+from tests.utils.fake_fnox import ERROR_FORMS, LOST_KEY, NO_ENTRY, FakeFnox
+
+
+@pytest.fixture
+def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    path = tmp_path / "fnox.local.toml"
+    path.write_text("# bootstrapped\n", encoding="utf-8")
+    monkeypatch.setattr(FnoxCache, "cache_file", path)
+    return path
+
+
+@pytest.fixture
+def fnox(monkeypatch: pytest.MonkeyPatch, store: Path) -> FakeFnox:
+    _ = store
+    fake = FakeFnox()
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake)
+    return fake
+
+
+def _cache() -> FnoxCache[str]:
+    return FnoxCache(key="MY_KEY", namespace="ns", fetch_fn=lambda: "unused", cached_type=str)
+
+
+@pytest.mark.parametrize("code", LOST_KEY)
+def test_a_save_that_does_not_read_back_raises(fnox: FakeFnox, store: Path, code: str) -> None:
+    fnox.fails["get"] = code
+    with pytest.raises(SecretError) as caught:
+        _cache().set("fake-value")
+    assert str(store) in caught.value.message
+    assert code in caught.value.message
+    assert "fake-" not in caught.value.message
+
+
+@pytest.mark.parametrize("before", [{}, {"ns__MY_KEY": '{"value":"fake-old","timestamp":1.0}'}])
+def test_a_save_fnox_dropped_raises(fnox: FakeFnox, store: Path, before: dict[str, str]) -> None:
+    fnox.entries, fnox.drops_writes = dict(before), True
+    with pytest.raises(SecretError) as caught:
+        _cache().set("fake-value")
+    assert str(store) in caught.value.message
+    assert "fake-" not in caught.value.message
+
+
+@pytest.mark.parametrize("code", ["fnox::config::write_failed", "fnox::config::invalid_toml"])
+@pytest.mark.parametrize("verb", ["set", "remove"])
+def test_a_refused_write_raises_with_its_cause_and_file(
+    fnox: FakeFnox, store: Path, verb: str, code: str
+) -> None:
+    fnox.fails[verb] = code
+    with pytest.raises(SecretError) as caught:
+        _cache().set("fake-value") if verb == "set" else _cache().delete()
+    assert code in caught.value.message
+    assert str(store) in caught.value.message
+    assert "fake-" not in caught.value.message
+
+
+@pytest.mark.parametrize("form", ERROR_FORMS.values(), ids=ERROR_FORMS)
+@pytest.mark.parametrize("code", NO_ENTRY)
+def test_a_missing_entry_reads_as_none_and_deletes_without_error(
+    fnox: FakeFnox, code: str, form: str
+) -> None:
+    fnox.fails, fnox.error_form = {"get": code, "remove": code}, form
+    assert _cache().has_value() is False
+    _cache().delete()
+
+
+def test_a_missing_file_holds_no_entry(fnox: FakeFnox, store: Path) -> None:
+    store.unlink()
+    assert _cache().has_value() is False
+    _cache().delete()
+    assert fnox.calls == []
+
+
+@pytest.mark.parametrize("form", ERROR_FORMS.values(), ids=ERROR_FORMS)
+@pytest.mark.parametrize(
+    "code", ["fnox::config::invalid_toml", "fnox::config::read_failed", *LOST_KEY]
+)
+def test_an_unreadable_store_raises_with_its_cause_and_file(
+    fnox: FakeFnox, store: Path, code: str, form: str
+) -> None:
+    fnox.fails["get"], fnox.error_form = code, form
+    with pytest.raises(SecretError) as caught:
+        _cache().get()
+    assert f"{store}: {code}" in caught.value.message
+    assert "fake-" not in caught.value.message
+
+
+@pytest.mark.parametrize("code", LOST_KEY)
+def test_a_lost_age_key_names_both_ways_forward(fnox: FakeFnox, code: str) -> None:
+    fnox.fails["get"] = code
+    with pytest.raises(SecretError, match=r"restore the old age key, or delete .*setup-fnox"):
+        _cache().get()
+
+
+def test_an_entry_in_another_format_raises_with_the_file(fnox: FakeFnox, store: Path) -> None:
+    fnox.entries["ns__MY_KEY"] = "fake-plain-text"
+    with pytest.raises(SecretError, match="not in bake's format") as caught:
+        _cache().get()
+    assert str(store) in caught.value.message
+    assert "fake-" not in caught.value.message
+
+
+def test_a_missing_fnox_raises_with_the_file(monkeypatch: pytest.MonkeyPatch, store: Path) -> None:
+    def missing(*_args: Any, **_kwargs: Any) -> None:
+        raise FileNotFoundError
+
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", missing)
+    for act in (_cache().get, _cache().delete, lambda: _cache().set("fake-value")):
+        with pytest.raises(SecretError, match="fnox") as caught:
+            act()
+        assert str(store) in caught.value.message
+
+
+def test_reads_never_fall_back_to_the_default_profile(fnox: FakeFnox) -> None:
+    _cache().has_value()
+    assert fnox.calls[0][-1] == "--no-defaults"
+
+
+def test_a_failure_without_a_code_shows_only_its_error_line(fnox: FakeFnox) -> None:
+    fnox.fails["get"], fnox.error_form = "no code here", "DEBUG fake-logged\nError: {code}\nfake-x"
+    with pytest.raises(SecretError) as caught:
+        _cache().get()
+    assert caught.value.message.endswith(": no code here")
+
+
+@pytest.mark.parametrize("code", [*LOST_KEY, "fnox::config::read_failed"])
+def test_a_save_that_cannot_be_read_back_leaves_the_store_as_it_was(
+    fnox: FakeFnox, store: Path, code: str
+) -> None:
+    fnox.fails["get"] = code
+    with pytest.raises(SecretError, match=code):
+        _cache().set("fake-value")
+    assert store.read_text(encoding="utf-8") == "# bootstrapped\n"
+    assert _files_beside(store) == ["fnox.local.toml"]
+
+
+@pytest.fixture
+def no_store_yet(monkeypatch: pytest.MonkeyPatch, store: Path, tmp_path: Path) -> None:
+    store.unlink()
+    key_file = tmp_path / "age.txt"
+    key_file.touch()
+    monkeypatch.setattr(FnoxCache, "age_key_file", key_file)
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox._age_pubkey", lambda _: "age1fake")
+
+
+@pytest.mark.usefixtures("no_store_yet")
+def test_a_first_save_that_cannot_be_read_back_makes_no_store(fnox: FakeFnox, store: Path) -> None:
+    fnox.fails["get"] = LOST_KEY[0]
+    with pytest.raises(SecretError, match=LOST_KEY[0]):
+        _cache().set("fake-value")
+    assert _files_beside(store) == []
+
+
+@pytest.mark.usefixtures("fnox")
+@pytest.mark.parametrize(
+    ("code", "says"),
+    [
+        (errno.EXDEV, "links to another filesystem.*Set `BAKE_FNOX_CACHE_FILE` to "),
+        (errno.EBUSY, "busy"),
+    ],
+)
+def test_a_store_that_cannot_be_swapped_is_refused(
+    store: Path, monkeypatch: pytest.MonkeyPatch, code: int, says: str
+) -> None:
+    def refuse(*_: object) -> None:
+        raise OSError(code, "busy")
+
+    monkeypatch.setattr(Path, "replace", refuse)
+    with pytest.raises(SecretError, match=says):
+        _cache().set("fake-value")
+    assert store.read_text(encoding="utf-8") == "# bootstrapped\n"
+    assert _files_beside(store) == ["fnox.local.toml"]
+
+
+def _files_beside(store: Path) -> list[str]:
+    return sorted(file.name for file in store.parent.glob("*.toml"))
+
+
+def test_ctrl_c_during_a_save_leaves_the_store_and_no_copy(
+    monkeypatch: pytest.MonkeyPatch, store: Path
+) -> None:
+    beside: list[list[str]] = []
+
+    def interrupted(*_args: Any, **_kwargs: Any) -> None:
+        beside.append(_files_beside(store))
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        _cache().set("fake-value")
+    assert beside == [["fnox.local.toml", "new-fnox.local.toml.local.toml"]]
+    assert _files_beside(store) == ["fnox.local.toml"]
+    assert store.read_text(encoding="utf-8") == "# bootstrapped\n"
+
+
+def test_a_save_replaces_the_copy_a_killed_bake_left(fnox: FakeFnox, store: Path) -> None:
+    left = store.with_name("new-fnox.local.toml.local.toml")
+    left.write_text("# left behind\n", encoding="utf-8")
+    left.chmod(0o400)
+    _cache().set("fake-value")
+    assert _files_beside(store) == ["fnox.local.toml"]
+    assert "left behind" not in store.read_text(encoding="utf-8")
+    assert "fake-value" in fnox.saved(store)["ns__MY_KEY"]
+
+
+@pytest.mark.usefixtures("no_store_yet", "fnox")
+def test_a_first_save_replaces_the_copy_a_killed_bake_left(store: Path) -> None:
+    left = store.with_name("new-fnox.local.toml.local.toml")
+    left.touch(0o400)
+    _cache().set("fake-value")
+    assert _files_beside(store) == ["fnox.local.toml"]
+
+
+@pytest.mark.parametrize("act", [lambda: _cache().set("fake-value"), lambda: _cache().delete()])
+def test_a_lock_that_cannot_be_made_refuses_the_write(
+    fnox: FakeFnox, store: Path, monkeypatch: pytest.MonkeyPatch, act: Callable[[], None]
+) -> None:
+    monkeypatch.setattr("bake.steps.machine_lock.machine_locks_dir", lambda: store / "locks")
+    with pytest.raises(SecretError, match="cannot write") as caught:
+        act()
+    assert str(store) in caught.value.message
+    assert fnox.calls == []
+
+
+def test_the_lock_files_never_hold_the_value(
+    fnox: FakeFnox, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    locks = tmp_path / "locks"
+    monkeypatch.setattr("bake.steps.machine_lock.machine_locks_dir", lambda: locks)
+    monkeypatch.setattr("sys.argv", ["bake", "secret", "set", "MY_KEY", "fake-value"])
+    seen: list[str] = []
+
+    def during(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.extend(file.read_text(encoding="utf-8") for file in locks.iterdir())
+        return fnox(argv, **kwargs)
+
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", during)
+    _cache().set("fake-value")
+    assert seen
+    assert "fake-" not in "".join(seen)
+
+
+def test_store_calls_leave_out_the_users_age_key_and_global_config(
+    monkeypatch: pytest.MonkeyPatch, store: Path
+) -> None:
+    seen: list[dict[str, str | None]] = []
+
+    def record(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(kwargs["env"])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", record)
+    _cache().delete()
+    fetch_from_fnox("MY_KEY")
+
+    assert seen == [
+        {"NO_GRAPHICS": None, "FNOX_AGE_KEY": None, "FNOX_CONFIG_DIR": str(store)},
+        {"NO_GRAPHICS": None},
+    ]
+
+
+def test_a_store_that_cannot_be_looked_up_is_unreadable(
+    monkeypatch: pytest.MonkeyPatch, fnox: FakeFnox, store: Path
+) -> None:
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(type(store), "stat", refuse)
+    for act in (_cache().get, _cache().delete):
+        with pytest.raises(SecretError, match="Permission denied") as caught:
+            act()
+        assert str(store) in caught.value.message
+    assert fnox.calls == []
+
+
+def _store_made_with(store: Path, key_file: Path) -> None:
+    store.write_text(
+        f'[providers.bake-cache-age]\nkey_file = "{key_file.as_posix()}"\n', encoding="utf-8"
+    )
+
+
+def test_a_store_made_with_another_age_key_file_refuses_a_save(
+    monkeypatch: pytest.MonkeyPatch, fnox: FakeFnox, store: Path, tmp_path: Path
+) -> None:
+    old, new = tmp_path / "old.txt", tmp_path / "new.txt"
+    _store_made_with(store, old)
+    monkeypatch.setattr(FnoxCache, "age_key_file", new)
+    with pytest.raises(SecretError, match="setup-fnox") as caught:
+        _cache().set("fake-value")
+    assert old.as_posix() in caught.value.message
+    assert str(new) in caught.value.message
+    assert fnox.calls == []
+
+    monkeypatch.setattr(FnoxCache, "age_key_file", old)
+    _cache().set("fake-value")
+
+
+@pytest.mark.parametrize("content", ["[broken\n", 'providers = "fake"\n'])
+def test_a_malformed_store_is_left_for_fnox_to_report(
+    fnox: FakeFnox, store: Path, content: str
+) -> None:
+    store.write_text(content, encoding="utf-8")
+    fnox.fails["get"] = "fnox::config::invalid_toml"
+    with pytest.raises(SecretError, match="fnox::config::invalid_toml"):
+        _cache().set("fake-value")

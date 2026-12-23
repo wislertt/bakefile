@@ -23,6 +23,7 @@ from bakelib.refreshable_cache import (
     KeyringCache,
     MemoryCache,
     RefreshableCache,
+    SecretError,
 )
 from tests.utils.misc import flaky_on_macos_ci, flaky_on_windows_ci
 
@@ -540,7 +541,8 @@ class TestRefresh:
             "refresh-declined", _DecliningFetch(key="refresh-declined"), cached_type=str
         )
         cache.set("stored")
-        assert cache.refresh() == "stored"
+        with pytest.raises(FetchDeclinedError, match="any stored value is kept"):
+            cache.refresh()
         assert cache.get() == "stored"
 
     def test_declined_fetch_without_cached_value_raises(self):
@@ -857,13 +859,11 @@ class TestChainedCacheFaultyBackends:
             fetch_fn=fetch_value,
         )
 
-        # FaultyCache raises on set, MemoryCache should succeed
-        cache.set("test-value")
-
-        # Value should be in MemoryCache
+        # FaultyCache raises on set, so a fetched value stays in MemoryCache only
+        assert cache.get() == "set-value"
         entry = cache._backends[1]._get_entry()
         assert entry is not None
-        assert entry.value == "test-value"
+        assert entry.value == "set-value"
 
     def test_chained_cache_continues_on_delete_exception(self):
         def fetch_value() -> str:
@@ -880,7 +880,8 @@ class TestChainedCacheFaultyBackends:
         cache._backends[1].set("to-delete")
 
         # Delete should continue even though FaultyCache raises
-        cache.delete()
+        with pytest.raises(SecretError):
+            cache.delete()
 
         # MemoryCache should be deleted
         entry = cache._backends[1]._get_entry()
@@ -897,5 +898,5 @@ class TestChainedCacheFaultyBackends:
             fetch_fn=fetch_value,
         )
 
-        # All backends fail - should log and complete without error
-        cache.set("test-value")
+        with pytest.raises(SecretError):
+            cache.set("test-value")

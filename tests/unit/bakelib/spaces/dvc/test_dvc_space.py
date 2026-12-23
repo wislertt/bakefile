@@ -580,16 +580,23 @@ class TestDvcEnv:
         assert space._remote_env() is None
         assert asked == []
 
-    @pytest.mark.parametrize("error", [ValueError("boom"), OSError("boom"), typer.Exit(1)])
+    @pytest.mark.parametrize(
+        ("error", "raised"),
+        [
+            (ValueError("boom"), ValueError),
+            (OSError("boom"), OSError),
+            (typer.Exit(1), SecretError),
+        ],
+    )
     def test_any_fetch_error_is_soft_for_the_check_and_hard_for_a_remote_verb(
-        self, monkeypatch: pytest.MonkeyPatch, error: Exception
+        self, monkeypatch: pytest.MonkeyPatch, error: Exception, raised: type[Exception]
     ) -> None:
         def failing() -> str:
             raise error
 
         space = self._tracking(monkeypatch, FIRST=failing, SECOND=lambda: "two")
         assert space._remote_env() is None
-        with pytest.raises(type(error)):
+        with pytest.raises(raised):
             space._dvc_env()
 
     def test_check_stops_when_a_secret_prompt_is_aborted(

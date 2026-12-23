@@ -118,7 +118,8 @@ def test_real_missing_key_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     assert "seed secret is missing" not in err  # plain miss is not an auth failure
 
 
-def test_missing_binary_raises_clear_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_binary_raises_clear_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("PATH", raising=False)
     with pytest.raises(SecretError, match="fnox not found"):
         FnoxFetchFn(key="MY_KEY")()

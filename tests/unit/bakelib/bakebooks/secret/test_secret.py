@@ -82,10 +82,10 @@ class TestSecretList:
         stdout = strip_ansi(result.stdout)
 
         assert result.exit_code == 0
-        assert f"Tracked secrets (namespace: {NAMESPACE}):" in stdout
+        assert f"Secrets (namespace: {NAMESPACE}):" in stdout
         assert KEY_1 in stdout
         assert KEY_2 in stdout
-        assert "not cached" in stdout
+        assert "not set" in stdout
 
     def test_list_shows_cached_status_after_set(self) -> None:
         bakebook = _SecretUtils()
@@ -95,7 +95,7 @@ class TestSecretList:
         stdout = strip_ansi(result.stdout)
 
         assert result.exit_code == 0
-        assert "cached" in stdout
+        assert f"{KEY_1} (typed): stored" in stdout
 
 
 class TestSecretGet:
@@ -197,26 +197,29 @@ class TestSecretDelVsRefresh:
 
 
 class TestSecretRefresh:
-    def test_refresh_clears_single_key(self) -> None:
+    def test_refresh_of_a_typed_key_keeps_its_value(self) -> None:
         bakebook = _SecretUtils()
         bakebook.vault().set(KEY_1, "value-to-refresh")
 
         result = runner.invoke(bakebook._app, ["secret", "refresh", KEY_1])
-        assert result.exit_code == 0
-        assert "refreshed" in result.output.lower()
-        assert bakebook.vault().has_value(KEY_1)
-        assert bakebook.get_secret(KEY_1) is None  # null_fetch_fn returns None
+        assert result.exit_code == 1
+        assert "not refreshed" in result.output
+        assert bakebook.get_secret(KEY_1) == "value-to-refresh"
 
     def test_refresh_no_args_refreshes_all(self) -> None:
-        bakebook = _SecretUtils()
+        class AllFetched(_SecretUtils):
+            def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
+                return tuple(GCPSecretFetchFn(key, "proj-bake", key) for key in (KEY_1, KEY_2))
+
+        bakebook = AllFetched()
         bakebook.vault().set(KEY_1, "value-1")
         bakebook.vault().set(KEY_2, "value-2")
 
         result = runner.invoke(bakebook._app, ["secret", "refresh"])
         assert result.exit_code == 0
-        assert "refreshed" in result.output.lower()
-        assert bakebook.vault().has_value(KEY_1)
-        assert bakebook.vault().has_value(KEY_2)
+        assert "All tracked secrets refreshed." in strip_ansi(result.output)
+        assert bakebook.get_secret(KEY_1) == f"proj-bake/{KEY_1}"
+        assert bakebook.get_secret(KEY_2) == f"proj-bake/{KEY_2}"
 
     def test_refresh_untracked_key_exits_cleanly(self) -> None:
         result = runner.invoke(SecretUtils()._app, ["secret", "refresh", "unknown-key"])
@@ -247,12 +250,12 @@ class TestDecliningSource:
         bakebook.vault().set(KEY_1, "kept")
         try:
             result = runner.invoke(bakebook._app, ["secret", "refresh", KEY_1])
-            assert result.exit_code == 0
+            assert result.exit_code == 1
             assert bakebook.get_secret(KEY_1) == "kept"
         finally:
             bakebook.vault().delete(KEY_1)
 
-    @pytest.mark.parametrize("args", [["get", KEY_1], ["refresh", KEY_1], ["refresh"]])
+    @pytest.mark.parametrize("args", [["get", KEY_1], ["refresh", KEY_1]])
     def test_nothing_stored_exits_cleanly(self, args: list[str]) -> None:
         bakebook = _DecliningSecretUtils()
         bakebook.vault().delete(KEY_1)
@@ -386,6 +389,5 @@ class TestSecretUtilsProjectSecretFetch:
     def test_keys_use_mixed_fetch_sources(self) -> None:
         bakebook = _ProjectSecretUtils()
         bakebook.vault().refresh(KEY_1)
-        bakebook.vault().refresh(KEY_2)
         assert bakebook.get_secret(KEY_1) == f"proj-bake/secret-{KEY_1}"
         assert bakebook.get_secret(KEY_2) is None

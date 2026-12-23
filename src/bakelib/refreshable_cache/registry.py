@@ -1,6 +1,8 @@
 from collections.abc import Callable, KeysView
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar
 
+from bake._typer_compat import Abort
+from bake.ui import console
 from bakelib.refreshable_cache.cache import (
     DEFAULT_NAMESPACE,
     CacheKwargs,
@@ -8,8 +10,9 @@ from bakelib.refreshable_cache.cache import (
     ChainedCacheKwargs,
     MemoryCache,
     RefreshableCache,
+    _safe_reason,
 )
-from bakelib.refreshable_cache.utils import FetchFn, NullFetchFn
+from bakelib.refreshable_cache.utils import FetchDeclinedError, FetchFn, NullFetchFn, SecretError
 
 if TYPE_CHECKING:
     from tenacity.stop import StopBaseT
@@ -20,6 +23,29 @@ T = TypeVar("T")
 
 def _drop_none(**kwargs: Any) -> dict[str, Any]:
     return {k: v for k, v in kwargs.items() if v is not None}
+
+
+def _name_causes_once(error: SecretError, named: set[str]) -> str:
+    text = error.format_message()
+    for cause in error.store_causes:
+        if cause in named:
+            text = text.replace(cause, "(same cause as another key)")
+        named.add(cause)
+    return text
+
+
+class KeysFailedError(SecretError):
+    def __init__(self, summary: str, failures: dict[str, SecretError]) -> None:
+        named: set[str] = set()
+        lines = [f"{key}: {_name_causes_once(error, named)}" for key, error in failures.items()]
+        causes = [cause for error in failures.values() for cause in error.store_causes]
+        super().__init__("\n".join([summary, *lines]), store_causes=causes)
+        self.summary = summary
+        self.failures = failures
+
+    def without_hint(self) -> "KeysFailedError":
+        failures = {key: error.without_hint() for key, error in self.failures.items()}
+        return KeysFailedError(self.summary, failures)
 
 
 class RefreshableCacheRegistry(Generic[T]):
@@ -127,15 +153,39 @@ class RefreshableCacheRegistry(Generic[T]):
         self.get_cache(key).delete()
 
     def delete_all(self) -> None:
-        for cache in self._caches.values():
-            cache.delete()
+        failures: dict[str, SecretError] = {}
+        for key, cache in self._caches.items():
+            try:
+                cache.delete()
+            except Exception as e:
+                failures[key] = SecretError(_safe_reason(e))
+        self._raise_failures("delete", failures)
 
     def refresh(self, key: str) -> T:
         return self.get_cache(key).refresh()
 
-    def refresh_all(self) -> None:
-        for cache in self._caches.values():
-            cache.refresh()
+    def refresh_all(self) -> list[str]:
+        refreshed: list[str] = []
+        declined: list[FetchDeclinedError] = []
+        failures: dict[str, SecretError] = {}
+        for key, cache in self._caches.items():
+            try:
+                cache.refresh()
+            except FetchDeclinedError as e:
+                declined.append(e)
+            except SecretError as e:
+                failures[key] = e
+            except Abort:
+                raise
+            except Exception as e:
+                failures[key] = SecretError(type(e).__name__)
+            else:
+                refreshed.append(key)
+        named = {cause for error in failures.values() for cause in error.store_causes}
+        for error in declined:
+            console.warning(_name_causes_once(error, named), **console.VERBATIM)
+        self._raise_failures("refresh", failures)
+        return refreshed
 
     def has_value(self, key: str) -> bool:
         return self.get_cache(key).has_value()
@@ -144,6 +194,12 @@ class RefreshableCacheRegistry(Generic[T]):
         return sorted((key, self.has_value(key)) for key in self._caches)
 
     # ── Internal ──
+
+    def _raise_failures(self, action: str, failures: dict[str, SecretError]) -> None:
+        if not failures:
+            return
+        summary = f"Could not {action} {len(failures)} of {len(self._caches)} secrets."
+        raise KeysFailedError(summary, failures)
 
     def _build_cache(
         self,

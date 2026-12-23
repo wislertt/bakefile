@@ -3,23 +3,27 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, ClassVar
 
+from pydantic import PrivateAttr
+
 from bake import command
 from bake._params import fast_option
 from bake.ui import console
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import utils as cache_utils
-from bakelib.refreshable_cache.cache import MemoryCache
+from bakelib.refreshable_cache.cache import EntryStatus, MemoryCache
 from bakelib.refreshable_cache.fnox import (
     DEFAULT_AGE_KEY_FILE,
     DeclaredFnoxFetchFn,
     FnoxCache,
     SeedSecretFetchFn,
+    seed_secret_env_var,
     seed_secret_in_env,
 )
 from bakelib.refreshable_cache.registry import RefreshableCacheRegistry
 from bakelib.refreshable_cache.utils import (
     FetchDeclinedError,
     FetchFn,
+    NullFetchFn,
     SecretError,
 )
 from bakelib.spaces.base import BaseSpace, OptIn, SetupDevStep, SetupDevSteps
@@ -41,6 +45,8 @@ class FnoxSpace(SecretUtils, BaseSpace):
     #: base is empty (having fnox says nothing about which provider).
     fnox_seed_secrets: ClassVar[Mapping[str, str]] = {}
 
+    _exported_seeds: set[str] = PrivateAttr(default_factory=set)
+
     def _age_key_file(self) -> Path:
         return self.fnox_age_key_file or DEFAULT_AGE_KEY_FILE
 
@@ -59,8 +65,24 @@ class FnoxSpace(SecretUtils, BaseSpace):
 
     def _build_registry(self) -> RefreshableCacheRegistry[str | None]:
         return RefreshableCacheRegistry(
-            namespace=self.get_secret_namespace(), backends=[MemoryCache, FnoxCache]
+            namespace=self.get_secret_namespace(), backends=[MemoryCache, self._fnox_cache_cls()]
         )
+
+    def _fnox_cache_cls(self) -> type[FnoxCache[str | None]]:
+        if self.fnox_age_key_file is None:
+            return FnoxCache
+        return type(FnoxCache.__name__, (FnoxCache,), {"age_key_file": self.fnox_age_key_file})
+
+    def _file_cache(self, key: str) -> FnoxCache[str | None]:
+        return self._fnox_cache_cls()(
+            key=key,
+            fetch_fn=NullFetchFn[str | None](key),
+            namespace=self.get_secret_namespace(),
+            cached_type=str | None,
+        )
+
+    def _keys_a_fetch_needs(self) -> tuple[str, ...]:
+        return tuple(name for name in self.fnox_seed_secrets if not seed_secret_in_env(name))
 
     def vault(self) -> RefreshableCacheRegistry[str | None]:
         first_build = self._vault is None
@@ -72,9 +94,19 @@ class FnoxSpace(SecretUtils, BaseSpace):
         return vault
 
     def _export_seed_secret(self, name: str, value: str | None) -> None:
-        # fnox reads provider credentials from env only; env (CI/user shell) wins
         if value and not seed_secret_in_env(name):
             os.environ[name] = value
+            self._exported_seeds.add(name)
+
+    def _secret_state(self, key: str, status: EntryStatus) -> str:
+        if key in self.fnox_seed_secrets:
+            # building the vault exports each stored seed
+            variable = None if key in self._exported_seeds else seed_secret_env_var(key)
+            if variable:
+                return f"set in the environment by {variable}"
+            if status.stored:
+                return "stored, not tested"
+        return super()._secret_state(key, status)
 
     def _get_mise_tools(self) -> set[str]:
         # mise's registry name for bws, the CLI fnox's bitwarden-sm provider runs
@@ -156,26 +188,30 @@ class FnoxSpace(SecretUtils, BaseSpace):
         # callers run _ensure_age_key() first — the store's provider needs it
         if not self.fnox_seed_secrets:
             return
-        vault = self.vault()
         for name, label in self.fnox_seed_secrets.items():
-            if vault.has_value(name):
+            if self._file_cache(name).has_value():
                 console.success(f"{name}: cached")
-                continue
-            from_env = bool(os.environ.get(name))
-            if self.ctx.dry_run:
-                source = "store {} from env" if from_env else "prompt for {}"
+            elif self.ctx.dry_run:
+                source = "store {} from env" if os.environ.get(name) else "prompt for {}"
                 console.info(f"Would {source.format(name)} (dry run)")
-                continue
-            if not from_env and cache_utils.can_prompt():
-                console.info(f"{label} will be stored age-encrypted as {name}")
-            try:
-                token = vault.get(name)
-            except FetchDeclinedError:
-                self._report_skipped_seed_secret(name)
-                continue
-            # the vault exported only what was stored when it was built
-            self._export_seed_secret(name, token)
-            console.success(f"{name}: cached")
+            else:
+                self._store_seed_secret(name, label)
+
+    def _store_seed_secret(self, name: str, label: str) -> None:
+        if not os.environ.get(name) and cache_utils.can_prompt():
+            console.info(f"{label} will be stored age-encrypted as {name}")
+        try:
+            token = self.vault().refresh(name)
+        except FetchDeclinedError:
+            self._report_skipped_seed_secret(name)
+            return
+        in_file = self._file_cache(name)
+        if not in_file.has_value():
+            msg = f"{name} was not saved to {in_file._cache_file()}"
+            raise SecretError(msg)
+        # the vault exported only what was stored when it was built
+        self._export_seed_secret(name, token)
+        console.success(f"{name}: cached")
 
     def _has_seed_secrets(self) -> bool:
         if not self.fnox_seed_secrets:

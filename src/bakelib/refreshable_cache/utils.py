@@ -1,7 +1,7 @@
 import os
 import sys
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Generic, TypeVar, cast
 
@@ -18,14 +18,31 @@ class RefreshNeededError(Exception):
 
 
 class SecretError(ClickException):
-    pass
+    def __init__(
+        self, message: str, *, hint: str | None = None, store_causes: Iterable[str] = ()
+    ) -> None:
+        super().__init__(f"{message}\n{hint}" if hint else message)
+        self.reason = message
+        self.hint = hint
+        self.store_causes = tuple(store_causes)
+
+    def without_hint(self) -> "SecretError":
+        return SecretError(self.reason, store_causes=self.store_causes) if self.hint else self
 
 
-# raised by a fetch fn whose source gave no new value; refresh keeps the cached one
 class FetchDeclinedError(SecretError):
-    def __init__(self, key: str | None = None) -> None:
+    def __init__(
+        self,
+        key: str | None = None,
+        message: str | None = None,
+        *,
+        store_causes: Iterable[str] = (),
+    ) -> None:
         subject = "Secret" if key is None else f"Secret '{key}'"
-        super().__init__(f"{subject} not set: no value given and none stored.")
+        super().__init__(
+            message or f"{subject} not set: no value given and none stored.",
+            store_causes=store_causes,
+        )
         self.key = key
 
 

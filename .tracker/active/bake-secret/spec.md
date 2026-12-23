@@ -152,7 +152,8 @@ class MyBakebook(FnoxSpace):
 
 - A read has three outcomes: a value, no entry, or an unreadable store. A missing cache file is "no entry". "Unreadable" covers a failed decrypt, a missing age key, broken TOML, an entry that is not in bake's format, a missing `fnox`, and a missing keyring.
 - **No value**: a null or an empty string. Neither is ever stored, in any backend, and one stored by an older bake reads as "no entry". `get_secret()` still returns what the fetch function returned, so a caller whose dry run fetches `""` keeps working. The `get` command reports it as not found, exit 1.
-- **An unreadable store never stops a fetch**, in `get_secret()` as well as `get`. When a value was fetched but the cache could not be read or saved, bake warns on stderr, once per cause in a run, and gives the caller the value. A CI runner with no age key or keyring works that way today.
+- **An unreadable store does not stop a fetch**, in `get_secret()` as well as `get`, with the one exception below. When a value was fetched but the cache could not be read or saved, bake warns on stderr, once per cause in a run, and gives the caller the value. A CI runner with no age key or keyring works that way today.
+- **A broken default cache file stops the fetch**: `fnox get` loads `fnox.local.toml` itself, so when that file is broken TOML or may not be read, the fetch fails too. `get` and `get_secret()` then give the cause and the file, and `get` exits 1.
 - When the store is unreadable and there is nothing to fetch from, the error gives the store's cause, not "not set".
 - The cache uses the bakebook's `fnox_age_key_file` when that is set. Today the setup steps use it and the cache does not.
 
@@ -166,15 +167,15 @@ class MyBakebook(FnoxSpace):
 - Accepted: `keyring.backends.null.Keyring` drops every write without an error, so `set` reports success under it. Only a test that selects it by name gets it; a machine with no keyring raises.
 - Deleting an entry that does not exist is not an error. Any other failure is. `fnox remove` reports a missing entry as `fnox::secret::not_found`, exit 1 (seen).
 
-**Profiles**: bake reads, writes and deletes only in the table of the active fnox profile: `[secrets]` with no `FNOX_PROFILE` or with `default`, else `[profiles.<name>.secrets]`, which is where fnox writes (seen). bake looks in that table itself before it calls `fnox get`, because fnox falls back to the default profile's entry and would return another profile's value (seen). A seed is therefore stored once per profile.
+**Profiles**: bake reads, writes and deletes only in the table of the active fnox profile: `[secrets]` with no `FNOX_PROFILE` or with `default`, else `[profiles.<name>.secrets]`, which is where fnox writes (seen). bake reads with `fnox get --no-defaults`, because without that flag fnox falls back to the default profile's entry and would return another profile's value (seen). A seed is therefore stored once per profile.
 
 **Refreshing**
 
 - A refresh saves over the old entry instead of deleting it first.
 - A refresh that has nothing to fetch from keeps the stored value and says so. That means a typed key, a fetch that returned no value, or a prompt with no terminal. With a named key it exits 1. A bare `refresh` goes on to the other keys and does not fail for it.
-- A fetch or save that failed keeps the old value. `refresh` catches any exception a fetch function raises, goes on to the other keys, and exits 1 at the end. It prints the reason of a bakelib error, and only the type's name for any other exception, whose text may hold a value. Ctrl-C still stops it.
+- A fetch or save that failed keeps the old value. The fnox store saves to a copy beside the file, reads the entry back from the copy, and only then replaces the file with it. A save that does not read back leaves the file as it was, whether or not the key had an entry. With the right age key, a save replaces a damaged entry, or one that is not in bake's format. `refresh` catches any exception a fetch function raises, goes on to the other keys, and exits 1 at the end. It prints the reason of a bakelib error, and only the type's name for any other exception, whose text may hold a value. Ctrl-C still stops it. A fetch function that exits, `sys.exit(0)` included, is a failed fetch in every command and in `get_secret()`.
 
-**Replaced age key**: the error for a failed decrypt names the cache file, and says to restore the old age key, or to delete the file and run `bake setup-fnox`. bake does not delete it: the file may hold values that were typed in, and the old key may come back.
+**Replaced age key**: the error for a failed decrypt names the cache file, and says to restore the old age key, or to delete the file and run `bake setup-fnox`. For when only one entry is damaged, it also names `bake secret set KEY` and `bake secret refresh KEY`, which replace the entry, and `bake secret del KEY`, which deletes it. bake does not delete the file: the file may hold values that were typed in, and the old key may come back.
 
 **Typed and fetched keys**: a key is "typed" when it has no remote source: a seed, or a key whose fetch function returns nothing by design (`NullFetchFn`) or asks the user (`UserInputFetchFn`). Every other key is "fetched".
 
@@ -288,6 +289,23 @@ There is no `--replace` flag. For the declared seeds, it does this:
 - `--reveal` for everyone: an agent can add it just the same, and every script that captures `get` would need it.
 - `bake secret reveal`: a second command for what `get` does.
 - `bake secret run`: the capture form already passes a value to one program.
+
+**Profiles need no lookup in bake**, found in ticket 02: an earlier version of this spec had bake look in the profile's table itself before it called `fnox get`. `fnox get --no-defaults` answers from the active profile's table only, tested with the real fnox 1.54.0 in `tests/integration/fixtures/bakelib/test_fnox_secrets.py`.
+
+**Store calls and the user's fnox settings**: bake runs fnox on the store without `FNOX_AGE_KEY`, which fnox prefers to the store's own key file, and with `FNOX_CONFIG_DIR` set to a path that holds no config, since fnox adds its global config to every `-c` file. A fetch keeps both.
+
+**The store's age key file**: a store keeps the key file it was made with. When `fnox_age_key_file` names another one, a write raises an error with both paths. An age key file with more than one identity is refused before the store is made.
+
+**Writes to the fnox store**: `set`, `refresh` and `del` hold one lock per store file, so two bake processes never lose a write that reported success. The lock does not use `machine_lock()`, which writes the command line, and so the value, to a file. The copy is named `new-<file name>.local.toml`, which the `*.local.toml` line in `.gitignore` covers and fnox accepts. A link to a file on another filesystem is refused, since the file cannot be replaced in one step there.
+
+**Known limits of the fnox store**, not fixed:
+
+- A `fnox set` or `fnox remove` run by hand on the store ignores the lock. Run while bake saves, it can lose its own change or bake's.
+- The lock file lives in the user's cache folder. Two processes with a different `HOME` or `XDG_CACHE_HOME` do not share it.
+- A store file that is itself a mount point, such as one file mounted into a container, cannot be replaced, so a save there is refused.
+- A bake killed during a save leaves the copy behind. It holds encrypted values only, and the next save replaces it.
+- A store under a custom name (`BAKE_FNOX_CACHE_FILE` or `cache_file`) is not matched by the `*.local.toml` line bake adds to `.gitignore`. Its values are encrypted.
+- Switching `FNOX_PROFILE` inside one process is not supported: the in-memory layer does not tell profiles apart.
 
 **Judgement calls**, made here because the approved decisions leave them open:
 

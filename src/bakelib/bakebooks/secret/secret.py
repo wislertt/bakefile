@@ -1,20 +1,44 @@
+from collections.abc import Iterable
+from itertools import takewhile
 from typing import Annotated, Any
 
 import typer
 from pydantic import PrivateAttr
 
 from bake import Bakebook, GroupKwargs, command, console
+from bake._typer_compat import Abort
 from bake.utils.exceptions import BakebookError
 from bakelib.refreshable_cache import (
+    FetchDeclinedError,
     FetchFn,
     KeyringCache,
     MemoryCache,
+    RefreshableCache,
     RefreshableCacheRegistry,
     SecretError,
 )
+from bakelib.refreshable_cache.cache import EntryStatus
+from bakelib.refreshable_cache.registry import KeysFailedError
 
 SECRET_GROUP = "secret"
 REMOVED_REGISTRY_ATTRIBUTE = "_cache_registry_cls"
+
+
+def _error_without_text(action: str, key: str, error: Exception) -> SecretError:
+    # the text of a foreign error may hold a secret value
+    return SecretError(f"Could not {action} '{key}': {type(error).__name__}")
+
+
+def _echo_line(text: str) -> None:
+    console.echo(text, soft_wrap=True, **console.VERBATIM)
+
+
+def _name_shared_place_once(causes: list[str]) -> list[str]:
+    places = zip(*(cause.split(": ")[:-1] for cause in causes), strict=False)
+    shared = "".join(f"{place[0]}: " for place in takewhile(lambda p: len(set(p)) == 1, places))
+    if len(causes) < 2 or not shared:
+        return causes
+    return [shared.rstrip(), *(f"  {cause.removeprefix(shared)}" for cause in causes)]
 
 
 class SecretUtils(Bakebook):
@@ -58,22 +82,79 @@ class SecretUtils(Bakebook):
     @command(
         name="list",
         group_name=SECRET_GROUP,
-        help="List all tracked secret keys with cache status",
+        help="List each tracked secret and what the store holds for it",
     )
     def secret_list(self) -> None:
-        entries = self.vault().list_entries()
-        if not entries:
+        vault = self.vault()
+        keys = sorted(vault.list_cache_keys())
+        if not keys:
             console.echo("No tracked secrets.")
             return
 
-        console.echo(f"Tracked secrets (namespace: {self.vault().namespace}):")
-        for key, cached in entries:
-            status = "[green]cached[/green]" if cached else "[dim]not cached[/dim]"
-            console.echo(f"  {key}: {status}")
+        _echo_line(f"Secrets (namespace: {vault.namespace}):")
+        causes: dict[str, None] = {}
+        for key in keys:
+            status = vault.get_cache(key).status()
+            source = "typed" if status.typed else "fetched"
+            _echo_line(f"  {key} ({source}): {self._secret_state(key, status)}")
+            causes |= dict.fromkeys(status.unreadable_causes)
+        if causes:
+            lines = _name_shared_place_once(list(causes))
+            raise SecretError("\n".join(["The store cannot be read.", *lines]))
+
+    def _secret_state(self, key: str, status: EntryStatus) -> str:
+        _ = key
+        if not status.stored and status.unreadable_causes:
+            return "cannot be read"
+        if status.typed:
+            return "stored" if status.stored else "not set"
+        return "cached" if status.stored else "not cached"
 
     def get_secret(self, key: str) -> str | None:
         self._require_tracked_key(key)
-        return self.vault().get(key)
+        needed = (key, *self._keys_a_fetch_needs())
+        try:
+            value = self.vault().get(key)
+        except SecretError as e:
+            error = self._with_store_cause(e, needed)
+            if error is e:
+                raise
+            raise error from e
+        if value is None and self.vault().get_cache(key).status().typed:
+            causes = self._unreadable_store_causes(needed)
+            if causes:
+                raise SecretError("; ".join(causes), store_causes=causes)
+        return value
+
+    def _keys_a_fetch_needs(self) -> tuple[str, ...]:
+        return ()
+
+    def _unreadable_store_causes(self, keys: Iterable[str]) -> list[str]:
+        vault = self.vault()
+        causes = [
+            cause
+            for key in dict.fromkeys(keys)
+            if key in vault
+            for cause in vault.get_cache(key).status().unreadable_causes
+        ]
+        return list(dict.fromkeys(causes))
+
+    def _with_store_cause(self, error: SecretError, keys: Iterable[str]) -> SecretError:
+        causes = self._unreadable_store_causes(keys)
+        if not causes:
+            return error
+        if self._unreadable_store_causes(self._keys_a_fetch_needs()):
+            error = error.without_hint()
+        unnamed = [cause for cause in causes if cause not in error.store_causes]
+        if not unnamed:
+            return error
+        reason = "; ".join(unnamed)
+        message = (
+            reason
+            if isinstance(error, FetchDeclinedError)
+            else f"{error.message}\nThe store also failed: {reason}"
+        )
+        return SecretError(message, store_causes=[*error.store_causes, *unnamed])
 
     def _require_tracked_key(self, key: str) -> None:
         if key not in self.vault():
@@ -85,10 +166,20 @@ class SecretUtils(Bakebook):
         self,
         key: Annotated[str, typer.Argument(help="Secret key")],
     ) -> None:
-        value = self.get_secret(key)
-        if value is None:
-            msg = f"Secret '{key}' not found."
-            raise SecretError(msg)
+        self._require_tracked_key(key)
+        value = None
+        error = None
+        try:
+            value = self.get_secret(key)
+        except (SecretError, Abort):
+            raise
+        except Exception as e:
+            error = _error_without_text("get", key, e)
+        if not value:
+            if error is None:
+                seen = RefreshableCache._warned_causes
+                error = SecretError(f"Secret '{key}' not found.", store_causes=seen)
+            raise self._with_store_cause(error, (key, *self._keys_a_fetch_needs()))
         console.echo(value)
 
     @command(name="set", group_name=SECRET_GROUP, help="Set a secret value in cache")
@@ -123,10 +214,23 @@ class SecretUtils(Bakebook):
         key: Annotated[str | None, typer.Argument(help="Secret key")] = None,
     ) -> None:
         if key is None:
-            self.vault().refresh_all()
-            console.success("All tracked secrets refreshed.")
+            try:
+                refreshed = self.vault().refresh_all()
+            except KeysFailedError as e:
+                raise self._with_store_cause(e, self._keys_a_fetch_needs()) from None
+            if len(refreshed) == len(self.vault().list_cache_keys()):
+                console.success("All tracked secrets refreshed.")
+            elif refreshed:
+                console.success(f"Refreshed: {', '.join(refreshed)}.")
             return
 
         self._require_tracked_key(key)
-        self.vault().refresh(key)
+        try:
+            self.vault().refresh(key)
+        except (FetchDeclinedError, Abort):
+            raise
+        except SecretError as e:
+            raise self._with_store_cause(e, self._keys_a_fetch_needs()) from None
+        except Exception as e:
+            raise _error_without_text("refresh", key, e) from None
         console.success(f"Secret '{key}' refreshed.")

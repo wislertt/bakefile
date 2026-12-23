@@ -29,7 +29,7 @@ Reach of the seed:
 Errors:
 
 - [ ] A rejected seed from the store gives an error naming `bake setup-fnox`, and doing so fixes it. A rejected seed from the environment gives an error naming the variable, `BWS_ACCESS_TOKEN` included.
-- [ ] `get` on a missing seed and `refresh` on any seed do not prompt, and name `bake setup-fnox`.
+- [ ] `get` on a missing seed and `refresh` on any seed do not prompt, and name `bake setup-fnox`. `refresh` of a stored seed keeps the value, never says "refreshed", and exits 1. A bare `refresh` goes on to the other keys and does not fail for the seed. (Moved from ticket 02: today building the vault exports the stored seed, so its fetch function reads it back, `refresh` says "refreshed" and exits 0.)
 
 The fnox boundary:
 
