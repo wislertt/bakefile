@@ -134,6 +134,20 @@ def _overlaps_any(path: str, patterns: Sequence[str]) -> bool:
     return any(_overlaps(path, pattern) for pattern in patterns)
 
 
+def _filter_names(pattern: str, names: Sequence[str]) -> list[str]:
+    if matches := [name for name in names if fnmatchcase(name, pattern)]:
+        return matches
+    matches = [name for name in names if name.split("/")[-1] == pattern]
+    if not matches:
+        raise _fail(f"Filter {pattern!r} matches no SubBakebook")
+    if len(matches) > 1:
+        raise _fail(
+            f"Filter {pattern!r} matches several SubBakebooks: {', '.join(matches)}. "
+            "Use the full path"
+        )
+    return matches
+
+
 def _bake_args(bakefile: Path) -> list[str]:
     args = ["bake", "-C", bakefile.parent.as_posix()]
     if bakefile.name != DEFAULT_FILE_NAME:
@@ -448,12 +462,10 @@ class MetaBakebook(Bakebook, SubDeployUnitsHook):
     def _filter_tasks(
         self, tasks: list[CliTask], include: list[str], exclude: list[str]
     ) -> list[CliTask]:
-        for pattern in [*include, *exclude]:
-            if not any(fnmatchcase(task.name, pattern) for task in tasks):
-                raise _fail(f"Filter {pattern!r} matches no SubBakebook")
-        if include:
-            tasks = [t for t in tasks if any(fnmatchcase(t.name, p) for p in include)]
-        return [t for t in tasks if not any(fnmatchcase(t.name, p) for p in exclude)]
+        names = [task.name for task in tasks]
+        included = {name for pattern in include for name in _filter_names(pattern, names)}
+        excluded = {name for pattern in exclude for name in _filter_names(pattern, names)}
+        return [t for t in tasks if (not include or t.name in included) and t.name not in excluded]
 
     def _foreach(
         self,
@@ -582,11 +594,19 @@ class MetaBakebook(Bakebook, SubDeployUnitsHook):
         ctx: typer.Context,
         include: Annotated[
             list[str] | None,
-            typer.Option("--include", help="Run only SubBakebooks whose path matches this glob"),
+            typer.Option(
+                "--include",
+                help="Run only SubBakebooks whose path matches this glob, "
+                "or the one with this folder name",
+            ),
         ] = None,
         exclude: Annotated[
             list[str] | None,
-            typer.Option("--exclude", help="Skip SubBakebooks whose path matches this glob"),
+            typer.Option(
+                "--exclude",
+                help="Skip SubBakebooks whose path matches this glob, "
+                "or the one with this folder name",
+            ),
         ] = None,
         concurrency: Annotated[
             int | None,

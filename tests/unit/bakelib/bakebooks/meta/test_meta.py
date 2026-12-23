@@ -345,6 +345,51 @@ class TestFilters:
         assert "infra" in result.output
         assert runners["parallel"] == []
 
+    @pytest.mark.parametrize(
+        ("flag", "selected"), [("--include", ["apps/api"]), ("--exclude", ["apps/web", "infra"])]
+    )
+    def test_filter_takes_the_last_path_segment_as_a_short_name(
+        self, runners: dict[str, list[FakeRunner]], flag: str, selected: list[str]
+    ) -> None:
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["apps/*", "infra"])
+
+        result = invoke(bakebook, ["foreach", flag, "api", "lint"])
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["parallel"]
+        assert [task.name for task in runner.tasks] == selected
+
+    @pytest.mark.parametrize("flag", ["--include", "--exclude"])
+    def test_filter_short_name_of_several_sub_bakebooks_fails_and_lists_their_paths(
+        self, runners: dict[str, list[FakeRunner]], tmp_path: Path, flag: str
+    ) -> None:
+        folder = tmp_path / "libs" / "api"
+        folder.mkdir(parents=True)
+        (folder / "bakefile.py").write_text("")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["apps/*", "libs/*"])
+
+        result = invoke(bakebook, ["foreach", flag, "api", "lint"])
+
+        assert result.exit_code == 1
+        assert strip_ansi(" ".join(result.output.split())) == (
+            "✗ Filter 'api' matches several SubBakebooks: apps/api, libs/api. Use the full path"
+        )
+        assert runners["parallel"] == []
+
+    def test_filter_full_path_wins_over_a_short_name(
+        self, runners: dict[str, list[FakeRunner]], tmp_path: Path
+    ) -> None:
+        folder = tmp_path / "apps" / "infra"
+        folder.mkdir(parents=True)
+        (folder / "bakefile.py").write_text("")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["apps/*", "infra"])
+
+        result = invoke(bakebook, ["foreach", "--include", "infra", "lint"])
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["parallel"]
+        assert [task.name for task in runner.tasks] == ["infra"]
+
 
 def started(runner: FakeRunner) -> list[str]:
     return [task.name for task in runner.tasks if not task.skip]
