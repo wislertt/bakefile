@@ -88,6 +88,7 @@ Load: pushed (in every context), pointed (reached through a pointer), skill (loa
 | `src/bakelib/factories/_docs/tracker-factory.md`           | pointed | Implement, Automated review | Navigation, Stale steering                      |
 | `src/bakelib/factories/_docs/design-principles-factory.md` | pointed | Implement, Automated review | Navigation, Stale steering                      |
 | `src/bakelib/factories/_docs/retro.md`                     | pointed | Implement                   | Navigation, Stale steering                      |
+| `src/bakelib/spaces/README.md`                             | pointed | Implement, Automated review | Navigation, Stale steering                      |
 | `tests/README.md`                                          | pointed | Implement, Automated review | Coding standards, Tool economy, Stale steering  |
 | `tests/_docs/managed-content.md`                           | pointed | Implement, Automated review | Coding standards, Stale steering                |
 | `tests/_docs/stepped-commands.md`                          | pointed | Implement, Automated review | Coding standards, Stale steering                |

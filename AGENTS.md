@@ -23,6 +23,7 @@
 - Read `src/bake/ui/README.md` before printing with the `console` helpers.
 - Read `src/bake/ui/logger/README.md` before changing logging config.
 - Read `src/bakelib/factories/README.md` before changing a Factory or a file it manages.
+- Read `src/bakelib/spaces/README.md` before changing a Space or a lint step.
 - Read `tests/README.md` before writing tests or trying a Space with a real `bake` run.
 
 ## Rules
