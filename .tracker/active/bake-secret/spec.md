@@ -38,7 +38,6 @@ It spreads secrets:
 - The seed secret is written into bake's own environment, so mise, uv, brew, dvc and every other child inherits it. That token can read and write every Bitwarden project it covers.
 - `fnox exec` and `fnox export` hand out bake's cache entries, the seed included (seen).
 - Nothing masks a fetched value in GitHub Actions logs.
-- An agent that runs `bake secret get KEY` puts the value in its transcript.
 
 Bare `bake secret del` deletes every stored secret without asking (seen).
 
@@ -77,7 +76,7 @@ class MyBakebook(FnoxSpace):
 
 **Hostile environments covered**. In each, bake gives the right value or a clear error, never a false success:
 
-- Environment variables: a stale token in the shell, a seed under the provider's other name (`BWS_ACCESS_TOKEN`), `FNOX_PROFILE`, `GITHUB_ACTIONS`, and the variables agents set.
+- Environment variables: a stale token in the shell, a seed under the provider's other name (`BWS_ACCESS_TOKEN`), `FNOX_PROFILE`, and `GITHUB_ACTIONS`.
 - An age key that is missing, or replaced since the cache was written.
 - A cache file that is broken TOML, holds damaged ciphertext or foreign content, or is read-only.
 - A machine with no keyring.
@@ -89,9 +88,8 @@ class MyBakebook(FnoxSpace):
 **Not covered**:
 
 - Another process of the same user, which can read the age key, the keyring and any child's environment.
-- An agent that passes `--reveal` without capturing the output, or calls `fnox get` itself.
-- An agent that sets none of the detected variables.
-- The program around a refused or failed `get`: in `NAME="$(bake secret get KEY)" some-command` the shell still starts `some-command`, with an empty value, also under `set -e` (seen). bake cannot stop it.
+- A value an agent prints with a bare `bake secret get KEY`, which stays in its transcript. This is accepted: a flag would not stop an agent that adds it, and `bake secret list` answers "is it stored" without a value. The docs show the capture form, `NAME="$(bake secret get KEY)" some-command`.
+- The program around a failed `get`: in `NAME="$(bake secret get KEY)" some-command` the shell still starts `some-command`, with an empty value, also under `set -e` (seen). bake cannot stop it.
 - A value the user types after `bake secret set KEY`. bake refuses it without repeating it, but the shell history already has it.
 - A seed the user exports in the shell: bake's children inherit it, as they inherit the rest of that environment.
 - A keyring backend the user configured to store nothing.
@@ -122,16 +120,14 @@ class MyBakebook(FnoxSpace):
 19. As a user with an expired seed, I want the error to name that command, or the environment variable that holds the stale token, so that following it works.
 20. As a user, I want `fnox exec` to leave out bake's cache entries, so that a program does not receive the seed.
 21. As a user with entries stored by an older bake, I want `setup-fnox` to fix them, so that I need no migration.
-22. As a user, I want `get` to refuse when an agent runs it without `--reveal`, so that the value does not land in a transcript.
-23. As an agent, I want the refusal to say how to pass a value safely, so that I can still do my work.
-24. As a bakebook author, I want to list my secrets as data, so that I write no method, type parameter or cast.
-25. As a library user, I want failures as exceptions of bakelib's own types, so that I can catch them instead of patching the console.
-26. As a maintainer, I want the unused hooks and wrappers gone, so that there is one way to do each thing.
-27. As a user offline, I want `setup-fnox` to keep my seed, so that a network failure does not cost me a good one.
-28. As a user, I want `list` to say which secrets I typed and which are fetched, so that I know what `refresh` can replace.
-29. As a user of `FNOX_PROFILE`, I want each profile to keep its own cached values, so that one profile never reads another's.
-30. As a bakebook author, I want a failed secret in my own command to show one error, so that my users see no traceback.
-31. As a bakebook author who still sets a removed attribute, I want an error naming the replacement, so that a test does not start writing to the real keyring.
+22. As a bakebook author, I want to list my secrets as data, so that I write no method, type parameter or cast.
+23. As a library user, I want failures as exceptions of bakelib's own types, so that I can catch them instead of patching the console.
+24. As a maintainer, I want the unused hooks and wrappers gone, so that there is one way to do each thing.
+25. As a user offline, I want `setup-fnox` to keep my seed, so that a network failure does not cost me a good one.
+26. As a user, I want `list` to say which secrets I typed and which are fetched, so that I know what `refresh` can replace.
+27. As a user of `FNOX_PROFILE`, I want each profile to keep its own cached values, so that one profile never reads another's.
+28. As a bakebook author, I want a failed secret in my own command to show one error, so that my users see no traceback.
+29. As a bakebook author who still sets a removed attribute, I want an error naming the replacement, so that a test does not start writing to the real keyring.
 
 ## Implementation Decisions
 
@@ -187,7 +183,7 @@ class MyBakebook(FnoxSpace):
 | Command                | After                                                                                                  |
 | ---------------------- | ------------------------------------------------------------------------------------------------------ |
 | `list`                 | Names the namespace, then prints one line per secret. Exits 1 on an unreadable store. See below.       |
-| `get KEY`              | Writes the value and one newline straight to stdout, past rich. Refuses an agent without `--reveal`.   |
+| `get KEY`              | Writes the value and one newline straight to stdout, past rich, whoever runs it.                       |
 | `set KEY`              | Hidden prompt on a terminal, else stdin minus one final newline. An empty value is an error, exit 1.   |
 | `set KEY VALUE`        | Usage error, exit 2, that does not repeat the value.                                                   |
 | `del KEY`              | Deletes one entry.                                                                                     |
@@ -209,7 +205,6 @@ Secrets (namespace: bakebook):
 - **Old `set` form**: the refusal says to run `bake secret set KEY` or to pipe the value in. It holds for a value that starts with a dash too, which the parser would otherwise quote as an unknown option.
 
 - **Exact value**: the fnox fetch function drops only the one newline `fnox get` adds. Today it strips all surrounding whitespace.
-- **Agent guard**: bake has no agent detection today, so this adds one small helper. It is true when `CLAUDECODE` or `AI_AGENT` is set to a non-empty value, or a marker of another agent tool the maintainer runs, once ticket 03 has confirmed it in that tool's docs or source. The guard runs before any read, prompt or fetch. The refusal shows `NAME="$(bake secret get KEY --reveal)" some-command`, and never a value as an argument, which `ps` would show. For a person `--reveal` changes nothing.
 - **Masking**: in GitHub Actions, a value is masked whenever a tracked secret or a seed is read or fetched, by a command or by `get_secret()`. The mask command goes to **stderr**. The existing console helper writes it to stdout, where `$(bake secret get KEY)` would capture it as part of the value. Each non-empty line of a value gets its own mask, and `%` is written as `%25`, because the runner decodes it.
 - **Hints**: every bakelib text that says `bake secret set KEY <value>` changes to `bake secret set KEY`, DvcSpace's included.
 
@@ -248,7 +243,7 @@ There is no `--replace` flag. For the declared seeds, it does this:
 
 ### Docs
 
-- The secrets page shows the data-only form, `set` without a value, `del --all`, `--reveal`, how `setup-fnox` tests a seed and the limits of that test, `get_seed_secrets()`, `resolve_secret()`, and the threat model in short, with the empty value an outer program gets when `get` fails. The cache page drops `NullCache`. The spaces page changes where it describes `FnoxSpace` and `setup-fnox`.
+- The secrets page shows the data-only form, `set` without a value, `del --all`, the capture form of `get`, how `setup-fnox` tests a seed and the limits of that test, `get_seed_secrets()`, `resolve_secret()`, and the threat model in short, with the empty value an outer program gets when `get` fails. The cache page drops `NullCache`. The spaces page changes where it describes `FnoxSpace` and `setup-fnox`.
 - The glossary's "Refreshable cache" entry says values are stored "with a TTL". It becomes "with an optional TTL", since `bake secret` sets none.
 
 ## Testing Decisions
@@ -268,6 +263,7 @@ There is no `--replace` flag. For the declared seeds, it does this:
 - The default keyring namespace that bakebooks share. A bakebook that needs its own overrides `get_secret_namespace()`.
 - Moving to fnox's own cache or sync. ADR 0003 stays as written.
 - Masking or guarding what `fnox` prints when it is called directly.
+- `bakefile env` and `bakefile export`: their `--secret`/`-s` flag stays as it is.
 
 ## Further Notes
 
@@ -278,7 +274,14 @@ There is no `--replace` flag. For the declared seeds, it does this:
 - `src/bakelib/spaces/misc/fnox.py`: 04 owns it. 03 touches it only for that same call, when 03 merges second.
 - `docs/site/bakelib/secrets.mdx`, and `tests/unit/bakelib/refreshable_cache/test_fnox_fetch_fn.py`.
 
-**The maintainer's choices**, settled on the prototype: `list` prints one line per secret, `setup-fnox` tests the stored seed instead of taking a `--replace` flag, and `get` under an agent is refused without `--reveal`.
+**The maintainer's choices**, settled on the prototype: `list` prints one line per secret, and `setup-fnox` tests the stored seed instead of taking a `--replace` flag.
+
+**`get` always prints**, decided by the maintainer on 2026-12-23. `bake secret get KEY` prints the value for everyone, as `op read` does. This replaces the agent guard an earlier version of this spec had, with its agent detection. Turned down:
+
+- `--reveal` for agents only: it needs agent detection, and an agent can add the flag.
+- `--reveal` for everyone: an agent can add it just the same, and every script that captures `get` would need it.
+- `bake secret reveal`: a second command for what `get` does.
+- `bake secret run`: the capture form already passes a value to one program.
 
 **Judgement calls**, made here because the approved decisions leave them open:
 
@@ -297,5 +300,4 @@ There is no `--replace` flag. For the declared seeds, it does this:
 **To confirm while building.**
 
 - That the GitHub Actions runner honours `::add-mask::` on stderr, and decodes `%25` there (ticket 03, on a real runner). If it does not honour stderr, stop and ask: the mask and the exact value then conflict.
-- Which other agent tools set a marker, Codex first (ticket 03).
 - That fnox does not report a network failure as `auth_failed` (ticket 04). fnox decides by words in the error of Bitwarden's CLI.
