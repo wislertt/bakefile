@@ -3,3 +3,4 @@
 - **Automated checks**: the parity test skips `CACHE_KEY_PREFIX`, which holds `github.workflow` by the pattern in `docs/reference/ci-caching.md`, so ci and cd restore separate caches.
 - **Read**: `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `tests/README.md`, `docs/agents/steering.md`, `docs/agents/debrief.md`, `docs/reference/ci-caching.md`
 - **Information access**: `shared-semantic-release.yml` in zerv gives the same outputs (`new_release_published=false`, empty `new_release_version`, `is_valid_semantic_release=true`) for a run overtaken by a later merge and for a merge with nothing to release, so no `if:` on those outputs in `src/bakelib/spaces/github_actions/zerv_flow_jobs/cd-versioning.yml` can skip one and keep the other.
+- **Automated checks**: no local check catches a path turned into a key or message with `str()`: `tests/unit/bakelib/spaces/github_actions/test_ci_cd_parity.py` passed on macOS and Linux and failed only on the Windows CI legs.
