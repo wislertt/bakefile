@@ -102,6 +102,8 @@ class TestSteering:
         assert "`chore(retro): …`" in retro
         assert "`command find ~/.claude/projects -maxdepth 2 -name '<session>*.jsonl'`" in retro
         assert "no `<YYYY-MM-DD>-review.md` missed its Automated review debrief" in retro
+        assert "The list grows until Close" in retro
+        assert "`Declined: <YYYY-MM-DD>, <reason>`" in retro
 
     def test_the_retro_steps_come_in_the_design_doc_order(self, project: Path) -> None:
         _bake(project, "mc", "sync")

@@ -8,4 +8,6 @@ The managed "Running a retro" text fixes the Watch, Route, Prune and Close steps
 
 Proposal: a seam where a repo replaces or appends to those steps, as `USER_FACTORY_RETRO_STEPS` does for a repo's own steps, or a pointer from the template to the repo's own rules.
 
+Settled in part on 2026-12-23, by changing the managed text itself: the Read list now grows until Close, Close says when a retro ends, a declined finding keeps its watch with a `Declined:` line, and the Retro line in `AGENTS.md` starts from the `retro` skill. agent-home can drop its rewords for these. Still open: a repo's own counts, approval rule, last-retro date and extra Close steps (agent-home runs a command there).
+
 One repo needs it today.

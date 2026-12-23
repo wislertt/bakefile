@@ -55,9 +55,9 @@ BASE_SKILLS = (
     "- **Debrief**: every session that changes the repo writes one before it reports "
     "its work done, unless it has no fact to report. "
     "Read `docs/agents/debrief.md` before writing it.\n"
-    '- **Retro**: read "Running a retro" in `docs/agents/steering.md` before a retro; '
-    "it replaces steps 2 to 4 of the retro skill, so its step 1 "
-    "(load `writing-for-agents`) still runs.\n"
+    '- **Retro**: "run retro" means the `retro` skill: open its skill file and do its step 1 '
+    '(load `writing-for-agents`), then read "Running a retro" in `docs/agents/steering.md` '
+    "before going on: it replaces steps 2 to 4 of the skill.\n"
 )
 SKILLS_HEAD = "## Agent skills\n\n"
 HAND_INTRO = "# My repo\n\nMy repo does things.\n"
