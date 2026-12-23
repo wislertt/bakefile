@@ -14,12 +14,18 @@ from bakelib.spaces.base import (
     BaseSpace,
     CiStep,
     LintSteps,
-    SetupDevStep,
     SetupDevSteps,
     UpdateStep,
     UpdateSteps,
 )
 from bakelib.spaces.base.steps import RUSTUP_MACHINE_LOCK, CiWorkflow
+from bakelib.utils._mise import (
+    RUST,
+    add_missing_mise_tools,
+    enable_mise_version_file,
+    mise_reads_version_file,
+    run_mise,
+)
 from bakelib.utils._release_age import ReleaseAgeFile, TomlReleaseAge, in_days
 from bakelib.utils.dry_run import echo_would_remove, echo_would_set_version
 from bakelib.utils.project_dir import find_up, folder_and_parents, in_project_dir, project_cwd
@@ -229,11 +235,37 @@ class RustSpace(BaseSpace):
     def _get_mise_tools(self) -> set[str]:
         return super()._get_mise_tools() | {
             "aqua:cargo-bins/cargo-binstall",
-            "aqua:rust-lang/rustup",
             "cargo:cargo-audit",
             "cargo:cargo-sort",
             "cargo:cargo-tarpaulin",
+            RUST,
         }
+
+    def _add_mise_tools(self) -> None:
+        tools = self._get_mise_tools()
+        pinned = mise_reads_version_file(self.ctx, RUST, cwd=project_cwd(self.rust_project_dir))
+        enable_mise_version_file(self.ctx, RUST)
+        if pinned:
+            # mise use cargo:<tool> fails while the pinned rust is not installed
+            self._install_from_project_dir()
+            tools -= {RUST}
+        add_missing_mise_tools(self.ctx, tools)
+
+    def _install_from_project_dir(self) -> None:
+        run_mise(self.ctx, "install", cwd=project_cwd(self.rust_project_dir))
+
+    def _install_mise_tools(self) -> None:
+        super()._install_mise_tools()
+        self._lock_subfolder_pin()
+
+    def _upgrade_mise_tools(self) -> None:
+        super()._upgrade_mise_tools()
+        self._lock_subfolder_pin()
+
+    def _lock_subfolder_pin(self) -> None:
+        # mise run at the root drops a subfolder's rust from mise.lock
+        if project_cwd(self.rust_project_dir) is not None:
+            self._install_from_project_dir()
 
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         tools = super()._get_required_cli_tools()
@@ -262,36 +294,16 @@ class RustSpace(BaseSpace):
 
     def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         # rustup races on a concurrent run in another bake process
-        rustup = SetupDevStep(
-            self._setup_rustup,
-            tier="tools",
-            at="tools",
-            parallel=True,
-            machine_lock=RUSTUP_MACHINE_LOCK,
-        )
-        return super()._get_setup_dev_steps(**options).add({"rustup": rustup})
-
-    def _setup_rustup(self) -> None:
-        active = self._rust_run(
-            "rustup show active-toolchain",
-            check=False,
-            echo=False,
-            stream=False,
-            capture_output=True,
-            # rustup would otherwise install a missing pinned toolchain here, unshown
-            env={"RUSTUP_AUTO_INSTALL": "0"},
-        )
-        none_selected = active is not None and "no active toolchain" in (active.stderr or "")
-        self._rust_run(
-            INSTALL_STABLE
-            if none_selected
-            else "rustup toolchain install --no-update --no-self-update"
+        return (
+            super()
+            ._get_setup_dev_steps(**options)
+            .replace("mise-tools", machine_lock=RUSTUP_MACHINE_LOCK)
         )
 
     def _update_rustup(self) -> None:
-        run_rustup_update(self.ctx.run, dry_run=self.ctx.dry_run)
+        run_rustup_update(self._rust_run, dry_run=self.ctx.dry_run)
         # rust-version-check compares with stable, which a pinned repo's setup-dev leaves out
-        self.ctx.run(INSTALL_STABLE)
+        self._rust_run(INSTALL_STABLE)
 
     def _get_ci_cache_paths(self) -> set[str]:
         return super()._get_ci_cache_paths() | self._cargo_cache_paths()
@@ -379,6 +391,7 @@ class RustSpace(BaseSpace):
         steps = (
             super()
             ._get_update_steps(**options)
+            .replace("mise-upgrade", machine_lock=RUSTUP_MACHINE_LOCK)
             .add(
                 {
                     # in a phase before project, so rust-version-check reads the new toolchain

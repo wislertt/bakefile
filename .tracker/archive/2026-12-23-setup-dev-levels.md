@@ -13,4 +13,7 @@
 - **Information access**: on a machine with rustup, mise's `rust` adds the pinned toolchain and leaves the other toolchains, the default and the profile as they were.
 - **Information access**: `cargo +nightly` installs a missing nightly by itself. It has `rustfmt` and `clippy` under rustup's `default` profile, which mise's rustup uses, and lacks both under `minimal`.
 - **Information access**: on Linux arm64, `cargo:cargo-sort` compiles from source even with mise's `rust`, so it needs a C compiler (`linker cc not found` without one).
+- **Information access**: `mise use cargo:<tool>` fails while a configured `rust` is not installed ("requires configured install dependency"), but `mise install` orders the two itself. So `RustSpace._add_mise_tools` installs a pinned `rust` before it adds tools (`src/bakelib/spaces/rust/space.py`, mise 2026.12.15).
+- **Information access**: with a trusted config, `mise lock` and `mise lock --check` pass with `rust`, pinned or not. `mise use rust` with no pin writes `rust = "latest"`.
+- **Information access**: with the pin in a subfolder, `mise lock` at the root, and a root `mise install` that installs something, drop `rust` from `mise.lock`; `mise install` in the subfolder adds it back. At the root, the `rustup` and `cargo` shims then fail with "No version is set for shim".
 - **Read**: `CONTRIBUTING.md`, `tests/README.md`, `docs/agents/debrief.md`, `CODING_STANDARDS.md`, `docs/reference/design-principles.md`

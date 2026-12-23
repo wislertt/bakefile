@@ -1,0 +1,164 @@
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import typer
+
+from bake import Context, context
+from bakelib.spaces.rust import RustSpace
+from bakelib.utils._mise import local_mise_tools
+from tests.utils.runs import Run
+
+LISTING = "mise list --local --current --json"
+ENABLE = "mise settings add --local idiomatic_version_file_enable_tools rust"
+SETTING = '[settings]\nidiomatic_version_file_enable_tools = ["rust"]\n'
+CARGO_TOOLS = [
+    "mise use 'cargo:cargo-audit'",
+    "mise use 'cargo:cargo-sort'",
+    "mise use 'cargo:cargo-tarpaulin'",
+]
+
+
+class SubfolderSpace(RustSpace):
+    rust_project_dir = "rust"
+
+
+class FakeMise:
+    def __init__(self, pin_folder: str | None = None, *, refuses: bool = False) -> None:
+        self.pin_folder = pin_folder
+        self.refuses = refuses
+        self.runs: list[Run] = []
+
+    def run(self, cmd: str, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        cwd = kwargs.get("cwd")
+        self.runs.append(Run(cmd, cwd, env=kwargs.get("env")))
+        if cmd != LISTING:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if self.refuses:
+            raise typer.Exit(1)
+        reads_pins = "MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS" in (kwargs.get("env") or {})
+        pinned = reads_pins and self.pin_folder == (cwd or ".")
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout=json.dumps({"rust": []} if pinned else {}), stderr=""
+        )
+
+    @property
+    def changes(self) -> list[Run]:
+        shown = ("mise use 'rust'", "mise use 'cargo:", "mise install", ENABLE)
+        return [run for run in self.runs if run.cmd.startswith(shown)]
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    (tmp_path / "rust").mkdir()
+    (tmp_path / "mise.toml").write_text('[tools]\njq = "1"\n')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("shutil.which", lambda name, *_, **__: f"/bin/{name}")
+    monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", local_mise_tools)
+    return tmp_path
+
+
+def _use(monkeypatch: pytest.MonkeyPatch, mise: FakeMise) -> FakeMise:
+    monkeypatch.setattr(Context, "run", lambda _ctx, cmd, **kwargs: mise.run(cmd, **kwargs))
+    return mise
+
+
+def _setup_dev(repo: Path, space: RustSpace) -> None:
+    with context(chdir=repo, dry_run=True):
+        space.setup_dev(no_tiers=True, include=["mise-tools"])
+
+
+def test_a_pinned_rust_is_installed_before_the_cargo_tools_and_not_added(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mise = _use(monkeypatch, FakeMise(pin_folder="."))
+
+    _setup_dev(repo, RustSpace())
+
+    assert [run.cmd for run in mise.changes] == [
+        ENABLE,
+        "mise install",
+        *CARGO_TOOLS,
+        "mise install",
+    ]
+
+
+def test_without_a_pin_rust_is_added_before_the_cargo_tools(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mise = _use(monkeypatch, FakeMise())
+
+    _setup_dev(repo, RustSpace())
+
+    assert [run.cmd for run in mise.changes] == [
+        ENABLE,
+        "mise use 'rust'",
+        *CARGO_TOOLS,
+        "mise install",
+    ]
+
+
+def test_a_pin_in_the_project_folder_is_installed_from_that_folder(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mise = _use(monkeypatch, FakeMise(pin_folder="rust"))
+
+    _setup_dev(repo, SubfolderSpace())
+
+    assert mise.changes == [
+        Run(ENABLE),
+        Run("mise install", "rust"),
+        *map(Run, CARGO_TOOLS),
+        Run("mise install"),
+        # the root install may drop the folder's rust from mise.lock
+        Run("mise install", "rust"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("config", "enables"),
+    [
+        (SETTING, False),
+        ('[settings]\nidiomatic_version_file_enable_tools = ["node"]\n', True),
+        (None, True),
+    ],
+    ids=["set", "set-for-another-tool", "no-config"],
+)
+def test_the_version_file_setting_is_added_unless_it_lists_rust(
+    config: str | None, enables: bool, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / "mise.toml").unlink()
+    if config is not None:
+        (repo / "mise.toml").write_text(config)
+    mise = _use(monkeypatch, FakeMise(pin_folder="."))
+
+    _setup_dev(repo, RustSpace())
+
+    assert (ENABLE in [run.cmd for run in mise.runs]) is enables
+
+
+def test_a_config_mise_refuses_stops_setup_dev_before_it_changes_anything(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / "mise.toml").write_text(f'{SETTING}[env]\nFOO = "bar"\n')
+    mise = _use(monkeypatch, FakeMise(pin_folder=".", refuses=True))
+
+    with pytest.raises(typer.Exit):
+        _setup_dev(repo, RustSpace())
+
+    assert [run.cmd for run in mise.runs] == [LISTING]
+    assert "MISE_TRUSTED_CONFIG_PATHS" not in (mise.runs[0].env or {})
+
+
+def test_update_runs_rustup_in_the_project_folder_where_mise_finds_its_version(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mise = _use(monkeypatch, FakeMise(pin_folder="rust"))
+
+    with context(chdir=repo, dry_run=True):
+        SubfolderSpace().update(no_tiers=True, include=["mise-upgrade", "rustup"])
+
+    assert {run.cwd for run in mise.runs if run.cmd.startswith("rustup ")} == {"rust"}
+    assert mise.changes[-1] == Run("mise install", "rust")

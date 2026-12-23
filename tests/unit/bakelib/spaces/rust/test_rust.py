@@ -21,7 +21,6 @@ name = "test-package"
 version = "1.2.3"
 """
 
-INSTALL_ACTIVE = "rustup toolchain install --no-update --no-self-update"
 INSTALL_STABLE = "rustup toolchain install stable --no-update --no-self-update"
 
 
@@ -96,40 +95,6 @@ class TestRustSpace:
 
         result = cargo_toml.read_text()
         assert 'version = "2.0.0"' in result
-
-    def test_setup_dev_installs_the_toolchain_and_updates_none(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        with mock_ctx:
-            RustSpace().setup_dev(tier=["tools"])
-
-        err = capsys.readouterr().err
-        assert INSTALL_ACTIVE in err
-        assert "rustup update" not in err
-
-    @pytest.mark.parametrize(
-        ("stderr", "install"),
-        [
-            ("", INSTALL_ACTIVE),
-            (
-                "error: override toolchain '1.99' is not installed: the toolchain file",
-                INSTALL_ACTIVE,
-            ),
-            ("error: no active toolchain", INSTALL_STABLE),
-        ],
-        ids=["pinned", "pinned-but-missing", "no-pin-and-no-default"],
-    )
-    def test_setup_dev_installs_stable_only_when_rustup_selects_no_toolchain(
-        self, real_ctx: Context, stderr: str, install: str
-    ) -> None:
-        shown = subprocess.CompletedProcess("", 1 if stderr else 0, stdout="", stderr=stderr)
-        with real_ctx, mock.patch.object(Context, "run", return_value=shown) as run:
-            RustSpace()._setup_rustup()
-
-        assert [call.args[0] for call in run.call_args_list] == [
-            "rustup show active-toolchain",
-            install,
-        ]
 
     def test_update_installs_the_stable_that_the_version_check_reads(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture

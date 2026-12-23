@@ -42,7 +42,7 @@ from bakelib.utils._mise import (
     lock_mise_release_age,
     mise_config,
     mise_locks,
-    needs_trust_only_for_release_age,
+    needs_trust_only_for_bake_settings,
     setup_mise,
     upgrade_mise_tools,
 )
@@ -270,7 +270,7 @@ class _ToolsSpace(_LintSpace):
                 continue
             file.add_line_and_relock()
             console.success(f"Added {line} to {path}", markup=False)
-            if file.path == mise_config() and needs_trust_only_for_release_age(file.path):
+            if file.path == mise_config() and needs_trust_only_for_bake_settings(file.path):
                 console.echo(
                     f"Run `mise trust` to use mise by hand here: it asks for trust now that "
                     f"{path} has [settings]",

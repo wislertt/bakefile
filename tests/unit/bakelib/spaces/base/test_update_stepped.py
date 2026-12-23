@@ -1050,6 +1050,7 @@ MANAGED_STEPS = {
             RustSpace,
             {
                 **BASE_STEPS,
+                "mise-upgrade": ("tools", "tools", "alone", "rustup"),
                 "rustup": ("tools", "tools", "alone", "rustup"),
                 "cargo-update": ("project", "project", *PARALLEL),
                 "rust-version-check": ("project", "project", *PARALLEL),

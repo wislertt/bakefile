@@ -59,9 +59,10 @@ class TestNodeForNpmTools:
         assert [call.args[0] for call in run_mock.call_args_list] == expected
 
 
-class TestTrustForReleaseAgeLine:
+class TestTrustForTheSettingsBakeAdds:
     TRUSTED = "MISE_TRUSTED_CONFIG_PATHS"
     LINE = '[settings]\nminimum_release_age = "1d"\n'
+    RUST = 'idiomatic_version_file_enable_tools = ["rust"]\n'
 
     @pytest.fixture(autouse=True)
     def repo(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -92,6 +93,19 @@ class TestTrustForReleaseAgeLine:
         assert all(run.env == {self.TRUSTED: str(Path.cwd() / config)} for run in runs)
         assert self.TRUSTED not in os.environ
 
+    @pytest.mark.parametrize(
+        "lines", [f"[settings]\n{RUST}", f"{LINE}{RUST}"], ids=["alone", "both"]
+    )
+    def test_the_rust_version_file_setting_is_trusted_as_the_release_age_is(
+        self, lines: str, repo: Path, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (repo / "mise.toml").write_text(f'{lines}[tools]\nuv = "1"\n')
+        runs = record_runs(monkeypatch)
+        upgrade_mise_tools(mock_ctx)
+
+        trusted = {self.TRUSTED: str(Path.cwd() / "mise.toml")}
+        assert [run.env for run in runs] == [trusted] * len(runs)
+
     def test_paths_the_user_already_trusts_stay_trusted(
         self, repo: Path, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -120,6 +134,15 @@ class TestTrustForReleaseAgeLine:
             f'{LINE}[tools]\njq = {{ version = "1", postinstall = "x" }}\n',
             f'{LINE}[tools]\n"jq[postinstall=x]" = "1"\n',
             "[settings]\nminimum_release_age = \"{{ exec(command='x') }}\"\n",
+            "[settings]\n",
+            '[settings]\nidiomatic_version_file_enable_tools = ["node"]\n',
+            '[settings]\nidiomatic_version_file_enable_tools = ["rust", "node"]\n',
+            '[settings]\nidiomatic_version_file_enable_tools = "rust"\n',
+            "[settings]\nidiomatic_version_file_enable_tools = []\n",
+            f"[settings]\n{RUST}jobs = 2\n",
+            f'[settings]\n{RUST}[env]\nFOO = "bar"\n',
+            f'[settings]\n{RUST}[hooks]\nenter = "x"\n',
+            f"[settings]\n{RUST}[tools]\njq = \"{{{{ exec(command='x') }}}}\"\n",
         ],
         ids=[
             "no-config",
@@ -136,9 +159,18 @@ class TestTrustForReleaseAgeLine:
             "line-and-tool-options",
             "line-and-tool-name-options",
             "template-in-the-line",
+            "empty-settings",
+            "version-files-of-another-tool",
+            "version-files-of-rust-and-another-tool",
+            "version-files-as-a-string",
+            "version-files-of-no-tool",
+            "rust-and-other-setting",
+            "rust-and-env",
+            "rust-and-hooks",
+            "rust-and-tool-template",
         ],
     )
-    def test_a_config_with_more_than_the_line_and_plain_tools_gets_no_trust(
+    def test_a_config_with_more_than_those_settings_and_plain_tools_gets_no_trust(
         self, text: str | None, repo: Path, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         if text is not None:
