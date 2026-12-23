@@ -31,9 +31,15 @@ CONTRIBUTING_FIXED = (
     "- Read `GLOSSARY-MAP.md` and the glossaries it lists before naming something new.\n"
     "- Read `docs/adr/` before changing a decision already made.\n\n"
     "## Setup and checks\n\n"
-    '- Install the `bake` CLI once, globally: `uv tool install "bakefile[locked]"` '
-    "or `mise use -g 'pipx:bakefile[extras=locked]'`.\n"
-    "- Set up the repo: `bake setup-dev`.\n"
+    "- Install [mise](https://mise.jdx.dev/installing-mise.html), then the `bake` CLI: "
+    "`mise trust` and `mise install` when the repo's mise config lists bakefile, else "
+    "`mise use -g uv 'pipx:bakefile[extras=locked]'`. The alternative is "
+    '`uv tool install "bakefile[locked]"`. [Set up a fresh clone]'
+    "(https://bakefile.wisl.dev/getting-started/installation#set-up-a-fresh-clone) "
+    "has the details.\n"
+    "- Set up the repo: `bake setup-dev`, which needs only mise. `-s` also updates the "
+    "machine's own packages (macOS only for now), and `-f` runs only the project steps, "
+    "once the tools are installed.\n"
     "- Quick automated checks (before you commit): `bake lint`.\n"
     "- Automated checks (before you open a pull request): `bake lint --all-tiers`, "
     "then `bake test`.\n"

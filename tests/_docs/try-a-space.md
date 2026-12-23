@@ -13,7 +13,7 @@ class Trybook(SomeSpace[str | None]):
 bakebook2 = Trybook()
 ```
 
-Run it with `bake -b bakebook2 foo-setup` (or any `bakebook2` command, e.g. `bake -b bakebook2 setup-dev -ff`). Remove the TEMP block after evaluation.
+Run it with `bake -b bakebook2 foo-setup` (or any `bakebook2` command, e.g. `bake -b bakebook2 setup-dev -f`). Remove the TEMP block after evaluation.
 
 ## In a scratch or downstream repo
 

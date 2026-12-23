@@ -41,15 +41,19 @@ See how bakefile compares to Make, Just, Task, mise, and Invoke in [Why bakefile
 
 ## Installation
 
-```bash
-pip install bakefile
-```
-
-Or via uv:
+Install [mise](https://mise.jdx.dev/installing-mise.html), then let it install bakefile. `uv` is in the command because mise needs it to install bakefile:
 
 ```bash
-uv tool install bakefile
+mise use -g uv 'pipx:bakefile[extras=locked]'
 ```
+
+Or with uv alone:
+
+```bash
+uv tool install "bakefile[locked]"
+```
+
+To give every contributor `bake` from a fresh clone, list bakefile in the repo's own mise config: see [Install bakefile](https://bakefile.wisl.dev/getting-started/installation).
 
 ## Quick Start
 
@@ -94,10 +98,11 @@ Full documentation lives at [bakefile.wisl.dev](https://bakefile.wisl.dev):
 git clone https://github.com/wislertt/bakefile.git
 cd bakefile
 
-uv tool install bakefile
+mise trust            # this repo's mise config has settings, so mise asks for trust
+mise use -g uv 'pipx:bakefile[extras=locked]'
 
-bake setup-dev        # Setup development environment (macOS only)
-bake check-setup-dev   # Check that the development setup is complete
+bake setup-dev        # Install the tools and the project's dependencies
+bake check-setup-dev  # Check that the development setup is complete
 
 bake test             # Unit tests (fast)
 bake test-integration # Integration tests (slow, real subprocess)
@@ -105,7 +110,7 @@ bake lint             # oxfmt, toml-sort, ruff format, ruff check, ty, deptry
 bake lint -a          # every tier, as CI runs it: adds the locked-pins guard
 ```
 
-`bake setup-dev` only supports macOS. On other platforms, run `bake --dry-run setup-dev` to see the commands and follow platform-specific alternatives.
+Plain `bake setup-dev` needs only mise and runs no Homebrew command. `bake setup-dev -s` also updates the machine's Homebrew packages, on macOS only for now. `bake setup-dev -f` runs only the project steps, for when the tools are already installed.
 
 The project uses [uv](https://github.com/astral-sh/uv) for dependency management.
 

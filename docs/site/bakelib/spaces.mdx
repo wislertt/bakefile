@@ -502,7 +502,7 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 | ---------------- | ------------------------ | --------------- | -------------- | --------------------------------------------- | ---------------------------------- |
 | `bake lint`      | `_get_lint_steps()`      | `LintSteps`     | `LintStep`     | `pre-format`, `format`, `check`               | **`fast`**, `slow`                 |
 | `bake test`      | `_get_test_steps()`      | `TestSteps`     | `TestStep`     | `prepare`, `test`                             | **`unit`**, `integration`, `e2e`   |
-| `bake setup-dev` | `_get_setup_dev_steps()` | `SetupDevSteps` | `SetupDevStep` | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
+| `bake setup-dev` | `_get_setup_dev_steps()` | `SetupDevSteps` | `SetupDevStep` | `pre`, `platform`, `tools`, `project`, `post` | `project`, **`tools`**, `platform` |
 | `bake update`    | `_get_update_steps()`    | `UpdateSteps`   | `UpdateStep`   | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
 
 These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import from `bake`. Each Space extends its parent's collection with `super()`, and the hook is the way a project changes the steps. `lint()`, `test()` and `setup_dev()` are [decorated stepped commands](/concepts/stepped-commands#your-own-stepped-command), so a child overrides one only to add a parameter. `update()` and its hidden `post-update` stay hand-written on the runner's lower pieces, which stay internal: update plans before it runs and runs its `post` phase in a second bake process. A child never overrides `update()`; it changes `_get_update_steps()`.
@@ -708,7 +708,7 @@ Three shortcuts run `test` with a tier picked for you. Each takes only `--plan` 
 
 `bake setup-dev` is a stepped command like `bake lint`: it runs the named steps of `_get_setup_dev_steps()`, which returns a `SetupDevSteps` collection of name to `SetupDevStep`. Everything [lint steps](#lint-steps) says about the four verbs, placing a step, parallel steps, [machine locks and interactive steps](#machine-locks-and-interactive-steps), the rows and the tally holds here too. What differs is the tiers, the phases and two defaults.
 
-A step is in one of three tiers, which say whether it runs: `project` (the default), `tools` (the tools the project needs) or `platform` (work for the whole machine, such as `brew`). The default tier is `platform`, so plain `bake setup-dev` runs all three, `-f` leaves out the platform tier and `-ff` the tools tier too.
+A step is in one of three tiers, which say whether it runs: `project` (the default), `tools` (the tools the project needs) or `platform` (work for the whole machine, such as `brew`). The default tier is `tools`, so plain `bake setup-dev` runs the tools and project tiers, `-s` adds the platform tier and `-f` leaves out the tools tier. [Running setup-dev](#running-setup-dev) says what each needs first.
 
 A step's phase says when it runs: `pre`, `platform`, `tools`, `project` or `post`. `pre` means with the code and files as they are, before anything changes. `post` is empty in bakelib and free for a project. A step names its phase with `at=`; its tier does not set it, so a project step may run at `pre`.
 
@@ -813,10 +813,18 @@ class MySpace(PythonSpace):
 
 ### Running setup-dev
 
+| Command             | Needs first                              | Runs                                  |
+| ------------------- | ---------------------------------------- | ------------------------------------- |
+| `bake setup-dev -s` | a supported platform, macOS only for now | the platform, tools and project tiers |
+| `bake setup-dev`    | mise                                     | the tools and project tiers           |
+| `bake setup-dev -f` | the tools already installed              | the project tier                      |
+
+Plain `bake setup-dev` runs no brew step, so it upgrades none of the machine's other software. [Set up a fresh clone](/getting-started/installation#set-up-a-fresh-clone) has the commands from only mise installed.
+
 | Flag                             | Effect                                                                                                                  |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `-f`, `--fast`                   | Leave out the platform tier; `-ff` leaves out the tools tier too                                                        |
-| `-s`, `--slow`                   | Select one tier more; the default is already the top tier, so it only adds back what `-f` left out                      |
+| `-f`, `--fast`                   | Leave out the tools tier, so only the project tier runs                                                                 |
+| `-s`, `--slow`                   | Add the platform tier                                                                                                   |
 | `--tier NAME`                    | Run only that tier (`project`, `tools`, `platform` or one a project adds); repeat for more. Not with `-s`, `-f` or `-a` |
 | `-a`, `--all-tiers`              | Run every tier. Not with `-s`, `-f` or `--tier`                                                                         |
 | `-n`, `--no-tiers`               | Start from no steps: run only what `--include` names. Not with `-s`, `-f`, `--tier` or `-a`                             |
@@ -848,7 +856,7 @@ A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally
 
 ## Update steps
 
-`bake update` is a stepped command like setup-dev, with the same three tiers, the same default tier and the same five phases: `pre`, `platform`, `tools`, `project` and `post`. A Space returns its steps from `_get_update_steps()` as an `UpdateSteps` collection of `UpdateStep`, with the fields and the verbs of a [setup-dev step](#setup-dev-steps).
+`bake update` is a stepped command like setup-dev, with the same three tiers and the same five phases: `pre`, `platform`, `tools`, `project` and `post`. Its default tier is `platform`, so plain `bake update` runs all three tiers. A Space returns its steps from `_get_update_steps()` as an `UpdateSteps` collection of `UpdateStep`, with the fields and the verbs of a [setup-dev step](#setup-dev-steps).
 
 `pre` means with the code and files as they are, before anything is upgraded. `post` is a process boundary: `bake update` runs every selected step in the earlier phases, then starts a second bake process, the hidden `bake post-update` command, which builds the steps again from the code the upgrades just installed and runs the ones in `post` or in a phase added after it. So a step in `post` applies the new version's Migrations and templates, not the outgoing ones. No second process starts when no selected step sits there.
 
@@ -907,7 +915,7 @@ class MySpace(PythonSpace):
 
 ### Running update
 
-`bake update` takes the flags of [setup-dev](#running-setup-dev), with the same meanings and the same default of stopping at the first failure. The tier flags, `--no-tiers`, `--include`, `--exclude`, `--fail-fast`, `--concurrency` and `-v` are passed on to `bake post-update`, so a selection covers the steps of both processes, and `--plan` lists them all.
+`bake update` takes the flags of [setup-dev](#running-setup-dev) and stops at the first failure by default too. Since its default is the top tier, `-f` leaves out the platform tier, `-ff` the tools tier too, and `-s` only adds back what `-f` left out. The tier flags, `--no-tiers`, `--include`, `--exclude`, `--fail-fast`, `--concurrency` and `-v` are passed on to `bake post-update`, so a selection covers the steps of both processes, and `--plan` lists them all.
 
 - After a fail-fast stop, `post-update` does not start. With `--no-fail-fast` it starts whatever failed before it, and `bake update` still exits 1.
 - The two processes end with one run summary and one tally (`update  14 passed in 41s`), printed by `bake update`, and `post-update` has no row of its own: the entries of `post-update` come after its own, and a step failed, or skipped after a fail-fast stop, counts in that tally whichever process it belongs to.
@@ -978,7 +986,7 @@ mise refuses a config with `[settings]`, which the delay adds, until it is trust
 - **bake's own mise commands** run without `mise trust` on a config whose only setting is the delay and whose tools are plain versions, such as `uv = "latest"` or a list of them. bake trusts that config for the length of each command. This wins over `mise trust --ignore` and mise's paranoid mode.
 - **Any other config** needs `mise trust`, for bake too: one with another setting, another table such as `[env]` or `[tasks]`, a tool with options, or a template. Read the file, then run `mise trust` once in the folder.
 - **mise by hand**: run `mise trust` once, whatever the config holds beside the delay. `bake setup-dev` says so when the delay it adds is the only thing in the file that needs trust.
-- **Tools behind a mise shim**: `uv`, `npm` or `bun` started through a shim is refused until the config is trusted, also when bake starts it. For a config bake trusts, a full `bake setup-dev` is not affected, since its `mise install` records the trust first. A run without the tools tier, such as `bake setup-dev -ff` or the `release-age` step alone, needs `mise trust` before it.
+- **Tools behind a mise shim**: `uv`, `npm` or `bun` started through a shim is refused until the config is trusted, also when bake starts it. For a config bake trusts, a full `bake setup-dev` is not affected, since its `mise install` records the trust first. A run without the tools tier, such as `bake setup-dev -f` or the `release-age` step alone, needs `mise trust` before it.
 
 ## Version
 

@@ -12,8 +12,8 @@
 
 ## Setup and checks
 
-- Install the `bake` CLI once, globally: `uv tool install "bakefile[locked]"` or `mise use -g 'pipx:bakefile[extras=locked]'`.
-- Set up the repo: `bake setup-dev`.
+- Install [mise](https://mise.jdx.dev/installing-mise.html), then the `bake` CLI: `mise trust` and `mise install` when the repo's mise config lists bakefile, else `mise use -g uv 'pipx:bakefile[extras=locked]'`. The alternative is `uv tool install "bakefile[locked]"`. [Set up a fresh clone](https://bakefile.wisl.dev/getting-started/installation#set-up-a-fresh-clone) has the details.
+- Set up the repo: `bake setup-dev`, which needs only mise. `-s` also updates the machine's own packages (macOS only for now), and `-f` runs only the project steps, once the tools are installed.
 - Quick automated checks (before you commit): `bake lint`.
 - Automated checks (before you open a pull request): `bake lint --all-tiers`, then `bake test`.
 - Update tools and dependencies: `bake update`.
