@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import NamedTuple, get_args
+from typing import Literal, NamedTuple, get_args
 
 from bake import Context
 from bakelib.spaces.base._versioning import semver_normalize
@@ -94,6 +94,7 @@ class DoraMetrics:
     unreadable_versions: tuple[str, ...] = ()
     dirty_deploys: int = 0
     unlinked_changes: int = 0
+    later_unknown_fixes: int = 0
 
 
 @dataclass(frozen=True)
@@ -432,6 +433,18 @@ class _Versions:
         return event.model_copy(update={"version": rendered})
 
 
+# a pull request's deploy records no fixes: main's deploy of them records them
+def _has_unknown_fixes(deploy: DeployEvent) -> bool:
+    unread = deploy.dirty or deploy.lead_time_source == NO_LEAD_TIME
+    return unread and not is_from_pull_request(deploy)
+
+
+# a bare tag names the carrying deploy's own unit; a tag of another unit counts nothing here
+def _own_fixes(deploy: DeployEvent) -> list[str]:
+    named = [unit_and_tag(value) for value in deploy.fixes]
+    return list(dict.fromkeys(tag for unit, tag in named if unit in (None, deploy.unit)))
+
+
 class _History:
     def __init__(
         self,
@@ -458,16 +471,8 @@ class _History:
     def _later(self, deploy: DeployEvent) -> list[DeployEvent]:
         return [d for d in self._same_pair(deploy) if d.time > deploy.time]
 
-    # a bare tag names the carrying deploy's own unit; a tag of another unit counts nothing here
     def _fixes(self, deploy: DeployEvent) -> list[str]:
-        if not self.count_fixes:
-            return []
-        tags = []
-        for value in deploy.fixes:
-            unit, tag = unit_and_tag(value)
-            if unit in (None, deploy.unit):
-                tags.append(tag)
-        return list(dict.fromkeys(tags))
+        return _own_fixes(deploy) if self.count_fixes else []
 
     def _first_of_version(self, deploy: DeployEvent) -> bool:
         same = (d for d in self._same_pair(deploy) if d.version == deploy.version)
@@ -502,6 +507,21 @@ class _History:
             if release is not None and deploy.time - release.time > self.fix_window:
                 late.append(LateRegression(release, deploy))
         return late
+
+    def later_unknown_fixes(self, period: Period) -> int:
+        if not self.count_fixes:
+            return 0
+        releases = [d for d in self.deploys if period.holds(d.time) and self._first_of_version(d)]
+        return sum(
+            deploy.time >= period.end
+            and _has_unknown_fixes(deploy)
+            and any(
+                pair_of(release) == pair_of(deploy)
+                and deploy.time - release.time <= self.fix_window
+                for release in releases
+            )
+            for deploy in self.deploys
+        )
 
     def _precedence(self, version: str) -> _Precedence | None:
         rendered = self.versions.semver(version)
@@ -557,6 +577,7 @@ def dora_metrics(
         unreadable_versions=tuple(history.unreadable),
         dirty_deploys=lead.dirty,
         unlinked_changes=lead.unlinked,
+        later_unknown_fixes=history.later_unknown_fixes(period),
     )
 
 
@@ -680,6 +701,7 @@ class Report:
     tables: tuple[MetricsTable, ...] = ()
     per_env: Mapping[Pair, EnvDeploys] = field(default_factory=dict)
     by_source: Mapping[str, int] = field(default_factory=dict)
+    notes: tuple[Note, ...] = ()
 
     @property
     def figures(self) -> str:
@@ -733,7 +755,54 @@ def _note(*parts: str | Code) -> Note:
     return Note(parts)
 
 
-def _notes(metrics: DoraMetrics, *, production: bool) -> list[Note]:
+_FAILURE_RATES = "change fail and rework rates"
+
+
+def _fixes_unknown(*deploys: str | Code, rates: str) -> Note:
+    return _note("Fixes unknown: ", *deploys, f", so the {rates} may be too low.")
+
+
+class _AbsentRelease(NamedTuple):
+    pair: Pair
+    named_by: Literal["fix", "check"]
+    production: bool
+    after_month: bool
+
+
+def _absent_releases(
+    events: Iterable[DeployEvent], period: Period, fix_window: timedelta
+) -> list[_AbsentRelease]:
+    events = list(events)
+    stored = {(pair_of(e), f"v{e.version}") for e in events if e.kind == "deployed"}
+    releases = first_deploys(event for event in events if event.production)
+    named: list[tuple[Literal["fix", "check"], DeployEvent, str]] = [
+        *(("fix", deploy, tag) for deploy in releases for tag in _own_fixes(deploy)),
+        *(("check", e, f"v{e.version}") for e in events if e.kind != "deployed"),
+    ]
+    return [
+        _AbsentRelease(pair_of(event), named_by, event.production, event.time >= period.end)
+        for named_by, event, tag in named
+        if period.start <= event.time < period.end + fix_window
+        and (pair_of(event), tag) not in stored
+    ]
+
+
+def _absent_release_note(absent: list[_AbsentRelease], where: str, effect: str) -> list[Note]:
+    named_by = [
+        _plural(count, one, many)
+        for one, many in (("fix", "fixes"), ("check", "checks"))
+        if (count := sum(release.named_by == one for release in absent))
+    ]
+    if not named_by:
+        return []
+    named = " and ".join(named_by)
+    title = "Release with no deploy stored under its exact version"
+    return [_note(f"{title}: named by {named}{where}, so {effect}.")]
+
+
+def _missing_data_notes(
+    metrics: DoraMetrics, absent: list[_AbsentRelease], *, production: bool
+) -> list[Note]:
     notes = []
     if metrics.deploys_without_lead_time:
         deploys = _plural(metrics.deploys_without_lead_time, "deploy", "deploys")
@@ -743,10 +812,8 @@ def _notes(metrics: DoraMetrics, *, production: bool) -> list[Note]:
         # a non-production table counts no fixes
         if production:
             notes.append(
-                _note(
-                    f"Fixes unknown: {deploys} with ",
-                    Code("lead_time_source: none"),
-                    ", so the change fail rate may be too low.",
+                _fixes_unknown(
+                    f"{deploys} with ", Code("lead_time_source: none"), rates=_FAILURE_RATES
                 )
             )
     if metrics.changes_without_time:
@@ -765,17 +832,37 @@ def _notes(metrics: DoraMetrics, *, production: bool) -> list[Note]:
         notes.append(
             _note(f"Left out of lead time: {deploys}, from a tree with uncommitted changes.")
         )
+        if production:
+            notes.append(_fixes_unknown(deploys, rates=_FAILURE_RATES))
+    if metrics.later_unknown_fixes:
+        deploys = _plural(metrics.later_unknown_fixes, "deploy", "deploys")
+        notes.append(_fixes_unknown(f"{deploys} after the month", rates="change fail rate"))
+    notes += _absent_release_note(
+        [release for release in absent if not release.after_month],
+        "",
+        "the change fail rate, recovery time and rework rate may be wrong",
+    )
+    notes += _absent_release_note(
+        [release for release in absent if release.after_month],
+        " after the month",
+        "the change fail rate and recovery time may be wrong if the release deployed in the month",
+    )
+    if metrics.unreadable_versions:
+        listed = ", ".join(metrics.unreadable_versions)
+        notes.append(
+            _note(f"Left out of the rollback rule: {listed}, which zerv cannot render as SemVer.")
+        )
+    return notes
+
+
+def _outcome_notes(metrics: DoraMetrics) -> list[Note]:
+    notes = []
     if unrecovered := [f.deploy for f in metrics.failures if f.recovered_at is None]:
         versions = ", ".join(str(d.version) for d in unrecovered)
         notes.append(_note(f"Not recovered yet: {versions}."))
     if metrics.late_regressions:
         listed = "; ".join(_late_regression(late) for late in metrics.late_regressions)
         notes.append(_note(f"Late regressions, in neither change fail rate nor rework: {listed}."))
-    if metrics.unreadable_versions:
-        listed = ", ".join(metrics.unreadable_versions)
-        notes.append(
-            _note(f"Left out of the rollback rule: {listed}, which zerv cannot render as SemVer.")
-        )
     return notes
 
 
@@ -804,9 +891,23 @@ def _non_production_label(events: Iterable[DeployEvent], pair: Pair, period: Per
     return "pre-releases only"
 
 
-def _skeleton(period: Period, now: datetime, fix_window: timedelta) -> Report:
+def _untabled_notes(absent: list[_AbsentRelease]) -> tuple[Note, ...]:
+    pairs = ", ".join(f"{pair.unit} / {pair.env}" for pair in sorted({r.pair for r in absent}))
+    effect = "the report may be missing a deploy of the month there"
+    return tuple(_absent_release_note(absent, f" in {pairs}", effect))
+
+
+def _skeleton(
+    period: Period, now: datetime, fix_window: timedelta, notes: tuple[Note, ...]
+) -> Report:
     final_on = period.end + fix_window
-    return Report(period=period, fix_window=fix_window, final_on=final_on, early=now < final_on)
+    return Report(
+        period=period,
+        fix_window=fix_window,
+        final_on=final_on,
+        early=now < final_on,
+        notes=notes,
+    )
 
 
 def build_report(
@@ -817,8 +918,21 @@ def build_report(
 ) -> Report:
     versions = _Versions()
     events = [versions.normalize(event) for event in events]
-    report = _skeleton(period, now, fix_window)
     per_env = deploys_per_env(events, period)
+    released = {
+        pair_of(event)
+        for event in events
+        if event.kind == "deployed" and event.production and period.holds(event.time)
+    }
+
+    def in_table(absent: _AbsentRelease) -> bool:
+        counted = absent.production if absent.pair in released else absent.named_by == "check"
+        return absent.pair in per_env and counted
+
+    absent = _absent_releases(events, period, fix_window)
+    tabled = [release for release in absent if in_table(release)]
+    notes = _untabled_notes([release for release in absent if not in_table(release)])
+    report = _skeleton(period, now, fix_window, notes)
     if not per_env:
         return report
 
@@ -827,20 +941,20 @@ def build_report(
         metrics = dora_metrics(held, period, fix_window, production=production, versions=versions)
         heading = f"{pair.unit} / {pair.env}"
         label = "production" if production else _non_production_label(events, pair, period)
-        notes = tuple(_notes(metrics, production=production))
+        own = [release for release in tabled if release.pair == pair]
+        missing = _missing_data_notes(metrics, own, production=production)
+        notes = (*missing, *_outcome_notes(metrics))
         return MetricsTable(heading, production, _metrics(metrics), notes, label)
 
-    released = {
-        pair_of(event)
-        for event in events
-        if event.kind == "deployed" and event.production and period.holds(event.time)
-    }
     production = [pair for pair in per_env if pair in released]
     tables: list[MetricsTable] = []
     if len(production) > 1:
         held = [event for event in events if pair_of(event) in production]
         total = dora_metrics(held, period, fix_window, versions=versions)
-        tables.append(MetricsTable("Repo total", True, _metrics(total)))
+        # the outcome notes name versions with no unit, so only the pair tables hold them
+        summed = [release for release in tabled if release.pair in production]
+        missing = tuple(_missing_data_notes(total, summed, production=True))
+        tables.append(MetricsTable("Repo total", True, _metrics(total), missing))
     tables += [pair_table(pair, production=True) for pair in production]
     tables += [pair_table(pair, production=False) for pair in per_env if pair not in released]
     return Report(
@@ -851,6 +965,7 @@ def build_report(
         tables=tuple(tables),
         per_env=per_env,
         by_source=deploys_by_source(events, period),
+        notes=notes,
     )
 
 
@@ -889,9 +1004,10 @@ def _markdown_per_env(report: Report) -> list[str]:
 
 def markdown_report(report: Report) -> str:
     lines = [f"## Deploy report for {report.period.label}: {report.figures}", ""]
+    notes = [f"- {note.markdown}" for note in report.notes]
     if not report.per_env:
-        return "\n".join([*lines, "No deploys in this month."]) + "\n"
-    lines += [report.fix_window_rule, ""]
+        return "\n".join([*lines, "No deploys in this month.", *[""] * bool(notes), *notes]) + "\n"
+    lines += [report.fix_window_rule, "", *notes, *[""] * bool(notes)]
     for table in report.tables:
         if table.production:
             lines += _markdown_table(table)

@@ -29,7 +29,7 @@ FORCE_OR_DETACH_HINT = (
 
 _HASH_COMMENT_SUFFIXES = {".yaml", ".yml", ".toml", ".py", ".sh"}
 _SLASH_COMMENT_SUFFIXES = {".ts", ".js", ".mjs", ".cjs", ".json5", ".jsonc"}
-_HASH_COMMENT_NAME = re.compile(r"\.[\w-]*ignore|\.gitkeep")
+_HASH_COMMENT_NAME = re.compile(r"\.[\w-]*ignore|\.gitkeep|\.worktreeinclude")
 _NAME = r"[a-z_][a-z0-9_]*"
 _OPEN = re.compile(rf"\{{% editable (?P<name>{_NAME}) %\}}")
 _CLOSE = re.compile(rf"\{{% endeditable(?: (?P<name>{_NAME}))? %\}}")

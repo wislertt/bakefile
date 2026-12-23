@@ -20,7 +20,7 @@ from bakelib.spaces.base import (
     UpdateSteps,
 )
 from bakelib.spaces.base.ci_context import CiContext
-from bakelib.utils._mise import add_missing_mise_tools, local_mise_tools
+from bakelib.utils._mise import add_missing_mise_tools, local_mise_tools, run_mise
 
 from .action_pins import bump_action_pins
 from .ci_context import GitHubActionsContext
@@ -95,7 +95,7 @@ class MoveToArbitre(Migration):
         tools = local_mise_tools(ctx)
         for tool in REPLACED_MISE_TOOLS:
             if tool in tools:
-                ctx.run(f"mise unuse {tool}")
+                run_mise(ctx, f"unuse {tool}")
         add_missing_mise_tools(ctx, ARBITRE_MISE_TOOLS)
         if _baseline_to_rename():
             console.cmd(f"mv {OLD_BASELINE} {BASELINE}")
@@ -120,6 +120,7 @@ class GitHubActionsSpace(BaseSpace, CiVars):
     _kept_steps: ClassVar[str] = "arbitre and pin bumps"
     # every bakelib workflow template passes pedantic; None lets .github/arbitre.yaml decide
     arbitre_profile: ClassVar[Literal["correctness", "default", "pedantic"] | None] = "pedantic"
+    arbitre_online_strict: ClassVar[bool] = True
 
     def _get_ci_context(self) -> CiContext:
         return GitHubActionsContext() if bake_settings.github_actions else super()._get_ci_context()
@@ -145,9 +146,7 @@ class GitHubActionsSpace(BaseSpace, CiVars):
             .add(
                 {
                     "arbitre": LintStep(self._arbitre, tier="fast", at="check", parallel=True),
-                    "arbitre-online": LintStep(
-                        lambda: self._arbitre("--online"), at="check", parallel=True
-                    ),
+                    "arbitre-online": LintStep(self._arbitre_online, at="check", parallel=True),
                 }
             )
         )
@@ -157,9 +156,16 @@ class GitHubActionsSpace(BaseSpace, CiVars):
         profile = ["--profile", self.arbitre_profile] if self.arbitre_profile else []
         self.ctx.run(" ".join(["arbitre", *profile, *flags]))
 
+    def _arbitre_online(self) -> None:
+        strict = bake_settings.ci and self.arbitre_online_strict
+        self._arbitre("--online=strict" if strict else "--online")
+
+    def _action_min_age_days(self) -> int:
+        return ACTIONS_UP_MIN_AGE_DAYS if self.release_age_days is None else self.release_age_days
+
     def _actions_up(self):
         # Separate method for overriding - subclasses can customize the command
-        self.ctx.run(f"actions-up --yes --min-age {ACTIONS_UP_MIN_AGE_DAYS}")
+        self.ctx.run(f"actions-up --yes --min-age {self._action_min_age_days()}")
 
     def _get_action_pin_sources(self) -> list[Path]:
         return []
@@ -194,7 +200,7 @@ class GitHubActionsSpace(BaseSpace, CiVars):
         # through the context, so the step's row holds the output
         changed = bump_action_pins(
             sources,
-            min_age_days=ACTIONS_UP_MIN_AGE_DAYS,
+            min_age_days=self._action_min_age_days(),
             run=lambda command: self.ctx.run(shlex.join(command)),
         )
         for path in changed:

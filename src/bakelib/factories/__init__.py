@@ -1,4 +1,5 @@
 from .core import BaseFactory, BaseTicketTrackerFactory, FactoryPart
+from .design_principles import DesignPrinciplesFactory
 from .glossary import (
     BAKEBOOK,
     BAKEFILE_TOPIC,
@@ -35,6 +36,7 @@ __all__ = [
     "TICKET_TRACKER",
     "BaseFactory",
     "BaseTicketTrackerFactory",
+    "DesignPrinciplesFactory",
     "FactoryPart",
     "GlossaryTerm",
     "GlossaryTopic",

@@ -46,10 +46,13 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 |                                         | `bf-alias`           | e2e (`startup/test_project_states.py::test_bf_is_bakefile`, Ubuntu only) |
 | [Set up a repo](./setup-dev.md)         | `setup-example`      | e2e (`examples/test_python_package.py`)                                  |
 |                                         | `setup-downstream`   | drive                                                                    |
+|                                         | `setup-release-age`  | drive                                                                    |
 | [Update a repo](./update.md)            | `update-example`     | e2e (`examples/test_python_package.py`)                                  |
 |                                         | `update-downstream`  | drive                                                                    |
+|                                         | `update-release-age` | drive                                                                    |
 | [Lint](./lint.md)                       | `lint-example`       | e2e (`examples/test_python_package.py`, by `check-setup-dev`)            |
 |                                         | `lint-downstream`    | drive                                                                    |
+|                                         | `lint-release-age`   | drive                                                                    |
 | [Test](./test.md)                       | `test-example`       | e2e (`examples/test_python_package.py`, by `check-setup-dev`)            |
 |                                         | `test-downstream`    | drive                                                                    |
 | [Managed content](./managed-content.md) | `mc-check`           | drive                                                                    |

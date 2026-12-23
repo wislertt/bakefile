@@ -16,6 +16,12 @@ from bakelib.spaces.base import (
     UpdateSteps,
 )
 from bakelib.spaces.base._build import _BuildSpace
+from bakelib.utils._release_age import (
+    SECONDS_PER_DAY,
+    NpmrcReleaseAge,
+    ReleaseAgeFile,
+    TomlReleaseAge,
+)
 from bakelib.utils.dry_run import echo_would_set_version
 from bakelib.utils.project_dir import find_up, folder_and_parents, in_project_dir, project_cwd
 
@@ -72,6 +78,20 @@ def _with_version(content: str, version: str) -> str | None:
     return None
 
 
+def _workspace_members(root: Path) -> set[Path]:
+    package_json = root / PACKAGE_JSON
+    if not package_json.exists():
+        return set()
+    patterns = json.loads(package_json.read_text(encoding="utf-8")).get("workspaces", [])
+    if isinstance(patterns, dict):
+        patterns = patterns.get("packages", [])
+    members: set[Path] = set()
+    for pattern in patterns:
+        folders = set(root.glob(pattern.removeprefix("!")))
+        members = members - folders if pattern.startswith("!") else members | folders
+    return members
+
+
 class BaseNodeSpace(_BuildSpace):
     lint_script: ClassVar[str | None] = "lint"
     typecheck_script: ClassVar[str | None] = "typecheck"
@@ -82,6 +102,15 @@ class BaseNodeSpace(_BuildSpace):
 
     def _node_path(self, name: str) -> Path:
         return Path(in_project_dir(self.node_project_dir, name))
+
+    def _node_root(self) -> Path:
+        # npm and bun read their config file only here, not in a workspace member
+        project, *parents = folder_and_parents(self.node_project_dir)
+        return next((root for root in parents if project in _workspace_members(root)), project)
+
+    def _node_locks(self) -> list[Path]:
+        manager = self._package_manager()
+        return [self._node_root() / name for name, owner in LOCKFILES.items() if owner == manager]
 
     def _package_manager(self) -> str:
         self._method_not_available("_package_manager")
@@ -231,6 +260,22 @@ class BunSpace(BaseNodeSpace):
     def _package_manager(self) -> str:
         return "bun"
 
+    def _get_release_age_files(self, days: int) -> list[ReleaseAgeFile]:
+        files = super()._get_release_age_files(days)
+        if self._package_manager() != "bun":
+            return files
+        return [
+            *files,
+            TomlReleaseAge(
+                self._node_root() / "bunfig.toml",
+                days * SECONDS_PER_DAY,
+                relock=lambda: self._node_run("bun install --lockfile-only"),
+                locks=self._node_locks,
+                table=("install",),
+                name="minimumReleaseAge",
+            ),
+        ]
+
     def _bun_install(self) -> str:
         cwd = project_cwd(self.node_project_dir)
         return BUN_INSTALL if cwd is None else f"{BUN_INSTALL} --cwd {cwd}"
@@ -266,6 +311,20 @@ class NpmSpace(BaseNodeSpace):
 
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         return {**super()._get_required_cli_tools(), "npm": None}
+
+    def _get_release_age_files(self, days: int) -> list[ReleaseAgeFile]:
+        files = super()._get_release_age_files(days)
+        if self._package_manager() != "npm":
+            return files
+        return [
+            *files,
+            NpmrcReleaseAge(
+                self._node_root() / ".npmrc",
+                str(days),
+                relock=lambda: self._node_run("npm install --package-lock-only"),
+                locks=self._node_locks,
+            ),
+        ]
 
     def _npm_install(self) -> str:
         cwd = project_cwd(self.node_project_dir)

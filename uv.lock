@@ -69,6 +69,7 @@ lib = [
     { name = "keyring" },
     { name = "pathspec" },
     { name = "tenacity" },
+    { name = "tomlkit" },
     { name = "zerv-version" },
 ]
 locked = [
@@ -100,7 +101,6 @@ dev = [
     { name = "python-package" },
     { name = "ruff" },
     { name = "toml-sort" },
-    { name = "tomlkit" },
     { name = "ty" },
 ]
 
@@ -125,6 +125,7 @@ requires-dist = [
     { name = "rich", specifier = ">=14.2.0" },
     { name = "rich", marker = "extra == 'locked'", specifier = "==15.0.0" },
     { name = "tenacity", marker = "extra == 'lib'", specifier = ">=9.1.2" },
+    { name = "tomlkit", marker = "extra == 'lib'", specifier = ">=0.15.1" },
     { name = "typer", specifier = ">=0.26.1" },
     { name = "typer", marker = "extra == 'locked'", specifier = "==0.29.5" },
     { name = "typing-extensions", specifier = ">=4.12.0" },
@@ -150,7 +151,6 @@ dev = [
     { name = "python-package", editable = "examples/python-package" },
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "toml-sort", specifier = ">=0.24.3" },
-    { name = "tomlkit", specifier = ">=0.15.1" },
     { name = "ty", specifier = ">=1.2.0" },
 ]
 

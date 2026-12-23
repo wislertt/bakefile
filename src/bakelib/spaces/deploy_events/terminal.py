@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from rich.padding import Padding
 from rich.table import Table
@@ -10,7 +10,7 @@ from bake.ui.style import BOLD_BLUE, BOLD_GREEN
 from bakelib.utils.data_branch import shown_path
 
 from .record import STORAGE_FOLDER
-from .report import Metric, MetricsTable, Report, pruned_head
+from .report import Metric, MetricsTable, Note, Report, pruned_head
 
 _FIGURE = "bold cyan"
 _INDENT = (0, 0, 0, 2)
@@ -54,7 +54,11 @@ def _metrics(table: MetricsTable) -> None:
     width = max(len(metric.name) for metric in table.metrics)
     for metric in table.metrics:
         _echo(Text.assemble(f"  {metric.name:<{width}}  ", _value(metric)))
-    for note in table.notes:
+    _notes(table.notes)
+
+
+def _notes(notes: Iterable[Note]) -> None:
+    for note in notes:
         _note(note.plain)
 
 
@@ -90,9 +94,11 @@ def print_report(report: Report) -> None:
     console.line(_title(report), stderr=False)
     if not report.per_env:
         _echo(Text("No deploys in this month."))
+        _notes(report.notes)
         console.line(stderr=False)
         return
     _echo(Text(report.fix_window_rule, style="dim"))
+    _notes(report.notes)
     for table in report.tables:
         _metrics(table)
     _echo(Text())

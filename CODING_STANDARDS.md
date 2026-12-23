@@ -8,13 +8,9 @@ Mechanical rules live in the automated checks (`bake lint --all-tiers`). This fi
 
 - Multi-line docstrings use NumPy format.
 
-## Library scope
+## Design principles
 
-`src/` holds only general-purpose code. A piece may be opinionated, but any repo can opt into it as it is, and nothing in it names or assumes a specific project. A need specific to particular projects, teams or organisations belongs outside `src/`, in code that subclasses and overrides ours (`docs/site/concepts/sharing-tasks.mdx`). Every part that differs between downstream repos or stacks is a named seam, so extending bakefile never means copying its code or using a private name. A change that needs such a copy has found a missing seam. A managed template or its `.expected` file holds only text that fits any user's repo; a fact about this repo goes in this repo's editable blocks. Review every change under `src/` against these rules.
-
-## Wrapped tools
-
-- Do not reinvent what a wrapped tool already does: use the tool's own command by default, such as `uv sync --frozen` rather than bake tracking a lock hash (wislertt/bakefile#222).
+- Review every change under `src/` against Library scope, and every change against Wrapped tools, both in `docs/reference/design-principles.md`.
 
 ## Migrations
 

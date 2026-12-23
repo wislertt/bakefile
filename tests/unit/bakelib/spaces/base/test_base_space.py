@@ -983,12 +983,15 @@ class TestAddMiseTools:
             assert "dry_run" not in kwargs
 
 
+LOCK = ["mise lock", "mise lock --check"]
+
+
 class TestMiseToolsStep:
     @pytest.mark.parametrize(
         ("files", "expected"),
         [
-            ([".mise.toml"], ["mise lock", "mise install", "mise doctor", "mise list --local"]),
-            (["mise.toml"], ["mise lock", "mise install", "mise doctor", "mise list --local"]),
+            ([".mise.toml"], [*LOCK, "mise install", "mise doctor", "mise list --local"]),
+            (["mise.toml"], [*LOCK, "mise install", "mise doctor", "mise list --local"]),
             ([".mise.toml", "mise.lock"], ["mise install", "mise doctor", "mise list --local"]),
         ],
         ids=["dot-config-no-lock", "config-no-lock", "locked"],

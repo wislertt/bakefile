@@ -75,6 +75,10 @@ def _at(day: int, month: int = 12, hour: int = 0) -> datetime:
     return datetime(2026, month, day, hour, tzinfo=UTC)
 
 
+def _january(day: int) -> datetime:
+    return datetime(2027, 1, day, tzinfo=UTC)
+
+
 def _event(
     kind: str, version: str | None, day: int, month: int = 12, hour: int = 0, **fields: Any
 ) -> DeployEvent:
@@ -1170,6 +1174,307 @@ def _stored_events(
     )
 
 
+def _notes_under(heading: str, events: list[DeployEvent]) -> list[str]:
+    report = render_report(events, DECEMBER, WINDOW, NOW)
+    table = report.split(f"### {heading} (", 1)[1].split("\n##", 1)[0]
+    return [line for line in table.splitlines() if line.startswith("- ")]
+
+
+LEFT_OUT = "- Left out of lead time: "
+UNKNOWN_IN_MONTH = "so the change fail and rework rates may be too low."
+
+ABSENT = "- Release with no deploy stored under its exact version: named by "
+MAY_BE_WRONG = "so the change fail rate, recovery time and rework rate may be wrong."
+MAY_BE_WRONG_AFTER = (
+    "so the change fail rate and recovery time may be wrong if the release deployed in the month."
+)
+
+
+class TestMissingDataNotes:
+    def test_a_dirty_deploy_notes_its_unknown_fixes(self) -> None:
+        events = [_deployed("1.0.0", 2), _deployed("1.0.1", 4, run_id="2", dirty=True)]
+
+        assert _notes_under("default / pypi", events) == [
+            f"{LEFT_OUT}1 dirty deploy, from a tree with uncommitted changes.",
+            f"- Fixes unknown: 1 dirty deploy, {UNKNOWN_IN_MONTH}",
+        ]
+
+    def test_a_dirty_deploy_of_a_non_production_table_notes_only_lead_time(self) -> None:
+        events = [_deployed("1.0.0", 2, env="staging", production=False, dirty=True)]
+
+        assert _notes_under("default / staging", events) == [
+            f"{LEFT_OUT}1 dirty deploy, from a tree with uncommitted changes."
+        ]
+
+    @pytest.mark.parametrize("unknown", [{"dirty": True}, {"lead_time_source": "none"}])
+    def test_a_deploy_after_the_month_with_unknown_fixes_is_noted(
+        self, unknown: dict[str, Any]
+    ) -> None:
+        events = [
+            _deployed("1.0.0", 25),
+            _deployed("1.0.1", 26, run_id="2"),
+            _event("deployed", "1.0.2", 30, run_id="3", time=_january(4), **unknown),
+            _event("deployed", "1.0.3", 30, run_id="4", time=_january(5), **unknown),
+        ]
+
+        assert _notes_under("default / pypi", events) == [
+            "- Fixes unknown: 2 deploys after the month, so the change fail rate may be too low."
+        ]
+
+    @pytest.mark.parametrize(
+        "after",
+        [
+            pytest.param({"time": _january(9)}, id="past the fix window of every release"),
+            pytest.param({"unit": "api"}, id="another unit"),
+            pytest.param({"env": "prod"}, id="another env"),
+            pytest.param({"from_pull_request": True}, id="from a pull request"),
+            pytest.param({"production": False}, id="not a release"),
+            pytest.param({"lead_time_source": "git"}, id="fixes known"),
+        ],
+    )
+    def test_a_deploy_after_the_month_that_can_fail_no_release_is_not_noted(
+        self, after: dict[str, Any]
+    ) -> None:
+        late: dict[str, Any] = {
+            "run_id": "2",
+            "time": _january(4),
+            "lead_time_source": "none",
+        } | after
+        events = [_deployed("1.0.0", 25), _event("deployed", "1.0.1", 30, **late)]
+
+        assert _notes_under("default / pypi", events) == []
+
+    def test_the_repo_total_notes_what_its_own_figures_lack(self) -> None:
+        events = [
+            _deployed("1.0.0", 20, unit="api"),
+            _event("check-failed", "1.0.0", 20, hour=1, unit="api"),
+            _deployed("1.0.0", 20, unit="web", lead_time_source="none"),
+            _deployed("1.0.1", 21, unit="web", run_id="2", dirty=True),
+            _event("deployed", "1.0.2", 30, unit="web", run_id="3", time=_january(2), dirty=True),
+        ]
+
+        gaps = [
+            f"{LEFT_OUT}1 deploy with `lead_time_source: none`.",
+            f"- Fixes unknown: 1 deploy with `lead_time_source: none`, {UNKNOWN_IN_MONTH}",
+            f"{LEFT_OUT}1 dirty deploy, from a tree with uncommitted changes.",
+            f"- Fixes unknown: 1 dirty deploy, {UNKNOWN_IN_MONTH}",
+            "- Fixes unknown: 1 deploy after the month, so the change fail rate may be too low.",
+        ]
+        assert _notes_under("Repo total", events) == gaps
+        assert _notes_under("web / pypi", events) == gaps
+        assert _notes_under("api / pypi", events) == ["- Not recovered yet: 1.0.0."]
+
+    def test_fixes_and_checks_of_a_release_with_no_stored_deploy_are_noted(self) -> None:
+        events = [
+            _deployed("1.1.0", 5, fixes=("v1.0.0", "v1.0.1")),
+            _deployed("1.1.1", 6, run_id="2", fixes=("v1.1.0",)),
+            _event("check-passed", "1.1.1", 6, hour=1, run_id="2"),
+            _event("check-failed", "1.0.9", 7, run_id="3"),
+        ]
+
+        assert _notes_under("default / pypi", events) == [
+            f"{ABSENT}2 fixes and 1 check, {MAY_BE_WRONG}"
+        ]
+
+    def test_a_fix_after_the_month_of_a_release_with_no_stored_deploy_is_noted(self) -> None:
+        fix: dict[str, Any] = {"run_id": "2", "fixes": ("v1.0.1",)}
+        events = [
+            _deployed("1.0.0", 2),
+            _event("deployed", "1.0.2", 30, time=_january(14), **fix),
+            _event("deployed", "1.0.3", 30, time=_january(16), **fix),
+        ]
+
+        assert _notes_under("default / pypi", events) == [
+            f"{ABSENT}1 fix after the month, {MAY_BE_WRONG_AFTER}"
+        ]
+
+    def test_a_check_after_the_month_of_a_release_with_no_stored_deploy_is_noted(self) -> None:
+        events = [
+            _deployed("1.0.0", 2),
+            _event("check-failed", "1.0.1", 30, time=_january(1)),
+            _event("check-passed", "1.0.1", 30, time=_january(14)),
+            _event("check-passed", "1.0.1", 30, time=_january(15)),
+        ]
+
+        assert _notes_under("default / pypi", events) == [
+            f"{ABSENT}2 checks after the month, {MAY_BE_WRONG_AFTER}"
+        ]
+
+    def test_an_absent_release_named_in_and_after_the_month_gets_a_note_for_each(self) -> None:
+        events = [
+            _deployed("1.1.0", 5, fixes=("v1.0.0",)),
+            _event("check-failed", "1.0.9", 30, time=_january(3)),
+        ]
+
+        assert _notes_under("default / pypi", events) == [
+            f"{ABSENT}1 fix, {MAY_BE_WRONG}",
+            f"{ABSENT}1 check after the month, {MAY_BE_WRONG_AFTER}",
+        ]
+
+    def test_a_fix_of_a_release_stored_only_with_build_metadata_is_noted(self) -> None:
+        events = [_deployed("1.0.0+b1", 2), _deployed("1.0.1", 3, run_id="2", fixes=("v1.0.0",))]
+
+        assert _notes_under("default / pypi", events) == [f"{ABSENT}1 fix, {MAY_BE_WRONG}"]
+
+    def test_a_fix_of_another_unit_or_before_the_month_is_not_noted(self) -> None:
+        events = [
+            _deployed("0.9.0", 20, month=11, fixes=("v0.8.0",)),
+            _event("check-failed", "0.8.0", 21, month=11),
+            _deployed("1.0.0", 2, run_id="2", fixes=("api@v3.0.0",)),
+        ]
+
+        assert _notes_under("default / pypi", events) == []
+
+    def test_a_non_production_table_notes_only_the_checks_of_an_absent_release(self) -> None:
+        staging: dict[str, Any] = {"env": "staging", "production": False}
+        events = [
+            _deployed("1.1.0", 5, fixes=("v1.0.0",), **staging),
+            _event("check-failed", "1.0.0", 5, run_id="2", **staging),
+        ]
+
+        assert _notes_under("default / staging", events) == [f"{ABSENT}1 check, {MAY_BE_WRONG}"]
+
+    def test_a_fix_window_runs_from_the_first_deploy_of_a_version(self) -> None:
+        events = [
+            _deployed("1.0.0", 10),
+            _deployed("1.0.0", 30, run_id="2"),
+            _event("deployed", "1.0.1", 30, run_id="3", time=_january(4), lead_time_source="none"),
+        ]
+
+        assert _notes_under("default / pypi", events) == []
+
+
+MISSING_THERE = "so the report may be missing a deploy of the month there."
+
+
+class TestAbsentReleasesOutsideTheTables:
+    def test_a_unit_and_env_with_no_deploy_in_the_month_is_noted_once_per_report(self) -> None:
+        prod: dict[str, Any] = {"unit": "web", "env": "prod"}
+        events = [
+            _deployed("1.0.0", 2),
+            _event("check-failed", "0.9.0", 3),
+            _event("check-failed", "2.0.0", 4, **prod),
+            _event("check-passed", "2.0.0", 30, time=_january(3), **prod),
+            _event("deployed", "2.0.1", 30, time=_january(4), fixes=("v2.0.0",), **prod),
+            _event("check-failed", "2.0.0", 4, unit="web", env="staging", production=False),
+        ]
+
+        report = render_report(events, DECEMBER, WINDOW, NOW)
+
+        assert (
+            "within 14 days of it.\n"
+            "\n"
+            f"{ABSENT}1 fix and 3 checks in web / prod, web / staging, {MISSING_THERE}\n"
+            "\n"
+            "### default / pypi (production)\n"
+        ) in report
+        assert report.count(ABSENT) == 2
+        assert _notes_under("default / pypi", events) == [f"{ABSENT}1 check, {MAY_BE_WRONG}"]
+
+    def test_a_month_with_no_deploy_at_all_still_notes_them(self) -> None:
+        report = render_report(
+            [_event("check-failed", "1.0.0", 4)], DECEMBER, WINDOW, datetime(2027, 3, 1, tzinfo=UTC)
+        )
+
+        assert report == (
+            "## Deploy report for 2026-12: Final figures\n"
+            "\n"
+            "No deploys in this month.\n"
+            "\n"
+            f"{ABSENT}1 check in default / pypi, {MISSING_THERE}\n"
+        )
+
+    def test_a_fix_after_a_month_of_only_pull_request_pre_releases_is_noted(self) -> None:
+        events = [
+            _deployed("1.1.0-rc.1", 5, production=False, event_name="pull_request"),
+            _event("deployed", "1.1.0", 30, time=_january(3), run_id="2", fixes=("v1.0.0",)),
+        ]
+
+        report = render_report(events, DECEMBER, WINDOW, NOW)
+
+        assert _notes_under("default / pypi", events) == []
+        assert f"\n{ABSENT}1 fix in default / pypi, {MISSING_THERE}\n" in report
+
+    def test_what_a_production_table_leaves_out_is_noted_at_the_top(self) -> None:
+        events = [
+            _deployed("1.1.0", 5, unit="api", fixes=("v1.0.0",)),
+            _event("check-failed", "1.2.0-rc.1", 6, unit="api", production=False),
+            _deployed("2.0.0", 5, unit="web"),
+        ]
+
+        report = render_report(events, DECEMBER, WINDOW, NOW)
+
+        assert f"\n{ABSENT}1 check in api / pypi, {MISSING_THERE}\n" in report
+        assert report.count(ABSENT) == 3
+        assert _notes_under("Repo total", events) == [f"{ABSENT}1 fix, {MAY_BE_WRONG}"]
+        assert _notes_under("api / pypi", events) == [f"{ABSENT}1 fix, {MAY_BE_WRONG}"]
+        assert _notes_under("web / pypi", events) == []
+
+    @pytest.mark.parametrize(
+        "month",
+        [
+            pytest.param([_deployed("1.1.0", 10, run_id="7")], id="released"),
+            pytest.param(
+                [_deployed("1.1.0-rc.1", 10, run_id="7", production=False)], id="pre-release-only"
+            ),
+            pytest.param([], id="no-deploy"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("release_at", "named_at"),
+        [
+            pytest.param(_at(2), _at(20), id="in-month"),
+            pytest.param(_at(28), _january(5), id="in-window-after"),
+            pytest.param(_at(25, 11), _at(5), id="earlier-release-in-month"),
+            pytest.param(_at(25, 11), _january(5), id="earlier-release-in-window-after"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("suffix", "gaps"),
+        [
+            pytest.param("", 0, id="stored-exact"),
+            pytest.param("+b1", 1, id="stored-other-build"),
+            pytest.param(None, 1, id="not-stored"),
+        ],
+    )
+    @pytest.mark.parametrize("named_by", ["fix", "check", "pre-release check"])
+    def test_every_gap_is_named_exactly_once(
+        self,
+        month: list[DeployEvent],
+        release_at: datetime,
+        named_at: datetime,
+        suffix: str | None,
+        gaps: int,
+        named_by: str,
+    ) -> None:
+        production = named_by != "pre-release check"
+        version = "1.0.0" if production else "1.0.0-rc.1"
+        naming: dict[str, Any] = {"time": named_at, "production": production, "run_id": "2"}
+        events = [*month]
+        if suffix is not None:
+            stored: dict[str, Any] = {"time": release_at, "production": production}
+            events.append(_deployed(version + suffix, 1, **stored))
+        if named_by == "fix":
+            events.append(_deployed("1.0.1", 1, fixes=("v1.0.0",), **naming))
+        else:
+            events.append(_event("check-failed", version, 1, **naming))
+
+        report = render_report(events, DECEMBER, WINDOW, NOW)
+
+        assert report.count(ABSENT) == gaps
+        assert report.count(f"{ABSENT}1 {named_by.split()[-1]}") == gaps
+
+    def test_a_check_of_a_stored_release_or_outside_the_fix_window_is_not_noted(self) -> None:
+        events = [
+            _deployed("1.0.0", 20, month=11),
+            _event("check-passed", "1.0.0", 4),
+            _event("check-failed", "0.9.0", 30, month=11),
+            _event("check-failed", "0.9.0", 30, time=_january(15)),
+        ]
+
+        assert ABSENT not in render_report(events, DECEMBER, WINDOW, NOW)
+
+
 def test_report_renders_every_metric_and_note() -> None:
     untimed = Change(pr=2, first_commit_time=None, source="pull-request")
     late = Change(pr=3, first_commit_time=_at(6) - timedelta(minutes=90), source="merge")
@@ -1202,7 +1507,7 @@ def test_report_renders_every_metric_and_note() -> None:
         "\n"
         "- Left out of lead time: 1 deploy with `lead_time_source: none`.\n"
         "- Fixes unknown: 1 deploy with `lead_time_source: none`, "
-        "so the change fail rate may be too low.\n"
+        "so the change fail and rework rates may be too low.\n"
         "- Left out of lead time: 1 change with no first-commit time.\n"
         "- Not recovered yet: 1.0.2.\n"
         "\n"

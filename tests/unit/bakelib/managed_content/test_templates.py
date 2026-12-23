@@ -8,6 +8,7 @@ from bake.cli.common.context import context
 from bakelib.factories import (
     BAKEFILE_TOPIC,
     BaseFactory,
+    DesignPrinciplesFactory,
     GlossaryTopic,
     LocalMarkdownTrackerFactory,
     ZervFlowFactory,
@@ -50,6 +51,7 @@ from bakelib.spaces.github_settings import (
     GitHubSettingsSpace,
     ZervFlowGitHubSettingsSpace,
 )
+from bakelib.spaces.misc import RenovateSpace
 from bakelib.spaces.node import BunSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace
@@ -215,6 +217,11 @@ class ZervFlowGatesGitHubSettingsSpace(GitHubSettingsSpace, ZervFlowGatesSpace):
         ]
 
 
+class ReleaseAgeRenovateSpace(RenovateSpace):
+    bake_manage_content = True
+    release_age_days = 1
+
+
 class DvcPreCommitSpace(DvcSpace, PreCommitSpace):
     bake_manage_content = True
 
@@ -258,6 +265,10 @@ class ZervFlowLocalMarkdownFactory(ZervFlowFactory, LocalMarkdownFactory):
 class SharedGlossaryFactory(LocalMarkdownFactory):
     def _get_glossary_topics(self) -> list[GlossaryTopic]:
         return [BAKEFILE_TOPIC]
+
+
+class DesignPrinciplesLocalMarkdownFactory(DesignPrinciplesFactory, LocalMarkdownFactory):
+    pass
 
 
 PIN_LAST_JOB = """\
@@ -340,9 +351,11 @@ SUITE = TemplateSuite(
         ZervFlowPinLastJobSpace,
         CompanySecuritySpace,
         DvcPreCommitSpace,
+        ReleaseAgeRenovateSpace,
         LocalMarkdownFactory,
         ZervFlowLocalMarkdownFactory,
         SharedGlossaryFactory,
+        DesignPrinciplesLocalMarkdownFactory,
     ],
 )
 CASES = SUITE.cases()

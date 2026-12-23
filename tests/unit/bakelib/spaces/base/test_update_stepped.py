@@ -1237,12 +1237,15 @@ def test_post_update_pads_its_rows_to_the_width_update_ended_with(
     }
 
 
+MISE_CHECK = "mise lock --check"
+
+
 @pytest.mark.parametrize(
     ("files", "expected"),
     [
-        ([".mise.toml"], ["mise use 'uv'", "mise lock", "mise upgrade"]),
-        (["mise.toml"], ["mise use 'uv'", "mise lock", "mise upgrade"]),
-        ([".mise.toml", "mise.lock"], ["mise use 'uv'", "mise upgrade"]),
+        ([".mise.toml"], ["mise use 'uv'", "mise lock", MISE_CHECK, "mise upgrade", MISE_CHECK]),
+        (["mise.toml"], ["mise use 'uv'", "mise lock", MISE_CHECK, "mise upgrade", MISE_CHECK]),
+        ([".mise.toml", "mise.lock"], ["mise use 'uv'", "mise upgrade", MISE_CHECK]),
         ([], ["mise use 'uv'", "mise upgrade"]),
     ],
     ids=["dot-config-no-lock", "config-no-lock", "locked", "no-config-mock-writes-none"],

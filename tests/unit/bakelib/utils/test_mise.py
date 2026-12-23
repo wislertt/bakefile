@@ -1,9 +1,22 @@
+import os
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 from bake import Context
-from bakelib.utils._mise import NODE, NODE_SPEC, NPM_BACKEND_PREFIX, add_missing_mise_tools
+from bakelib.utils._mise import (
+    NODE,
+    NODE_SPEC,
+    NPM_BACKEND_PREFIX,
+    add_missing_mise_tools,
+    install_mise_tools,
+    lock_mise_tools,
+    upgrade_mise_tools,
+)
+from tests.utils.runs import record_runs
 
 NPM_OXFMT = f"{NPM_BACKEND_PREFIX}oxfmt"
 
@@ -44,3 +57,170 @@ class TestNodeForNpmTools:
             add_missing_mise_tools(mock_ctx, tools)
 
         assert [call.args[0] for call in run_mock.call_args_list] == expected
+
+
+class TestTrustForReleaseAgeLine:
+    TRUSTED = "MISE_TRUSTED_CONFIG_PATHS"
+    LINE = '[settings]\nminimum_release_age = "1d"\n'
+
+    @pytest.fixture(autouse=True)
+    def repo(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv(self.TRUSTED, raising=False)
+        return tmp_path
+
+    @pytest.mark.parametrize("config", ["mise.toml", ".mise.toml"])
+    def test_every_mise_command_trusts_only_the_config_with_the_line(
+        self, config: str, repo: Path, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (repo / config).write_text(f'{self.LINE}[tools]\nuv = "1"\njq = ["1.7", "1.6"]\n')
+        runs = record_runs(monkeypatch)
+        install_mise_tools(mock_ctx)
+        upgrade_mise_tools(mock_ctx)
+        add_missing_mise_tools(mock_ctx, {"uv"})
+
+        assert {run.cmd for run in runs} == {
+            "mise lock",
+            "mise settings get lockfile",
+            "mise lock --check",
+            "mise install",
+            "mise doctor",
+            "mise list --local",
+            "mise upgrade",
+            "mise use 'uv'",
+        }
+        assert all(run.env == {self.TRUSTED: str(Path.cwd() / config)} for run in runs)
+        assert self.TRUSTED not in os.environ
+
+    def test_paths_the_user_already_trusts_stay_trusted(
+        self, repo: Path, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (repo / "mise.toml").write_text(self.LINE)
+        monkeypatch.setenv(self.TRUSTED, "/elsewhere")
+        runs = record_runs(monkeypatch)
+        upgrade_mise_tools(mock_ctx)
+
+        trusted = f"/elsewhere{os.pathsep}{Path.cwd() / 'mise.toml'}"
+        assert [run.env for run in runs] == [{self.TRUSTED: trusted}] * len(runs)
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            None,
+            '[env]\nFOO = "bar"\n',
+            "[settings]\njobs = 2\n",
+            "not toml",
+            f"{LINE}jobs = 2\n",
+            f'{LINE}[env]\nFOO = "bar"\n',
+            f'{LINE}[tasks.a]\nrun = "x"\n',
+            f'{LINE}[hooks]\nenter = "x"\n',
+            f"{LINE}[tools]\njq = \"{{{{ exec(command='x') }}}}\"\n",
+            f"{LINE}[tools]\njq = [\"{{{{ exec(command='x') }}}}\"]\n",
+            f'{LINE}[tools]\n"{{{{ exec(command=\'x\') }}}}" = "1"\n',
+            f'{LINE}[tools]\njq = {{ version = "1", postinstall = "x" }}\n',
+            f'{LINE}[tools]\n"jq[postinstall=x]" = "1"\n',
+            "[settings]\nminimum_release_age = \"{{ exec(command='x') }}\"\n",
+        ],
+        ids=[
+            "no-config",
+            "env",
+            "other-setting",
+            "broken",
+            "line-and-other-setting",
+            "line-and-env",
+            "line-and-tasks",
+            "line-and-hooks",
+            "line-and-tool-template",
+            "line-and-tool-list-template",
+            "line-and-tool-name-template",
+            "line-and-tool-options",
+            "line-and-tool-name-options",
+            "template-in-the-line",
+        ],
+    )
+    def test_a_config_with_more_than_the_line_and_plain_tools_gets_no_trust(
+        self, text: str | None, repo: Path, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        if text is not None:
+            (repo / "mise.toml").write_text(text)
+        runs = record_runs(monkeypatch)
+        upgrade_mise_tools(mock_ctx)
+
+        assert "mise upgrade" in [run.cmd for run in runs]
+        assert [run.env for run in runs] == [None] * len(runs)
+
+
+@pytest.mark.parametrize(
+    ("lockfile", "checks"), [("false", 0), ("true", 1), ("", 1)], ids=["off", "on", "unset"]
+)
+def test_the_lock_is_checked_unless_mise_says_lockfiles_are_off(
+    lockfile: str,
+    checks: int,
+    tmp_path: Path,
+    mock_ctx: Context,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("mise.toml").write_text('[tools]\nuv = "1"\n')
+    Path("mise.lock").touch()
+    runs = record_runs(monkeypatch, stdout=lockfile)
+    upgrade_mise_tools(mock_ctx)
+
+    assert "mise upgrade" in [run.cmd for run in runs]
+    assert [run.cmd for run in runs].count("mise lock --check") == checks
+
+
+@pytest.mark.parametrize("setup", [install_mise_tools, upgrade_mise_tools, lock_mise_tools])
+@pytest.mark.parametrize(("lockfile", "locks"), [("false", 0), ("", 1)], ids=["off", "unset"])
+def test_a_missing_lock_is_created_unless_mise_says_lockfiles_are_off(
+    setup: Callable[[Context], None],
+    lockfile: str,
+    locks: int,
+    tmp_path: Path,
+    mock_ctx: Context,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("mise.toml").write_text('[tools]\nuv = "1"\n')
+    runs = record_runs(monkeypatch, stdout=lockfile)
+    setup(mock_ctx)
+
+    assert [run.cmd for run in runs].count("mise lock") == locks
+
+
+@pytest.mark.parametrize(
+    ("setup", "lock_exists"),
+    [
+        (install_mise_tools, False),
+        (lock_mise_tools, False),
+        (upgrade_mise_tools, False),
+        (upgrade_mise_tools, True),
+    ],
+    ids=["install", "lock", "upgrade", "upgrade-existing-lock"],
+)
+def test_a_rejected_lock_that_another_mise_lock_completes_passes(
+    setup: Callable[[Context], None],
+    lock_exists: bool,
+    tmp_path: Path,
+    mock_ctx: Context,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("mise.toml").write_text('[tools]\nbun = "1"\nnode = "26"\n')
+    lock = Path("mise.lock")
+    partial, complete = "bun has linux-x64-baseline", "bun and node have linux-x64-baseline"
+    if lock_exists:
+        lock.write_text(partial)
+
+    # mise lock fills only the platforms a lock already has, and bun adds its own to a new one
+    def run(self: Context, cmd: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        _ = self
+        if cmd == "mise lock":
+            lock.write_text(complete if lock.exists() else partial)
+        rejected = cmd == "mise lock --check" and lock.read_text() != complete
+        return subprocess.CompletedProcess(cmd, int(rejected), "", "")
+
+    monkeypatch.setattr(Context, "run", run)
+    setup(mock_ctx)
+
+    assert lock.read_text() == complete

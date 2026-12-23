@@ -1,0 +1,2 @@
+- **Tool economy**: `docs/site/bakelib/spaces.mdx` holds the deploy report's rules in single-line paragraphs of up to about 2,500 characters, so one `grep` for a note's words prints pages of text.
+- **Read**: `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `tests/README.md`, `docs/agents/debrief.md`, `docs/agents/issue-tracker.md`, `docs/agents/domain.md`, `.agents/skills/verify-bakefile/features/deploy-events.md`

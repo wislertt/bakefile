@@ -36,10 +36,22 @@ from bake.utils.settings import (
     PlatformType,
 )
 from bakelib.utils._mise import (
+    MISE_RELEASE_AGE,
     add_missing_mise_tools,
     install_mise_tools,
+    lock_mise_release_age,
+    mise_config,
+    mise_locks,
+    needs_trust_only_for_release_age,
     setup_mise,
     upgrade_mise_tools,
+)
+from bakelib.utils._release_age import (
+    ReleaseAgeFile,
+    ScriptReleaseAge,
+    TomlReleaseAge,
+    WritableReleaseAgeFile,
+    in_days,
 )
 
 from ._lint import _LintSpace
@@ -204,6 +216,68 @@ class _ToolsSpace(_LintSpace):
         self._add_mise_tools()
         upgrade_mise_tools(self.ctx)
 
+    def _get_release_age_files(self, days: int) -> list[ReleaseAgeFile]:
+        files = super()._get_release_age_files(days)
+        if (config := mise_config()) is not None:
+            files.append(
+                TomlReleaseAge(
+                    config,
+                    f"{days}d",
+                    relock=lambda: lock_mise_release_age(self.ctx, config),
+                    locks=mise_locks,
+                    table=("settings",),
+                    name=MISE_RELEASE_AGE,
+                )
+            )
+        bakefile = self.ctx.obj.bakefile_path
+        # uv reads a pyproject.toml beside the script for the script too
+        if (
+            bakefile is not None
+            and self.ctx.obj.is_standalone_bakefile
+            and not (bakefile.parent / "pyproject.toml").exists()
+        ):
+            files.append(
+                ScriptReleaseAge(
+                    bakefile,
+                    in_days(days),
+                    relock=lambda: self.ctx.run("bakefile lock"),
+                    locks=lambda: [bakefile.with_name(f"{bakefile.name}.lock")],
+                    table=("tool", "uv"),
+                    name="exclude-newer",
+                )
+            )
+        return files
+
+    def _write_release_age(self) -> None:
+        for file in self._release_age_files():
+            if not isinstance(file, WritableReleaseAgeFile):
+                continue
+            line = f"{file.key} = {file.wanted!r}"
+            path = file.path.as_posix()
+            value = file.value()
+            if value == file.wanted:
+                continue
+            if value is not None:
+                console.warning(
+                    f"Kept {file.key} = {value!r} in {path}: release_age_days = "
+                    f"{self.release_age_days} needs {file.wanted!r}",
+                    markup=False,
+                )
+                continue
+            if self.ctx.dry_run:
+                console.echo(f"Would add {line} to {path}", highlight=False, markup=False)
+                file.relock()
+                continue
+            file.add_line_and_relock()
+            console.success(f"Added {line} to {path}", markup=False)
+            if file.path == mise_config() and needs_trust_only_for_release_age(file.path):
+                console.echo(
+                    f"Run `mise trust` to use mise by hand here: it asks for trust now that "
+                    f"{path} has [settings]",
+                    highlight=False,
+                    markup=False,
+                )
+
     def _get_install_commands(self) -> list[str]:
         return []
 
@@ -273,6 +347,17 @@ class _ToolsSpace(_LintSpace):
                     self._clean_for_setup_dev,
                     at="project",
                     help="Remove gitignored files but the default excludes",
+                ),
+                **(
+                    {
+                        "release-age": SetupDevStep(
+                            self._write_release_age,
+                            at="project",
+                            help="Add the release_age_days delay to each tool's config file",
+                        )
+                    }
+                    if self.release_age_days is not None
+                    else {}
                 ),
                 **(
                     {"pep723-bakefile-sync": project(self._sync_bakefile_level)}

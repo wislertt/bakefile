@@ -891,6 +891,7 @@ class TestHookComposition:
         lock = tomllib.loads((project / "bake.lock").read_text())
         assert sorted(lock["managed-content"]) == [
             ".gitignore",
+            ".worktreeinclude",
             "left.ts",
             "oxfmt.config.ts",
             "right.ts",
@@ -911,6 +912,7 @@ class TestTemplates:
         [
             (".gitignore", "ignore", f"# {HEADER}"),
             (".dockerignore", "ignore", f"# {HEADER}"),
+            (".worktreeinclude", "ignore", f"# {HEADER}"),
             ("docs/adr/.gitkeep", "ignore", f"# {HEADER}"),
             ("config.yml", "fixed.yml", f"# {HEADER}"),
             ("config.ts", "v1.ts", f"// {HEADER}"),
@@ -2784,7 +2786,7 @@ class ManagedRenovateOnlySpace(RenovateSpace):
     bake_manage_content = True
 
 
-BASE_FILES = {".gitignore", "oxfmt.config.ts"}
+BASE_FILES = {".gitignore", ".worktreeinclude", "oxfmt.config.ts"}
 
 
 class TestGitHubActionsSplit:
@@ -3566,6 +3568,115 @@ class TestGitignoreLines:
         without_scratch = SPACE_LINES.replace(".scratch\n", "")
         text = (project / ".gitignore").read_text()
         assert text.endswith(f"{without_scratch}!.env.example\n\n{REPO_BLOCK}")
+
+
+class LocalFileSpace(ManagedSpace):
+    def _get_local_files(self) -> set[str]:
+        return super()._get_local_files() | {"sub/.env"}
+
+
+def _listed_by_worktree_include(project: Path) -> set[str]:
+    listed = subprocess.run(
+        ["git", "ls-files", "--others", "--ignored", "--exclude-from=.worktreeinclude"],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return set(listed.stdout.splitlines())
+
+
+class TestWorktreeInclude:
+    def test_sync_writes_the_sorted_local_files_and_keeps_the_repo_block(
+        self, ctx: Context, project: Path
+    ) -> None:
+        include = project / ".worktreeinclude"
+        with ctx:
+            ManagedSpace().managed_content_sync()
+            written = include.read_text()
+            include.write_text(f"{written}certs/dev.pem\n")
+            ManagedSpace().managed_content_sync()
+
+        assert written == (
+            f"# {HEADER}\n\n"
+            "# Local files copied into new worktrees; to change them, override _get_local_files()\n"
+            "*.local.md\n*.local.toml\n.claude/settings.local.json\n.env\n.env.local\n"
+            "fnox.local.toml\n\n"
+            "# Never copied from these folders, unless an entry of yours below names the file\n"
+            "!.scratch/**\n!.worktrees/**\n!.claude/worktrees/**\n\n"
+            f"{REPO_BLOCK}"
+        )
+        assert include.read_text() == f"{written}certs/dev.pem\n"
+        assert _lock_entry(project, ".worktreeinclude")["editable"] == {"repo": "certs/dev.pem\n"}
+
+    def test_a_local_file_a_space_adds_is_kept_by_clean_and_copied(
+        self, ctx: Context, project: Path
+    ) -> None:
+        space = LocalFileSpace()
+        with ctx:
+            space.managed_content_sync()
+
+        assert "sub/.env" in space._get_default_exclude_patterns()
+        assert "sub/.env" in (project / ".worktreeinclude").read_text().splitlines()
+
+    def test_git_ignores_every_local_file_under_the_managed_gitignore(
+        self, ctx: Context, project: Path
+    ) -> None:
+        samples = {
+            ".env": ".env",
+            ".env.local": ".env.local",
+            "*.local.toml": "app.local.toml",
+            "*.local.md": "notes.local.md",
+            "fnox.local.toml": "fnox.local.toml",
+            ".claude/settings.local.json": ".claude/settings.local.json",
+        }
+        with ctx:
+            ManagedSpace().managed_content_sync()
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+
+        ignored = subprocess.run(
+            ["git", "-c", "core.excludesFile=", "check-ignore", "--no-index", *samples.values()],
+            cwd=project,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.splitlines()
+
+        assert samples.keys() == ManagedSpace()._get_local_files()
+        assert set(ignored) == set(samples.values())
+
+    def test_git_lists_no_file_in_scratch_or_a_worktree_until_the_repo_block_names_it(
+        self, ctx: Context, project: Path
+    ) -> None:
+        local_files = {
+            ".env",
+            ".env.local",
+            "app.local.toml",
+            "notes.local.md",
+            "fnox.local.toml",
+            ".claude/settings.local.json",
+        }
+        left_out = {
+            ".scratch/.env",
+            ".scratch/task/notes.local.md",
+            ".worktrees/fix/.env",
+            ".worktrees/fix/app.local.toml",
+            ".claude/worktrees/fix/.env",
+            ".claude/worktrees/fix/app.local.toml",
+        }
+        for name in local_files | left_out:
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text("x\n")
+        include = project / ".worktreeinclude"
+        with ctx:
+            ManagedSpace().managed_content_sync()
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+
+        assert _listed_by_worktree_include(project) == local_files
+
+        named = {".scratch/.env", ".worktrees/fix/.env", ".claude/worktrees/fix/.env"}
+        include.write_text("".join([include.read_text(), *(f"{name}\n" for name in sorted(named))]))
+        assert _listed_by_worktree_include(project) == local_files | named
 
 
 SHA_1 = "1" * 40

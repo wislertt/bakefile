@@ -14,6 +14,7 @@
 
 - Read `CODING_STANDARDS.md` before writing code or reviewing a diff.
 - Read `docs/agents/steering.md` before editing a Steering file.
+- Read `docs/reference/design-principles.md` before grilling, writing a spec, or choosing an approach for a feature or bug fix.
 - Read "Gates" in `.agents/skills/verify-bakefile/SKILL.md` before changing a feature that has a page in `.agents/skills/verify-bakefile/features/`: the same PR updates the page.
 - Read `docs/reference/architecture.md` before changing how bake finds, loads or runs a `bakefile.py`.
 - Read `docs/reference/ci-caching.md` before writing a GitHub Actions cache step.
@@ -22,6 +23,7 @@
 - Read `src/bake/ui/README.md` before printing with the `console` helpers.
 - Read `src/bake/ui/logger/README.md` before changing logging config.
 - Read `src/bakelib/factories/README.md` before changing a Factory or a file it manages.
+- Read `src/bakelib/spaces/README.md` before changing a Space or a lint step.
 - Read `tests/README.md` before writing tests or trying a Space with a real `bake` run.
 
 ## Rules
@@ -37,4 +39,4 @@
 - **Triage labels**: canonical names, unchanged. Read `docs/agents/triage-labels.md` before labelling a ticket.
 - **Domain docs**: multi-context. Read `docs/agents/domain.md` before naming a new class, command, option or step, or exploring code.
 - **Debrief**: every session that changes the repo writes one before it reports its work done, unless it has no fact to report. Read `docs/agents/debrief.md` before writing it.
-- **Retro**: read "Running a retro" in `docs/agents/steering.md` before a retro; it replaces steps 2 to 4 of the retro skill, so its step 1 (load `writing-for-agents`) still runs.
+- **Retro**: read "Running a retro" in `docs/agents/steering.md` before acting on "run retro", and follow it. When the `retro` skill is installed, first open its skill file and do its step 1 (load `writing-for-agents`). "Running a retro" replaces its steps 2 to 4. Without the skill, follow "Running a retro" alone.

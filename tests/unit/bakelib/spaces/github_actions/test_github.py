@@ -10,6 +10,7 @@ from bake import Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
+from bake.utils.settings import bake_settings
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.github_actions.space import GitHubActionsSpace
@@ -68,6 +69,10 @@ def _mise_tools_run(tools: list[str], calls: list[tuple[str, dict[str, object]]]
     return capture_run
 
 
+class OutageSpace(GitHubActionsSpace):
+    arbitre_online_strict = False
+
+
 class TestGitHubActionsSpace:
     def test_get_mise_tools_includes_github_tools(self) -> None:
         github_actions_space = GitHubActionsSpace()
@@ -95,14 +100,27 @@ class TestGitHubActionsSpace:
         assert "arbitre --profile pedantic\n" in captured.err
         assert "--online" not in captured.err
 
-    def test_lint_slow_runs_arbitre_online(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    @pytest.mark.parametrize(
+        ("space", "ci", "flag"),
+        [
+            pytest.param(GitHubActionsSpace, False, "--online", id="local"),
+            pytest.param(GitHubActionsSpace, True, "--online=strict", id="ci"),
+            pytest.param(OutageSpace, True, "--online", id="ci-strict-off"),
+        ],
+    )
+    def test_lint_slow_fails_on_skipped_lookups_only_in_ci(
+        self,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        space: type[GitHubActionsSpace],
+        ci: bool,
+        flag: str,
     ) -> None:
-        github_actions_space = GitHubActionsSpace()
+        monkeypatch.setattr(bake_settings, "ci", ci)
         with mock_ctx:
-            github_actions_space.lint(slow=1)
-        captured = capsys.readouterr()
-        assert "arbitre --profile pedantic --online" in captured.err
+            space().lint(slow=1)
+        assert f"arbitre --profile pedantic {flag}\n" in capsys.readouterr().err
 
     def test_lint_leaves_profile_to_config_when_unset(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
@@ -170,9 +188,16 @@ class TestGitHubActionsSpace:
         assert "Would bump action pins in jobs, bakefile.py (dry run)" in err
         assert Path("bakefile.py").read_text() == OLD_JOB
 
+    @pytest.mark.parametrize(("release_age_days", "min_age"), [(None, 3), (0, 0), (1, 1), (7, 7)])
     def test_update_bumps_pin_sources_before_the_workflows(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        release_age_days: int | None,
+        min_age: int,
     ) -> None:
+        monkeypatch.setattr(RepoPinSources, "release_age_days", release_age_days)
         steps: list[str] = []
 
         def record(cmd: str, **_kwargs: object) -> None:
@@ -202,9 +227,9 @@ class TestGitHubActionsSpace:
             RepoPinSources().update(fast=2)
             RepoPinSources().post_update(fast=2)
 
-        assert steps[0] == "actions-up --min-age 3"
+        assert steps[0] == f"actions-up --min-age {min_age}"
         assert steps[1].endswith(" post-update -ff")
-        assert steps[2:] == ["actions-up --yes --min-age 3"]
+        assert steps[2:] == [f"actions-up --yes --min-age {min_age}"]
         assert Path("jobs/lint.yml").read_text() == NEW_JOB
         assert Path("bakefile.py").read_text() == f'JOB = """{NEW_JOB}"""\n'
         err = strip_ansi(capsys.readouterr().err)

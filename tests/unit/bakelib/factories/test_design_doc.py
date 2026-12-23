@@ -1,9 +1,10 @@
 from pathlib import Path
 
-from bakelib import BaseFactory, LocalMarkdownTrackerFactory
+from bakelib import BaseFactory, DesignPrinciplesFactory, LocalMarkdownTrackerFactory
 from bakelib.factories import BAKEFILE_TOPIC, GlossaryTopic
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import BaseSpace
+from tests.unit.bakelib.factories.utils import MyBakebook
 from tests.utils.design_doc import design_doc_differences, list_under
 
 FACTORIES_DIR = Path(__file__).parents[4] / "src" / "bakelib" / "factories"
@@ -11,6 +12,7 @@ DESIGN_DOC_FILES = (
     "README.md",
     "_docs/base-factory.md",
     "_docs/tracker-factory.md",
+    "_docs/design-principles-factory.md",
     "_docs/retro.md",
 )
 GLOSSARY_MAP = "GLOSSARY-MAP.md"
@@ -48,7 +50,7 @@ class PlainSpace(BaseSpace):
     pass
 
 
-class FactoryBakebook(LocalMarkdownTrackerFactory, BaseFactory):
+class FactoryBakebook(DesignPrinciplesFactory, LocalMarkdownTrackerFactory, BaseFactory):
     bake_manage_content = True
 
     # a topic makes bake write the Shared glossary, which the design doc describes
@@ -161,7 +163,7 @@ def test_a_row_that_loses_its_planned_mark_is_compared() -> None:
 
 
 def test_steering_md_carries_the_content_list_of_the_design_doc() -> None:
-    template = FactoryBakebook()._get_managed_files()[STEERING].read_template()
+    template = MyBakebook()._get_managed_files()[STEERING].read_template()
 
     in_doc = list_under(_design_doc(), f"## {CONTENT_LIST}")
     assert "Why a decision was made: an ADR in `docs/adr/`." in in_doc

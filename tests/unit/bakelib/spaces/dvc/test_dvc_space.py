@@ -1,5 +1,6 @@
 import subprocess
 from datetime import date
+from pathlib import Path
 
 import pytest
 import typer
@@ -130,6 +131,26 @@ class TestToolSetup:
         patterns = space._get_default_exclude_patterns()
         assert ".dvc" in patterns
         assert "/**/data" in patterns
+
+    def test_worktree_include_holds_no_clean_only_or_dvc_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        with context(chdir=tmp_path, dry_run=False):
+            DvcSpaceImpl().managed_content_sync()
+
+        lines = (tmp_path / ".worktreeinclude").read_text().splitlines()
+        assert [line for line in lines if line and not line.startswith("#")] == [
+            "*.local.md",
+            "*.local.toml",
+            ".claude/settings.local.json",
+            ".env",
+            ".env.local",
+            "fnox.local.toml",
+            "!.scratch/**",
+            "!.worktrees/**",
+            "!.claude/worktrees/**",
+        ]
 
 
 class TestDvcAdd:
