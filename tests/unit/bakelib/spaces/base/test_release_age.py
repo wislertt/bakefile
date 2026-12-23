@@ -75,6 +75,15 @@ TOOLS = {
     ),
 }
 TOOLS["dot-mise"] = replace(TOOLS["mise"], path=".mise.toml")
+TOOLS["legacy-cargo"] = replace(TOOLS["cargo"], path=".cargo/config")
+TOOLS["uv-toml"] = Tool(
+    PythonSpace,
+    "uv.toml",
+    "# keep\npackage = false # why\n\n[pip]\nstrict = true\n",
+    '# keep\npackage = false # why\nexclude-newer = "1 day"\n\n[pip]\nstrict = true\n',
+    'exclude-newer = "9 days"\n',
+    ("uv lock",),
+)
 
 
 @pytest.fixture(params=list(TOOLS.values()), ids=list(TOOLS))
@@ -201,6 +210,28 @@ def test_setup_dev_creates_a_missing_file(name: str, text: str, runs: list[Run])
     _ = runs
     setup_dev(TOOLS[name].space)
     assert Path(TOOLS[name].path).read_text() == text
+
+
+@pytest.mark.parametrize(
+    ("name", "ignored", "text"),
+    [
+        ("legacy-cargo", ".cargo/config.toml", '[registry]\nglobal-min-publish-age = "1 day"\n'),
+        ("uv-toml", "pyproject.toml", f'{PROJECT}\n[tool.uv]\nexclude-newer = "1 day"\n'),
+    ],
+)
+def test_a_line_in_a_file_the_tool_ignores_does_not_count(
+    name: str, ignored: str, text: str, runs: list[Run]
+) -> None:
+    _ = runs
+    tool = TOOLS[name]
+    file = write(tool.path, tool.before)
+    write(ignored, text)
+    assert lint(tool.space) == 1
+
+    setup_dev(tool.space)
+    assert file.read_text() == tool.after
+    assert Path(ignored).read_text() == text
+    assert not lint(tool.space)
 
 
 @pytest.mark.parametrize("existed", [True, False], ids=["file-existed", "file-created"])

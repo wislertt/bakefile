@@ -240,10 +240,12 @@ class RustSpace(BaseSpace):
         return tools
 
     def _get_release_age_files(self, days: int) -> list[ReleaseAgeFile]:
+        # cargo reads the older name first and ignores config.toml beside it
+        legacy = self._cargo_root() / ".cargo/config"
         return [
             *super()._get_release_age_files(days),
             TomlReleaseAge(
-                self._cargo_root() / ".cargo/config.toml",
+                legacy if legacy.is_file() else legacy.with_name("config.toml"),
                 in_days(days),
                 relock=lambda: self._rust_run("cargo update --workspace"),
                 table=("registry",),

@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 
 PYPROJECT_TOML = "pyproject.toml"
 UV_LOCK = "uv.lock"
+UV_TOML = "uv.toml"
 UV_SYNC = "uv sync --all-extras --all-groups"
 VENV = ".venv"
 WORKSPACE = "${{ github.workspace }}"
@@ -359,13 +360,16 @@ class PythonSpace(BaseSpace):
 
     def _get_release_age_files(self, days: int) -> list[ReleaseAgeFile]:
         root = self._uv_root()
+        # uv ignores [tool.uv] when a uv.toml sits beside the pyproject.toml
+        uv_toml = Path(in_project_dir(root, UV_TOML))
+        has_uv_toml = uv_toml.exists()
         return [
             *super()._get_release_age_files(days),
             TomlReleaseAge(
-                Path(in_project_dir(root, PYPROJECT_TOML)),
+                uv_toml if has_uv_toml else Path(in_project_dir(root, PYPROJECT_TOML)),
                 in_days(days),
                 relock=lambda: self.ctx.run("uv lock", cwd=project_cwd(root)),
-                table=("tool", "uv"),
+                table=() if has_uv_toml else ("tool", "uv"),
                 name="exclude-newer",
             ),
         ]

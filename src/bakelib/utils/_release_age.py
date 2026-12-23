@@ -84,7 +84,7 @@ class TomlReleaseAge(WritableReleaseAgeFile):
 
     @property
     def key(self) -> str:
-        return f"[{'.'.join(self.table)}] {self.name}"
+        return f"[{'.'.join(self.table)}] {self.name}" if self.table else self.name
 
     def _value_in(self, text: str) -> object | None:
         table: Any = tomllib.loads(text)

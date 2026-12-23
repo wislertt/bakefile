@@ -277,3 +277,12 @@ def test_a_repo_with_mise_lockfiles_off_passes_the_lock_check(
         (tmp_path / "mise-config").mkdir()
         (tmp_path / "mise-config" / "config.toml").write_text(off)
     check_mise_lock(ctx)
+
+
+def test_uv_waits_when_a_uv_toml_hides_the_pyproject_table(ctx: Context) -> None:
+    _ = ctx
+    Path("uv.toml").write_text('index-strategy = "first-index"\n')
+    space = OneDaySpace()
+    space._write_release_age()
+    space._check_release_age()
+    assert uv_locked() == OLD
