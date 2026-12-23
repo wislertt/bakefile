@@ -45,8 +45,6 @@ FNOX_COPY_NAME = "new-{store}.local.toml"
 FNOX_CACHE_PROVIDER = "bake-cache-age"
 #: Env override for the cache store; read at call time, not import.
 FNOX_CACHE_FILE_ENV = "BAKE_FNOX_CACHE_FILE"
-# a store entry is `<namespace>__<key>`; any other name would answer a fetch in the remote's place
-FNOX_ENTRY_NAME = re.compile(r"\w*__\w+", re.ASCII)
 #: Files fnox merges into every plain `fnox get`, which git leaves out of a review.
 FNOX_LOCAL_FILES = (FNOX_LOCAL_FILE, f".{FNOX_LOCAL_FILE}")
 # Windows has no path that names a process's stdin
@@ -68,6 +66,8 @@ SEED_SOURCE_ADVICE: dict[SeedSource, str] = {
 
 # fnox prints the code on its first line, or on a line of its own with NO_GRAPHICS set
 FNOX_ERROR_CODE = re.compile(r"^(?:Error|diagnostic code): (fnox(?:::\w+)+)", re.MULTILINE)
+FNOX_CONFIG_NOT_FOUND = "fnox::config::not_found"
+FNOX_SECRET_NOT_FOUND = "fnox::secret::not_found"
 # the codes fnox 1.54.0 has: text shaped like any other code may come from a config
 FNOX_ERROR_CODES = frozenset(
     {
@@ -80,7 +80,7 @@ FNOX_ERROR_CODES = frozenset(
         "fnox::config::default_provider_not_found",
         "fnox::config::error",
         "fnox::config::invalid_toml",
-        "fnox::config::not_found",
+        FNOX_CONFIG_NOT_FOUND,
         "fnox::config::read_failed",
         "fnox::config::remote_write_not_recorded",
         "fnox::config::serialize_failed",
@@ -131,7 +131,7 @@ FNOX_ERROR_CODES = frozenset(
         "fnox::reencrypt::encryption_failed",
         "fnox::scan::secrets_found",
         "fnox::secret::decode_failed",
-        "fnox::secret::not_found",
+        FNOX_SECRET_NOT_FOUND,
         "fnox::secret::read_only",
         "fnox::sync::encryption_failed",
         "fnox::sync::target_unsupported",
@@ -149,7 +149,7 @@ FNOX_FALLBACK_REJECTION = re.compile(
     re.DOTALL,
 )
 FNOX_MISSING_ENTRY_CODES = frozenset(
-    {"fnox::secret::not_found", "fnox::config::not_found", "fnox::profile::not_found"}
+    {FNOX_SECRET_NOT_FOUND, FNOX_CONFIG_NOT_FOUND, "fnox::profile::not_found"}
 )
 NO_CONFIG_REASON = "fnox found no config file"
 # fnox's own text may quote its config or a provider's answer, so bake never shows it
@@ -157,19 +157,19 @@ FNOX_REASONS = {
     "fnox::config::invalid_toml": (
         "a fnox config file is not valid TOML, or holds a value fnox does not accept"
     ),
-    "fnox::config::not_found": NO_CONFIG_REASON,
+    FNOX_CONFIG_NOT_FOUND: NO_CONFIG_REASON,
     "fnox::config::read_failed": "fnox cannot read one of its config files",
     "fnox::config::validation_failed": "fnox refuses its config as not valid",
     "fnox::encryption::age::identity_not_found": "the age key is missing",
     "fnox::encryption::age::identity_read_failed": "the age key file is missing or cannot be read",
     "fnox::not_in_build": "this build of fnox leaves out a feature its config needs",
     "fnox::provider::cli_not_found": "the provider's command-line tool is not installed",
-    "fnox::secret::not_found": "the active fnox profile does not declare the key",
+    FNOX_SECRET_NOT_FOUND: "the active fnox profile does not declare the key",
 }
-FNOX_DOES_NOT_RUN = (
-    "`fnox --version` failed, so bake cannot use fnox here. Run `fnox --version` in a "
-    "terminal to see why, or reinstall fnox (`mise install --force fnox`)"
+FNOX_ADVICE = (
+    "Run `fnox --version` in a terminal to see why, or reinstall fnox (`mise install --force fnox`)"
 )
+FNOX_DOES_NOT_RUN = f"`fnox --version` failed, so bake cannot use fnox here. {FNOX_ADVICE}"
 
 
 def run_fnox(
@@ -211,7 +211,8 @@ def run_fnox(
         msg = _fnox_missing_error()
         raise SecretError(msg) from e
     except OSError as e:
-        raise SecretError(FNOX_DOES_NOT_RUN) from e
+        msg = f"cannot start fnox: {e.strerror}. {FNOX_ADVICE}"
+        raise SecretError(msg) from e
 
 
 @cache
@@ -545,7 +546,7 @@ class FnoxCache(RefreshableCache[CachedT]):
         return self._checked_text("write", self._cache_file()) or self._new_store_text()
 
     def check_usable(self, action: StoreAction) -> None:
-        if action == "delete" and not self._has_cache_file("write"):
+        if action == "delete" and not self._has_cache_file():
             return
         self._text_to_write()
         self._refuse_links_out(self._cache_file())
@@ -619,40 +620,28 @@ class FnoxCache(RefreshableCache[CachedT]):
         logger.debug(
             f"FnoxCache: deleting entry for namespace='{self._namespace}', key='{self._key}'"
         )
-        if self._has_cache_file("write"):
+        if self._has_cache_file():
             with self._write_lock():
-                deleted = self._remove_entry()
-            if deleted:
-                return
-        logger.debug(
-            "FnoxCache: entry not found for deletion "
-            f"(namespace='{self._namespace}', key='{self._key}')"
-        )
+                self._remove_entry()
 
-    def _has_cache_file(self, action: str) -> bool:
+    def _has_cache_file(self) -> bool:
         try:
             self._cache_file().stat()
         except (FileNotFoundError, NotADirectoryError):
             return False
         except OSError as e:
-            raise self._store_error(action, str(e)) from e
+            raise self._store_error("write", str(e)) from e
         return True
 
-    def _remove_entry(self) -> bool:
+    def _remove_entry(self) -> None:
         text = self._checked_text("write", self._cache_file())
         if text is None:
-            return False
-        try:
-            with self._copy_to_swap_in(text) as copy:
-                result = self._fnox("write", ["remove", self._get_full_key()], copy)
-                if result.returncode != 0:
-                    if _is_missing_entry(result.stderr):
-                        raise _NoEntryError
-                    raise self._store_error("write", _failure_reason(result.stderr))
-                self._checked_text("write", copy)
-        except _NoEntryError:
-            return False
-        return True
+            return
+        with self._copy_to_swap_in(text) as copy:
+            result = self._fnox("write", ["remove", self._get_full_key()], copy)
+            if result.returncode != 0 and not _is_missing_entry(result.stderr):
+                raise self._store_error("write", _failure_reason(result.stderr))
+            self._checked_text("write", copy)
 
     def _read(self) -> str | None:
         store = self._cache_file()
@@ -747,10 +736,6 @@ class FnoxCache(RefreshableCache[CachedT]):
             raise self._store_error(action, cause + LOST_KEY_ADVICE.format(cache_file))
 
 
-class _NoEntryError(Exception):
-    pass
-
-
 class _ForeignStoreError(Exception):
     pass
 
@@ -807,10 +792,12 @@ def _parse_store(content: bytes) -> _ParsedStore:
     provider = _table_of(providers.get(FNOX_CACHE_PROVIDER), fields, "its provider")
     match provider:
         case {"type": "age", "key_file": str(key_file), "recipients": [str(recipient)]}:
-            pass
-        case _:
-            msg = "its provider is not `age` with one key file and one recipient"
-            raise _ForeignStoreError(msg)
+            return _ParsedStore(key_file, recipient, _entry_tables(config))
+    msg = "its provider is not `age` with one key file and one recipient"
+    raise _ForeignStoreError(msg)
+
+
+def _entry_tables(config: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     tables = {"secrets": config.get("secrets", {})}
     profiles = config.get("profiles", {})
     for name, profile in _table_of(profiles, set(profiles), "`profiles`").items():
@@ -819,14 +806,19 @@ def _parse_store(content: bytes) -> _ParsedStore:
     for header, entries in tables.items():
         for name, entry in _table_of(entries, set(entries), f"`{header}`").items():
             _check_entry(name, entry)
-    return _ParsedStore(key_file, recipient, tables)
+    return tables
+
+
+def _is_entry_name(name: str) -> bool:
+    # any name but bake's `<namespace>__<key>` would answer a fetch in the remote's place
+    return re.fullmatch(r"\w+", name, re.ASCII) is not None and "__" in name[:-1]
 
 
 def _check_entry(name: str, entry: object) -> None:
     fields = _table_of(entry, {"provider", "value", "env"}, f"entry {name!r}")
     match fields:
         case {"provider": provider, "value": str()} if provider == FNOX_CACHE_PROVIDER:
-            if FNOX_ENTRY_NAME.fullmatch(name) and fields.get("env", False) is False:
+            if _is_entry_name(name) and fields.get("env", False) is False:
                 return
     msg = f"entry {name!r} is not one bake writes"
     raise _ForeignStoreError(msg)
@@ -885,16 +877,14 @@ def _project_root() -> Path:
 
 def _ensure_gitignored(cache_file: Path) -> Path:
     gitignore = cache_file.parent / ".gitignore"
-    if not gitignore.exists():
-        gitignore.write_text(f"{FNOX_GITIGNORE_LINE}\n", encoding="utf-8")
+    rule = FNOX_GITIGNORE_LINE.encode()
+    # bytes, since git takes a file in any encoding
+    content = gitignore.read_bytes() if gitignore.exists() else b""
+    if rule in [line.strip() for line in content.splitlines()]:
         return gitignore
-    content = gitignore.read_text(encoding="utf-8")
-    lines = [line.strip() for line in content.splitlines()]
-    if FNOX_GITIGNORE_LINE in lines:
-        return gitignore
-    with gitignore.open("a", encoding="utf-8") as file:
-        separator = "" if not content or content.endswith("\n") else "\n"
-        file.write(f"{separator}{FNOX_GITIGNORE_LINE}\n")
+    with gitignore.open("ab") as file:
+        separator = b"" if not content or content.endswith(b"\n") else b"\n"
+        file.write(separator + rule + b"\n")
     return gitignore
 
 

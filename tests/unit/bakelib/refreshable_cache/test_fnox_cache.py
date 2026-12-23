@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import shutil
@@ -145,6 +146,12 @@ class TestEnsureGitignored:
         assert content.startswith(b"dist/\r\n.env")
         assert content.splitlines() == [b"dist/", b".env", b"*.local.toml"]
 
+    def test_a_gitignore_that_is_not_utf8_keeps_its_bytes(self, tmp_path: Path) -> None:
+        (tmp_path / ".gitignore").write_bytes(b"caf\xe9/\n")
+        for _ in range(2):
+            _ensure_gitignored(tmp_path / "fnox.local.toml")
+            assert (tmp_path / ".gitignore").read_bytes() == b"caf\xe9/\n*.local.toml\n"
+
     def test_exact_name_does_not_cover_the_copy_of_a_save(self, tmp_path: Path) -> None:
         (tmp_path / ".gitignore").write_text("fnox.local.toml\n")
         _ensure_gitignored(tmp_path / "fnox.local.toml")
@@ -239,13 +246,15 @@ class TestRunFnoxEnv:
 
     @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no executable bit")
     @pytest.mark.parametrize(
-        ("content", "mode"), [("#!/bin/sh\n", 0o644), ("\x01\x02\n", 0o755)], ids=["mode", "format"]
+        ("content", "mode", "code"),
+        [("#!/bin/sh\n", 0o644, errno.EACCES), ("\x01\x02\n", 0o755, errno.ENOEXEC)],
+        ids=["mode", "format"],
     )
     def test_a_fnox_the_system_cannot_start_is_a_plain_error(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: str, mode: int
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: str, mode: int, code: int
     ) -> None:
         _fnox_on_path(monkeypatch, tmp_path, content, mode)
-        with pytest.raises(SecretError, match="bake cannot use fnox here"):
+        with pytest.raises(SecretError, match=f"cannot start fnox: {os.strerror(code)}"):
             run_fnox(["get", "K"])
 
 

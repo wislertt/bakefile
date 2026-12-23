@@ -78,4 +78,5 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 |                                         | `secret-fnox`        | drive                                                                    |
 |                                         | `secret-setup-fnox`  | drive                                                                    |
 |                                         | `secret-errors`      | drive                                                                    |
+|                                         | `secret-attacks`     | drive                                                                    |
 |                                         | `secret-no-leak`     | drive                                                                    |

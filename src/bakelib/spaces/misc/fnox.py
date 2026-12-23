@@ -253,8 +253,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
 
     def _ensure_seed_secrets(self) -> None:
         # callers run _ensure_age_key() first — the store's provider needs it
-        if self.fnox_seed_secrets:
-            check_fnox_runs()
+        check_fnox_runs()
         if self.ctx.dry_run:
             self._report_seed_secrets_dry_run()
             return

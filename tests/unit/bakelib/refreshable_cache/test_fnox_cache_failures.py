@@ -1,5 +1,6 @@
 import errno
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -7,7 +8,7 @@ from typing import Any
 import pytest
 
 from bakelib.refreshable_cache import FnoxCache, SecretError
-from bakelib.refreshable_cache.fnox import fetch_from_fnox
+from bakelib.refreshable_cache.fnox import _age_pubkey, fetch_from_fnox
 from tests.utils.fake_fnox import (
     ERROR_FORMS,
     FAKE_RECIPIENT,
@@ -301,6 +302,50 @@ def test_a_store_that_cannot_be_looked_up_is_unreadable(
             act()
         assert str(store) in caught.value.message
     assert fnox.calls == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="chmod does not lock a folder there")
+def test_a_delete_in_a_folder_that_cannot_be_entered_says_so(
+    monkeypatch: pytest.MonkeyPatch, fnox: FakeFnox, tmp_path: Path
+) -> None:
+    folder = tmp_path / "locked"
+    folder.mkdir()
+    monkeypatch.setattr(FnoxCache, "cache_file", folder / "fnox.local.toml")
+    folder.chmod(0)
+    try:
+        with pytest.raises(SecretError, match=r"cannot write .*Permission denied"):
+            _cache().delete()
+    finally:
+        folder.chmod(0o700)
+    assert fnox.calls == []
+
+
+def test_a_delete_in_an_empty_store_changes_nothing(fnox: FakeFnox, store: Path) -> None:
+    store.write_bytes(b"")
+    _cache().delete()
+    assert store.read_bytes() == b""
+    assert fnox.calls == []
+
+
+def test_a_store_read_without_age_keygen_names_the_store_and_the_install(
+    monkeypatch: pytest.MonkeyPatch, fnox: FakeFnox, store: Path, tmp_path: Path
+) -> None:
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox._age_pubkey", _age_pubkey)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(SecretError, match=r"age-keygen not found.*bake setup-dev") as caught:
+        _cache().get()
+    assert str(store) in caught.value.message
+    assert fnox.calls == []
+
+
+def test_a_refresh_that_fetches_nothing_says_the_stored_entry_cannot_be_read(
+    fnox: FakeFnox, store: Path
+) -> None:
+    fnox.fails["get"] = LOST_KEY[0]
+    cache = FnoxCache(key="MY_KEY", namespace="ns", fetch_fn=lambda: "", cached_type=str)
+    with pytest.raises(SecretError, match="nothing was fetched, and the store cannot be read") as e:
+        cache.refresh()
+    assert str(store) in e.value.message
 
 
 def test_a_store_made_with_another_age_key_file_refuses_a_save(
