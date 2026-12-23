@@ -1,0 +1,5 @@
+- **Information access**: `mise list --local --current --json` names only the file that wins for a tool, and lists `core:rust` as `rust`. With `idiomatic_version_file_enable_tools = ["rust"]` set, it can name `rust-toolchain.toml` itself, with source type `idiomatic-version-file` (mise 2026.12.15, `src/bakelib/utils/_mise.py`).
+- **Information access**: `mise unuse --path <file> rust` removes both `rust` and `core:rust` from the file, whatever their versions, so `_let_the_pin_choose_rust` in `src/bakelib/spaces/rust/space.py` checks both keys before it removes one.
+- **Information access**: with `MISE_OFFLINE=1` and no cached versions, `mise list` leaves out a tool listed as `latest`.
+- **Navigation**: a module that imports `mise_file_listing` by name has to be added to the `no_local_mise_tools` fixture in `tests/unit/conftest.py`, or its unit tests run the real mise on this checkout.
+- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `tests/README.md`
