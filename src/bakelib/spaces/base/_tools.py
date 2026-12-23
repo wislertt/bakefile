@@ -346,7 +346,6 @@ class _ToolsSpace(_LintSpace):
                     at="project",
                     help="Remove gitignored files but the default excludes",
                 ),
-                # alone and before the installs, which read the locks it renews
                 **(
                     {
                         "release-age": SetupDevStep(

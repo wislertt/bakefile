@@ -30,7 +30,6 @@ class ReleaseAgeFile(ABC):
     path: Path
     wanted: str | int
 
-    # latin-1 reads any .npmrc back byte for byte, so no decode error can quote it
     encoding: ClassVar[str] = "utf-8"
 
     @property
@@ -135,6 +134,7 @@ class ScriptReleaseAge(TomlReleaseAge):
 
 @dataclass(frozen=True)
 class NpmrcReleaseAge(WritableReleaseAgeFile):
+    # latin-1 reads any .npmrc back byte for byte, so no decode error can quote it
     encoding: ClassVar[str] = "latin-1"
 
     @property

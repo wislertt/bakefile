@@ -18,7 +18,6 @@ class _LintSpace(_MigrationsSpace):
     release_age_days: ClassVar[int | None] = None
 
     def _get_release_age_files(self, days: int) -> list[ReleaseAgeFile]:
-        # a hook: each Space adds the config file of its own tool
         _ = days
         return []
 
