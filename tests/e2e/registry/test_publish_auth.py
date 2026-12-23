@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.utils.package_leaks import private_values, refuse_leaks
 from tests.utils.startup_e2e import StartupSandbox, build_project_level, venv_command
 
 AUTH_FAILED = "Authentication failed"
@@ -56,9 +57,7 @@ def _bake(sandbox: StartupSandbox, project: Path, *args: str) -> subprocess.Comp
     )
 
 
-def test_a_rejected_token_fails_a_test_pypi_deploy_as_an_auth_failure(
-    sandbox: StartupSandbox,
-) -> None:
+def _test_pypi_probe(sandbox: StartupSandbox) -> Path:
     name = _probe_name()
     project = sandbox.root / name
     project.mkdir()
@@ -71,6 +70,19 @@ def test_a_rejected_token_fails_a_test_pypi_deploy_as_an_auth_failure(
     (project / "bakefile.py").write_text(_bakefile("PythonLibSpace"), encoding="utf-8")
     wheel = _wheel_from(project, sandbox)
     sandbox.run(["uv", "add", "--dev", f"bakefile[lib] @ {wheel.as_posix()}"], cwd=project)
+    # bd builds the same files again just before it uploads them
+    built = _bake(sandbox, project, "build", "--version", "0.0.1")
+    assert built.returncode == 0, built.stdout + built.stderr
+    packages = [*(project / "dist").glob("*.whl"), *(project / "dist").glob("*.tar.gz")]
+    assert len(packages) == 2, packages
+    refuse_leaks(packages, private_values(sandbox.root, project))
+    return project
+
+
+def test_a_rejected_token_fails_a_test_pypi_deploy_as_an_auth_failure(
+    sandbox: StartupSandbox,
+) -> None:
+    project = _test_pypi_probe(sandbox)
     token = f"pypi-AgEIcHlwaS5vcmc{secrets.token_urlsafe(48)}"
 
     result = _bake(
@@ -86,11 +98,7 @@ def test_a_rejected_token_fails_a_test_pypi_deploy_as_an_auth_failure(
     assert AUTH_FAILED in output, output
 
 
-def test_a_rejected_token_fails_a_crates_deploy_as_an_auth_failure(
-    sandbox: StartupSandbox,
-) -> None:
-    if shutil.which("cargo") is None:
-        pytest.skip("cargo is not installed")
+def _crates_probe(sandbox: StartupSandbox) -> Path:
     name = _probe_name()
     project = build_project_level(
         sandbox,
@@ -110,6 +118,18 @@ def test_a_rejected_token_fails_a_crates_deploy_as_an_auth_failure(
     assert "bakefile.py" in crate, crate
     assert "__pycache__" not in crate, crate
     assert ".pyc" not in crate, crate
+    sandbox.run(["cargo", "package", "--allow-dirty", "--no-verify"], cwd=project)
+    packages = (project / "target" / "package").glob("*.crate")
+    refuse_leaks(packages, private_values(sandbox.root, project))
+    return project
+
+
+def test_a_rejected_token_fails_a_crates_deploy_as_an_auth_failure(
+    sandbox: StartupSandbox,
+) -> None:
+    if shutil.which("cargo") is None:
+        pytest.skip("cargo is not installed")
+    project = _crates_probe(sandbox)
     # crates.io rejects a malformed token before checking it; this one has the real format
     token = f"cio{secrets.token_hex(16)}"
 
