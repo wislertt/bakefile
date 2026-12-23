@@ -110,7 +110,7 @@ bake lint             # oxfmt, toml-sort, ruff format, ruff check, ty, deptry
 bake lint -a          # every tier, as CI runs it: adds the locked-pins guard
 ```
 
-Plain `bake setup-dev` needs only mise and runs no Homebrew command. `bake setup-dev -s` also updates the machine's Homebrew packages, on macOS only for now. `bake setup-dev -f` runs only the project steps, for when the tools are already installed.
+Plain `bake setup-dev` needs only mise and runs no Homebrew command. On Linux on Arm, install a C compiler too: `complexipy`, one of this repo's lint tools, has no Python 3.15 wheel there, so uv builds it. `bake setup-dev -s` also updates the machine's Homebrew packages, on macOS only for now. `bake setup-dev -f` runs only the project steps, for when the tools are already installed.
 
 The project uses [uv](https://github.com/astral-sh/uv) for dependency management.
 
