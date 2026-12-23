@@ -34,6 +34,7 @@ from .steps import (
 
 MANAGED_CONTENT_GROUP = "managed-content"
 GITIGNORE = ".gitignore"
+WORKTREE_INCLUDE = ".worktreeinclude"
 SWITCH = "bake_manage_content"
 TURN_ON_MANAGED_CONTENT = f"set `{SWITCH} = True` on your bakebook class in bakefile.py"
 
@@ -67,6 +68,7 @@ class _ManagedContentSpace(_ToolsSpace):
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {
             GITIGNORE: ManagedFile(__package__, "gitignore"),
+            WORKTREE_INCLUDE: ManagedFile(__package__, "worktreeinclude"),
             "oxfmt.config.ts": ManagedFile(__package__, "oxfmt-config.ts"),
         }
 
@@ -110,6 +112,7 @@ class _ManagedContentSpace(_ToolsSpace):
                 self._get_gitignore_upstream(),
             ),
             "gitignore_lines_section": render_lines(self._get_gitignore_lines()),
+            "local_files_section": render_lines(self._get_local_files()),
         }
 
     def _assembled_managed_files(self) -> dict[str, ManagedFile]:

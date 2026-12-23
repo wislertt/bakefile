@@ -18,6 +18,7 @@ from bake import (
 from bakelib import (
     BaseFactory,
     DeployJob,
+    DesignPrinciplesFactory,
     ForeachCommand,
     LintStep,
     LintSteps,
@@ -84,6 +85,7 @@ class MyBakebook(
     MetaBakebook,
     PreCommitSpace,
     LocalMarkdownTrackerFactory,
+    DesignPrinciplesFactory,
     BaseFactory,
 ):
     bake_manage_content = True

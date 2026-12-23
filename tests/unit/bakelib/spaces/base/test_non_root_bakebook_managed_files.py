@@ -58,6 +58,7 @@ class TestNonRootBakebookOnBaseSpace:
 
         assert _files(sub) == []
         assert not (repo / ".gitignore").exists()
+        assert not (repo / ".worktreeinclude").exists()
         assert "managed-content" not in strip_ansi(capsys.readouterr().err)
 
     def test_update_writes_no_repo_level_file_and_runs_no_managed_content_step(
@@ -178,7 +179,7 @@ class TestNonRootBakebookWithOnlyFilesInItsDirectory:
         assert SKIP_LINE not in strip_ansi(capsys.readouterr().err)
 
 
-REPO_LEVEL = [".gitignore", "oxfmt.config.ts"]
+REPO_LEVEL = [".gitignore", ".worktreeinclude", "oxfmt.config.ts"]
 
 
 @pytest.fixture
@@ -249,5 +250,5 @@ class TestRootBakebook:
 
         _setup_dev(ServiceSpace(), context(chdir=root, dry_run=False))
 
-        assert set(_files(root)) >= {".gitignore", "bake.lock", "config.ts", "oxfmt.config.ts"}
+        assert set(_files(root)) >= {"bake.lock", "config.ts", *REPO_LEVEL}
         assert SKIP_LINE not in strip_ansi(capsys.readouterr().err)

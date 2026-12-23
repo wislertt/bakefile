@@ -17,7 +17,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 
 ## Prebuilt spaces
 
-- `BaseSpace` - the shared tasks, plus managed content while the bakebook sets `bake_manage_content = True`: `oxfmt.config.ts` and `.gitignore`, the `mc` commands, the drift check in lint and the sync in setup-dev and update ([Managed content](/bakelib/managed-content))
+- `BaseSpace` - the shared tasks, plus managed content while the bakebook sets `bake_manage_content = True`: `oxfmt.config.ts`, `.gitignore` and `.worktreeinclude`, the `mc` commands, the drift check in lint and the sync in setup-dev and update ([Managed content](/bakelib/managed-content))
 - `PreCommitSpace` - the pre-commit hook tool: installs pre-commit, installs a hook script for every git stage the declared git hooks use, runs `pre-commit autoupdate` in update, and with managed content on manages `.pre-commit-config.yaml`. List it to get git hooks ([Git hooks](/bakelib/managed-content#git-hooks)); root bakebook only
 - `PythonSpace` - Python lint, test, and dev setup (ruff, ty, deptry, pytest)
 - `RustSpace` - Rust lint, tool setup, and update (cargo sort and fmt; clippy with `bake lint -s`; rustup, cargo)
@@ -38,6 +38,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `TrivySpace` - local trivy scan with `bake scan`, kept out of `lint` ([TrivySpace](#trivyspace))
 - `FnoxSpace` - installs `age`, `fnox` and `bws`, makes the age key, swaps in the fnox-backed secret cache and reads seed secrets from `fnox_seed_secrets` ([Secrets](/bakelib/secrets))
 - `BaseFactory` with `LocalMarkdownTrackerFactory` - the agent steering files (`AGENTS.md` with its Agent skills section, `docs/agents/*.md`, the `.claude/CLAUDE.md` link) of a Factory; files-only, root bakebook only ([Factories](/bakelib/factories))
+- `DesignPrinciplesFactory` - an optional Factory part: `docs/reference/design-principles.md`, the pointers to it and a check ([Factories](/bakelib/factories#designprinciplesfactory))
 
 ### General and opinionated Spaces
 
@@ -97,7 +98,7 @@ Available commands:
 - `bake lint` - Run oxfmt, toml-sort, ruff format, ruff check, ty, deptry
 - `bake test` - Run pytest with coverage on `tests/unit/`; `-s` adds `tests/integration/`, `-a` adds `tests/e2e/` ([Test steps](#test-steps))
 - `bake test-integration`, `bake test-e2e`, `bake test-all` - Shortcuts for `bake test --tier integration`, `--tier e2e` and `-a` ([Test steps](#test-steps))
-- `bake clean` - Clean gitignored files, keeping git repositories and the default excludes (`.env`, `.scratch`, `.local`, `*.local`, `*.local.*`, `.worktrees`, `.claude/worktrees`). `bake clean -a` removes the default excludes too. Bake removes the venv it runs from last and exits right after, so on macOS and Linux a task that calls `clean()` stops there. Windows locks a running Python, so there a helper removes that venv once bake has exited and the task carries on.
+- `bake clean` - Clean gitignored files, keeping git repositories and the default excludes. The default excludes hold the [local files](/bakelib/managed-content#local-files-in-new-worktrees) that new worktrees receive (`.env`, `.env.local`, `*.local.toml`, `*.local.md`, `fnox.local.toml`, `.claude/settings.local.json`). They also hold `.scratch`, `.local`, `*.local`, `*.local.*`, `.worktrees` and `.claude/worktrees`. `bake clean -a` removes the default excludes too. Bake removes the venv it runs from last and exits right after, so on macOS and Linux a task that calls `clean()` stops there. Windows locks a running Python, so there a helper removes that venv once bake has exited and the task carries on.
 - `bake setup-dev` - Setup Python development environment
 - `bake tools` - List development tools
 - `bake update` - Upgrade dependencies (includes uv lock --upgrade)
@@ -512,7 +513,7 @@ These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import
 
 | Phase        | Steps                                                                                                                                           |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pre-format` | `expired-migrations`, `pending-migrations`, `managed-content-drift`, `claude-md-link`, `steering`, `tracker-layout`                             |
+| `pre-format` | `expired-migrations`, `pending-migrations`, `managed-content-drift`, `claude-md-link`, `steering`, `tracker-layout`, `design-principles`        |
 | `format`     | `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`, `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `cargo-sort`, `cargo-fmt`, `lint-script` |
 | `check`      | `ty`, `deptry`, `clippy`, `typecheck-script`, `stray-lockfiles`, `arbitre`, `arbitre-online`, `docs-check`, `dvc-check`                         |
 
@@ -527,6 +528,7 @@ These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import
 | `BaseNodeSpace`                 | `stray-lockfiles`, `lint-script`, `typecheck-script`                                            |                  |
 | `MintlifySpace`                 |                                                                                                 | `docs-check`     |
 | `BaseFactory`                   | `claude-md-link`, `steering`                                                                    |                  |
+| `DesignPrinciplesFactory`       | `design-principles`                                                                             |                  |
 | `LocalMarkdownTrackerFactory`   | `tracker-layout`                                                                                |                  |
 
 \* Planned only for a `bakefile.py` with PEP 723 metadata.

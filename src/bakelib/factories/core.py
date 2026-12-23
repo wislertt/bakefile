@@ -2,7 +2,7 @@ import os
 from collections.abc import Mapping
 from functools import cache, partial
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import typer
 
@@ -40,6 +40,8 @@ TICKET_TRACKER_SLOT = "ticket tracker"
 # each required slot with the variant bakelib ships for it, named when the slot is empty
 REQUIRED_SLOTS: dict[str, str] = {TICKET_TRACKER_SLOT: "LocalMarkdownTrackerFactory"}
 
+OLD_STEERING_ROWS_SEAM = "_get_tracker_steering_rows"
+
 CLAUDE_MD = ".claude/CLAUDE.md"
 CLAUDE_MD_TARGET = os.path.join("..", AGENTS_MD)
 _MISSING = "missing"
@@ -59,6 +61,15 @@ STANDARDS_BODY = "body"
 
 class FactoryPart(BaseSpace):
     # below BaseFactory and every variant, so a variant's override wins in any base order
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        for base in cls.__mro__:
+            if OLD_STEERING_ROWS_SEAM in vars(base):
+                raise BakebookError(
+                    f"{base.__name__}: `{OLD_STEERING_ROWS_SEAM}()` was renamed and is no longer "
+                    "called; rename it to `_get_steering_rows()`"
+                )
+
     def _get_agents_pointers(self) -> dict[str, str]:
         return {}
 
@@ -77,8 +88,14 @@ class FactoryPart(BaseSpace):
     def _get_contributing_tickets(self) -> str | None:
         return None
 
-    def _get_tracker_steering_rows(self) -> list[SteeringRow]:
+    def _get_steering_rows(self) -> list[SteeringRow]:
         return []
+
+    def _get_content_homes(self) -> dict[str, str]:
+        return {}
+
+    def _get_retro_prune_steps(self) -> dict[str, str]:
+        return {}
 
     def _get_debrief_location(self) -> str | None:
         return None
@@ -142,7 +159,13 @@ class BaseFactory(FactoryPart):
         steering = ManagedFile(__package__, "steering.md").take_over_hand_file()
         # the read steps run on into the template's own steps, so no blank line
         steering = _insert_filled(steering, [("retro_read", "{}\n", self._get_retro_read_steps())])
-        rows = [*BAKE_ROWS, *self._get_tracker_steering_rows()]
+        for hook, lines in (
+            ("retro_prune", self._get_retro_prune_steps()),
+            ("homes", self._get_content_homes()),
+        ):
+            if lines:
+                steering = steering.insert(hook, _lines(lines))
+        rows = [*BAKE_ROWS, *self._get_steering_rows()]
         return steering.insert("rows", render_rows(rows))
 
     def _get_glossary_topics(self) -> list[GlossaryTopic]:

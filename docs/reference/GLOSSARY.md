@@ -178,6 +178,10 @@ _Avoid_: adoption, import
 A managed file the project owns by hand: its Spaces still declare it, but bake neither writes, checks nor deletes it.
 _Avoid_: unmanaged file, ejected file
 
+**Local file**:
+A developer's own gitignored file, such as `.env`, that `bake clean` keeps and each new worktree receives a copy of.
+_Avoid_: untracked file, private file
+
 **Drift**:
 A difference between the managed content on disk and what its Spaces would write now.
 _Avoid_: out of sync, stale

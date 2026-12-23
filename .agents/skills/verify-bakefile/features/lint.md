@@ -1,6 +1,6 @@
 # Lint
 
-`bake lint` runs the Space's lint steps: migration and managed-content checks, formatters, linters, type checks and the downstream's own steps.
+`bake lint` runs the Space's lint steps: migration and managed-content checks, a Factory's checks (`steering`, `tracker-layout`, `claude-md-link` and `design-principles`), formatters, linters, type checks and the downstream's own steps.
 
 ## Sub-features
 

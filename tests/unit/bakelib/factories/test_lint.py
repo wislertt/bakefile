@@ -4,6 +4,7 @@ import pytest
 
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
+from bakelib import DesignPrinciplesFactory
 from tests.unit.bakelib.factories.utils import (
     CODING_STANDARDS,
     CONTRIBUTING,
@@ -16,6 +17,10 @@ from tests.unit.bakelib.factories.utils import (
     _lint,
 )
 from tests.utils.stepped import documented_lint_steps, plan_rows
+
+
+class WithDesignPrinciples(DesignPrinciplesFactory, MyBakebook):
+    pass
 
 
 class TestLint:
@@ -57,11 +62,11 @@ class TestLint:
     ) -> None:
         capsys.readouterr()
         with context(chdir=project):
-            MyBakebook().lint(plan=True)
+            WithDesignPrinciples().lint(plan=True)
 
         rows = plan_rows(capsys.readouterr().out)
         documented = documented_lint_steps()
-        for name in ("claude-md-link", "steering", "tracker-layout"):
+        for name in ("claude-md-link", "steering", "tracker-layout", "design-principles"):
             phase, tier, _ = rows[name]
             assert documented[name] == (phase, {tier}), name
 
