@@ -87,6 +87,25 @@ def test_the_report_lists_notes_and_only_the_sources_seen(
     assert "  By source  github-actions 1 · local 1\n" in out
 
 
+def test_the_repo_total_lists_its_missing_data_notes(capsys: pytest.CaptureFixture[str]) -> None:
+    events = [
+        *_two_units(),
+        _deployed("1.2.5", 6, run_id="5", unit="web", env="prod", dirty=True),
+        _event("check-failed", "1.0.0", 6, run_id="6", unit="api", env="prod"),
+    ]
+
+    print_report(build_report(events, DECEMBER, WINDOW, NOW))
+
+    total = capsys.readouterr().out.split("Repo total", 1)[1].split("\n\n", 1)[0]
+    # joined again, as a long note wraps
+    assert " ".join(total.split("  - ", 1)[1].split()) == (
+        "Left out of lead time: 1 dirty deploy, from a tree with uncommitted changes. "
+        "- Fixes unknown: 1 dirty deploy, so the change fail and rework rates may be too low. "
+        "- Release with no stored deploy: named by 1 check, "
+        "so the change fail and rework rates may be wrong."
+    )
+
+
 def test_a_month_without_deploys_says_so(capsys: pytest.CaptureFixture[str]) -> None:
     print_report(build_report([], DECEMBER, WINDOW, NOW))
 

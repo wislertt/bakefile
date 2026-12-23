@@ -94,6 +94,11 @@ class DoraMetrics:
     unreadable_versions: tuple[str, ...] = ()
     dirty_deploys: int = 0
     unlinked_changes: int = 0
+    # deploys after the period that may hold an unread fix of one of its releases
+    later_unknown_fixes: int = 0
+    # those that name a release with no stored deploy
+    absent_release_fixes: int = 0
+    absent_release_checks: int = 0
 
 
 @dataclass(frozen=True)
@@ -432,6 +437,12 @@ class _Versions:
         return event.model_copy(update={"version": rendered})
 
 
+# a pull request's deploy records no fixes: main's deploy of them records them
+def _has_unknown_fixes(deploy: DeployEvent) -> bool:
+    unread = deploy.dirty or deploy.lead_time_source == NO_LEAD_TIME
+    return unread and not is_from_pull_request(deploy)
+
+
 class _History:
     def __init__(
         self,
@@ -444,6 +455,7 @@ class _History:
         events = list(events)
         self.deploys = first_deploys(events)
         self.runs = pair_checks(self.deploys, events)
+        self.checks = [event for event in events if event.kind != "deployed"]
         self.fix_window = fix_window
         self.versions = versions
         self.count_fixes = count_fixes
@@ -503,6 +515,34 @@ class _History:
                 late.append(LateRegression(release, deploy))
         return late
 
+    def later_unknown_fixes(self, period: Period) -> int:
+        if not self.count_fixes:
+            return 0
+        releases = [d for d in self.deploys if period.holds(d.time) and self._first_of_version(d)]
+        return sum(
+            deploy.time >= period.end
+            and _has_unknown_fixes(deploy)
+            and any(
+                pair_of(release) == pair_of(deploy)
+                and deploy.time - release.time <= self.fix_window
+                for release in releases
+            )
+            for deploy in self.deploys
+        )
+
+    # a fix up to one fix window after the period may name a release deployed in it
+    def absent_release_fixes(self, period: Period) -> int:
+        return sum(
+            all(f"v{d.version}" != tag for d in self._same_pair(deploy))
+            for deploy in self.deploys
+            if period.start <= deploy.time < period.end + self.fix_window
+            for tag in self._fixes(deploy)
+        )
+
+    def absent_release_checks(self, period: Period) -> int:
+        stored = {_release(deploy) for deploy in self.deploys}
+        return sum(period.holds(c.time) and _release(c) not in stored for c in self.checks)
+
     def _precedence(self, version: str) -> _Precedence | None:
         rendered = self.versions.semver(version)
         matched = None if rendered is None else _SEMVER.fullmatch(rendered)
@@ -557,6 +597,9 @@ def dora_metrics(
         unreadable_versions=tuple(history.unreadable),
         dirty_deploys=lead.dirty,
         unlinked_changes=lead.unlinked,
+        later_unknown_fixes=history.later_unknown_fixes(period),
+        absent_release_fixes=history.absent_release_fixes(period),
+        absent_release_checks=history.absent_release_checks(period),
     )
 
 
@@ -733,7 +776,14 @@ def _note(*parts: str | Code) -> Note:
     return Note(parts)
 
 
-def _notes(metrics: DoraMetrics, *, production: bool) -> list[Note]:
+_FAILURE_RATES = "change fail and rework rates"
+
+
+def _fixes_unknown(*deploys: str | Code, rates: str) -> Note:
+    return _note("Fixes unknown: ", *deploys, f", so the {rates} may be too low.")
+
+
+def _missing_data_notes(metrics: DoraMetrics, *, production: bool) -> list[Note]:
     notes = []
     if metrics.deploys_without_lead_time:
         deploys = _plural(metrics.deploys_without_lead_time, "deploy", "deploys")
@@ -743,10 +793,8 @@ def _notes(metrics: DoraMetrics, *, production: bool) -> list[Note]:
         # a non-production table counts no fixes
         if production:
             notes.append(
-                _note(
-                    f"Fixes unknown: {deploys} with ",
-                    Code("lead_time_source: none"),
-                    ", so the change fail rate may be too low.",
+                _fixes_unknown(
+                    f"{deploys} with ", Code("lead_time_source: none"), rates=_FAILURE_RATES
                 )
             )
     if metrics.changes_without_time:
@@ -765,17 +813,42 @@ def _notes(metrics: DoraMetrics, *, production: bool) -> list[Note]:
         notes.append(
             _note(f"Left out of lead time: {deploys}, from a tree with uncommitted changes.")
         )
+        if production:
+            notes.append(_fixes_unknown(deploys, rates=_FAILURE_RATES))
+    if metrics.later_unknown_fixes:
+        deploys = _plural(metrics.later_unknown_fixes, "deploy", "deploys")
+        notes.append(_fixes_unknown(f"{deploys} after the month", rates="change fail rate"))
+    named_by = [
+        _plural(count, one, many)
+        for count, one, many in (
+            (metrics.absent_release_fixes, "fix", "fixes"),
+            (metrics.absent_release_checks, "check", "checks"),
+        )
+        if count
+    ]
+    if named_by:
+        notes.append(
+            _note(
+                f"Release with no stored deploy: named by {' and '.join(named_by)}, "
+                f"so the {_FAILURE_RATES} may be wrong."
+            )
+        )
+    if metrics.unreadable_versions:
+        listed = ", ".join(metrics.unreadable_versions)
+        notes.append(
+            _note(f"Left out of the rollback rule: {listed}, which zerv cannot render as SemVer.")
+        )
+    return notes
+
+
+def _outcome_notes(metrics: DoraMetrics) -> list[Note]:
+    notes = []
     if unrecovered := [f.deploy for f in metrics.failures if f.recovered_at is None]:
         versions = ", ".join(str(d.version) for d in unrecovered)
         notes.append(_note(f"Not recovered yet: {versions}."))
     if metrics.late_regressions:
         listed = "; ".join(_late_regression(late) for late in metrics.late_regressions)
         notes.append(_note(f"Late regressions, in neither change fail rate nor rework: {listed}."))
-    if metrics.unreadable_versions:
-        listed = ", ".join(metrics.unreadable_versions)
-        notes.append(
-            _note(f"Left out of the rollback rule: {listed}, which zerv cannot render as SemVer.")
-        )
     return notes
 
 
@@ -827,7 +900,8 @@ def build_report(
         metrics = dora_metrics(held, period, fix_window, production=production, versions=versions)
         heading = f"{pair.unit} / {pair.env}"
         label = "production" if production else _non_production_label(events, pair, period)
-        notes = tuple(_notes(metrics, production=production))
+        missing = _missing_data_notes(metrics, production=production)
+        notes = (*missing, *_outcome_notes(metrics))
         return MetricsTable(heading, production, _metrics(metrics), notes, label)
 
     released = {
@@ -840,7 +914,9 @@ def build_report(
     if len(production) > 1:
         held = [event for event in events if pair_of(event) in production]
         total = dora_metrics(held, period, fix_window, versions=versions)
-        tables.append(MetricsTable("Repo total", True, _metrics(total)))
+        # the outcome notes name versions with no unit, so only the pair tables hold them
+        missing = tuple(_missing_data_notes(total, production=True))
+        tables.append(MetricsTable("Repo total", True, _metrics(total), missing))
     tables += [pair_table(pair, production=True) for pair in production]
     tables += [pair_table(pair, production=False) for pair in per_env if pair not in released]
     return Report(
