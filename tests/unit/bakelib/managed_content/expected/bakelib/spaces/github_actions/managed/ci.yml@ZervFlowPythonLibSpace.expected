@@ -22,7 +22,7 @@ jobs:
         permissions:
             contents: read
             pull-requests: read # read the pre-release label of the pull request
-        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@0b418ccb61ce9fdf61e6f7fb27fd918b895fff14 # v1.0.0
+        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@9b5d87e20e7d71cee917ad574b7d01bf0cfee6b1 # v1.0.2
         with:
             target_label: "pre-release"
             # a run without a pull request, such as a manual one, has no labels
@@ -33,7 +33,7 @@ jobs:
     zerv-versioning:
         name: zerv-versioning
         needs: check-pre-release
-        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@0b418ccb61ce9fdf61e6f7fb27fd918b895fff14 # v1.0.0
+        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@9b5d87e20e7d71cee917ad574b7d01bf0cfee6b1 # v1.0.2
         with:
             schema: >-
                 ${{ (needs.check-pre-release.outputs.is_valid == 'true'
@@ -46,7 +46,7 @@ jobs:
         if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.is_valid == 'true' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
         permissions:
             contents: write # push the pre-release tag
-        uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@0b418ccb61ce9fdf61e6f7fb27fd918b895fff14 # v1.0.0
+        uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@9b5d87e20e7d71cee917ad574b7d01bf0cfee6b1 # v1.0.2
         with:
             tags: '["${{ fromJson(needs.zerv-versioning.outputs.versions).v_semver }}"]'
 
@@ -63,5 +63,16 @@ jobs:
 
     lint:
         uses: $/.github/workflows/lint.yml
+
+    # additional jobs
+
+    # ====================================================
+    # Deployment without environment
+    # ====================================================
+    build:
+        needs: zerv-versioning
+        uses: $/.github/workflows/build.yml
+        with:
+            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
 
     # additional jobs

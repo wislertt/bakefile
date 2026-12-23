@@ -8,7 +8,7 @@ from functools import partial
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import Path
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, get_args
 
 from bake.utils.exceptions import ContextNotAvailableError
 from bakelib.managed_content import (
@@ -28,7 +28,15 @@ from bakelib.spaces.github_settings._declarations import (
 from bakelib.utils import Fetch
 from bakelib.utils.deploy_units import deploy_unit_problem
 
-from ._deploy_jobs import by_workflow, deploy_jobs, deploy_workflow, workflow_path
+from ._deploy_jobs import (
+    BUILD_JOB,
+    VERSIONING_JOB,
+    by_workflow,
+    deploy_jobs,
+    deploy_workflow,
+    downloading_dist,
+    workflow_path,
+)
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
 from .shared_ci import (
     BUILD,
@@ -381,13 +389,23 @@ def _show(block: str, dropped: str, declared: Mapping[str, str]) -> str:
 
 
 def _check_block_jobs(
-    workflow_name: str, declared: Mapping[str, str], blocks: Mapping[str, str], _text: str
+    workflow_name: str,
+    declared: Mapping[str, str],
+    generated_way_out: Mapping[str, str],
+    blocks: Mapping[str, str],
+    _text: str,
 ) -> None:
     seen: dict[str, str] = {}
     # only the section blocks hold jobs; the others are pins
     for block in SECTION_TITLES:
         for match in BLOCK_JOB_KEY.finditer(blocks.get(block, "")):
             job = match["name"]
+            if job in generated_way_out:
+                raise ManagedContentError(
+                    f"zerv flow {workflow_name}: job {job!r} is written in the editable block "
+                    f"{block!r} and also generated; {ONCE_PER_WORKFLOW} "
+                    f"({generated_way_out[job]})"
+                )
             if job in declared:
                 raise ManagedContentError(
                     f"zerv flow {workflow_name}: job {job!r} is written in the editable block "
@@ -428,7 +446,7 @@ _FLOW_OF_SYNC: ContextVar[tuple[object, _Flow] | None] = ContextVar(
     "zerv_flow_of_sync", default=None
 )
 
-CiBuild = Literal["with-deploys", "always"]
+CiBuild = Literal["with-cd", "with-deploys", "always"]
 
 
 class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
@@ -436,7 +454,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
     repo_root_only: ClassVar[bool] = True
     zerv_flow: ClassVar[ZervFlowJobs] = ZERV_FLOW_BASE
     release_branch: ClassVar[str] = "main"
-    ci_build: ClassVar[CiBuild] = "with-deploys"
+    ci_build: ClassVar[CiBuild] = "with-cd"
 
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         # a copy, so no Space or bakebook changes the value another one picked
@@ -449,6 +467,10 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         install_commands = self._get_ci_install_commands()
         registry_jobs = self._get_registry_jobs()
         has_build_workflow = BUILD.path in jobs.workflows
+        if self.ci_build not in get_args(CiBuild):
+            raise ManagedContentError(
+                f"ci_build is {self.ci_build!r}; give one of {list(get_args(CiBuild))}"
+            )
         if self.ci_build == "always" and not has_build_workflow:
             raise ManagedContentError(
                 f"ci_build: 'always' renders the build job, which calls {BUILD.path}, and the "
@@ -457,9 +479,15 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             )
         deploys = self._rendered_deploy_jobs(has_build_workflow=has_build_workflow)
         event_unit = self._deploy_job_unit()
-        for name, workflow_deploys in by_workflow(deploys).items():
+        deploys_of = by_workflow(deploys)
+        cd_builds = bool(downloading_dist(deploys_of["cd"], registry_jobs))
+        for name, workflow_deploys in deploys_of.items():
             workflow: ZervFlowWorkflow = getattr(jobs, name)
             declared = {job.name for section in _sections_of(workflow) for job in section.jobs}
+            # with-cd skips a ci that computes no version, where always fails sync
+            build_always = self.ci_build == "always" or (
+                self.ci_build == "with-cd" and cd_builds and VERSIONING_JOB in declared
+            )
             workflow.deploy_without_env.jobs += [
                 ZervFlowJob(job_name, text)
                 for job_name, text in deploy_jobs(
@@ -468,7 +496,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                     declared,
                     install_commands,
                     registry_jobs,
-                    build_always=name == "ci" and self.ci_build == "always",
+                    build_always=name == "ci" and build_always,
                     event_unit=event_unit,
                 )
             ]
@@ -572,6 +600,21 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         declared = {name: _declared_jobs(name, getattr(jobs, name)) for name in WORKFLOW_PATHS}
         return _Flow(jobs, declared)
 
+    def _generated_way_out(self, workflow: str, jobs: ZervFlowJobs) -> dict[str, str]:
+        generated = any(
+            job.name == BUILD_JOB and f"uses: $/{BUILD.path}\n" in job.text
+            for section in _sections_of(getattr(jobs, workflow))
+            for job in section.jobs
+        )
+        if not generated:
+            return {}
+        way_out = "delete the written job"
+        deploys = [deploy for deploy in self._get_deploy_jobs() if deploy.workflow == workflow]
+        # with-deploys still renders build for a ci deploy that downloads dist
+        if workflow == "ci" and not downloading_dist(deploys, self._get_registry_jobs()):
+            way_out += ', or set `ci_build = "with-deploys"`'
+        return {BUILD_JOB: way_out}
+
     def _declared_zerv_flow_jobs(self, workflow: str) -> Mapping[str, str]:
         return self._flow().declared[workflow]
 
@@ -645,8 +688,14 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                 if written and _template_source(written) != _template_source(declared_file):
                     raise _already_managed(path)
         # two declared jobs of one name raised above; one written in a block shows in the plan
-        checks = {
-            path: partial(_check_block_jobs, name, flow.declared[name])
-            for name, path in WORKFLOW_PATHS.items()
-        }
+        with exit_on_error():
+            checks = {
+                path: partial(
+                    _check_block_jobs,
+                    name,
+                    flow.declared[name],
+                    self._generated_way_out(name, flow.jobs),
+                )
+                for name, path in WORKFLOW_PATHS.items()
+            }
         return replace(content, checks={**content.checks, **checks})
