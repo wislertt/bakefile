@@ -77,8 +77,8 @@ class LocalMarkdownTrackerFactory(BaseTicketTrackerFactory):
             f"Read `{ISSUE_TRACKER_MD}` before reading or writing a spec or ticket."
         )
 
-    def _get_tracker_steering_rows(self) -> list[SteeringRow]:
-        return [*super()._get_tracker_steering_rows(), *STEERING_ROWS]
+    def _get_steering_rows(self) -> list[SteeringRow]:
+        return [*super()._get_steering_rows(), *STEERING_ROWS]
 
     def _get_debrief_location(self) -> str | None:
         return DEBRIEF_LOCATION.read_text(encoding="utf-8")

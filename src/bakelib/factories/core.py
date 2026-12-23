@@ -77,7 +77,7 @@ class FactoryPart(BaseSpace):
     def _get_contributing_tickets(self) -> str | None:
         return None
 
-    def _get_tracker_steering_rows(self) -> list[SteeringRow]:
+    def _get_steering_rows(self) -> list[SteeringRow]:
         return []
 
     def _get_debrief_location(self) -> str | None:
@@ -142,7 +142,7 @@ class BaseFactory(FactoryPart):
         steering = ManagedFile(__package__, "steering.md").take_over_hand_file()
         # the read steps run on into the template's own steps, so no blank line
         steering = _insert_filled(steering, [("retro_read", "{}\n", self._get_retro_read_steps())])
-        rows = [*BAKE_ROWS, *self._get_tracker_steering_rows()]
+        rows = [*BAKE_ROWS, *self._get_steering_rows()]
         return steering.insert("rows", render_rows(rows))
 
     def _get_glossary_topics(self) -> list[GlossaryTopic]:

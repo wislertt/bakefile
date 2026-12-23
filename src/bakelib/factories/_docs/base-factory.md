@@ -221,7 +221,7 @@ A repo adds no term here. A child class may add a topic through the seam.
 | Retro: the close step                           | `BaseFactory`  | fixed     | template                                          |
 | Which home for which content                    | `BaseFactory`  | fixed     | template                                          |
 | Steering map: bake's rows                       | `BaseFactory`  | patterned | hook `rows`, from `BAKE_ROWS` (`steering.py`)     |
-| Steering map: the tracker's rows                | ticket tracker | patterned | hook `rows`, from `_get_tracker_steering_rows()`  |
+| Steering map: the tracker's rows                | ticket tracker | patterned | hook `rows`, from `_get_steering_rows()`          |
 | Steering map: the repo's rows                   | repo           | editable  | block `repo`                                      |
 
 ## `docs/agents/debrief.md`
