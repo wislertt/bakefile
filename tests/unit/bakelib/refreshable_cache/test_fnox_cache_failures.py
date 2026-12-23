@@ -1,13 +1,16 @@
 import errno
+import os
+import stat
 import subprocess
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from bakelib.refreshable_cache import FnoxCache, SecretError
-from bakelib.refreshable_cache.fnox import fetch_from_fnox
+from bakelib.refreshable_cache.fnox import ON_WINDOWS, fetch_from_fnox
 from tests.utils.fake_fnox import (
     ERROR_FORMS,
     FAKE_RECIPIENT,
@@ -212,6 +215,22 @@ def test_ctrl_c_during_a_save_leaves_the_store_and_no_copy(
     assert store.read_text(encoding="utf-8") == empty_store(store.with_name("age.txt"))
 
 
+@pytest.fixture(params=["this-platform", "windows"])
+def file_rules(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    if request.param == "this-platform":
+        return
+    unlink = os.unlink
+
+    def unlink_as_windows_does(path: Path) -> None:
+        if not os.lstat(path).st_mode & stat.S_IWRITE:
+            raise PermissionError(errno.EACCES, "Access is denied", str(path))
+        unlink(path)
+
+    monkeypatch.setattr("os.unlink", unlink_as_windows_does)
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.ON_WINDOWS", True)
+
+
+@pytest.mark.usefixtures("file_rules")
 def test_a_save_replaces_the_copy_a_killed_bake_left(fnox: FakeFnox, store: Path) -> None:
     left = store.with_name("new-fnox.local.toml.local.toml")
     left.write_text("# left behind\n", encoding="utf-8")
@@ -222,12 +241,39 @@ def test_a_save_replaces_the_copy_a_killed_bake_left(fnox: FakeFnox, store: Path
     assert "fake-value" in fnox.saved(store)["ns__MY_KEY"]
 
 
-@pytest.mark.usefixtures("no_store_yet", "fnox")
+@pytest.mark.usefixtures("file_rules", "no_store_yet", "fnox")
 def test_a_first_save_replaces_the_copy_a_killed_bake_left(store: Path) -> None:
     left = store.with_name("new-fnox.local.toml.local.toml")
     left.touch(0o400)
     _cache().set("fake-value")
     assert _files_beside(store) == ["fnox.local.toml"]
+
+
+@pytest.mark.usefixtures("file_rules")
+@pytest.mark.parametrize("verb", ["set", "remove"])
+def test_a_read_only_store_gives_fnoxs_cause_and_leaves_no_copy(
+    fnox: FakeFnox, store: Path, verb: str
+) -> None:
+    store.chmod(0o400)
+    fnox.fails[verb] = "fnox::config::write_failed"
+    with pytest.raises(SecretError, match="fnox::config::write_failed"):
+        _cache().set("fake-value") if verb == "set" else _cache().delete()
+    assert _files_beside(store) == ["fnox.local.toml"]
+    assert not store.stat().st_mode & stat.S_IWRITE
+
+
+@pytest.mark.usefixtures("fnox", "file_rules")
+def test_a_hard_link_in_the_copys_place_leaves_the_other_file_as_it_was(
+    store: Path, tmp_path: Path
+) -> None:
+    other = tmp_path / "other"
+    other.write_text("mine\n", encoding="utf-8")
+    other.chmod(0o400)
+    store.with_name("new-fnox.local.toml.local.toml").hardlink_to(other)
+    with suppress(SecretError):
+        _cache().set("fake-value")
+    assert other.read_text(encoding="utf-8") == "mine\n"
+    assert not other.stat().st_mode & stat.S_IWRITE
 
 
 @pytest.mark.parametrize("act", [lambda: _cache().set("fake-value"), lambda: _cache().delete()])
@@ -250,11 +296,17 @@ def test_the_lock_files_never_hold_the_value(
     seen: list[str] = []
 
     def during(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        seen.extend(file.read_text(encoding="utf-8") for file in locks.iterdir())
+        for file in locks.iterdir():
+            try:
+                seen.append(file.read_text(encoding="utf-8"))
+            except PermissionError:
+                # Windows lets no one read a file while it is locked
+                assert ON_WINDOWS
         return fnox(argv, **kwargs)
 
     monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", during)
     _cache().set("fake-value")
+    seen.extend(file.read_text(encoding="utf-8") for file in locks.iterdir())
     assert seen
     assert "fake-" not in "".join(seen)
 

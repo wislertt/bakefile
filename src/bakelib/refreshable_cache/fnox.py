@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tomllib
@@ -49,8 +50,9 @@ FNOX_CACHE_FILE_ENV = "BAKE_FNOX_CACHE_FILE"
 FNOX_ENTRY_NAME = re.compile(r"\w*__\w+", re.ASCII)
 #: Files fnox merges into every plain `fnox get`, which git leaves out of a review.
 FNOX_LOCAL_FILES = (FNOX_LOCAL_FILE, f".{FNOX_LOCAL_FILE}")
+ON_WINDOWS = sys.platform == "win32"
 # Windows has no path that names a process's stdin
-STORE_ON_STDIN = sys.platform != "win32"
+STORE_ON_STDIN = not ON_WINDOWS
 LOST_KEY_ADVICE = (
     ". If the age key was moved or replaced, restore the old age key, or delete {} and run "
     "`bake setup-fnox`"
@@ -562,8 +564,8 @@ class FnoxCache(RefreshableCache[CachedT]):
         _ensure_gitignored(store)
         copy = store.with_name(FNOX_COPY_NAME.format(store=store.name))
         try:
-            # a killed bake may have left a read-only one
-            copy.unlink(missing_ok=True)
+            # a killed bake may have left one
+            _delete_copy(copy)
             copy.touch(mode=0o600, exist_ok=False)
             copy.write_text(text, encoding="utf-8")
             if store.exists():
@@ -579,7 +581,7 @@ class FnoxCache(RefreshableCache[CachedT]):
             )
             raise self._store_error("write", cause) from e
         finally:
-            copy.unlink(missing_ok=True)
+            _delete_copy(copy)
 
     def _refuse_links_out(self, store: Path) -> None:
         root, gitignore = _project_root().resolve(), store.with_name(".gitignore")
@@ -881,6 +883,18 @@ def _project_root() -> Path:
         if any((candidate / marker).exists() for marker in root_markers):
             return candidate
     return Path.cwd()
+
+
+def _delete_copy(copy: Path) -> None:
+    try:
+        copy.unlink(missing_ok=True)
+    except PermissionError:
+        # Windows deletes no read-only file; a hard link shares that attribute with another file
+        if not ON_WINDOWS or copy.lstat().st_nlink > 1:
+            raise
+        # on Windows os.chmod changes a link itself, while Path.chmod follows it
+        os.chmod(copy, stat.S_IWRITE)
+        copy.unlink(missing_ok=True)
 
 
 def _ensure_gitignored(cache_file: Path) -> Path:
