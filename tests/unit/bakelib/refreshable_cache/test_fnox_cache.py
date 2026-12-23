@@ -11,6 +11,7 @@ import pytest
 
 from bakelib.refreshable_cache import FnoxCache, SecretError
 from bakelib.refreshable_cache.fnox import (
+    STORE_ON_STDIN,
     _age_pubkey,
     _ensure_gitignored,
     _fnox_missing_error,
@@ -263,7 +264,8 @@ class TestArgvShape:
         monkeypatch.setattr("bakelib.refreshable_cache.fnox.run_fnox", fake_run_fnox)
         assert _cache().has_value() is False
         # cmd excludes the binary, same shape as run_uv ("fnox" added inside)
-        assert seen == [["--no-daemon", "-c", "/dev/stdin", "get", "ns__MY_KEY", "--no-defaults"]]
+        store = "/dev/stdin" if STORE_ON_STDIN else str(cache_file)
+        assert seen == [["--no-daemon", "-c", store, "get", "ns__MY_KEY", "--no-defaults"]]
 
     def test_set_sends_the_value_on_stdin(
         self, monkeypatch: pytest.MonkeyPatch, cache_file: Path

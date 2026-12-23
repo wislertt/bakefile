@@ -949,7 +949,8 @@ def test_another_age_key_file_for_an_existing_store_is_refused(fnox_project: Fno
     )
 
     error = _error(fnox_project.bake("secret", "set", KEY, stdin="fake-new"))
-    for path in (fnox_project.key_file, other, fnox_project.cache_file):
+    # the store holds its key path with forward slashes, on Windows too
+    for path in (fnox_project.key_file.as_posix(), other, fnox_project.cache_file):
         assert str(path) in error
 
     bakefile.write_text(original)

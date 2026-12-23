@@ -111,7 +111,8 @@ class FakeFnox:
                 return subprocess.CompletedProcess(argv, 0, self.remote[argv[3]], "")
             rejection = self.rejection or self.error_form.format(code=AUTH_FAILED)
             return subprocess.CompletedProcess(argv, 1, "", rejection)
-        text = input if argv[3] == "/dev/stdin" else Path(argv[3]).read_text(encoding="utf-8")
+        file = Path(argv[3])
+        text = input if file == Path("/dev/stdin") else file.read_text(encoding="utf-8")
         assert text is not None
         verb, key, *_flags = argv[4:]
         if code := self.fails.get(verb):

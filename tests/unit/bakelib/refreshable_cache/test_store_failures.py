@@ -258,7 +258,7 @@ class _Book(SecretUtils):
 def test_set_del_and_refresh_without_a_keyring_show_one_error(args: list[str]) -> None:
     keyring.set_keyring(NoKeyring())
     result = runner.invoke(_Book()._app, ["secret", *args], input=FAKE_VALUE, obj=context().obj)
-    output = " ".join(strip_ansi(result.output).split())
+    output = " ".join(strip_ansi(result.output).replace("│", " ").split())
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert "KeyringCache: No recommended backend was available." in output

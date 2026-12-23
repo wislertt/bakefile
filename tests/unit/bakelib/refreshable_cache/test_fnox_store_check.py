@@ -319,7 +319,7 @@ def test_a_read_uses_the_content_bake_checked(
 
     monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", swap)
     assert _cache().get() == "fake-value"
-    assert fnox.calls[-1][3] == ("/dev/stdin" if on_stdin else str(store))
+    assert fnox.calls[-1][3] == str(Path("/dev/stdin") if on_stdin else store)
     assert fnox.inputs[-1] == (checked if on_stdin else "")
 
 
