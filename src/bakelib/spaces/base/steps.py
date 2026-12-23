@@ -27,7 +27,7 @@ PLATFORM_TIER: SetupDevTier = "platform"
 TOOLS_TIER: SetupDevTier = "tools"
 # the names bakelib's own steps hold; a step of another Space that runs the same tool takes its name
 BREW_MACHINE_LOCK = "brew"
-RUSTUP_MACHINE_LOCK = "rustup"
+MISE_MACHINE_LOCK = "mise"
 FNOX_MACHINE_LOCK = "fnox"
 DIST_DOWNLOAD_DIRS: dict[DistDownload, str] = {"merged": "dist", "by-target": "artifacts"}
 # a run with no pull request, such as a push, a manual or a scheduled one, is the repo's own
@@ -118,9 +118,9 @@ class OptIn:
 PLATFORM_PHASE = "platform"
 PROJECT_PHASE = "project"
 SETUP_DEV_PHASES = ("pre", PLATFORM_PHASE, "tools", PROJECT_PHASE, "post")
-# cheapest first: -f drops platform, -ff drops tools too
+# cheapest first
 SETUP_DEV_TIERS: tuple[SetupDevTier, ...] = get_args(SetupDevTier)
-SETUP_DEV_DEFAULT_TIER = PLATFORM_TIER
+SETUP_DEV_DEFAULT_TIER = TOOLS_TIER
 
 
 @dataclass(frozen=True)

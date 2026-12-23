@@ -14,7 +14,7 @@ from bake.utils.settings import bake_settings
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.github_actions.space import GitHubActionsSpace
-from bakelib.utils._mise import local_mise_tools
+from bakelib.utils._mise import local_mise_tools, mise_file_listing
 from tests.utils.cli import exit_code
 from tests.utils.post_update import PostUpdateProcess
 
@@ -63,7 +63,9 @@ def _mise_tools_run(tools: list[str], calls: list[tuple[str, dict[str, object]]]
     def capture_run(cmd: str, **kwargs: object) -> object:
         calls.append((cmd, kwargs))
         result = MagicMock()
-        result.stdout = json.dumps({tool: {} for tool in tools})
+        result.stdout = json.dumps(
+            {tool: [{"source": {"path": str(Path.cwd() / "mise.toml")}}] for tool in tools}
+        )
         return result
 
     return capture_run
@@ -288,11 +290,12 @@ class TestGitHubActionsSpace:
 
 
 class TestMoveToArbitreMigration:
-    @pytest.fixture(autouse=True)
-    def real_local_mise_tools(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.fixture
+    def real_mise_file_listing(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
-            "bakelib.spaces.github_actions.space.local_mise_tools", local_mise_tools
+            "bakelib.spaces.github_actions.space.mise_file_listing", mise_file_listing
         )
+        monkeypatch.setattr("bakelib.utils._mise.shutil.which", lambda name: f"/bin/{name}")
 
     def test_declared_by_github_actions_space(self) -> None:
         migrations = GitHubActionsSpace().collect_migrations()
@@ -306,9 +309,10 @@ class TestMoveToArbitreMigration:
             assert local_mise_tools(mock_ctx) == set()
         run.assert_not_called()
 
-    @pytest.mark.parametrize("old_tool", ["actionlint", "jactionlint"])
+    @pytest.mark.usefixtures("real_mise_file_listing")
+    @pytest.mark.parametrize(("old_tool", "lookups"), [("actionlint", 1), ("jactionlint", 2)])
     def test_applies_while_an_old_linter_is_a_local_mise_tool(
-        self, old_tool: str, mock_ctx: Context
+        self, old_tool: str, lookups: int, mock_ctx: Context
     ) -> None:
         migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
         calls: list[tuple[str, dict[str, object]]] = []
@@ -320,19 +324,26 @@ class TestMoveToArbitreMigration:
         ):
             assert migration.check(mock_ctx)
 
-        assert calls == [
-            (
-                "mise list --local --current --json",
-                {
-                    "stream": False,
-                    "echo": False,
-                    "capture_output": True,
-                    "clean_capture_output": False,
-                    "dry_run": False,
-                },
-            )
-        ]
+        assert (
+            calls
+            == [
+                (
+                    "mise list --local --current --json",
+                    {
+                        "stream": False,
+                        "echo": False,
+                        "capture_output": True,
+                        "clean_capture_output": False,
+                        "dry_run": False,
+                        "cwd": None,
+                        "env": None,
+                    },
+                )
+            ]
+            * lookups
+        )
 
+    @pytest.mark.usefixtures("real_mise_file_listing")
     def test_does_not_apply_once_moved_to_arbitre(self, mock_ctx: Context) -> None:
         migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
         calls: list[tuple[str, dict[str, object]]] = []
@@ -349,11 +360,19 @@ class TestMoveToArbitreMigration:
         [
             (
                 {"actionlint"},
-                ["mise unuse actionlint", "mise use 'arbitre'", "mise use 'shellcheck'"],
+                [
+                    "mise unuse --path mise.toml actionlint",
+                    "mise use 'arbitre'",
+                    "mise use 'shellcheck'",
+                ],
             ),
             (
                 {"actionlint", "jactionlint", "shellcheck"},
-                ["mise unuse actionlint", "mise unuse jactionlint", "mise use 'arbitre'"],
+                [
+                    "mise unuse --path mise.toml actionlint",
+                    "mise unuse --path mise.toml jactionlint",
+                    "mise use 'arbitre'",
+                ],
             ),
             ({"arbitre", "shellcheck"}, []),
         ],
@@ -369,7 +388,8 @@ class TestMoveToArbitreMigration:
         # mise list reads the real machine even in dry-run
         monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", lambda _ctx: listed)
         monkeypatch.setattr(
-            "bakelib.spaces.github_actions.space.local_mise_tools", lambda _ctx: listed
+            "bakelib.spaces.github_actions.space.mise_file_listing",
+            lambda _ctx, tool: Path("mise.toml") if tool in listed else None,
         )
         migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
 
@@ -380,6 +400,36 @@ class TestMoveToArbitreMigration:
         ran = [line.split(" ", 1)[1] for line in err.splitlines() if line.startswith(MARKS.cmd)]
         assert ran == expected
 
+    @pytest.mark.usefixtures("real_mise_file_listing")
+    def test_only_the_repo_s_own_configs_lose_an_old_linter(
+        self, mock_ctx: Context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        monkeypatch.chdir(repo)
+        files = [repo / "mise.local.toml", repo / ".mise.toml", tmp_path / "mise.toml"]
+        changes: list[str] = []
+
+        def run(cmd: str, **_: object) -> MagicMock:
+            if cmd.startswith("mise unuse"):
+                changes.append(cmd)
+                files.pop(0)
+            # mise names only the file that wins
+            listed = {"actionlint": [{"source": {"path": str(files[0])}}]}
+            return MagicMock(stdout=json.dumps(listed))
+
+        migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
+        with mock_ctx, patch.object(mock_ctx, "run", side_effect=run):
+            assert migration.check(mock_ctx)
+            migration.apply(mock_ctx)
+            assert not migration.check(mock_ctx)
+
+        assert changes == [
+            "mise unuse --path mise.local.toml actionlint",
+            "mise unuse --path .mise.toml actionlint",
+        ]
+
+    @pytest.mark.usefixtures("real_mise_file_listing")
     def test_setup_dev_removes_actionlint_before_adding_arbitre(self, mock_ctx: Context) -> None:
         calls: list[tuple[str, dict[str, object]]] = []
         with (
@@ -394,7 +444,9 @@ class TestMoveToArbitreMigration:
             )
 
         cmds = [cmd for cmd, _ in calls]
-        assert cmds.index("mise unuse actionlint") < cmds.index("mise use 'arbitre'")
+        assert cmds.index("mise unuse --path mise.toml actionlint") < cmds.index(
+            "mise use 'arbitre'"
+        )
 
     @pytest.mark.parametrize(
         "old_file", [".github/jactionlint.yaml", ".github/jactionlint-baseline.json"]
@@ -403,9 +455,6 @@ class TestMoveToArbitreMigration:
         self, old_file: str, mock_ctx: Context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(
-            "bakelib.spaces.github_actions.space.local_mise_tools", lambda _ctx: {"arbitre"}
-        )
         migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
         with mock_ctx:
             Path(".github").mkdir()
@@ -418,10 +467,6 @@ class TestMoveToArbitreMigration:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(
             "bakelib.utils._mise.local_mise_tools", lambda _ctx: {"arbitre", "shellcheck"}
-        )
-        monkeypatch.setattr(
-            "bakelib.spaces.github_actions.space.local_mise_tools",
-            lambda _ctx: {"arbitre", "shellcheck"},
         )
         migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
         with real_ctx:
@@ -446,10 +491,9 @@ class TestMoveToArbitreMigration:
     @pytest.fixture
     def moved_tools(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.chdir(tmp_path)
-        for target in ("bakelib.utils._mise", "bakelib.spaces.github_actions.space"):
-            monkeypatch.setattr(
-                f"{target}.local_mise_tools", lambda _ctx: {"arbitre", "shellcheck"}
-            )
+        monkeypatch.setattr(
+            "bakelib.utils._mise.local_mise_tools", lambda _ctx: {"arbitre", "shellcheck"}
+        )
         Path(".github/workflows").mkdir(parents=True)
 
     @pytest.mark.usefixtures("moved_tools")
@@ -539,9 +583,6 @@ class TestMoveToArbitreMigration:
     ) -> None:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(
-            "bakelib.spaces.github_actions.space.local_mise_tools", lambda _ctx: {"arbitre"}
-        )
-        monkeypatch.setattr(
             "bakelib.utils._mise.local_mise_tools", lambda _ctx: {"arbitre", "shellcheck"}
         )
         migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
@@ -559,9 +600,6 @@ class TestMoveToArbitreMigration:
         self, mock_ctx: Context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(
-            "bakelib.spaces.github_actions.space.local_mise_tools", lambda _ctx: {"arbitre"}
-        )
         migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
         with mock_ctx:
             assert not migration.check(mock_ctx)

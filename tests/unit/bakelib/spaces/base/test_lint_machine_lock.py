@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 import typer
-from filelock import FileLock, Timeout
 from rich.text import Text
 
 from bake import Context
@@ -20,27 +19,13 @@ from bake.steps.machine_lock import machine_lock
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bakelib import BaseSpace, LintStep, LintSteps
-from tests.utils.stepped import lint_steps
-
-
-def _is_held(name: str) -> bool:
-    lock = FileLock(
-        machine_lock_module.machine_locks_dir() / f"{name}.lock",
-        preserve_lock_file=True,
-        fallback_to_soft=False,
-    )
-    try:
-        lock.acquire(timeout=0)
-    except Timeout:
-        return True
-    lock.release()
-    return False
+from tests.utils.stepped import is_machine_lock_held, lint_steps
 
 
 def _lock_space(held: dict[str, bool]) -> BaseSpace:
     def record(name: str) -> Callable[[], None]:
         def run() -> None:
-            held[name] = _is_held("brew")
+            held[name] = is_machine_lock_held("brew")
 
         return run
 
@@ -100,7 +85,7 @@ def test_a_step_holds_its_machine_lock_only_while_it_runs(real_ctx: Context) -> 
         _lock_space(held).lint()
 
     assert held == {"brew": True, "plain": False, "rustup": False}
-    assert not _is_held("brew")
+    assert not is_machine_lock_held("brew")
 
 
 def _crash() -> None:
@@ -117,7 +102,7 @@ def test_a_failed_step_releases_its_machine_lock(real_ctx: Context) -> None:
     with real_ctx, pytest.raises(typer.Exit):
         FailingLockSpace().lint()
 
-    assert not _is_held("brew")
+    assert not is_machine_lock_held("brew")
 
 
 def test_a_step_waits_for_its_machine_lock_and_names_the_holder(

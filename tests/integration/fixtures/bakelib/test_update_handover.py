@@ -77,3 +77,65 @@ def test_update_prints_one_merged_tally_for_its_two_processes(project: Path) -> 
     assert [line for line in lines if "post-update" in line] == ["! remark of post-update"]
     assert (project / "update.pid").read_text() != (project / "post-update.pid").read_text()
     assert json.loads((project / "seen.json").read_text()) is None
+
+
+TIERS_BAKEFILE = """
+from functools import partial
+from pathlib import Path
+
+from bake import Steps
+from bakelib import (
+    UPDATE_DEFAULT_TIER,
+    UPDATE_PHASES,
+    UPDATE_TIERS,
+    BaseSpace,
+    UpdateStep,
+    UpdateSteps,
+)
+
+
+class TiersSpace(BaseSpace):
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        return Steps(
+            {
+                f"{at}-{tier}": UpdateStep(partial(self._ran, at, tier), tier=tier, at=at)
+                for at in ("project", "post")
+                for tier in ("project", "tools", "platform")
+            },
+            phases=UPDATE_PHASES,
+            tiers=UPDATE_TIERS,
+            default_tier=UPDATE_DEFAULT_TIER,
+        ){own_default}
+
+    def _ran(self, at: str, tier: str) -> None:
+        with Path(f"{at}.ran").open("a") as ran:
+            ran.write(f"{tier}\\n")
+
+
+bakebook = TiersSpace()
+"""
+PLATFORM_DEFAULT = '.set_default_tier("platform")'
+
+
+@pytest.mark.parametrize(
+    ("own_default", "flags", "expected"),
+    [
+        ("", [], ["project", "tools"]),
+        ("", ["-s"], ["project", "tools", "platform"]),
+        ("", ["-f"], ["project"]),
+        (PLATFORM_DEFAULT, [], ["project", "tools", "platform"]),
+        (PLATFORM_DEFAULT, ["-f"], ["project", "tools"]),
+        (PLATFORM_DEFAULT, ["-ff"], ["project"]),
+    ],
+    ids=["default", "-s", "-f", "platform default", "platform default -f", "platform default -ff"],
+)
+def test_both_processes_of_update_run_the_same_tiers(
+    own_default: str, flags: list[str], expected: list[str], project: Path
+) -> None:
+    (project / "bakefile.py").write_text(TIERS_BAKEFILE.replace("{own_default}", own_default))
+
+    result = run(["bake", "update", *flags], cwd=project, check=False, capture_output=True)
+
+    assert result.returncode == 0, result.stderr
+    assert (project / "project.ran").read_text().split() == expected
+    assert (project / "post.ran").read_text().split() == expected

@@ -56,7 +56,7 @@ def test_setup_dev_reports_an_opt_in_step_and_the_tally_passes(
     assert _row(capsys.readouterr().err, "access-a") == row
     [entry] = real_ctx.summary.entries
     assert entry.severity == "success"
-    assert plain_text(entry).startswith("setup-dev  7 passed in ")
+    assert plain_text(entry).startswith("setup-dev  6 passed, 1 not run in ")
     assert space.acted == 0
 
 
@@ -97,7 +97,7 @@ def test_a_project_drops_an_opt_in_step_by_name(
 
     assert "access-a" not in capsys.readouterr().err
     [entry] = real_ctx.summary.entries
-    assert plain_text(entry).startswith("setup-dev  6 passed in ")
+    assert plain_text(entry).startswith("setup-dev  5 passed, 1 not run in ")
 
 
 def test_a_project_replaces_an_opt_in_steps_check_by_name(

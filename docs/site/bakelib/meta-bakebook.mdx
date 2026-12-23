@@ -147,16 +147,16 @@ from bakelib import ForeachCommand, MetaBakebook
 bakebook = MetaBakebook(
     sub_bakebooks=["services/*"],
     foreach_commands={
-        "update": ForeachCommand(args=["-ff"], verbose=True, help="Update every service"),
+        "update": ForeachCommand(args=["-f"], verbose=True, help="Update every service"),
         "lint": ForeachCommand(concurrency=1),
     },
 )
 ```
 
 ```bash
-bake foreach update            # bake update -ff in every SubBakebook
-bake foreach update -f         # bake update -f: your arguments replace the defaults whole
-bake foreach -v update         # bake update -ff -v, every SubBakebook's output shown
+bake foreach update            # bake update -f in every SubBakebook
+bake foreach update -s         # bake update -s: your arguments replace the defaults whole
+bake foreach -v update         # bake update -f -v, every SubBakebook's output shown
 bake foreach -v lint           # bake lint (lint is not verbose), every SubBakebook's output shown
 bake foreach lint              # one SubBakebook at a time
 bake foreach -c 0 lint         # one per CPU: -c wins over the table
@@ -168,6 +168,27 @@ bake foreach update -- --help  # bake update --help in every SubBakebook
 - The default arguments apply only when you pass none after the command. Any argument of yours replaces them all, so count flags such as `-f` never add up.
 - A command whose entry sets no `concurrency` uses `foreach_concurrency`, an int that defaults to `0`. Set it to make a root run its SubBakebooks in order by default (Terraform layers, for example).
 - `verbose=True` (default `False`) says the command takes `-v`, as the [stepped commands](/concepts/stepped-commands) `lint`, `setup-dev` and `update` do. Under `bake foreach -v`, foreach appends `-v` after the command's arguments, defaults included, only for such a command.
+
+### Updating every SubBakebook
+
+When the root is [also a Space](#with-a-root-space), the usual command is `bake update && bake foreach update`. The root upgrades the machine-wide tools once, and `args=["-f"]` keeps each SubBakebook to its project steps.
+
+- `-f` steps down from each SubBakebook's own default tier. When those defaults or the bakefile versions differ, declare `args=["--tier", "project"]`, which selects exactly that tier.
+- mise reads the config of the current folder and its parents, never of subfolders. The root's `bake update` therefore misses a SubBakebook's own mise config, and so does a project-only foreach: those tools fall behind with no warning.
+- Set up the root before you run `bake foreach setup-dev`. bake adds a mise tool only when no mise config in the current folder or its parents lists it, so every SubBakebook under the root shares the tools in the root's config.
+
+Keep tool versions in the root's mise config, where the root's `bake update` upgrades them. A repo moved in as a SubBakebook still has its own mise config: delete it, with its `mise.lock`, so the root's applies, or keep it and use the override below. A SubBakebook that needs a mise config of its own moves `mise-upgrade` to the project tier in its own `bakefile.py`:
+
+```python
+from bakelib import PythonSpace, UpdateSteps
+
+
+class MySpace(PythonSpace):
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        return super()._get_update_steps(**options).replace("mise-upgrade", tier="project")
+```
+
+`bake foreach update` then covers its tools with no special arguments. The step runs plain `mise upgrade`, so it also upgrades the root's and the global tools that mise sees from that folder.
 
 ### A foreach command's SubBakebooks
 
@@ -240,7 +261,7 @@ bakebook = LayersBakebook(sub_bakebooks=["network", "cluster", "apps"])
 
 ### What the help shows
 
-`bake foreach --help` (or `bake foreach` alone) lists what you can run: foreach's own options, then the foreach commands in the Commands panel, then the SubBakebook paths found on disk. Each command's row shows its `help`, or else a summary: the line it runs by default, its SubBakebooks when not all, and `verbose`. For `sub_bakebooks=["services/*", "infra"]` and the table `{"update": ForeachCommand(args=["-ff"], verbose=True), "lint": ForeachCommand(help="Lint every SubBakebook"), "build": ForeachCommand(sub_bakebooks=["services/*"])}`:
+`bake foreach --help` (or `bake foreach` alone) lists what you can run: foreach's own options, then the foreach commands in the Commands panel, then the SubBakebook paths found on disk. Each command's row shows its `help`, or else a summary: the line it runs by default, its SubBakebooks when not all, and `verbose`. For `sub_bakebooks=["services/*", "infra"]` and the table `{"update": ForeachCommand(args=["-f"], verbose=True), "lint": ForeachCommand(help="Lint every SubBakebook"), "build": ForeachCommand(sub_bakebooks=["services/*"])}`:
 
 ```text
  Usage: bake foreach [OPTIONS] COMMAND [ARGS]...
@@ -253,7 +274,7 @@ bakebook = LayersBakebook(sub_bakebooks=["network", "cluster", "apps"])
 │ ...                                                                │
 ╰────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ─────────────────────────────────────────────────────────╮
-│ update  update -ff; verbose                                        │
+│ update  update -f; verbose                                         │
 │ lint    Lint every SubBakebook                                     │
 │ build   build; in services/*                                       │
 ╰────────────────────────────────────────────────────────────────────╯
@@ -273,7 +294,7 @@ bakebook = LayersBakebook(sub_bakebooks=["network", "cluster", "apps"])
 
 ...
 
- Default arguments: -ff
+ Default arguments: -f
  SubBakebooks: all
  Verbose: yes, bake foreach -v also passes -v
 
@@ -374,6 +395,6 @@ class RootSpace(PythonSpace, MetaBakebook):
 bakebook = RootSpace(sub_bakebooks=["services/*"])
 ```
 
-`bake update-services` tries every SubBakebook and exits non-zero when any failed, as `bake foreach --exclude services/legacy --no-fail-fast update` would. A step can call it too: bakefile's own `bakefile.py` updates its `examples/*` in an `examples-update` [update step](/bakelib/spaces#update-steps) that runs `self._foreach(["update"], fail_fast=False)`, taking `-ff` from its `update` foreach command.
+`bake update-services` tries every SubBakebook and exits non-zero when any failed, as `bake foreach --exclude services/legacy --no-fail-fast update` would. A step can call it too: bakefile's own `bakefile.py` updates its `examples/*` in an `examples-update` [update step](/bakelib/spaces#update-steps) that runs `self._foreach(["update"], fail_fast=False)`, taking `-f` from its `update` foreach command.
 
 A `_foreach` that a step starts follows the `-v` of the run: `bake update -v` shows each SubBakebook's output in the `examples-update` step, and appends `-v` to `update` because the root declares it `verbose`.

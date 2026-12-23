@@ -6,6 +6,7 @@ A root `bakefile.py` whose bakebook is a `MetaBakebook` runs a declared command 
 
 - `mono-foreach` checks that `bake foreach <cmd>` runs each SubBakebook once, overlapping globs included.
 - `mono-failure` checks that a failing SubBakebook is reported by path and exit code, the run exits non-zero, and `--no-fail-fast` still runs the others.
+- `mono-update` checks that `bake foreach update`, declared with `-f`, runs only the project steps in each SubBakebook.
 - `mono-discovery` checks that `bake <task>` from `packages/<p>/src` runs `packages/<p>/bakefile.py`.
 - `mono-mc` checks that `bake foreach mc` runs `bake mc sync` per SubBakebook, and a non-root bakebook writes no repo-level file.
 - `mono-units` checks that `bake foreach check-deploy-units` passes when the root declares each unit and fails the SubBakebook whose unit it does not.
@@ -34,6 +35,7 @@ Steps, from `$RUN/mono`:
 
 - **Once per unit.** `bake foreach -c 1 hello` exits `0` and prints one `hello from a` and one `hello from b`, then `2 passed`.
 - **Failure.** `FAIL=a bake foreach -c 1 --no-fail-fast hello` exits `1`. `packages/b` still runs and passes, and the summary reads `1 passed, 1 failed` with `✗ packages/a (exit 3)`. `FAIL=a bake foreach -c 1 hello`, which fails fast, exits `1` with `0 passed, 1 failed, 1 skipped`.
+- **Update, project steps only.** Add `"update": ForeachCommand(args=["-f"], verbose=True)` to `foreach_commands`. `bake foreach -v -c 1 update` exits `0` and ends with `2 passed`. Each SubBakebook's header reads `$ bake -C packages/<p> update -f -v`, and no `mise-upgrade`, `uv-python-upgrade`, `uv-tool-upgrade` or `brew` row follows. Driven on 2026-12-24 over two `PythonSpace` SubBakebooks, each with its own `pyproject.toml`, `uv.lock` and an outdated `jq` in `mise.toml`: `uv-upgrade` and `apply-migrations` ran and `jq` stayed at its version, while plain `bake -C packages/a update` upgraded it. Undo the edit.
 - **Discovery.** From `packages/b/src`, `bake hello` prints `hello from b`, and `bake --help` shows `Using: .../packages/b/bakefile.py`. From `$RUN/mono`, `bake --help` lists `foreach` and the root's commands.
 - **Managed content.** `bake foreach -c 1 mc` exits `0`. Each SubBakebook prints "managed content up to date", after "bake.lock: written" when it wrote its lock, and `git status --short` shows no new file under `packages/` apart from ignored ones.
 - **Units.** `bake foreach check-deploy-units` exits `0`, and each SubBakebook prints "The root bakebook declares this bakebook's Deploy units: packages/<p>". `bake check-deploy-units` at the root exits `2` with "No such command", since a root has no such command, and in `packages/a` it exits `1` pointing at `bake foreach`. Then, in the root list, replace `"packages/*"` with `SubBakebook("packages/b", deploy_units=["bee"])` (imported from `bakelib`), keeping `"packages/a"`. A second entry for `packages/b` beside the glob would fail the run before any SubBakebook starts, since the two entries differ in `deploy_units`. `bake foreach check-deploy-units` then fails `packages/b` with "Deploy unit 'packages/b' is not declared by the root bakebook ... (it declares: bee)". Restore the file.

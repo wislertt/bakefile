@@ -6,6 +6,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -154,23 +155,31 @@ class TestLintMigrations:
 
 
 class TestSetupDevMigrations:
-    @pytest.mark.parametrize("fast", [0, 1, 2])
-    def test_setup_dev_applies_migrations_first_at_every_fast_level(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture, fast: int
+    @pytest.mark.parametrize(
+        ("level", "later"),
+        [
+            ({"slow": 1}, ["brew update", "mise install", "clean -fdX"]),
+            ({}, ["mise install", "clean -fdX"]),
+            ({"fast": 1}, ["clean -fdX"]),
+        ],
+        ids=["-s", "default", "-f"],
+    )
+    def test_setup_dev_applies_migrations_first_at_every_level(
+        self,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        level: dict[str, Any],
+        later: list[str],
     ) -> None:
         space = space_with({"unuse-old-tool": UnuseToolMigration(applies=True)})
 
         with mock_ctx, patch.object(bake_settings, "platform", "macos"):
-            space.setup_dev(fast=fast)
+            space.setup_dev(**level)
 
         err = _err(capsys)
         description = err.index("Remove old-tool from mise.toml")
         applied = err.index("mise unuse old-tool")
-        assert description < applied < err.index("clean -fdX")
-        if fast < 1:
-            assert applied < err.index("brew update")
-        if fast < 2:
-            assert applied < err.index("mise install")
+        assert description < applied < min(err.index(text) for text in later)
 
     def test_setup_dev_skips_migrations_that_no_longer_apply(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture

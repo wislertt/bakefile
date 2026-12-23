@@ -20,7 +20,7 @@ from bakelib.spaces.base import (
     UpdateSteps,
 )
 from bakelib.spaces.base.ci_context import CiContext
-from bakelib.utils._mise import add_missing_mise_tools, local_mise_tools, run_mise
+from bakelib.utils._mise import add_missing_mise_tools, mise_file_listing, remove_mise_tool
 
 from .action_pins import bump_action_pins
 from .ci_context import GitHubActionsContext
@@ -85,17 +85,18 @@ class MoveToArbitre(Migration):
     )
 
     def check(self, ctx: Context) -> bool:
-        tools = local_mise_tools(ctx)
-        if any(tool in tools for tool in REPLACED_MISE_TOOLS):
+        if any(mise_file_listing(ctx, tool) for tool in REPLACED_MISE_TOOLS):
             return True
         old_configs = [config for config in OLD_CONFIGS if config.is_file()]
         return bool(old_configs or _baseline_to_rename() or _files_to_rewrite())
 
     def apply(self, ctx: Context) -> None:
-        tools = local_mise_tools(ctx)
         for tool in REPLACED_MISE_TOOLS:
-            if tool in tools:
-                run_mise(ctx, f"unuse {tool}")
+            edited: set[Path] = set()
+            # mise names one file at a time; a dry run keeps naming the first
+            while (config := mise_file_listing(ctx, tool)) and config not in edited:
+                remove_mise_tool(ctx, tool, config)
+                edited.add(config)
         add_missing_mise_tools(ctx, ARBITRE_MISE_TOOLS)
         if _baseline_to_rename():
             console.cmd(f"mv {OLD_BASELINE} {BASELINE}")

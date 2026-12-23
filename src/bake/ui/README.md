@@ -181,7 +181,7 @@ built
 ```
 ✓ examples/simple                                                    0.8s
 ⠹ examples/python-package  Resolved 42 packages in 12ms              2.1s
-⠸ examples/docs            $ bake update -ff                         0.1s
+⠸ examples/docs            $ bake update -f                          0.1s
 ```
 
 - A live line shows a spinner, the bold name, the dimmed last visible line of the entry's output (its command until it writes any; a `\r` progress line shows its last state, ANSI stripped) and the elapsed time. It is capped at 100 columns and cut with `…`, never wrapped.
