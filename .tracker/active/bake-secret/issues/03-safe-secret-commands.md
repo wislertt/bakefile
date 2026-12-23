@@ -22,11 +22,12 @@ Masking:
 
 - [ ] `set KEY` asks with a hidden prompt on a terminal and reads stdin without one. An empty value, or an empty stdin, fails at once, stores nothing, keeps the old value and exits 1.
 - [ ] `set KEY VALUE` exits 2, names both new forms, and repeats the value nowhere in stdout, stderr or the debug log, also when it starts with a dash.
-- [ ] `set` says "until `bake secret refresh KEY`" only for a fetched key. For a seed it says "saved, not tested" and names `bake setup-fnox`.
-- [ ] `del` alone and `del KEY --all` exit 2 and delete nothing. `del --all` deletes every tracked entry, seeds included.
+- [ ] The help of the group, `set`, `del` and `refresh` is the spec's wording. No help, output or docs text calls a typed key's value a cache.
+- [ ] `set` names the store that saved the value. For a fetched key it says that the remote is unchanged and that `bake secret refresh KEY` replaces the value. For a typed key it says that bake keeps no other copy. For a seed it also says "saved, not tested" and names `bake setup-fnox`.
+- [ ] `del` alone and `del KEY --all` exit 2 and delete nothing. `del --all` deletes every tracked entry, seeds included, says that only local copies are gone, and names each seed it deleted.
 - [ ] No text in bakelib tells the user to pass a value to `bake secret set`.
 
 Tests and docs:
 
 - [ ] Tests added: one case per row of the spec's table, masks for one-line, multi-line and `%` values, stdout and stderr checked apart, both inputs of `set` and an empty one, the old form of `set`, the label for a typed, a fetched and a seed key, and the three forms of `del`.
-- [ ] The secrets page shows the new forms, the capture form `NAME="$(bake secret get KEY)" some-command`, masking, and the threat model in short. It says that a program around a failed `get` still starts, with an empty value.
+- [ ] The secrets page shows the new forms, the capture form `NAME="$(bake secret get KEY)" some-command`, masking, and the threat model in short. It recommends `FnoxSpace` for a new repo, and describes `SecretUtils` as the option with no setup, whose keyring may ask for a password. It says that a program around a failed `get` still starts, with an empty value.

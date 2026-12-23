@@ -201,7 +201,13 @@ Secrets (namespace: bakebook):
 ```
 
 - **`list` states**: a fetched key is `cached` or `not cached`. A typed key is `stored` or `not set`, and a stored seed is `stored, not tested`: `list` makes no network call, so it never vouches for a seed. A seed set in the environment is shown as coming from there, with the variable's name. A key in an unreadable store is `cannot be read`. The cause and the file are named once, after the lines.
-- **`set` result**: for a fetched key it says the value lasts until `bake secret refresh KEY`. For a typed key it does not, since refresh cannot replace it. For a seed it says "saved, not tested" and names `bake setup-fnox` as the test.
+- **Names and help**: the names `set`, `del` and `refresh` stay, and the wording says that they act on this machine. A name with "cache" in it was rejected: a typed key has no other copy, and `del` and `refresh` are just as local as `set`. The help texts are:
+    - group: "Secrets stored on this machine. bake never changes a remote."
+    - `set`: "Save a value on this machine only. The remote is never changed."
+    - `del`: "Delete from this machine's store. The remote is never changed."
+    - `refresh`: "Fetch again from the remote and replace the local copy."
+- **`del --all` result**: says that it deleted local copies only, and names each seed it deleted.
+- **`set` result**: names the store, as in "Saved KEY in fnox.local.toml on this machine." or "... in the system keyring on this machine." For a fetched key it adds: "The remote is unchanged; `bake secret refresh KEY` replaces this value with the remote one." For a typed key it adds "bake keeps no other copy." instead, since refresh cannot replace it. For a seed it also says "saved, not tested" and names `bake setup-fnox` as the test.
 - **Old `set` form**: the refusal says to run `bake secret set KEY` or to pipe the value in. It holds for a value that starts with a dash too, which the parser would otherwise quote as an unknown option.
 
 - **Exact value**: the fnox fetch function drops only the one newline `fnox get` adds. Today it strips all surrounding whitespace.
