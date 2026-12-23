@@ -154,6 +154,7 @@ def test_a_step_waits_for_its_machine_lock_and_names_the_holder(
     assert f"{MARKS.ok} brew" in err
 
 
+@pytest.mark.usefixtures("default_sigint")
 def test_ctrl_c_ends_a_parallel_step_that_waits_for_its_machine_lock(
     real_ctx: Context, capfd: pytest.CaptureFixture[str], held_elsewhere: threading.Event
 ) -> None:

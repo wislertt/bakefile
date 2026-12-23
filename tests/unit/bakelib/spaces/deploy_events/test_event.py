@@ -78,6 +78,13 @@ EVENT_FIELDS = """
 """
 CHANGE_FIELDS = "pr first_commit_time source"
 FIELDS_BY_SCHEMA = {1: (set(EVENT_FIELDS.split()), set(CHANGE_FIELDS.split()))}
+VALUES_BY_SCHEMA = {
+    1: {
+        "kind": {"deployed", "check-passed", "check-failed"},
+        "lead_time_source": {"none", "git"},
+        "source": {"github-actions", "ci", "local"},
+    }
+}
 
 
 def _json_names(model: type[BaseModel]) -> set[str]:
@@ -91,6 +98,23 @@ def test_a_change_to_the_event_fields_raises_the_schema() -> None:
         "The fields of DeployEvent or Change differ from those pinned for its schema. Raise "
         "`schema` in event.py, then pin the new number and fields in FIELDS_BY_SCHEMA. Without a "
         "new schema, an older bake reads the event as corrupt and `--prune` later deletes it."
+    )
+
+
+def _allowed_values(model: type[BaseModel]) -> dict[str, set[str]]:
+    return {
+        name: set(form["enum"])
+        for name, field in model.model_json_schema()["properties"].items()
+        for form in field.get("anyOf", [field])
+        if "enum" in form
+    }
+
+
+def test_a_change_to_the_allowed_values_raises_the_schema() -> None:
+    assert {KNOWN_SCHEMA: _allowed_values(DeployEvent)} == VALUES_BY_SCHEMA, (
+        "The values DeployEvent allows differ from those pinned for its schema. Raise `schema` "
+        "in event.py, then pin the new number and values in VALUES_BY_SCHEMA. Without a new "
+        "schema, an older bake reads the event as corrupt and `--prune` later deletes it."
     )
 
 

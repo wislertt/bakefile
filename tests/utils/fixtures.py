@@ -1,6 +1,8 @@
 import os
 import shutil
+import signal
 import textwrap
+from collections.abc import Generator
 from pathlib import Path
 
 import pytest
@@ -266,3 +268,11 @@ def prevent_reinvocation():
     bake_settings.bake_reinvoked = True
     yield
     bake_settings.bake_reinvoked = old_value
+
+
+@pytest.fixture
+def default_sigint() -> Generator[None]:
+    # a shell starts a background job with SIGINT ignored, and every child process inherits that
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)

@@ -412,6 +412,7 @@ def test_lint_dry_run_prints_parallel_steps_in_plan_order(
     ]
 
 
+@pytest.mark.usefixtures("default_sigint")
 def test_lint_ctrl_c_in_a_batch_ends_its_commands_and_adds_an_interrupted_tally(
     real_ctx: Context, capfd: pytest.CaptureFixture[str]
 ) -> None:

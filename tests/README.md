@@ -6,7 +6,7 @@ This directory contains the test suite for the bakefile project.
 
 ```
 tests/
-├── unit/              # Fast unit tests
+├── unit/              # Fast unit tests, mostly mocked
 │   ├── _bake_launcher/  # Launcher tests (mocked, no subprocess)
 │   ├── bake/         # Bake-specific tests
 │   │   ├── bakebook/
@@ -38,12 +38,14 @@ tests/
 
 Pick the suite by what the test runs for real, not by the area it covers:
 
-| Suite                | Runs for real                                                                                                                                                                                                                 | Time per test       | Where it runs                                  |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------------- |
-| `tests/unit/`        | Nothing outside the test process: subprocess and tools mocked                                                                                                                                                                 | Well under a second | `bake test`, every PR, full matrix             |
-| `tests/integration/` | Real `bake`, `bakefile` or Python processes, and local tools (uv, git) on a temp fixture or the repo's own environment                                                                                                        | Under 10 seconds    | `bake test-integration`, every PR, full matrix |
-| `tests/e2e/`         | A whole user workflow, or an environment built from an empty uv cache: an example project through `setup-dev -f` and `update -f` (mise tools, uv Python installs), the built wheel's wrappers, a release downloaded from PyPI | Minutes are fine    | `bake test-e2e`, every PR, full matrix         |
+| Suite                | Runs for real                                                                                                                                                                                                                                       | Time per test       | Where it runs                                  |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------------- |
+| `tests/unit/`        | The code under test in the test process, with subprocesses mocked by default. A test may start a local tool (uv, mise, `bakefile`) on its own temp folder when that is only its setup or one step of the code it covers. No network beyond loopback | Well under a second | `bake test`, every PR, full matrix             |
+| `tests/integration/` | Real `bake`, `bakefile` or Python processes, and local tools (uv, git) on a temp fixture or the repo's own environment                                                                                                                              | Under 10 seconds    | `bake test-integration`, every PR, full matrix |
+| `tests/e2e/`         | A whole user workflow, or an environment built from an empty uv cache: an example project through `setup-dev -f` and `update -f` (mise tools, uv Python installs), the built wheel's wrappers, a release downloaded from PyPI                       | Minutes are fine    | `bake test-e2e`, every PR, full matrix         |
 
+- A test whose subject is what a real tool does (which environment uv builds, which keys `mise list` prints) belongs in integration. It stays in unit only when no other unit test covers a line of `src/` it runs, since only unit tests run under coverage.
+- The `no_network` fixture refuses network access in the unit test process only. It cannot see a command the test starts, so a real `uv add` or `uv lock` there can still reach PyPI: mock it, or move the test to integration, unless the coverage rule above keeps it.
 - A test that needs more than about 10 seconds, or that changes machine-wide tools (brew, mise, rustup), belongs in e2e. Split it if only part of it is slow.
 - A test that talks to a service we do not run (a package registry's upload endpoint) is e2e, and its assertions must show the service refused the request, so a test can never change anything there.
 - All three suites run under pytest-xdist (`-n auto`), so each test works in its own `tmp_path` or sandbox and never in shared state.
@@ -53,9 +55,9 @@ Pick the suite by what the test runs for real, not by the area it covers:
 
 **Characteristics:**
 
-- Use mocks to avoid subprocess calls
+- Use mocks to avoid subprocess calls; some tests still start a local tool, as the table above allows
 - Test logic in isolation
-- No external dependencies
+- No network beyond loopback in the test process, which `no_network` enforces
 
 **When to write unit tests:**
 
@@ -123,7 +125,7 @@ Four areas, all against the wheel the release would publish: the `built_bakefile
 - **`tests/e2e/startup/`** - The startup matrix, below
 - **`tests/e2e/bakelib/`** - bakelib commands that need a real environment, below
 - **`tests/e2e/examples/`** - `bake setup-dev`, `update` and `check-setup-dev` on a copy of `examples/python-package/` whose `bakefile[lib]` is the built wheel. They change machine-wide tools for real (brew, mise, uv Python), so on macOS CI the conftest pins the runner's brew formulas first
-- **`tests/e2e/registry/`** - `bake deploy` to test-pypi and crates.io with a rejected token, in a new project named `bake-auth-probe-<random>`. The registry refuses the upload, so nothing is published, but the package still leaves the machine: keep the git identity, absolute paths and compiled Python out of it. The tests assert the registry's own auth error and bake's "Authentication failed", which shows the token reached the tool. Without a token, bake stops before the upload with "No token", so a dropped token fails them. The test-pypi test skips when the server answers with an empty 406, which says nothing about the token. They need the network and `cargo` (the crates test skips without it), and run with `bake test-e2e` on every OS, since bake runs the tools through a PTY on POSIX and without one on Windows
+- **`tests/e2e/registry/`** - `bake deploy` to test-pypi and crates.io with a rejected token, in a new project named `bake-auth-probe-<random>`. The registry refuses the upload, so nothing is published, but the package still leaves the machine: keep the git identity, absolute paths and compiled Python out of it. Each test builds the package first and stops before the upload when a file in it holds the sandbox path, the home folder, or the git name or email (`refuse_leaks` in `tests/utils/package_leaks.py`). The tests assert the registry's own auth error and bake's "Authentication failed", which shows the token reached the tool. Without a token, bake stops before the upload with "No token", so a dropped token fails them. The test-pypi test skips when the server answers with an empty 406, which says nothing about the token. They need the network and `cargo` (the crates test skips without it), and run with `bake test-e2e` on every OS, since bake runs the tools through a PTY on POSIX and without one on Windows
 
 #### Startup matrix
 
@@ -173,10 +175,12 @@ The modules of `tests/utils/` whose use the name does not show:
 - `misc.py` - the `mock_ctx` fixture (a dry-run context), the `flaky_on_macos_ci` and `flaky_on_windows_ci` marks, and `xfail_on_local_failure`
 - `names.py` - `canonical_name`: a distribution name normalised as PEP 503 says
 - `runs.py` - `Run` and `record_runs`: patch `Context.run` to record each command with its `cwd`, which a dry run does not print; the `runs` fixture in `tests/unit/bakelib/spaces/conftest.py` wraps it for the Project folder tests
+- `package_leaks.py` - `refuse_leaks`: fail the test when a file in a built package holds one of the `private_values` (sandbox path, home folder, git name, git email). The message names the file and the kind, never the value
 - `post_update.py` - `PostUpdateProcess`, which stands in for the second bake process of `bake update` (see `tests/_docs/stepped-commands.md`)
 - `bakefiles/run_summary.py` - The `bakefile.py` the run summary tests copy into a temp project and run through `run_cli`
 - `text_encoding.py` - `calls_without_encoding`: the lines of a Python source that read or write text with no `encoding=`, which `tests/unit/test_text_encoding.py` runs over `src/`. `refuse_default_encoding_for_non_ascii`, on for every suite: `Path.read_text()` or `write_text()` with no `encoding=` fails a test when the text is not ASCII, since it would fail on Windows before Python 3.15. It sees calls in the test process only
 - `sync.py` - `in_project`, `files_of` and `sync_error`: run a managed-content sync in a temp project, and read the error of one that must fail and change no file (only `bake.lock` with `records_edits=True`)
+- `uv.py` - `synced` and `failed`: the result of a `uv sync` that names a script environment's Python, and of a uv command that fails, for a mocked `run_uv`
 - `startup_trace.py` - `run_traced`, `TracedRun` and `installed_command`: run an installed command with the startup trace on and read the trace
 - `startup_e2e.py` - The end-to-end startup harness: `sandbox`, `own_sandbox`, `run_cell`, `interrupt_cell`, the builders and environment-state helpers, `ubuntu_only`, the built wheel (`built_bakefile`, `build_bakefile`), the version pair helpers (`release_versions`, `last_release_wheel`, `wheel_version`, `build_release_wrappers`) and the wall time summary
 - `stepped.py` - What the stepped command tests share: the test Spaces (`SteppedSpace` with echo-only lint, setup-dev and update steps, `MarkerSpace` with `MarkerFirst`, `MarkerAfterStack` and the `BOTH_ORDERS` parametrisation for both base orders, `ManagedSpace` and `ManagedPythonSpace` (managed content on), `PlatformSpace`, `ConfiguredDvcSpace`), the readers of what a run printed (`commands_ran`, `step_rows`, `padded_step_rows`, `plain_text`), and `failing`, `invoke`, `standalone_bakefile` and `NoLive`
@@ -192,6 +196,7 @@ Available in `tests/conftest.py`:
 - `examples_simple_dir` - Path to examples/simple/
 - `isolate_virtual_env` - Isolate from virtual environment
 - `prevent_reinvocation` - Prevent bake from reinvoking
+- `default_sigint` - Give SIGINT its default handler for the test. A shell starts a background job with SIGINT ignored, and children inherit that, so a test that sends or simulates Ctrl+C uses it
 - `isolate_global_config_dir` (autouse) - Point `BAKE_CONFIG_DIR` and `XDG_CONFIG_HOME` (env vars and the already-loaded `bake_settings` fields) at an empty temp directory
 - `isolate_github_actions` (autouse) - Run every test as outside GitHub Actions, as on a dev machine: unset `GITHUB_ACTIONS` (so a `bake` the test starts prints the local output too), set `bake_settings.github_actions` to False, do the same for `CI` and `PRE_COMMIT` (both turn off lint's rerun of the format phase), and undo the terminal that `console.out`, `console.err` and typer's help force in GitHub Actions at import. A test of the GitHub Actions output sets `bake_settings.github_actions` itself
 - `remove_test_script_envs` (autouse) - At teardown, delete the uv script environment of any standalone `bakefile.py` in the test's `tmp_path` (or one level below), so tests do not leak `environments-v2/bakefile-*` folders into the real uv cache
@@ -202,6 +207,7 @@ Available in `tests/conftest.py`:
     - `context(chdir=...)`, which `real_ctx` and `mock_ctx` use, does not move the process: `ctx.run` and relative paths still start from the current folder. A test that runs git in a repo, or a Migration's `apply`, in `tmp_path` also calls `monkeypatch.chdir`
     - `log_console` sets `bake_settings.github_actions` to False, so a fixture that sets it to True takes `log_console` as a parameter, which makes `log_console` run first
 - `no_real_platform_tools` (autouse, `tests/unit/conftest.py`) - Outside a dry run, refuse `setup_mise`, `install_mise_tools` and any `ctx.run` of a command that changes the machine or the project's dependencies (`brew`, `rustup`, `mise upgrade`, `uv sync`, `bake ... post-update` and the rest of its list), and fail the test at teardown if one was reached. Never weaken it: give the test Space its own steps, or use `mock_ctx`
+- `no_network` (autouse, `tests/unit/conftest.py`) - Refuse a connection or a name lookup beyond loopback, and fail the test at teardown if one was reached. It sees the test process only, not a command the test starts
 - `UV_EXCLUDE_NEWER=1 hour` (set in `pytest_configure`, `tests/conftest.py`) - uv skips files uploaded in the last hour, so a dependency mid-release with wheels for only some platforms cannot fail the suite. The cutoff applies per file, so `UV_NO_BUILD_PACKAGE=zerv-version` stops uv building zerv from an sdist whose wheel is still too new: it takes the previous release instead. Set before any fixture runs, so module and session scoped builds get it too. With it set, any uv command run in the repo rewrites the repo's `uv.lock`, so `pytest_sessionfinish` fails the run if `uv.lock` changed: run uv in a temp project, or keep a test Space's lint and setup-dev to the steps it checks
 
 ## Guidelines

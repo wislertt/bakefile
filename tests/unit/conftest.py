@@ -1,7 +1,9 @@
 import importlib
 import io
+import ipaddress
 import re
-from collections.abc import Generator
+import socket
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
 
@@ -172,3 +174,41 @@ def no_real_platform_tools(monkeypatch: pytest.MonkeyPatch) -> Generator[list[st
     yield reached
     # the step runner turns the refusal into a failed step, so it is raised again here
     assert not reached, f"reached outside a dry run: {', '.join(reached)}"
+
+
+def _is_loopback(host: str | bytes | None) -> bool:
+    name = host.decode() if isinstance(host, bytes) else host
+    if not name or name == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch: pytest.MonkeyPatch) -> Generator[list[str]]:
+    reached: list[str] = []
+
+    def guard(target: Any, name: str, host_of: Callable[..., Any]) -> None:
+        real = getattr(target, name)
+
+        def guarded(*args: Any, **kwargs: Any) -> Any:
+            host = host_of(*args, **kwargs)
+            if not _is_loopback(host):
+                reached.append(str(host))
+                raise AssertionError(f"a unit test reached the network at {host}: mock the call")
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(target, name, guarded)
+
+    def address_host(_sock: socket.socket, address: Any) -> Any:
+        # a Unix socket's address is a path, not a (host, port) tuple
+        return address[0] if isinstance(address, tuple) else None
+
+    guard(socket.socket, "connect", address_host)
+    guard(socket.socket, "connect_ex", address_host)
+    guard(socket, "getaddrinfo", lambda host, *_, **__: host)
+    yield reached
+    # code under test may swallow the refusal, so it is raised again here
+    assert not reached, f"reached the network at: {', '.join(reached)}"
