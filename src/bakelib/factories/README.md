@@ -57,6 +57,6 @@ A Factory takes over a hand-written file at a managed path (`docs/adr/0006-manag
 1. Write or change its entry first, in the file of the class that owns it: why managed, audience, load, budget, and one owner and kind for each part. A file with no shared text gets a row in the unmanaged table of its class.
 2. Check it against the principles. The usual failures are a fact that already has a home, tracker text in `BaseFactory`, and a rule that should be a lint step.
 3. Change the template and the seams. A patterned part gets a named Template hook and a seam on `FactoryPart` with an empty default.
-4. Give the file a row in the Steering map (`BAKE_ROWS`, or the variant's rows).
+4. Give the file a row in the Steering map (`BAKE_ROWS`, or the `_get_steering_rows()` of the variant or optional class that manages it).
 5. Update the user guide, `docs/site/bakelib/factories.mdx`, with only what a bake user needs.
 6. Run `tests/unit/bakelib/factories/test_design_doc.py`. It fails when the files, Editable blocks and Template hooks named in the parts tables differ from the code, and skips a row or a file heading marked "(planned)". It also fails when the "Which home for which content" list in `src/bakelib/factories/_docs/base-factory.md` differs from the one in the `steering.md` template.

@@ -1,6 +1,6 @@
 # Design principles: `DesignPrinciplesFactory`
 
-Part of the Factory design, whose `src/bakelib/factories/README.md` holds the principles cited by number: the file the optional `DesignPrinciplesFactory` manages and what it fills in base files.
+This part of the Factory design covers the file the optional `DesignPrinciplesFactory` manages and what the class fills in base files. The principles cited by number are in `src/bakelib/factories/README.md`.
 
 It fills no slot, so a bakebook lists it or leaves it out, in any base order.
 
@@ -18,7 +18,7 @@ It fills no slot, so a bakebook lists it or leaves it out, in any base order.
 | The rules                             | repo                      | editable | block `rules` |
 
 - **Two layers.** A rule for one area stays in the Principles section of that area's README. The doc says so once and lists no area docs, since `AGENTS.md` points to each.
-- **The pointers are checked.** The lint step fails on a tracked `README.md` with a `## Principles` heading and no pointer in `AGENTS.md`: no agent would reach those rules. It counts as a pointer what the `steering` step does, the path in backticks.
+- **The pointers are checked.** The lint step fails on a tracked `README.md` with a `## Principles` heading and no pointer in `AGENTS.md`, because no agent would reach those rules. The step counts the README's path in backticks as a pointer, as the `steering` step does.
 - **Each rule names its areas.** That shows it passed the two-area test, and it gives the retro something to check.
 
 ## What it fills in base files
@@ -31,4 +31,4 @@ It fills no slot, so a bakebook lists it or leaves it out, in any base order.
 | `docs/agents/steering.md` | the retro step, after Prune                                  | `_get_retro_prune_steps()` |
 
 - **The retro reads the whole doc every time.** It is small, and nobody reports a rule that is merely unused (principle 10).
-- **No debrief label of its own.** Human correction and Stale steering route to the doc, as they do to `docs/adr/`: a design rule usually shows up as a maintainer's correction.
+- **No debrief label of its own.** Human correction and Stale steering route to the doc, as they do to `docs/adr/`, because a design rule usually shows up as a maintainer's correction.

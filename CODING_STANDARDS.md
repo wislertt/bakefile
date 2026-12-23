@@ -10,7 +10,7 @@ Mechanical rules live in the automated checks (`bake lint --all-tiers`). This fi
 
 ## Design principles
 
-- Review every change under `src/` against Library scope and Wrapped tools in `docs/reference/design-principles.md`.
+- Review every change under `src/` against Library scope, and every change against Wrapped tools, both in `docs/reference/design-principles.md`.
 
 ## Migrations
 

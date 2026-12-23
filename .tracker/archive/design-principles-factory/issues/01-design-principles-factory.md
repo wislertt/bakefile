@@ -23,8 +23,8 @@ Status: resolved
 - [x] Without it, a Factory repo's rendered files are the same as before the change.
 - [x] bake owns the header and layout; the rules are in the editable `rules` block, which a second sync keeps. Taking over a hand-written doc keeps its text there.
 - [x] The `design-principles` lint step fails, naming the file and the fix, on a tracked README with `## Principles` and no `AGENTS.md` pointer, and on a doc over `principles_char_limit` (6,000 by default).
-- [ ] No use of `_get_tracker_steering_rows` is left in `src/`, `tests/` or `docs/`, and the PR body names the breaking rename.
-- [x] bakefile's doc holds the four seeded rules and "Wrapped tools". `CODING_STANDARDS.md` keeps one review line naming Library scope and Wrapped tools in the new doc, and Factory principle 4 cites the new path.
+- [ ] No use of `_get_tracker_steering_rows` is left in `src/`, `tests/` or `docs/`, except the check that refuses a class defining it and that check's test, and the PR body names the breaking rename.
+- [x] bakefile's doc holds the four seeded rules and "Wrapped tools". `CODING_STANDARDS.md` keeps one review line naming Library scope (changes under `src/`) and Wrapped tools (every change) in the new doc, and Factory principle 4 cites the new path.
 - [ ] `bake lint --all-tiers` and `bake test` pass on bakefile itself.
 
 ## Tests
@@ -46,3 +46,5 @@ Merges second.
 2026-12-23, implement: the rename, the class with its doc and seams, and the lint step are built and tested. Left: list the class in `bakefile.py`, seed the rules, sync, add the Steering map row of `_docs/design-principles-factory.md`, and run the full checks.
 
 2026-12-23, implement: bakefile lists the class, and its doc holds the four rules and "Wrapped tools". Two boxes stay open for steps after this run. No use of `_get_tracker_steering_rows` is left, but the PR body that names the rename is not written yet. `bake lint --all-tiers` passes, but the full `bake test` still has to run on the finished branch.
+
+2026-12-23, review-fix: a class that still defines `_get_tracker_steering_rows()` now fails with an error naming `_get_steering_rows()`, and the review line checks Wrapped tools on every change again. The two open boxes stay open.

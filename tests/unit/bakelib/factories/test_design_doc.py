@@ -163,7 +163,6 @@ def test_a_row_that_loses_its_planned_mark_is_compared() -> None:
 
 
 def test_steering_md_carries_the_content_list_of_the_design_doc() -> None:
-    # without an optional class, which adds its own homes after the shared list
     template = MyBakebook()._get_managed_files()[STEERING].read_template()
 
     in_doc = list_under(_design_doc(), f"## {CONTENT_LIST}")

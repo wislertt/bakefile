@@ -2,7 +2,7 @@ import os
 from collections.abc import Mapping
 from functools import cache, partial
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import typer
 
@@ -40,6 +40,8 @@ TICKET_TRACKER_SLOT = "ticket tracker"
 # each required slot with the variant bakelib ships for it, named when the slot is empty
 REQUIRED_SLOTS: dict[str, str] = {TICKET_TRACKER_SLOT: "LocalMarkdownTrackerFactory"}
 
+OLD_STEERING_ROWS_SEAM = "_get_tracker_steering_rows"
+
 CLAUDE_MD = ".claude/CLAUDE.md"
 CLAUDE_MD_TARGET = os.path.join("..", AGENTS_MD)
 _MISSING = "missing"
@@ -59,6 +61,15 @@ STANDARDS_BODY = "body"
 
 class FactoryPart(BaseSpace):
     # below BaseFactory and every variant, so a variant's override wins in any base order
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        for base in cls.__mro__:
+            if OLD_STEERING_ROWS_SEAM in vars(base):
+                raise BakebookError(
+                    f"{base.__name__}: `{OLD_STEERING_ROWS_SEAM}()` was renamed and is no longer "
+                    "called; rename it to `_get_steering_rows()`"
+                )
+
     def _get_agents_pointers(self) -> dict[str, str]:
         return {}
 

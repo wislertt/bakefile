@@ -26,7 +26,8 @@ RETRO_PRUNE_STEP = (
     "Propose cutting a rule that is stale, that a lint step or test now enforces, or that "
     "`CODING_STANDARDS.md` or an ADR already says. Propose moving a rule back to its area's "
     "README when only one area still uses it, and an area rule in when a second area needs it. "
-    "The maintainer approves each edit. Report the doc's size in characters before and after."
+    "The maintainer approves each edit. This doc has a size budget too, so the Report step also "
+    "gives its size in characters before and after the edits."
 )
 
 

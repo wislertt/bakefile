@@ -43,7 +43,7 @@ A plain `<Tool>Space` holds what nearly every repo wants, and one way of working
 
 ### Wrapped tools
 
-Do not reinvent what a wrapped tool already does: use the tool's own command by default, such as `uv sync --frozen` rather than bake tracking a lock hash (wislertt/bakefile#222).
+Do not reinvent what a wrapped tool already does: use the tool's own command by default, such as `uv sync --frozen` rather than bake tracking a lock hash (wislertt/bakefile#222). A copy of the tool's state drifts from the tool.
 
 Areas:
 
