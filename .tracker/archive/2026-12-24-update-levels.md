@@ -1,0 +1,3 @@
+- **Automated checks**: `tests/e2e/examples/test_clean_machine.py` runs plain `bake update` with `MISE_LOCKFILE=false`, so no container test covers the `mise lock --check` that `mise-upgrade` runs with lockfiles on.
+- **Stale steering**: the `tests/e2e/examples/` entry of `tests/README.md` lists what `test_clean_machine.py` runs without the plain `bake update` it now ends with.
+- **Read**: `docs/agents/debrief.md`, `tests/README.md`
