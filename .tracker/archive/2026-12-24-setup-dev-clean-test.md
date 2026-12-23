@@ -1,0 +1,3 @@
+- **Automated checks**: the autouse fixture `isolate_github_actions` (`tests/utils/fixtures.py`) sets `bake_settings.ci` to False in every test, and `flaky_on_macos_ci` and `flaky_on_windows_ci` (`tests/utils/misc.py`) read it when the test runs, so neither mark retries in CI. `tests/e2e/examples/test_clean_machine.py` reads it at import for that reason.
+- **Stale steering**: `tests/README.md` says `test_clean_machine.py` skips where Docker cannot run Linux containers. On Linux in CI it now fails instead.
+- **Read**: `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`, `docs/agents/pstack/comment-sicko.md`
