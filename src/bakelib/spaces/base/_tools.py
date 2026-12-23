@@ -264,7 +264,7 @@ class _ToolsSpace(_LintSpace):
             if self.ctx.dry_run:
                 console.echo(f"Would add {line} to {path}", highlight=False, markup=False)
             else:
-                first_mise_setting = file.path == mise_config() and not mise_settings()
+                first_mise_setting = file.path == mise_config() and not mise_settings(file.path)
                 file.add_line()
                 console.success(f"Added {line} to {path}", markup=False)
                 if first_mise_setting:

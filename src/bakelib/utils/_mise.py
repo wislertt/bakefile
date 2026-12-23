@@ -38,10 +38,7 @@ def mise_config() -> Path | None:
     return next((Path(config) for config in MISE_CONFIGS if Path(config).exists()), None)
 
 
-def mise_settings() -> dict[str, Any]:
-    config = mise_config()
-    if config is None:
-        return {}
+def mise_settings(config: Path) -> dict[str, Any]:
     try:
         return tomllib.loads(config.read_text(encoding="utf-8")).get("settings", {})
     except ValueError:
@@ -54,7 +51,7 @@ def run_mise(
 ) -> StrOrNoneCompletedProcess:
     config = mise_config()
     # mise refuses a config with the line bake adds; trusted here for this command only
-    if config is not None and MISE_RELEASE_AGE in mise_settings():
+    if config is not None and MISE_RELEASE_AGE in mise_settings(config):
         trusted = [os.environ.get(_TRUSTED_PATHS), str(config.absolute())]
         kwargs["env"] = {_TRUSTED_PATHS: os.pathsep.join(filter(None, trusted))}
     return ctx.run(f"mise {command}", capture_output=capture_output, **kwargs)

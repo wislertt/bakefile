@@ -203,6 +203,22 @@ def test_setup_dev_creates_a_missing_file(name: str, text: str, runs: list[Run])
     assert Path(TOOLS[name].path).read_text() == text
 
 
+@pytest.mark.parametrize(
+    ("bases", "written", "relock"),
+    [
+        ((NpmSpace, BunSpace), ".npmrc", "npm install --package-lock-only"),
+        ((BunSpace, NpmSpace), "bunfig.toml", "bun install --lockfile-only"),
+    ],
+    ids=["npm-first", "bun-first"],
+)
+def test_only_the_package_manager_in_use_gets_the_line(
+    bases: tuple[type[BaseSpace], ...], written: str, relock: str, runs: list[Run]
+) -> None:
+    setup_dev(type("BothNodeSpaces", bases, {}))
+    assert [path for path in (".npmrc", "bunfig.toml") if Path(path).exists()] == [written]
+    assert [run.cmd for run in runs] == [relock]
+
+
 def test_an_existing_value_is_kept_and_lint_names_both(
     tool: Tool, runs: list[Run], capsys: pytest.CaptureFixture[str]
 ) -> None:
