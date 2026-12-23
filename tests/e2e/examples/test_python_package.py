@@ -53,7 +53,7 @@ def test_python_package(python_package_copy: Path, built_bakefile: BuiltBakefile
     # the uv tool bin folder ahead of the checkout's venv, so a bake a step starts by name is built
     project_bin, rest = env["PATH"].split(os.pathsep, 1)
     env["PATH"] = os.pathsep.join([project_bin, str(built_bakefile.bin_dir), rest])
-    # setup-dev's `uv python upgrade` must not replace the interpreter the parallel tests run on
+    # setup-dev's `uv python install` must not add to the machine's own Pythons
     env["UV_PYTHON_INSTALL_DIR"] = str(python_package_copy.parent / "uv-python")
     env["UV_PYTHON_BIN_DIR"] = str(python_package_copy.parent / "uv-python-bin")
     isolate_node_to_project_mise(env, python_package_copy.parent)
@@ -67,8 +67,6 @@ def test_python_package(python_package_copy: Path, built_bakefile: BuiltBakefile
     )
     stderr = strip_ansi(result.stderr).strip()
     assert result.returncode == 0
-    # no assert on `uv python upgrade` output: fresh CI runners install Python
-    # instead of printing the warm-machine "already on latest patch" message
     # setup-dev keeps the venv bake runs from, so uv sync may only check it
     assert re.search(r"(Installed|Checked) \d+ packages", stderr)
     assert "brew-update" not in stderr

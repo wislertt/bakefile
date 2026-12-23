@@ -365,10 +365,11 @@ class PythonSpace(BaseSpace):
         )
 
     def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
-        upgrade = SetupDevStep(
-            lambda: self.ctx.run("uv python upgrade"), tier="tools", at="tools", parallel=True
-        )
-        return super()._get_setup_dev_steps(**options).add({"uv-python-upgrade": upgrade})
+        install = SetupDevStep(self._install_python, tier="tools", at="tools", parallel=True)
+        return super()._get_setup_dev_steps(**options).add({"uv-python-upgrade": install})
+
+    def _install_python(self) -> None:
+        self.ctx.run("uv python install", cwd=project_cwd(self._uv_root()))
 
     def _get_release_age_files(self, days: int) -> list[ReleaseAgeFile]:
         root = self._uv_root()

@@ -1,5 +1,4 @@
 import subprocess
-from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -21,6 +20,9 @@ _CARGO_TOML_CONTENT = """\
 name = "test-package"
 version = "1.2.3"
 """
+
+INSTALL_ACTIVE = "rustup toolchain install --no-update --no-self-update"
+INSTALL_STABLE = "rustup toolchain install stable --no-update --no-self-update"
 
 
 def test_rust_space_is_base_space() -> None:
@@ -95,14 +97,48 @@ class TestRustSpace:
         result = cargo_toml.read_text()
         assert 'version = "2.0.0"' in result
 
-    def test_setup_dev_tools_tier_runs_rustup_update(
+    def test_setup_dev_installs_the_toolchain_and_updates_none(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
-        space = RustSpace()
         with mock_ctx:
-            space.setup_dev(tier=["tools"])
-        captured = capsys.readouterr()
-        assert "rustup update" in captured.err
+            RustSpace().setup_dev(tier=["tools"])
+
+        err = capsys.readouterr().err
+        assert INSTALL_ACTIVE in err
+        assert "rustup update" not in err
+
+    @pytest.mark.parametrize(
+        ("stderr", "install"),
+        [
+            ("", INSTALL_ACTIVE),
+            (
+                "error: override toolchain '1.99' is not installed: the toolchain file",
+                INSTALL_ACTIVE,
+            ),
+            ("error: no active toolchain", INSTALL_STABLE),
+        ],
+        ids=["pinned", "pinned-but-missing", "no-pin-and-no-default"],
+    )
+    def test_setup_dev_installs_stable_only_when_rustup_selects_no_toolchain(
+        self, real_ctx: Context, stderr: str, install: str
+    ) -> None:
+        shown = subprocess.CompletedProcess("", 1 if stderr else 0, stdout="", stderr=stderr)
+        with real_ctx, mock.patch.object(Context, "run", return_value=shown) as run:
+            RustSpace()._setup_rustup()
+
+        assert [call.args[0] for call in run.call_args_list] == [
+            "rustup show active-toolchain",
+            install,
+        ]
+
+    def test_update_installs_the_stable_that_the_version_check_reads(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with mock_ctx:
+            RustSpace().update(fast=1)
+
+        err = capsys.readouterr().err
+        assert err.index("rustup update") < err.index(INSTALL_STABLE)
 
 
 class TestCleanupRustupTempDirs:
@@ -336,24 +372,11 @@ class TestDryRun:
             (directory / "partial").write_text("stale")
         return dirs
 
-    @pytest.mark.parametrize(
-        "run",
-        [
-            pytest.param(lambda space: space.setup_dev(tier=["tools"]), id="setup-dev"),
-            pytest.param(
-                lambda space: space.update(no_tiers=True, include=["rustup"]), id="update"
-            ),
-        ],
-    )
-    def test_keeps_rustup_temp_dirs(
-        self,
-        mock_ctx: Context,
-        rustup_temp_dirs: list[Path],
-        run: Callable[[RustSpace], None],
-        capsys: pytest.CaptureFixture,
+    def test_update_keeps_rustup_temp_dirs(
+        self, mock_ctx: Context, rustup_temp_dirs: list[Path], capsys: pytest.CaptureFixture
     ) -> None:
         with mock_ctx:
-            run(RustSpace())
+            RustSpace().update(no_tiers=True, include=["rustup"])
 
         captured = capsys.readouterr()
         assert all((directory / "partial").exists() for directory in rustup_temp_dirs)

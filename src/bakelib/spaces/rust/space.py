@@ -44,6 +44,8 @@ VERIFY_RUST_TOOLCHAIN = """\
       cargo --version
 """
 
+INSTALL_STABLE = "rustup toolchain install stable --no-update --no-self-update"
+
 
 def check_rust_version_matches_stable(ctx: Context, *, cwd: str | None = None):
     current_rust = ctx.run(
@@ -61,7 +63,11 @@ def check_rust_version_matches_stable(ctx: Context, *, cwd: str | None = None):
         stream=False,
         capture_output=True,
         clean_capture_output=False,
+        check=False,
     )
+    if stable_rust.returncode != 0:
+        console.warning("Rust stable is not installed, so the project's Rust was not compared")
+        return
     if current_rust.stdout == stable_rust.stdout:
         return
 
@@ -266,8 +272,26 @@ class RustSpace(BaseSpace):
         return super()._get_setup_dev_steps(**options).add({"rustup": rustup})
 
     def _setup_rustup(self) -> None:
+        active = self._rust_run(
+            "rustup show active-toolchain",
+            check=False,
+            echo=False,
+            stream=False,
+            capture_output=True,
+            # rustup would otherwise install a missing pinned toolchain here, unshown
+            env={"RUSTUP_AUTO_INSTALL": "0"},
+        )
+        none_selected = active is not None and "no active toolchain" in (active.stderr or "")
+        self._rust_run(
+            INSTALL_STABLE
+            if none_selected
+            else "rustup toolchain install --no-update --no-self-update"
+        )
+
+    def _update_rustup(self) -> None:
         run_rustup_update(self.ctx.run, dry_run=self.ctx.dry_run)
-        self.ctx.run("rustup install stable")
+        # rust-version-check compares with stable, which a pinned repo's setup-dev leaves out
+        self.ctx.run(INSTALL_STABLE)
 
     def _get_ci_cache_paths(self) -> set[str]:
         return super()._get_ci_cache_paths() | self._cargo_cache_paths()
@@ -359,7 +383,7 @@ class RustSpace(BaseSpace):
                 {
                     # in a phase before project, so rust-version-check reads the new toolchain
                     "rustup": UpdateStep(
-                        lambda: run_rustup_update(self.ctx.run, dry_run=self.ctx.dry_run),
+                        self._update_rustup,
                         tier="tools",
                         at="tools",
                         machine_lock=RUSTUP_MACHINE_LOCK,

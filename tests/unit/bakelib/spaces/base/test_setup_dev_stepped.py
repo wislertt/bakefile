@@ -436,7 +436,7 @@ def test_a_sibling_space_places_setup_dev_steps_by_phase_whatever_the_base_order
         space().setup_dev()
 
     err = strip_ansi(capsys.readouterr().err)
-    assert err.index("mise install") < err.index("uv python upgrade") < err.index("clean -fdX")
+    assert err.index("mise install") < err.index("uv python install") < err.index("clean -fdX")
     order = [
         "echo at-pre",
         "mise install",
