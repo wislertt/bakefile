@@ -1,7 +1,7 @@
 import re
 import tomllib
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
@@ -51,6 +51,7 @@ class ReleaseAgeFile(ABC):
 @dataclass(frozen=True)
 class WritableReleaseAgeFile(ReleaseAgeFile):
     relock: Callable[[], object]
+    locks: Callable[[], Iterable[Path]]
 
     @abstractmethod
     def _with_line(self, text: str) -> str: ...
@@ -63,17 +64,24 @@ class WritableReleaseAgeFile(ReleaseAgeFile):
         self.path.write_bytes(written.replace("\n", newline).encode(self.encoding))
 
     def add_line_and_relock(self) -> None:
-        before = self.path.read_bytes() if self.path.is_file() else None
-        self.add_line()
+        before = self._contents()
         try:
+            self.add_line()
             self.relock()
         except BaseException:
             # a kept line would look done to the next run, which would then never re-lock
-            if before is None:
-                self.path.unlink()
-            else:
-                self.path.write_bytes(before)
+            after = self._contents()
+            for path in after.keys() - before.keys():
+                path.unlink()
+            for path, content in before.items():
+                if after.get(path) != content:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(content)
             raise
+
+    def _contents(self) -> dict[Path, bytes]:
+        paths = [self.path, *self.locks()]
+        return {path: path.read_bytes() for path in paths if path.is_file()}
 
 
 @dataclass(frozen=True)

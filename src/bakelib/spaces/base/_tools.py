@@ -39,9 +39,10 @@ from bakelib.utils._mise import (
     MISE_RELEASE_AGE,
     add_missing_mise_tools,
     install_mise_tools,
-    lock_mise_tools,
+    lock_mise_release_age,
     mise_config,
-    mise_settings,
+    mise_locks,
+    needs_trust_only_for_release_age,
     setup_mise,
     upgrade_mise_tools,
 )
@@ -222,7 +223,8 @@ class _ToolsSpace(_LintSpace):
                 TomlReleaseAge(
                     config,
                     f"{days}d",
-                    relock=lambda: lock_mise_tools(self.ctx),
+                    relock=lambda: lock_mise_release_age(self.ctx, config),
+                    locks=mise_locks,
                     table=("settings",),
                     name=MISE_RELEASE_AGE,
                 )
@@ -239,6 +241,7 @@ class _ToolsSpace(_LintSpace):
                     bakefile,
                     in_days(days),
                     relock=lambda: self.ctx.run("bakefile lock"),
+                    locks=lambda: [bakefile.with_name(f"{bakefile.name}.lock")],
                     table=("tool", "uv"),
                     name="exclude-newer",
                 )
@@ -265,10 +268,9 @@ class _ToolsSpace(_LintSpace):
                 console.echo(f"Would add {line} to {path}", highlight=False, markup=False)
                 file.relock()
                 continue
-            first_mise_setting = file.path == mise_config() and not mise_settings(file.path)
             file.add_line_and_relock()
             console.success(f"Added {line} to {path}", markup=False)
-            if first_mise_setting:
+            if file.path == mise_config() and needs_trust_only_for_release_age(file.path):
                 console.echo(
                     f"Run `mise trust` to use mise by hand here: it asks for trust now that "
                     f"{path} has [settings]",

@@ -108,6 +108,10 @@ class BaseNodeSpace(_BuildSpace):
         project, *parents = folder_and_parents(self.node_project_dir)
         return next((root for root in parents if project in _workspace_members(root)), project)
 
+    def _node_locks(self) -> list[Path]:
+        manager = self._package_manager()
+        return [self._node_root() / name for name, owner in LOCKFILES.items() if owner == manager]
+
     def _package_manager(self) -> str:
         self._method_not_available("_package_manager")
 
@@ -266,6 +270,7 @@ class BunSpace(BaseNodeSpace):
                 self._node_root() / "bunfig.toml",
                 days * SECONDS_PER_DAY,
                 relock=lambda: self._node_run("bun install --lockfile-only"),
+                locks=self._node_locks,
                 table=("install",),
                 name="minimumReleaseAge",
             ),
@@ -317,6 +322,7 @@ class NpmSpace(BaseNodeSpace):
                 self._node_root() / ".npmrc",
                 str(days),
                 relock=lambda: self._node_run("npm install --package-lock-only"),
+                locks=self._node_locks,
             ),
         ]
 

@@ -3,9 +3,9 @@ import os
 import re
 import shutil
 import tomllib
+from collections.abc import Iterator
 from collections.abc import Set as AbstractSet
 from pathlib import Path
-from typing import Any
 
 import typer
 from typing_extensions import Unpack
@@ -38,15 +38,13 @@ def mise_config() -> Path | None:
     return next((Path(config) for config in MISE_CONFIGS if Path(config).exists()), None)
 
 
-def mise_settings(config: Path) -> dict[str, Any]:
-    try:
-        return tomllib.loads(config.read_text(encoding="utf-8")).get("settings", {})
-    except ValueError:
-        # mise names the bad line itself when bake runs it
-        return {}
+def mise_locks() -> Iterator[Path]:
+    # mise lock also writes a lock per local or MISE_ENV config, and one per npm tool
+    for pattern in (MISE_LOCK, "mise.*.lock", ".mise/locks/**/*"):
+        yield from Path().glob(pattern)
 
 
-def _needs_trust_only_for_release_age(config: Path) -> bool:
+def needs_trust_only_for_release_age(config: Path) -> bool:
     try:
         tables = tomllib.loads(config.read_text(encoding="utf-8"))
     except ValueError:
@@ -66,7 +64,7 @@ def run_mise(
 ) -> StrOrNoneCompletedProcess:
     config = mise_config()
     # mise refuses a config with the line bake adds; trusted here for this command only
-    if config is not None and _needs_trust_only_for_release_age(config):
+    if config is not None and needs_trust_only_for_release_age(config):
         trusted = [os.environ.get(_TRUSTED_PATHS), str(config.absolute())]
         kwargs["env"] = {_TRUSTED_PATHS: os.pathsep.join(filter(None, trusted))}
     return ctx.run(f"mise {command}", capture_output=capture_output, **kwargs)
@@ -81,8 +79,11 @@ def _mise_lockfiles_off(ctx: Context) -> bool:
 
 
 def check_mise_lock(ctx: Context) -> None:
-    if mise_config() is None or _mise_lockfiles_off(ctx):
-        return
+    if mise_config() is not None and not _mise_lockfiles_off(ctx):
+        _fail_on_rejected_lock(ctx)
+
+
+def _fail_on_rejected_lock(ctx: Context) -> None:
     # mise lock and mise upgrade only warn about a tool they could not lock in full
     result = run_mise(ctx, "lock --check", check=False)
     if result is not None and result.returncode != 0:
@@ -96,8 +97,35 @@ def check_mise_lock(ctx: Context) -> None:
 
 
 def lock_mise_tools(ctx: Context) -> None:
+    # mise lock writes mise.lock even with lockfiles off
+    if _mise_lockfiles_off(ctx):
+        return
     run_mise(ctx, "lock")
-    check_mise_lock(ctx)
+    _fail_on_rejected_lock(ctx)
+
+
+def _mise_refuses(ctx: Context, config: Path) -> bool:
+    result = run_mise(
+        ctx, "list --local", check=False, stream=False, echo=False, capture_output=True
+    )
+    # mise shortens the home folder to ~, and may refuse another folder's config instead
+    refusal = f"{os.sep}{Path.cwd().name}{os.sep}{config} are not trusted"
+    return result is not None and refusal in (result.stderr or "")
+
+
+def lock_mise_release_age(ctx: Context, config: Path) -> None:
+    try:
+        lock_mise_tools(ctx)
+    except typer.Exit:
+        # asked while the line is still there: without it, mise may accept the config
+        if _mise_refuses(ctx, config):
+            console.echo(
+                f"Run `mise trust`, then run this again: mise needs it for {config} with "
+                f"[settings] {MISE_RELEASE_AGE}",
+                highlight=False,
+                markup=False,
+            )
+        raise
 
 
 def create_missing_mise_lock(ctx: Context) -> None:

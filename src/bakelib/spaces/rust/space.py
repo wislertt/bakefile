@@ -248,6 +248,7 @@ class RustSpace(BaseSpace):
                 legacy if legacy.is_file() else legacy.with_name("config.toml"),
                 in_days(days),
                 relock=lambda: self._rust_run("cargo update --workspace"),
+                locks=lambda: [self._cargo_root() / CARGO_LOCK],
                 table=("registry",),
                 name="global-min-publish-age",
             ),

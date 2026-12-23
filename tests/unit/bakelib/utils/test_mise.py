@@ -1,4 +1,5 @@
 import os
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,6 +12,7 @@ from bakelib.utils._mise import (
     NPM_BACKEND_PREFIX,
     add_missing_mise_tools,
     install_mise_tools,
+    lock_mise_tools,
     upgrade_mise_tools,
 )
 from tests.utils.runs import record_runs
@@ -165,3 +167,21 @@ def test_the_lock_is_checked_unless_mise_says_lockfiles_are_off(
 
     assert "mise upgrade" in [run.cmd for run in runs]
     assert [run.cmd for run in runs].count("mise lock --check") == checks
+
+
+@pytest.mark.parametrize("setup", [install_mise_tools, upgrade_mise_tools, lock_mise_tools])
+@pytest.mark.parametrize(("lockfile", "locks"), [("false", 0), ("", 1)], ids=["off", "unset"])
+def test_a_missing_lock_is_created_unless_mise_says_lockfiles_are_off(
+    setup: Callable[[Context], None],
+    lockfile: str,
+    locks: int,
+    tmp_path: Path,
+    mock_ctx: Context,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("mise.toml").write_text('[tools]\nuv = "1"\n')
+    runs = record_runs(monkeypatch, stdout=lockfile)
+    setup(mock_ctx)
+
+    assert [run.cmd for run in runs].count("mise lock") == locks
