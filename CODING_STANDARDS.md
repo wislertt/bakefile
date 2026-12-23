@@ -25,6 +25,10 @@ Mechanical rules live in the automated checks (`bake lint --all-tiers`). This fi
 - A reusable Bakebook's class name ends in its kind: `Space`, `Utils`, `Vars`, `EnvBakebook`, or `Factory` for a Space that sets up part of a Factory. Any other ends in `Bakebook`.
 - The `Base` prefix marks a class that does not work until the user adds to it, such as `BaseSpace`. A class complete as it is has no `Base`, even when others build on it.
 
+## Shared hooks
+
+- A hook that two Spaces define takes its default from a base both share, as `SubDeployUnitsHook` does, with a test in both base orders. Otherwise the Space listed first in a bakebook's bases can hide the other's override.
+
 ## Type checking
 
 - A `# ty: ignore` in `src/` needs a reason ty cannot see. An `incompatible-method-override`, or a `missing-attribute` on a `super()` call, usually means the class tree is wrong: an override that adds a required parameter, or a mixin calling a method its bases lack. Fix the design first.

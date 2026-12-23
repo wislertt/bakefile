@@ -213,6 +213,8 @@ cargo-audit:
 | Deployment without environment | `deploy_without_env` | with jobs, or when `shown` |
 | Extra                          | `extra`              | with jobs, or when `shown` |
 
+`ci.yml` publishes betas and release candidates, and `cd.yml` publishes only final releases. A beta comes from a pull request's ci run, through a [deploy job](#what-each-space-manages) declared for ci, such as `DeployJob("ci", "pypi", when="release-candidate")`.
+
 Each section is a ruler banner with its title, its declared jobs as fixed text in list order, then the comment line `# additional jobs` and one editable block, empty by default, for the jobs only your repo needs. The comment line is the same in every section and workflow, and it is fixed text: your jobs go directly under it. A shown section with no declared jobs is the banner, the comment line and the block:
 
 ```yaml
@@ -510,7 +512,7 @@ from bakelib.spaces.github_actions import read_zerv_flow_jobs
 COMPANY_CI_VERSIONING = read_zerv_flow_jobs(Path(__file__).parent / "zerv_flow_jobs" / "ci-versioning.yml")
 ```
 
-**Hidden sections and `shown`.** A section with no jobs in a workflow is left out of that workflow's file, except Versioning, which is shown by default. Set `shown` on it, in a kind (`ZervFlowWorkflow(extra=ZervFlowSection(shown=True))`) or in the hook (`jobs.ci.extra.shown = True`), to get its banner and an empty block for your first job there; `ci` and `cd` are separate, so a section can show in one workflow only.
+**Hidden sections and `shown`.** A section with no jobs in a workflow is left out of that workflow's file, except Versioning, which is shown by default. Set `shown` on it, in a kind (`ZervFlowWorkflow(extra=ZervFlowSection(shown=True))`) or in the hook (`jobs.ci.extra.shown = True`), to get its banner and an empty block for your first job there; `ci` and `cd` are separate, so a section can show in one workflow only. A shown deployment section counts as a [Deploy unit](/bakelib/spaces#deploy-events) even with no declared job, so put jobs that do not deploy in `checks`.
 
 **One owner per job.** Every job in ci and cd has one owner:
 
