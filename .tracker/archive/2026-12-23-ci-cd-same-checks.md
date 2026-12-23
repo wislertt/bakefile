@@ -1,0 +1,4 @@
+- **Navigation**: `tests/unit/bakelib/spaces/github_actions/test_ci_cd_parity.py` fails when a shipped kind's `ci.yml` and `cd.yml` run different checks. A new release or deploy job goes in its `NOT_CHECKS`; a new test Space that changes ci alone goes in its `CI_ONLY_SNAPSHOTS`.
+- **Navigation**: `tests/utils/shipped_workflows.py` loads every workflow snapshot and this repo's own workflows, for tests that check a rule across all of them.
+- **Automated checks**: the parity test skips `CACHE_KEY_PREFIX`, which holds `github.workflow` by the pattern in `docs/reference/ci-caching.md`, so ci and cd restore separate caches.
+- **Read**: `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `tests/README.md`, `docs/agents/steering.md`, `docs/agents/debrief.md`, `docs/reference/ci-caching.md`
