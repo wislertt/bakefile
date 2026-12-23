@@ -369,6 +369,7 @@ class PythonSpace(BaseSpace):
                 uv_toml if has_uv_toml else Path(in_project_dir(root, PYPROJECT_TOML)),
                 in_days(days),
                 relock=lambda: self.ctx.run("uv lock", cwd=project_cwd(root)),
+                locks=lambda: [Path(in_project_dir(root, UV_LOCK))],
                 table=() if has_uv_toml else ("tool", "uv"),
                 name="exclude-newer",
             ),

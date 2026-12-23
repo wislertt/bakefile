@@ -19,7 +19,12 @@ import typer
 from bake import Context, context
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.python import PythonSpace
-from bakelib.utils._mise import check_mise_lock, local_mise_tools, run_mise
+from bakelib.utils._mise import (
+    check_mise_lock,
+    create_missing_mise_lock,
+    local_mise_tools,
+    run_mise,
+)
 
 TOOL = "early-tool"
 DEPENDENCY = "early-dep"
@@ -146,6 +151,7 @@ def ctx(index_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iter
         "MISE_CONFIG_DIR": tmp_path / "mise-config",
         "MISE_STATE_DIR": tmp_path / "mise-state",
         "MISE_SYSTEM_CONFIG_DIR": tmp_path / "mise-system",
+        "MISE_CEILING_PATHS": tmp_path,
         # mise trusts a config with [settings], as the release age line is, only when told
         "MISE_TRUSTED_CONFIG_PATHS": tmp_path / "repo",
         "MISE_PIPX_REGISTRY_URL": f"{index_url}/pypi/{{}}/json",
@@ -249,34 +255,56 @@ def test_a_config_that_runs_a_command_is_refused_naming_mise_trust(
     assert not Path("ran").exists()
 
 
-def test_the_line_in_a_config_with_tasks_goes_in_once_the_user_trusts_it(
-    untrusted_ctx: Context, capfd: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    "extra",
+    ['min_version = "2020.1.1"\n', "[tasks.a]\nrun = 'true'\n"],
+    ids=["min-version", "tasks"],
+)
+def test_the_line_in_a_config_bake_does_not_trust_goes_in_once_the_user_trusts_it(
+    extra: str, untrusted_ctx: Context, capfd: pytest.CaptureFixture[str]
 ) -> None:
     config = Path("mise.toml")
-    before = f'[tools]\n"{PIPX_TOOL}" = "latest"\n\n[tasks.a]\nrun = "true"\n'
+    before = f'{extra}\n[tools]\n"{PIPX_TOOL}" = "latest"\n'
     config.write_text(before)
     space = OneDaySpace()
     with pytest.raises(typer.Exit):
         space.setup_dev(no_tiers=True, include=["release-age"])
-    assert "Trust them with `mise trust`" in strip_ansi("".join(capfd.readouterr()))
+    printed = " ".join(strip_ansi("".join(capfd.readouterr())).split())
+    assert "Run `mise trust`, then run this again" in printed
     assert config.read_text() == before
 
     untrusted_ctx.run("mise trust")
+    capfd.readouterr()
     space.setup_dev(no_tiers=True, include=["release-age"])
+    assert "Run `mise trust`" not in strip_ansi("".join(capfd.readouterr()))
     space._check_release_age()
     assert mise_locked() == [OLD]
 
 
 @pytest.mark.parametrize("where", ["repo", "global"])
-def test_a_repo_with_mise_lockfiles_off_passes_the_lock_check(
+def test_a_repo_with_mise_lockfiles_off_gets_no_lock_and_passes_the_check(
     where: str, ctx: Context, tmp_path: Path
 ) -> None:
     off = "[settings]\nlockfile = false\n"
-    Path("mise.toml").write_text(off if where == "repo" else "[tools]\n")
+    tools = f'[tools]\n"{PIPX_TOOL}" = "latest"\n'
+    Path("mise.toml").write_text(f"{off}{tools}" if where == "repo" else tools)
     if where == "global":
         (tmp_path / "mise-config").mkdir()
         (tmp_path / "mise-config" / "config.toml").write_text(off)
+    create_missing_mise_lock(ctx)
+    assert not Path("mise.lock").exists()
     check_mise_lock(ctx)
+
+
+def test_a_lock_mise_rejects_is_removed_with_the_line(ctx: Context) -> None:
+    _ = ctx
+    config = Path("mise.toml")
+    before = f'[tools]\n"{PIPX_TOOL}" = "{NEW}"\n'
+    config.write_text(before)
+    with pytest.raises(typer.Exit):
+        OneDaySpace().setup_dev(no_tiers=True, include=["release-age"])
+    assert config.read_text() == before
+    assert not Path("mise.lock").exists()
 
 
 def test_uv_waits_when_a_uv_toml_hides_the_pyproject_table(ctx: Context) -> None:

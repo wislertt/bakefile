@@ -1,8 +1,11 @@
+import os
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
+import typer
 from toml_sort.cli import cli as toml_sort
 
 from bake import Context, context
@@ -71,7 +74,7 @@ TOOLS = {
         '# keep\n[tools]\nuv = "latest"\n',
         '# keep\n[tools]\nuv = "latest"\n\n[settings]\nminimum_release_age = "1d"\n',
         '[settings]\nminimum_release_age = "9d"\n',
-        ("mise lock", "mise settings get lockfile", "mise lock --check"),
+        ("mise settings get lockfile", "mise lock", "mise lock --check"),
     ),
 }
 TOOLS["dot-mise"] = replace(TOOLS["mise"], path=".mise.toml")
@@ -116,9 +119,13 @@ def lint(space: type[BaseSpace], days: int | None = 1) -> int | None:
 
 def write(path: str, text: str) -> Path:
     file = Path(path)
-    file.parent.mkdir(exist_ok=True)
+    file.parent.mkdir(parents=True, exist_ok=True)
     file.write_bytes(text.encode())
     return file
+
+
+def files() -> dict[str, bytes]:
+    return {path.as_posix(): path.read_bytes() for path in Path().rglob("*") if path.is_file()}
 
 
 def test_setup_dev_adds_the_line_keeps_the_rest_and_relocks_once(
@@ -175,9 +182,16 @@ def test_setup_dev_keeps_crlf_line_endings(tool: Tool, runs: list[Run]) -> None:
         ("mise", "[tools]\n", True),
         ("dot-mise", "[tools]\n", True),
         ("mise", "[settings]\njobs = 2\n", False),
+        ("mise", "[tasks.a]\nrun = 'true'\n", False),
         ("uv", PROJECT, False),
     ],
-    ids=["first-setting", "first-setting-dot-mise", "other-setting", "other-tool"],
+    ids=[
+        "first-setting",
+        "first-setting-dot-mise",
+        "other-setting",
+        "already-trusted",
+        "other-tool",
+    ],
 )
 def test_setup_dev_says_to_run_mise_trust_only_after_the_first_mise_setting(
     name: str, before: str, hinted: bool, runs: list[Run], capsys: pytest.CaptureFixture[str]
@@ -234,31 +248,94 @@ def test_a_line_in_a_file_the_tool_ignores_does_not_count(
     assert not lint(tool.space)
 
 
-@pytest.mark.parametrize("existed", [True, False], ids=["file-existed", "file-created"])
-def test_a_failed_relock_puts_the_file_back_so_the_next_run_locks_again(
+def fail_after_writing(lock: str, refusal: str = "") -> Callable[..., object]:
+    def run(_self: Context, cmd: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if cmd.startswith(("mise settings", "mise list")):
+            return subprocess.CompletedProcess(cmd, int(bool(refusal)), "", refusal)
+        write(lock, "new\n")
+        raise typer.Exit(1)
+
+    return run
+
+
+@pytest.mark.parametrize("existed", [True, False], ids=["files-existed", "files-created"])
+@pytest.mark.parametrize(
+    ("name", "lock"),
+    [
+        ("uv", "uv.lock"),
+        ("npm", "package-lock.json"),
+        ("npm", "npm-shrinkwrap.json"),
+        ("bun", "bun.lock"),
+        ("bun", "bun.lockb"),
+        ("cargo", "Cargo.lock"),
+        ("mise", "mise.lock"),
+        ("mise", "mise.local.lock"),
+        ("mise", ".mise/locks/npm-x/1.0.0/package.json"),
+    ],
+)
+def test_a_failed_relock_puts_the_file_and_its_lock_back_so_the_next_run_locks_again(
+    name: str,
+    lock: str,
     existed: bool,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    tool = TOOLS["bun"]
-    before = tool.before.replace("\n", "\r\n").encode()
-    file = Path(tool.path)
+    tool = TOOLS[name]
+    # uv and mise get the line only in a config that is already there
+    if existed or name in ("uv", "mise"):
+        write(tool.path, tool.before.replace("\n", "\r\n"))
     if existed:
-        file.write_bytes(before)
-
-    def fail(_self: Context, cmd: str, **_kwargs: object) -> None:
-        raise subprocess.CalledProcessError(1, cmd)
+        write(lock, "old\r\n")
+    before = files()
 
     with monkeypatch.context() as patch:
-        patch.setattr(Context, "run", fail)
+        patch.setattr(Context, "run", fail_after_writing(lock))
         assert exit_code(lambda: setup_dev(tool.space)) == 1
-    assert (file.read_bytes() if file.exists() else None) == (before if existed else None)
+    assert files() == before
     assert "Added" not in "".join(capsys.readouterr())
 
     runs = record_runs(monkeypatch)
     setup_dev(tool.space)
     assert [run.cmd for run in runs] == list(tool.relock)
     assert not lint(tool.space)
+
+
+def test_a_failed_relock_puts_a_script_and_its_lock_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    Path("pyproject.toml").unlink()
+    script = write("bakefile.py", SCRIPT)
+    monkeypatch.setattr(Context, "run", fail_after_writing("bakefile.py.lock"))
+    with context(chdir=Path.cwd(), dry_run=False) as ctx:
+        ctx.obj.bakefile_path = script
+        space = space_with(BaseSpace, 1)
+        assert exit_code(lambda: space.setup_dev(no_tiers=True, include=["release-age"])) == 1
+    assert files() == {"bakefile.py": SCRIPT.encode()}
+
+
+@pytest.mark.parametrize(
+    ("refusal", "hinted"),
+    [
+        ("Config files in ~{sep}{cwd}{sep}mise.toml are not trusted.", True),
+        ("Config files in ~/.config/mise/config.toml are not trusted.", False),
+        ("no such tool", False),
+        ("", False),
+    ],
+    ids=["untrusted", "another-config-untrusted", "other-error", "accepted"],
+)
+def test_a_failed_mise_relock_says_to_run_mise_trust_only_when_mise_refuses_the_config(
+    refusal: str,
+    hinted: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write("mise.toml", '[tasks.a]\nrun = "true"\n')
+    monkeypatch.setattr(
+        Context,
+        "run",
+        fail_after_writing("mise.lock", refusal.format(cwd=Path.cwd().name, sep=os.sep)),
+    )
+    assert exit_code(lambda: setup_dev(BaseSpace)) == 1
+    printed = " ".join(strip_ansi("".join(capsys.readouterr())).split())
+    assert ("Run `mise trust`, then run this again" in printed) == hinted
 
 
 @pytest.mark.parametrize(
@@ -393,7 +470,12 @@ def test_a_file_the_line_cannot_be_added_to_is_kept_and_named(
 def test_a_script_without_a_block_is_kept_and_named() -> None:
     script = write("bakefile.py", "import bake\n")
     file = ScriptReleaseAge(
-        script, "1 day", relock=lambda: None, table=("tool", "uv"), name="exclude-newer"
+        script,
+        "1 day",
+        relock=lambda: None,
+        locks=list,
+        table=("tool", "uv"),
+        name="exclude-newer",
     )
     assert file.value() is None
     with pytest.raises(ValueError, match=r"bakefile\.py has no PEP 723 block"):
