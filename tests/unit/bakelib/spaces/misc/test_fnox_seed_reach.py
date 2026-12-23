@@ -138,6 +138,21 @@ def test_resolve_secret_goes_past_the_cache(fnox: FakeFnox) -> None:
 
 
 @pytest.mark.usefixtures("no_prompt")
+@pytest.mark.parametrize("answer", ["", "\n"], ids=["nothing", "newline"])
+def test_resolve_secret_refuses_an_empty_value_as_get_does(fnox: FakeFnox, answer: str) -> None:
+    _store(SEED, "fake-seed")
+    fnox.remote["API_KEY"] = answer
+
+    result = _bake("get", "API_KEY")
+    with pytest.raises(SecretError) as caught:
+        Book().resolve_secret("API_KEY")
+
+    assert result.exit_code == 1
+    assert "Secret 'API_KEY' not found" in strip_ansi(result.stderr)
+    assert "Secret 'API_KEY' not found" in caught.value.message
+
+
+@pytest.mark.usefixtures("no_prompt")
 def test_resolve_secret_names_an_unreadable_store_when_the_fetch_failed(fnox: FakeFnox) -> None:
     fnox.fails["get"] = LOST_KEY[0]
     with pytest.raises(SecretError) as caught:

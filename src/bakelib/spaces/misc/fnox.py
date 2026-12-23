@@ -159,7 +159,10 @@ class FnoxSpace(SecretUtils, BaseSpace):
 
     def resolve_secret(self, key: str) -> str:
         try:
-            return self._report(fetch_from_fnox(key, self._read_seeds()))
+            value = self._report(fetch_from_fnox(key, self._read_seeds()))
+            if not value:
+                raise SecretError(f"Secret '{key}' not found: fnox returned an empty value.")
+            return value
         except SecretError as e:
             raise self._with_store_cause(e, self._keys_a_fetch_needs()) from None
 
