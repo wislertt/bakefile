@@ -500,6 +500,7 @@ class TestParallelRun:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGINT to self is POSIX only")
+@pytest.mark.usefixtures("default_sigint")
 class TestParallelCtrlC:
     def test_kills_running_entries_and_returns_at_once(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
@@ -682,6 +683,7 @@ class TestSequentialCaptured:
         assert re.fullmatch(rf"1 passed, 1 failed in {TIME}", lines[5])
         assert re.fullmatch(rf"✗ examples  exit 1  {TIME}", lines[-1])
 
+    @pytest.mark.usefixtures("default_sigint")
     def test_ctrl_c_kills_the_entry_and_a_process_it_starts_late_and_prints_nothing(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:

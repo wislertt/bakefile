@@ -192,6 +192,7 @@ Available in `tests/conftest.py`:
 - `examples_simple_dir` - Path to examples/simple/
 - `isolate_virtual_env` - Isolate from virtual environment
 - `prevent_reinvocation` - Prevent bake from reinvoking
+- `default_sigint` - Give SIGINT its default handler for the test. A shell starts a background job with SIGINT ignored, and children inherit that, so a test that sends or simulates Ctrl+C uses it
 - `isolate_global_config_dir` (autouse) - Point `BAKE_CONFIG_DIR` and `XDG_CONFIG_HOME` (env vars and the already-loaded `bake_settings` fields) at an empty temp directory
 - `isolate_github_actions` (autouse) - Run every test as outside GitHub Actions, as on a dev machine: unset `GITHUB_ACTIONS` (so a `bake` the test starts prints the local output too), set `bake_settings.github_actions` to False, do the same for `CI` and `PRE_COMMIT` (both turn off lint's rerun of the format phase), and undo the terminal that `console.out`, `console.err` and typer's help force in GitHub Actions at import. A test of the GitHub Actions output sets `bake_settings.github_actions` itself
 - `remove_test_script_envs` (autouse) - At teardown, delete the uv script environment of any standalone `bakefile.py` in the test's `tmp_path` (or one level below), so tests do not leak `environments-v2/bakefile-*` folders into the real uv cache
