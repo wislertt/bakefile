@@ -8,7 +8,7 @@ editable.repo = "    customManagers: [\n        {\n            customType: \"reg
 
 [managed-content.".github/settings.yml"]
 template = "bakelib.spaces.github_settings:github-settings.yml"
-hash = "sha256:9363fc41322503a2fb020e8603109d522a4b47502df39fe9e18df5819b8e426e"
+hash = "sha256:0493fade0f2e60604ca1cce49de3ce1abccd084f42105c3a134e42708196f070"
 
 [managed-content.".github/workflows/build.yml"]
 template = "bakelib.spaces.github_actions:build.yml"
