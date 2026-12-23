@@ -23,6 +23,7 @@
 
 - Releases are cut from the `main` branch.
 - CI gives each pull request a version with zerv.
+- On a pull request from a fork, CI skips the generated jobs that deploy or write, such as `tag-pre-release`. A skipped job there is not a failure.
 - A push to `main` runs CD: semantic-release cuts the next `vX.Y.Z` tag and a GitHub release when one is due.
 
 ## Tickets

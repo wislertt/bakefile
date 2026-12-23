@@ -104,6 +104,8 @@ class TestWorkflowPart:
             "- Releases are cut from the `main` branch.\n"
             "- CI runs these checks on a pull request: `test`, `lint`.\n"
             "- CI gives each pull request a version with zerv.\n"
+            "- On a pull request from a fork, CI skips the generated jobs that deploy or write, "
+            "such as `tag-pre-release`. A skipped job there is not a failure.\n"
             "- A push to `main` runs CD: semantic-release cuts the next `vX.Y.Z` tag and a "
             "GitHub release when one is due.\n"
         )
@@ -149,6 +151,8 @@ class TestWorkflowPart:
         assert _section(project, "Workflow") == (
             "- Releases are cut from the `main` branch.\n"
             "- CI gives each pull request a version with zerv.\n"
+            "- On a pull request from a fork, CI skips the generated jobs that deploy or write, "
+            "such as `tag-pre-release`. A skipped job there is not a failure.\n"
         )
 
     def test_the_text_leaves_the_commit_message_convention_out(self, project: Path) -> None:
