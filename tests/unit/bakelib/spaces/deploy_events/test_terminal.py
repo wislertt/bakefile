@@ -102,7 +102,7 @@ def test_the_repo_total_lists_its_missing_data_notes(capsys: pytest.CaptureFixtu
         "Left out of lead time: 1 dirty deploy, from a tree with uncommitted changes. "
         "- Fixes unknown: 1 dirty deploy, so the change fail and rework rates may be too low. "
         "- Release with no stored deploy: named by 1 check, "
-        "so the change fail and rework rates may be wrong."
+        "so the change fail rate, recovery time and rework rate may be wrong."
     )
 
 
@@ -110,6 +110,21 @@ def test_a_month_without_deploys_says_so(capsys: pytest.CaptureFixture[str]) -> 
     print_report(build_report([], DECEMBER, WINDOW, NOW))
 
     assert capsys.readouterr().out.splitlines()[1:] == ["No deploys in this month.", "=" * 70]
+
+
+@pytest.mark.parametrize("deployed", [[], [_deployed("1.0.0", 2)]])
+def test_absent_releases_outside_the_tables_are_noted(
+    capsys: pytest.CaptureFixture[str], deployed: list[DeployEvent]
+) -> None:
+    events = [*deployed, _event("check-failed", "1.0.0", 4, env="prod")]
+
+    print_report(build_report(events, DECEMBER, WINDOW, NOW))
+
+    # joined again, as a long note wraps
+    assert (
+        "- Release with no stored deploy: named by 1 check in default / prod, "
+        "so the report may be missing a deploy of the month there."
+    ) in " ".join(capsys.readouterr().out.split())
 
 
 def _terminal(monkeypatch: pytest.MonkeyPatch, *, no_color: bool) -> io.StringIO:

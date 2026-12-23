@@ -1184,7 +1184,10 @@ LEFT_OUT = "- Left out of lead time: "
 UNKNOWN_IN_MONTH = "so the change fail and rework rates may be too low."
 
 ABSENT = "- Release with no stored deploy: named by "
-MAY_BE_WRONG = "so the change fail and rework rates may be wrong."
+MAY_BE_WRONG = "so the change fail rate, recovery time and rework rate may be wrong."
+MAY_BE_WRONG_AFTER = (
+    "so the change fail rate and recovery time may be wrong if the release deployed in the month."
+)
 
 
 class TestMissingDataNotes:
@@ -1279,10 +1282,39 @@ class TestMissingDataNotes:
             _deployed("1.0.0", 2),
             _event("deployed", "1.0.2", 30, time=_january(14), **fix),
             _event("deployed", "1.0.3", 30, time=_january(16), **fix),
-            _event("check-passed", "1.0.4", 30, time=_january(3)),
         ]
 
-        assert _notes_under("default / pypi", events) == [f"{ABSENT}1 fix, {MAY_BE_WRONG}"]
+        assert _notes_under("default / pypi", events) == [
+            f"{ABSENT}1 fix after the month, {MAY_BE_WRONG_AFTER}"
+        ]
+
+    def test_a_check_after_the_month_of_a_release_with_no_stored_deploy_is_noted(self) -> None:
+        events = [
+            _deployed("1.0.0", 2),
+            _event("check-failed", "1.0.1", 30, time=_january(1)),
+            _event("check-passed", "1.0.1", 30, time=_january(14)),
+            _event("check-passed", "1.0.1", 30, time=_january(15)),
+        ]
+
+        assert _notes_under("default / pypi", events) == [
+            f"{ABSENT}2 checks after the month, {MAY_BE_WRONG_AFTER}"
+        ]
+
+    def test_an_absent_release_named_in_and_after_the_month_gets_a_note_for_each(self) -> None:
+        events = [
+            _deployed("1.1.0", 5, fixes=("v1.0.0",)),
+            _event("check-failed", "1.0.9", 30, time=_january(3)),
+        ]
+
+        assert _notes_under("default / pypi", events) == [
+            f"{ABSENT}1 fix, {MAY_BE_WRONG}",
+            f"{ABSENT}1 check after the month, {MAY_BE_WRONG_AFTER}",
+        ]
+
+    def test_a_fix_of_a_release_stored_with_build_metadata_is_not_noted(self) -> None:
+        events = [_deployed("1.0.0+b1", 2), _deployed("1.0.1", 3, run_id="2", fixes=("v1.0.0",))]
+
+        assert _notes_under("default / pypi", events) == []
 
     def test_a_fix_of_another_unit_or_before_the_month_is_not_noted(self) -> None:
         events = [
@@ -1310,6 +1342,57 @@ class TestMissingDataNotes:
         ]
 
         assert _notes_under("default / pypi", events) == []
+
+
+MISSING_THERE = "so the report may be missing a deploy of the month there."
+
+
+class TestAbsentReleasesOutsideTheTables:
+    def test_a_unit_and_env_with_no_deploy_in_the_month_is_noted_once_per_report(self) -> None:
+        prod: dict[str, Any] = {"unit": "web", "env": "prod"}
+        events = [
+            _deployed("1.0.0", 2),
+            _event("check-failed", "0.9.0", 3),
+            _event("check-failed", "2.0.0", 4, **prod),
+            _event("check-passed", "2.0.0", 30, time=_january(3), **prod),
+            _event("deployed", "2.0.1", 30, time=_january(4), fixes=("v2.0.0",), **prod),
+            _event("check-failed", "2.0.0", 4, unit="web", env="staging", production=False),
+        ]
+
+        report = render_report(events, DECEMBER, WINDOW, NOW)
+
+        assert (
+            "within 14 days of it.\n"
+            "\n"
+            f"{ABSENT}1 fix and 3 checks in web / prod, web / staging, {MISSING_THERE}\n"
+            "\n"
+            "### default / pypi (production)\n"
+        ) in report
+        assert report.count(ABSENT) == 2
+        assert _notes_under("default / pypi", events) == [f"{ABSENT}1 check, {MAY_BE_WRONG}"]
+
+    def test_a_month_with_no_deploy_at_all_still_notes_them(self) -> None:
+        report = render_report(
+            [_event("check-failed", "1.0.0", 4)], DECEMBER, WINDOW, datetime(2027, 3, 1, tzinfo=UTC)
+        )
+
+        assert report == (
+            "## Deploy report for 2026-12: Final figures\n"
+            "\n"
+            "No deploys in this month.\n"
+            "\n"
+            f"{ABSENT}1 check in default / pypi, {MISSING_THERE}\n"
+        )
+
+    def test_a_check_of_a_stored_release_or_outside_the_fix_window_is_not_noted(self) -> None:
+        events = [
+            _deployed("1.0.0", 20, month=11),
+            _event("check-passed", "1.0.0", 4),
+            _event("check-failed", "0.9.0", 30, month=11),
+            _event("check-failed", "0.9.0", 30, time=_january(15)),
+        ]
+
+        assert ABSENT not in render_report(events, DECEMBER, WINDOW, NOW)
 
 
 def test_report_renders_every_metric_and_note() -> None:
