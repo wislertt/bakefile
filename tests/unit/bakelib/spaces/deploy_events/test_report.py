@@ -1384,6 +1384,86 @@ class TestAbsentReleasesOutsideTheTables:
             f"{ABSENT}1 check in default / pypi, {MISSING_THERE}\n"
         )
 
+    def test_a_fix_after_a_month_of_only_pull_request_pre_releases_is_noted(self) -> None:
+        events = [
+            _deployed("1.1.0-rc.1", 5, production=False, event_name="pull_request"),
+            _event("deployed", "1.1.0", 30, time=_january(3), run_id="2", fixes=("v1.0.0",)),
+        ]
+
+        report = render_report(events, DECEMBER, WINDOW, NOW)
+
+        assert _notes_under("default / pypi", events) == []
+        assert f"\n{ABSENT}1 fix in default / pypi, {MISSING_THERE}\n" in report
+
+    def test_what_a_production_table_leaves_out_is_noted_at_the_top(self) -> None:
+        events = [
+            _deployed("1.1.0", 5, unit="api", fixes=("v1.0.0",)),
+            _event("check-failed", "1.2.0-rc.1", 6, unit="api", production=False),
+            _deployed("2.0.0", 5, unit="web"),
+        ]
+
+        report = render_report(events, DECEMBER, WINDOW, NOW)
+
+        assert f"\n{ABSENT}1 check in api / pypi, {MISSING_THERE}\n" in report
+        assert report.count(ABSENT) == 3
+        assert _notes_under("Repo total", events) == [f"{ABSENT}1 fix, {MAY_BE_WRONG}"]
+        assert _notes_under("api / pypi", events) == [f"{ABSENT}1 fix, {MAY_BE_WRONG}"]
+        assert _notes_under("web / pypi", events) == []
+
+    @pytest.mark.parametrize(
+        "month",
+        [
+            pytest.param([_deployed("1.1.0", 10, run_id="7")], id="released"),
+            pytest.param(
+                [_deployed("1.1.0-rc.1", 10, run_id="7", production=False)], id="pre-release-only"
+            ),
+            pytest.param([], id="no-deploy"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("release_at", "named_at"),
+        [
+            pytest.param(_at(2), _at(20), id="in-month"),
+            pytest.param(_at(28), _january(5), id="in-window-after"),
+            pytest.param(_at(25, 11), _at(5), id="earlier-release-in-month"),
+            pytest.param(_at(25, 11), _january(5), id="earlier-release-in-window-after"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("suffix", "gaps"),
+        [
+            pytest.param("", 0, id="stored-exact"),
+            pytest.param("+b1", 1, id="stored-other-build"),
+            pytest.param(None, 1, id="not-stored"),
+        ],
+    )
+    @pytest.mark.parametrize("named_by", ["fix", "check", "pre-release check"])
+    def test_every_gap_is_named_exactly_once(
+        self,
+        month: list[DeployEvent],
+        release_at: datetime,
+        named_at: datetime,
+        suffix: str | None,
+        gaps: int,
+        named_by: str,
+    ) -> None:
+        production = named_by != "pre-release check"
+        version = "1.0.0" if production else "1.0.0-rc.1"
+        naming: dict[str, Any] = {"time": named_at, "production": production, "run_id": "2"}
+        events = [*month]
+        if suffix is not None:
+            stored: dict[str, Any] = {"time": release_at, "production": production}
+            events.append(_deployed(version + suffix, 1, **stored))
+        if named_by == "fix":
+            events.append(_deployed("1.0.1", 1, fixes=("v1.0.0",), **naming))
+        else:
+            events.append(_event("check-failed", version, 1, **naming))
+
+        report = render_report(events, DECEMBER, WINDOW, NOW)
+
+        assert report.count(ABSENT) == gaps
+        assert report.count(f"{ABSENT}1 {named_by.split()[-1]}") == gaps
+
     def test_a_check_of_a_stored_release_or_outside_the_fix_window_is_not_noted(self) -> None:
         events = [
             _deployed("1.0.0", 20, month=11),
