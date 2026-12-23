@@ -10,7 +10,7 @@ The unit is the `bakefile` wheel that a merge to `main` publishes to PyPI: the `
 ## Artifact
 
 - A wheel built from the checkout as it is (uncommitted changes included), stamped `0.0.0+checkout` so it cannot pass for the editable checkout (`0.0.0`).
-- Installed with `uv tool install "bakefile[locked] @ <wheel>"`, as `CONTRIBUTING.md` tells a user, into a run folder outside the checkout.
+- Installed with `uv tool install "bakefile[locked] @ <wheel>"`, the uv alternative `CONTRIBUTING.md` gives a user, into a run folder outside the checkout.
 - The consumer is a fresh clone of `https://github.com/wislertt/leetcode-py`, a Project-level `PythonLibSpace` downstream with managed content, whose dev group then takes `bakefile[lib] @ <wheel>`.
 - One helper does all three. Pick a run folder outside the checkout (`RUN`) and run, from the checkout:
 
@@ -23,10 +23,10 @@ It prints `$RUN/env.sh`. It accepts only a folder outside the checkout that is n
 ## Launch
 
 - Start each drive in a fresh shell: `. "$RUN/env.sh" && cd "$RUN/leetcode-py"`.
-- `env.sh` points `HOME` and every `XDG_*` folder at `$RUN/home`, so mise, uv Python, uv tools and the pre-commit cache install into the run folder, and the user's own mise config and tools are neither read nor changed. It drops the caller's `MISE_*` variables and mise tool folders from `PATH` (keeping the caller's `uv`, and its `uvx` when present, last), stops mise's config search at `$RUN`, puts the wheel's `bake` first on `PATH` and the run's own mise shims next, trusts the clone's `.mise.toml`, and sets `BROWSER=/usr/bin/false` and `NO_COLOR=1`.
+- `env.sh` points `HOME` and every `XDG_*` folder at `$RUN/home`, so mise, uv Python, uv tools and the pre-commit cache install into the run folder, and the user's own mise config and tools are neither read nor changed. It drops the caller's `MISE_*` variables and mise tool folders from `PATH` (keeping the caller's `uv`, and its `uvx` when present, last), stops mise's config search at `$RUN`, drops the variables that move a tool's folder or settings out of `HOME` (`CARGO_*`, `RUSTUP_*`, `UV_*`, `NPM_*`, `BUN_*`, `PRE_COMMIT_*` and the others `scripts/prepare` lists), so `rustup` and the rest change only the run's copies, puts the wheel's `bake` first on `PATH` and the run's own mise shims next, trusts the clone's `.mise.toml`, and sets `BROWSER=/usr/bin/false` and `NO_COLOR=1`.
 - `env.sh` passes on a `GITHUB_TOKEN` (or `GH_TOKEN`, as `GITHUB_TOKEN`) already set in the caller's environment, and no other credential. Never read a token from `gh`, the keychain or any secret store. With no token set, `update`'s `actions-up` step may hit GitHub's anonymous rate limit: record that as an environment limit, not a bakefile failure.
 - Never run `env`, `printenv` or `set -x` in a sweep: they print token values. Evidence holds token names only, never values.
-- `bake setup-dev` runs with `-f`: its platform tier is `brew update`, `brew upgrade` and `brew cleanup`, which change the whole machine whatever `HOME` is. A machine you may change runs it bare.
+- Run `bake setup-dev` plain: its tools and project tiers stay inside `$RUN`. Its platform tier (`-s`, `-a`) and that of plain `bake update` are `brew update`, `brew upgrade` and `brew cleanup`, which change the whole machine whatever `HOME` is, so `update` runs with `-f`. Run a platform tier only on a machine you may change.
 - Two runs never share a run folder. Never drive the checkout or a clone you did not make.
 
 ## Doctor
@@ -42,7 +42,7 @@ Pass only when every path is under `$RUN/built/built/bin/` and `bake --version` 
 ## E2E first
 
 - In the checkout, run `uv run pytest tests/e2e --ignore tests/e2e/examples -n auto`. It builds the wheel, installs it with `uv tool install` and runs the startup, bakelib and registry areas against it. Off Ubuntu the run is partial: on macOS 24 of 59 tests skip, since the full startup matrix runs only on Ubuntu (or with `STARTUP_E2E_FULL=1`) and one registry test needs cargo. The PR's CI `test-e2e` job on Ubuntu is the full check, so take the skipped areas' result from there.
-- The examples area runs in the PR's CI `test-e2e` job (`bake test-e2e`, every area); take its result from there. It runs `bake setup-dev` bare, which upgrades the machine's brew formulas, so run it locally only on a machine you may change.
+- The examples area runs in the PR's CI `test-e2e` job (`bake test-e2e`, every area); take its result from there. It runs plain `bake setup-dev`, which upgrades the machine's own mise tools (no brew step), so run `test_python_package.py` locally only on a machine you may change. `test_clean_machine.py` needs only Docker and changes a container alone.
 - Then read the coverage marks in `features/README.md` and drive only the sub-features marked `drive`.
 - When a check you drove proves stable, move it into the e2e tests and mark it `e2e` in the map. There is no separate verify command.
 
@@ -51,7 +51,7 @@ Pass only when every path is under `$RUN/built/built/bin/` and `bake --version` 
 Each feature file has the recipe. The release sweep, in order, in the clone:
 
 ```sh
-bake setup-dev -f -v
+bake setup-dev -v
 bake update -f -v
 bake lint
 bake test
