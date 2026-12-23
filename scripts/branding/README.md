@@ -1,41 +1,52 @@
 # Branding generators
 
-Tooling that generates the brand assets (cookie mark, wordmark, lockup, favicons, OG card). Design decisions — colors, tagline, constants — live in [`BRAND.md`](./BRAND.md). Outputs are committed to `docs/site/img/brand/`. Regenerate only when a design constant changes, then copy the files over.
+These scripts build every brand asset in `docs/site/img/brand/`. [`BRAND.md`](./BRAND.md) holds the design decisions.
 
 ## Files
 
-| File              | Produces                                                                                                                                    |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gen_chips.py`    | chip scatter tuning (seed 42), imported by `gen_cookie.py`                                                                                  |
-| `gen_cookie.py`   | `bakefile-mark-cookie.svg`                                                                                                                  |
-| `gen_wordmark.py` | `bakefile-wordmark.svg`, `bakefile-wordmark-dark.svg`                                                                                       |
-| `gen_lockup.py`   | `bakefile-lockup.svg`, `bakefile-lockup-dark.svg` (reads the generated cookie mark)                                                         |
-| `gen_pngs.py`     | `favicon.ico` + `favicon-{16,32,48}.png`, `apple-touch-icon.png` (white bg), `bakefile-mark-cookie-{256,512}.png`                           |
-| `gen_og.py`       | `og-card-dark.png`, `og-card-light.png` (1200×630, brand surfaces + lockup + Inter tagline + chip crumbs; GitHub social preview / og:image) |
+| File           | What it holds                                                                                             |
+| -------------- | --------------------------------------------------------------------------------------------------------- |
+| `brand.py`     | Colours, the geometry of the mark, the outlined text and the SVG of the mark, the wordmark and the lockup |
+| `build.py`     | Writes every asset and prints the contrast ratios that `BRAND.md` quotes                                  |
+| `preview.html` | Shows the committed assets on the light and the dark surface                                              |
+| `fonts/`       | Outfit for the wordmark and Inter for the OG card tagline, each with its license                          |
 
-## Regenerate
+## Assets
 
-Run from this directory. Needs [fonttools](https://fonttools.readthedocs.io) (pulled on the fly by `uv`):
+| Asset                                                         | Source                                                 |
+| ------------------------------------------------------------- | ------------------------------------------------------ |
+| `bakefile-mark.svg`, `bakefile-mark-256.png`, `-512.png`      | Full drawing                                           |
+| `bakefile-mark-small.svg`                                     | Small drawing, for sizes under 32 px                   |
+| `bakefile-mark-mono-dark.svg`, `bakefile-mark-mono-white.svg` | Full drawing in one colour                             |
+| `bakefile-wordmark.svg`, `bakefile-wordmark-dark.svg`         | Outfit Bold outlines                                   |
+| `bakefile-lockup.svg`, `bakefile-lockup-dark.svg`             | Mark and wordmark                                      |
+| `favicon-16.png`, `favicon-32.png`, `favicon-48.png`          | Small drawing at 16 px, full drawing at 32 and 48 px   |
+| `favicon.ico`                                                 | 16 and 24 px from the small drawing, 32 and 48 px full |
+| `apple-touch-icon.png`                                        | 180 px, opaque light surface                           |
+| `og-card-light.png`, `og-card-dark.png`                       | 1200 by 630, lockup and tagline                        |
+
+The README and published PyPI pages load the lockup files by URL, and the docs site loads the favicon, the lockup and the OG cards by path. Keep those file names.
+
+## Rebuild
+
+Run from the repo root. `build.py` declares its dependencies inline, so [uv](https://docs.astral.sh/uv/) installs them:
 
 ```bash
-cd scripts/branding
-uv run --with fonttools python3 gen_cookie.py
-uv run --with fonttools python3 gen_wordmark.py
-uv run --with fonttools python3 gen_lockup.py
-DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib \
-  uv run --with cairosvg --with pillow python3 gen_pngs.py
-DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib \
-  uv run --with cairosvg --with pillow --with fonttools python3 gen_og.py
-cp .cache/bakefile-*.svg .cache/favicon* .cache/apple-touch-icon.png \
-  .cache/og-card-*.png ../../docs/site/img/brand/
+uv run scripts/branding/build.py
 ```
 
-Generated files land in `.cache/` (gitignored). Dependency chain: lockup imports wordmark parts, wordmark imports `chip_blob` from the cookie generator, lockup reads the generated cookie mark, `gen_og.py` reads the generated lockups. Run in the order above.
+It writes straight into `docs/site/img/brand/`, so `git status` shows what changed. Every dependency ships a wheel, so the build needs no system library.
 
-`gen_pngs.py` and `gen_og.py` need system cairo (`brew install cairo`) — cairosvg has no wheel for it, hence the `DYLD_FALLBACK_LIBRARY_PATH` prefix on macOS.
+## Preview
 
-`preview.html` renders the `.cache/` outputs for side-by-side review. Serve: `python3 -m http.server 8742` from this directory.
+Open `scripts/branding/preview.html` in a browser. It loads the assets by relative path, so it also works from a server started at the repo root:
 
-## Font license
+```bash
+python3 -m http.server 8742
+```
 
-`fonts/ShantellSans.ttf` is [Shantell Sans](https://fonts.google.com/specimen/Shantell+Sans) by Shantell Martin (digitized by [Arrow Type](https://github.com/arrowtype/shantell-sans)), licensed under the [SIL Open Font License 1.1](./OFL.txt). `fonts/Inter.ttf` is [Inter](https://fonts.google.com/specimen/Inter) by Rasmus Andersson, also OFL 1.1 ([`Inter-OFL.txt`](./Inter-OFL.txt)). Bundling each font with its license file satisfies the license terms. The committed assets contain outlined paths only.
+Then open `http://localhost:8742/scripts/branding/preview.html`.
+
+## Font licenses
+
+`fonts/Outfit.ttf` is [Outfit](https://fonts.google.com/specimen/Outfit) by the Outfit Project Authors, under the [SIL Open Font License 1.1](./fonts/Outfit-OFL.txt). `fonts/Inter.ttf` is [Inter](https://fonts.google.com/specimen/Inter) by Rasmus Andersson, also under the OFL 1.1, in [`fonts/Inter-OFL.txt`](./fonts/Inter-OFL.txt). The committed assets contain outlined paths only.

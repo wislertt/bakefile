@@ -4,14 +4,14 @@
     "name": "bakefile",
     "description": "An OOP task runner. Write tasks once, reuse everywhere. Like a Makefile, but reusable and in Python.",
     "colors": {
-        "primary": "#4F8CC8",
-        "light": "#7AB0DE",
-        "dark": "#3B6FA5"
+        "primary": "#C43D1C",
+        "light": "#F6A21E",
+        "dark": "#C43D1C"
     },
     "background": {
         "color": {
-            "light": "#F1F7FC",
-            "dark": "#152A40"
+            "light": "#FAF7F2",
+            "dark": "#16171C"
         }
     },
     "styling": {

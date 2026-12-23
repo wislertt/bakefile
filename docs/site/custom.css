@@ -1,7 +1,6 @@
 :root {
-    --sd-ink: #2e1b0c;
-    --sd-cream: #ddb283;
-    --sd-chip: #7e5232;
+    --sd-ink: #2b1b12;
+    --sd-cream: #fff3e2;
 }
 
 body {
@@ -20,6 +19,11 @@ th {
     color: inherit;
 }
 
+html:not(.dark) #content-area :is(h1, h2, h3, h4, h5, h6),
+html:not(.dark) #content-area a.link {
+    color: var(--sd-ink);
+}
+
 html.dark .sd-hero-light {
     display: none;
 }
@@ -28,10 +32,8 @@ html:not(.dark) .sd-hero-dark {
     display: none;
 }
 
-/* terminal preview GIF: its navy background is close to the dark-mode page
-   background, so give it an edge in both themes */
 .sd-preview {
-    border: 1px solid #3b6fa5;
+    border: 1px solid #3a3b45;
     border-radius: 10px;
 }
 

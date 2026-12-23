@@ -15,7 +15,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/wislertt/bakefile@main/docs/site/img/brand/bakefile-lockup-dark.svg">
-    <img src="https://cdn.jsdelivr.net/gh/wislertt/bakefile@main/docs/site/img/brand/bakefile-lockup.svg" width="360" alt="bakefile logo">
+    <img src="https://cdn.jsdelivr.net/gh/wislertt/bakefile@main/docs/site/img/brand/bakefile-lockup.svg" width="300" alt="bakefile logo">
   </picture>
 </p>
 
@@ -121,4 +121,4 @@ Wisaroot Lertthaweedech – [wisl.dev](https://wisl.dev)
 
 Licensed under the Apache License 2.0. See [LICENSE](/LICENSE) for the full text.
 
-The wordmark in `docs/site/img/brand/` uses outlined paths from [Shantell Sans](https://fonts.google.com/specimen/Shantell+Sans), licensed under the [SIL Open Font License 1.1](https://openfontlicense.org/open-font-license-official-text/).
+The wordmark in `docs/site/img/brand/` uses outlined paths from [Outfit](https://fonts.google.com/specimen/Outfit), licensed under the [SIL Open Font License 1.1](https://openfontlicense.org/open-font-license-official-text/).
