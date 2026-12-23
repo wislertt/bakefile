@@ -20,7 +20,7 @@ The features a bakefile release must not break, as a user meets them: the `bake`
 - CLI proof is the command, stdout, stderr and exit code, in `$RUN/evidence/`.
 - Mutation proof is a read-only second view: `git status --short`, `git diff --stat`, a file or folder the step made.
 - Record the feature file and entry point with each artifact.
-- Report an unreachable path with the command tried and the missing precondition. A step skipped on purpose (`brew` under `-f`) is reported as skipped, never as verified.
+- Report an unreachable path with the command tried and the missing precondition. A step skipped on purpose (the brew steps, in the platform tier) is reported as skipped, never as verified.
 
 ## Feature entry contract
 
@@ -45,7 +45,9 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 |                                         | `bf-lint`            | drive                                                                    |
 |                                         | `bf-alias`           | e2e (`startup/test_project_states.py::test_bf_is_bakefile`, Ubuntu only) |
 | [Set up a repo](./setup-dev.md)         | `setup-example`      | e2e (`examples/test_python_package.py`)                                  |
+|                                         | `setup-clean`        | e2e (`examples/test_clean_machine.py`, needs Docker)                     |
 |                                         | `setup-downstream`   | drive                                                                    |
+|                                         | `setup-rust`         | drive                                                                    |
 |                                         | `setup-release-age`  | drive                                                                    |
 | [Update a repo](./update.md)            | `update-example`     | e2e (`examples/test_python_package.py`)                                  |
 |                                         | `update-downstream`  | drive                                                                    |

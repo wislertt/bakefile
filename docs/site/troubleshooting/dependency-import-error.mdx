@@ -17,12 +17,18 @@ This exact error hit bakefile up to 0.0.76 when typer 0.27.2 moved its private m
 Upgrade to the latest bakefile:
 
 ```bash
+mise use -g uv 'pipx:bakefile[extras=locked]@latest'
+```
+
+Or, if you installed it with uv or pipx:
+
+```bash
 uv tool install --upgrade bakefile
 # or
 pipx upgrade bakefile
 ```
 
-If you need to stay on the old version, reinstall it together with the dependency version that worked before:
+If you need to stay on the old version, reinstall it with uv, together with the dependency version that worked before:
 
 ```bash
 uv tool install bakefile "typer<0.27.2"
@@ -31,6 +37,12 @@ uv tool install bakefile "typer<0.27.2"
 ## Prevent it
 
 From 0.0.77 on, install with the `locked` extra to get exact, tested versions of every dependency instead of floating ranges:
+
+```bash
+mise use -g uv 'pipx:bakefile[extras=locked]'
+```
+
+Or with uv alone:
 
 ```bash
 uv tool install "bakefile[locked]"

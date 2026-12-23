@@ -1,0 +1,6 @@
+- **Information access**: `mise unuse` removes the tool's line and also re-locks the whole `mise.lock`, so it drops every entry the config no longer asks for. In a copy of zerv it dropped `tools.rust` too, unless `idiomatic_version_file_enable_tools = ["rust"]` was already in `.mise.toml` (mise 2026.12.15, `src/bakelib/spaces/rust/_migrations.py`).
+- **Information access**: `mise unuse` removes a comment that stands directly above the tool's line together with the line.
+- **Information access**: `mise list --local` in a subfolder also lists the tools of a parent folder's config, and `mise unuse` there edits that parent config.
+- **Navigation**: a module that imports `local_mise_tools` by name has to be added to the `no_local_mise_tools` fixture in `tests/unit/conftest.py`, or its unit tests read this checkout's real mise config.
+- **Stale steering**: the update table in `docs/site/bakelib/spaces.mdx` gave `rustup update` alone for the `rustup` step, which also installs `stable`.
+- **Read**: `docs/agents/debrief.md`, `CODING_STANDARDS.md`

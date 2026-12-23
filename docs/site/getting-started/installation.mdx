@@ -1,6 +1,6 @@
 ---
 title: Install bakefile
-description: Install bakefile with pip or uv, pin exact versions with the locked extra, plus the optional bakelib helpers.
+description: Install bakefile with mise or uv, list it in a repo's mise config, set up a fresh clone, plus the optional bakelib helpers.
 ---
 
 ## Requirements
@@ -9,32 +9,55 @@ bakefile supports Python 3.11 through 3.15.
 
 ## Install
 
-Install via pip:
+Install [mise](https://mise.jdx.dev/installing-mise.html), then let it install bakefile:
 
 ```bash
-pip install bakefile
+mise use -g uv 'pipx:bakefile[extras=locked]'
 ```
 
-Or via uv:
+`uv` is in the command because mise's `pipx:` backend cannot install bakefile without uv or pipx. To run `bake` by name, [activate mise](https://mise.jdx.dev/getting-started.html) in your shell or put its shims on `PATH`.
 
-```bash
-uv add bakefile          # as a project dependency
-uv tool install bakefile # as a global tool
-```
-
-## Exact dependency versions
-
-The commands above float dependencies within their supported ranges. To install the exact, tested set of every dependency instead, use the `locked` extra:
+The alternative is uv alone:
 
 ```bash
 uv tool install "bakefile[locked]"
 ```
 
-With pipx or mise:
+To use bakefile as a dependency of a Python project, run `uv add bakefile` or `pip install bakefile`.
+
+## List bakefile in your repo
+
+As a repo's maintainer, list bakefile and `uv` in the repo's own mise config, so a contributor needs only mise. In `.mise.toml`:
+
+```toml
+[settings]
+pipx.uvx = true
+
+[tools]
+"pipx:bakefile" = { version = "latest", extras = "locked" }
+uv = "latest"
+```
+
+## Set up a fresh clone
+
+In a clone of a repo that lists bakefile as above and uses a [Space](/bakelib/spaces), with only mise installed:
+
+```bash
+mise trust      # needed when the mise config has [settings]; read the file first
+mise install    # installs bake
+bake setup-dev  # installs the rest of the tools and the project's dependencies
+```
+
+- Without mise's shims or activation, run `mise exec -- bake setup-dev`.
+- On a minimal Linux, such as a bare Debian image, install `libatomic1` with the system's package manager first: the node that mise installs needs it.
+- Plain `bake setup-dev` needs no Homebrew. [Running setup-dev](/bakelib/spaces#running-setup-dev) says what `-s` and `-f` change.
+
+## Exact dependency versions
+
+The `locked` extra in the commands above installs the exact, tested set of every dependency. Without it, dependencies float within their supported ranges. pipx takes it too:
 
 ```bash
 pipx install "bakefile[locked]"
-mise use -g 'pipx:bakefile[extras=locked]'
 ```
 
 A mise install created earlier as bare `pipx:bakefile` keeps working but does not gain the extra. Re-run the `mise use` command above to switch.
@@ -66,6 +89,6 @@ A beta lets a repo try breaking changes before they reach a final release, and a
 
 - Opt in with an exact pin in the project's dependencies: `bakefile[lib]==0.0.95b1.post3`. A stable global `bake` is enough, because it re-invokes under the `bakefile.py`'s Python and so runs the pre-release's code.
 - Leave by changing the pin to `>=` the final version: `bakefile[lib]>=0.0.95`.
-- For a global trial (the [Global `bakefile.py`](/usage/finding-bakefile#global-bakefile-py), or a repo that relies on the pipx copy), install the exact version: `mise use -g 'pipx:bakefile[extras=locked]@0.0.95b1.post3'`. Go back with the same command and `@latest`.
+- For a global trial (the [Global `bakefile.py`](/usage/finding-bakefile#global-bakefile-py), or a repo that relies on the pipx copy), install the exact version: `mise use -g uv 'pipx:bakefile[extras=locked]@0.0.95b1.post3'`. Go back with the same command and `@latest`.
 
 **Pre-release lower bounds.** A lower bound that is itself a pre-release (`bakefile>=0.0.42a0`) makes uv accept pre-releases, so `uv lock --upgrade` in that repo takes a beta or release candidate unasked. Replace it with a final version in each repo that has one. Every other repo is safe: a final lower bound never resolves to a pre-release, and mise's `latest` skips them.
