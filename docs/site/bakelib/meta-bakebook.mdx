@@ -101,7 +101,7 @@ ENV=p bake foreach deploy                                  # deploy every SubBak
 for env in d n p; do ENV=$env bake foreach deploy; done    # several Envs: one run each
 ```
 
-- A SubBakebook entry's `env_vars` wins over the inherited value: `SubBakebook("infra", env_vars={"ENV": "dev"})` runs `infra` in dev even under `ENV=p`.
+- A SubBakebook entry's `env_vars` wins over the inherited value: `SubBakebook("infra", env_vars={"ENV": "dev"})` runs `infra` in dev even under `ENV=p`. The argument is `env_vars`: `env=` fails when the bakefile loads.
 - A SubBakebook's `.env` file does not override it: a variable set in the environment beats the same variable in `.env`.
 - foreach reads the Env variable from its own process environment only, not from the root's `.env` file. `env_var_name` on the MetaBakebook names the variable, `ENV` by default; set it when your SubBakebooks read another one, such as `env_var_name="STAGE"`.
 

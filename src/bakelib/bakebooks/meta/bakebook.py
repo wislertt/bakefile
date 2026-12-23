@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Annotated, ClassVar
+from typing import Annotated, ClassVar, Self
 
 import typer
 from pydantic import Field, model_validator
@@ -48,6 +48,12 @@ class SubBakebook:
     env_vars: Mapping[str, str] = field(default_factory=dict)
     envs: Sequence[str] | None = None
     deploy_units: Sequence[str] | None = None
+
+    def __new__(cls, *_args: object, **kwargs: object) -> Self:
+        # Python's own error suggests 'envs', which means something else
+        if "env" in kwargs:
+            raise TypeError("SubBakebook takes no 'env'. Use 'env_vars'")
+        return super().__new__(cls)
 
     def __post_init__(self) -> None:
         # a tuple, so a list and a tuple of the same values compare equal

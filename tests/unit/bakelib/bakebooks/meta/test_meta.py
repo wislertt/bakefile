@@ -667,7 +667,7 @@ class TestDeployUnits:
 
 
 def test_sub_bakebook_takes_no_env_alias_of_env_vars() -> None:
-    with pytest.raises(TypeError, match="env"):
+    with pytest.raises(TypeError, match=r"^SubBakebook takes no 'env'\. Use 'env_vars'$"):
         SubBakebook("infra", env={"ENV": "dev"})  # ty: ignore[unknown-argument]
 
 
