@@ -69,6 +69,10 @@ def _mise_tools_run(tools: list[str], calls: list[tuple[str, dict[str, object]]]
     return capture_run
 
 
+class OutageSpace(GitHubActionsSpace):
+    arbitre_online_strict = False
+
+
 class TestGitHubActionsSpace:
     def test_get_mise_tools_includes_github_tools(self) -> None:
         github_actions_space = GitHubActionsSpace()
@@ -97,10 +101,11 @@ class TestGitHubActionsSpace:
         assert "--online" not in captured.err
 
     @pytest.mark.parametrize(
-        ("ci", "flag"),
+        ("space", "ci", "flag"),
         [
-            pytest.param(False, "--online", id="local"),
-            pytest.param(True, "--online=strict", id="ci"),
+            pytest.param(GitHubActionsSpace, False, "--online", id="local"),
+            pytest.param(GitHubActionsSpace, True, "--online=strict", id="ci"),
+            pytest.param(OutageSpace, True, "--online", id="ci-strict-off"),
         ],
     )
     def test_lint_slow_fails_on_skipped_lookups_only_in_ci(
@@ -108,24 +113,14 @@ class TestGitHubActionsSpace:
         mock_ctx: Context,
         capsys: pytest.CaptureFixture,
         monkeypatch: pytest.MonkeyPatch,
+        space: type[GitHubActionsSpace],
         ci: bool,
         flag: str,
     ) -> None:
         monkeypatch.setattr(bake_settings, "ci", ci)
         with mock_ctx:
-            GitHubActionsSpace().lint(slow=1)
+            space().lint(slow=1)
         assert f"arbitre --profile pedantic {flag}\n" in capsys.readouterr().err
-
-    def test_a_space_turns_strict_online_checks_off_in_ci(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        class OutageSpace(GitHubActionsSpace):
-            arbitre_online_strict = False
-
-        monkeypatch.setattr(bake_settings, "ci", True)
-        with mock_ctx:
-            OutageSpace().lint(slow=1)
-        assert "arbitre --profile pedantic --online\n" in capsys.readouterr().err
 
     def test_lint_leaves_profile_to_config_when_unset(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
