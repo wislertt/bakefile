@@ -101,7 +101,7 @@ def run_mise(
     ctx: Context, command: str, *, capture_output: bool = False, **kwargs: Unpack[RunKwargs]
 ) -> StrOrNoneCompletedProcess:
     config = mise_config()
-    # mise refuses a config with a line bake adds; trusted here for this command only
+    # mise refuses a config with a line bake adds; mise install records this trust permanently
     if config is not None and needs_trust_only_for_bake_settings(config):
         trusted = [os.environ.get(_TRUSTED_PATHS), str(config.absolute())]
         kwargs["env"] = {
