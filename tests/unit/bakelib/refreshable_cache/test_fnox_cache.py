@@ -3,6 +3,8 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -16,6 +18,7 @@ from bakelib.refreshable_cache.fnox import (
     run_fnox,
 )
 from bakelib.spaces.misc.fnox import FnoxSpace
+from tests.utils.fake_fnox import FAKE_RECIPIENT, write_empty_store
 
 
 def _real_bin(name: str) -> str | None:
@@ -73,6 +76,32 @@ class TestCacheFileResolution:
         monkeypatch.setattr(FnoxCache, "cache_file", tmp_path / "attr.toml")
         monkeypatch.setenv("BAKE_FNOX_CACHE_FILE", str(tmp_path / "env.toml"))
         assert _cache()._cache_file() == tmp_path / "attr.toml"
+
+    @pytest.mark.parametrize("source", ["env", "class-attribute"])
+    @pytest.mark.parametrize(
+        "name", ["fnox.store.toml", ".fnox.store.toml", "fnox.store.local.toml"]
+    )
+    def test_a_name_fnox_reads_as_a_profile_file_is_refused(
+        self, name: str, source: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        path = tmp_path / name
+        monkeypatch.setattr(FnoxCache, "cache_file", path if source == "class-attribute" else None)
+        monkeypatch.setenv("BAKE_FNOX_CACHE_FILE", str(path))
+        for use in (lambda: _cache().set("fake-value"), _cache().has_value):
+            with pytest.raises(SecretError) as caught:
+                use()
+            assert str(path) in caught.value.message
+            assert "BAKE_FNOX_CACHE_FILE" in caught.value.message
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.parametrize(
+        "name", ["fnox.local.toml", ".fnox.local.toml", "fnox.toml", "fnox-store.toml"]
+    )
+    def test_a_name_fnox_reads_back_is_accepted(
+        self, name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setattr(FnoxCache, "cache_file", tmp_path / name)
+        assert _cache()._cache_file() == tmp_path / name
 
 
 class TestProjectRoot:
@@ -135,10 +164,36 @@ def _cache() -> FnoxCache[str]:
     return FnoxCache(key="MY_KEY", namespace="ns", fetch_fn=lambda: "unused", cached_type=str)
 
 
-def _write_store(cache_file: Path) -> None:
+def _write_store(monkeypatch: pytest.MonkeyPatch, cache_file: Path) -> None:
     # non-empty file skips bootstrap (mocked tests don't spawn real tools)
     cache_file.parent.mkdir(parents=True)
-    cache_file.write_text("[providers.age]\n")
+    key_file = cache_file.with_name("age.txt")
+    write_empty_store(cache_file, key_file)
+    monkeypatch.setattr(FnoxCache, "age_key_file", key_file)
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox._age_pubkey", lambda _: FAKE_RECIPIENT)
+
+
+def _fnox_on_path(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, content: str, mode: int = 0o755
+) -> None:
+    program = folder / "bin" / "fnox"
+    program.parent.mkdir()
+    program.write_text(content)
+    program.chmod(mode)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(program.parent), os.defpath]))
+    monkeypatch.chdir(folder)
+
+
+@contextmanager
+def _stdin_from(file: Path) -> Generator[None]:
+    before = os.dup(0)
+    try:
+        with file.open("rb") as opened:
+            os.dup2(opened.fileno(), 0)
+        yield
+    finally:
+        os.dup2(before, 0)
+        os.close(before)
 
 
 class TestRunFnoxEnv:
@@ -166,10 +221,37 @@ class TestRunFnoxEnv:
         assert seen["check"] is False
         assert seen["env"] == {"NO_GRAPHICS": None}
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="the stand-in fnox is a shell script")
+    @pytest.mark.parametrize(("passed", "received"), [(None, ""), ("fake-new", "fake-new")])
+    def test_fnox_never_reads_the_stdin_of_bake(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        passed: str | None,
+        received: str,
+    ) -> None:
+        _fnox_on_path(monkeypatch, tmp_path, "#!/bin/sh\nexec cat\n")
+        piped = tmp_path / "piped.txt"
+        piped.write_text("fake-piped")
+        with _stdin_from(piped):
+            assert run_fnox(["--version"], input=passed).stdout == received
+            assert os.read(0, 100) == b"fake-piped"
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no executable bit")
+    @pytest.mark.parametrize(
+        ("content", "mode"), [("#!/bin/sh\n", 0o644), ("\x01\x02\n", 0o755)], ids=["mode", "format"]
+    )
+    def test_a_fnox_the_system_cannot_start_is_a_plain_error(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: str, mode: int
+    ) -> None:
+        _fnox_on_path(monkeypatch, tmp_path, content, mode)
+        with pytest.raises(SecretError, match="bake cannot use fnox here"):
+            run_fnox(["get", "K"])
+
 
 class TestArgvShape:
     def test_get_argv(self, monkeypatch: pytest.MonkeyPatch, cache_file: Path) -> None:
-        _write_store(cache_file)
+        _write_store(monkeypatch, cache_file)
         seen: list[list[str]] = []
 
         def fake_run_fnox(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -181,20 +263,22 @@ class TestArgvShape:
         monkeypatch.setattr("bakelib.refreshable_cache.fnox.run_fnox", fake_run_fnox)
         assert _cache().has_value() is False
         # cmd excludes the binary, same shape as run_uv ("fnox" added inside)
-        assert seen == [
-            ["--no-daemon", "-c", str(cache_file), "get", "ns__MY_KEY", "--no-defaults"]
-        ]
+        assert seen == [["--no-daemon", "-c", "/dev/stdin", "get", "ns__MY_KEY", "--no-defaults"]]
 
-    def test_set_argv_has_provider_age(
+    def test_set_sends_the_value_on_stdin(
         self, monkeypatch: pytest.MonkeyPatch, cache_file: Path
     ) -> None:
-        _write_store(cache_file)
+        _write_store(monkeypatch, cache_file)
         seen: list[list[str]] = []
+        sent: list[str] = []
 
-        def fake_run_fnox(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        def fake_run_fnox(
+            cmd: list[str], *, input: str | None = None, **_kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
             seen.append(cmd)
-            stdout = next((each[5] for each in seen if each[3] == "set"), "")
-            return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+            if input is not None and "set" in cmd:
+                sent.append(input)
+            return subprocess.CompletedProcess(cmd, 0, stdout=sent[0], stderr="")
 
         monkeypatch.setattr("bakelib.refreshable_cache.fnox.run_fnox", fake_run_fnox)
         _cache().set("v")
@@ -208,15 +292,16 @@ class TestArgvShape:
             "set",
             "ns__MY_KEY",
         ]
-        entry = json.loads(cmd[5])
+        assert len(sent) == 1
+        entry = json.loads(sent[0])
         assert entry == {"value": "v", "timestamp": entry["timestamp"]}
         # plaintext footgun guard: set NEVER runs without --provider age;
         # provider name must be the distinct bake-cache-age (never a name a
         # committed fnox.toml may also define — providers replace as a unit)
-        assert cmd[6:] == ["--provider", "bake-cache-age"]
+        assert cmd[5:] == ["--provider", "bake-cache-age", "--env", "false"]
 
     def test_delete_argv(self, monkeypatch: pytest.MonkeyPatch, cache_file: Path) -> None:
-        _write_store(cache_file)
+        _write_store(monkeypatch, cache_file)
         seen: list[list[str]] = []
 
         def fake_run_fnox(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -227,7 +312,8 @@ class TestArgvShape:
 
         monkeypatch.setattr("bakelib.refreshable_cache.fnox.run_fnox", fake_run_fnox)
         _cache().delete()
-        assert seen == [["--no-daemon", "-c", str(cache_file), "remove", "ns__MY_KEY"]]
+        copy = cache_file.with_name("new-secrets.toml.local.toml")
+        assert seen == [["--no-daemon", "-c", str(copy), "remove", "ns__MY_KEY"]]
 
 
 class TestBootstrap:
@@ -255,18 +341,20 @@ class TestBootstrap:
         # fnox itself rewrites the toml on set, so assert only our skip logic
         saved = [""]
 
-        def fake_run_fnox(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-            if cmd[3] == "set":
-                saved.append(cmd[5])
+        def fake_run_fnox(
+            cmd: list[str], *, input: str | None = None, **_kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            if input is not None and "set" in cmd:
+                saved.append(input)
             return subprocess.CompletedProcess(cmd, 0, stdout=saved[-1], stderr="")
 
         monkeypatch.setattr("bakelib.refreshable_cache.fnox.run_fnox", fake_run_fnox)
-        cache_file.parent.mkdir(parents=True)
-        cache_file.write_text('[providers.age]\ntype = "age"\n')
+        _write_store(monkeypatch, cache_file)
+        before = cache_file.read_text()
 
         _cache().set("v")
 
-        assert cache_file.read_text() == '[providers.age]\ntype = "age"\n'
+        assert cache_file.read_text() == before
 
     # NTFS has no POSIX mode bits and always reports 0o666
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode does not exist on Windows")
@@ -367,13 +455,9 @@ def test_real_roundtrip(monkeypatch: pytest.MonkeyPatch, cache_file: Path, tmp_p
 
 
 @pytest.mark.usefixtures("cache_on_path")
-def test_real_missing_binary_raises(
-    monkeypatch: pytest.MonkeyPatch, cache_file: Path, tmp_path: Path
-) -> None:
-    _make_age_key(monkeypatch, tmp_path)
+def test_real_missing_binary_raises(monkeypatch: pytest.MonkeyPatch, cache_file: Path) -> None:
     # non-empty file skips bootstrap, so the fnox spawn itself is what fails
-    cache_file.parent.mkdir(parents=True)
-    cache_file.write_text('[providers.age]\ntype = "age"\n')
+    _write_store(monkeypatch, cache_file)
     monkeypatch.delenv("PATH", raising=False)
     with pytest.raises(SecretError, match="fnox not found"):
         _cache().set("v")

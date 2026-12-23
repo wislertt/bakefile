@@ -494,7 +494,7 @@ class TestDvcEnv:
         with pytest.raises(SecretError) as caught:
             space._dvc_env()
         assert "Missing DVC remote credentials" in caught.value.message
-        assert "bake secret set AWS_ACCESS_KEY_ID" in caught.value.message
+        assert caught.value.message.endswith("\n  bake secret set AWS_ACCESS_KEY_ID")
 
     def test_ping_shows_a_failed_fetch_and_exits_1(
         self, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
@@ -633,7 +633,7 @@ class TestDvcEnv:
             space.dvc_check()
         captured = capsys.readouterr()
         output = strip_ansi(captured.out + captured.err)
-        assert "remote check skipped: missing creds" in output
+        assert "remote check skipped: missing creds, run `bake secret set KEY`" in output
         assert "dvc state clean" in output
 
     def test_cloud_gc_passes_creds_env(
@@ -749,6 +749,7 @@ class TestAssertDvcRemoteFailure:
                 space._assert_dvc_remote()
         err = strip_ansi(capsys.readouterr().err)
         assert "unreachable" in err
+        assert "`bake secret set KEY`" in err
         assert "(s3://test-bucket)" in err
 
 

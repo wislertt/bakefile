@@ -1,23 +1,34 @@
 import os
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, ClassVar
+from typing import Annotated, Any, ClassVar
 
-from pydantic import PrivateAttr
+from pydantic.fields import FieldInfo
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
 
 from bake import command
 from bake._params import fast_option
 from bake.ui import console
+from bake.utils.exceptions import BakebookError
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import utils as cache_utils
 from bakelib.refreshable_cache.cache import EntryStatus, MemoryCache
 from bakelib.refreshable_cache.fnox import (
     DEFAULT_AGE_KEY_FILE,
+    FNOX_ENV_FALLBACKS,
     DeclaredFnoxFetchFn,
     FnoxCache,
+    ProviderRejectedError,
     SeedSecretFetchFn,
+    SeedSource,
+    check_fnox_runs,
+    expand_home,
+    fetch_from_fnox,
+    has_age_key,
     seed_secret_env_var,
     seed_secret_in_env,
+    seed_source_advice,
 )
 from bakelib.refreshable_cache.registry import RefreshableCacheRegistry
 from bakelib.refreshable_cache.utils import (
@@ -25,11 +36,31 @@ from bakelib.refreshable_cache.utils import (
     FetchFn,
     NullFetchFn,
     SecretError,
+    UserInputFetchFn,
 )
 from bakelib.spaces.base import BaseSpace, OptIn, SetupDevStep, SetupDevSteps
 from bakelib.spaces.base.steps import FNOX_MACHINE_LOCK
 
 SEED_SECRETS_STEP = "fnox-seed-secrets"
+AGE_KEY_FILE_FIELD = "fnox_age_key_file"
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    value: str
+    source: SeedSource
+
+
+class _WithoutTheAgeKeyFile(PydanticBaseSettingsSource):
+    def __init__(self, source: PydanticBaseSettingsSource) -> None:
+        super().__init__(source.settings_cls)
+        self._source = source
+
+    def get_field_value(self, field: FieldInfo, field_name: str) -> tuple[Any, str, bool]:
+        return self._source.get_field_value(field, field_name)
+
+    def __call__(self) -> dict[str, Any]:
+        return {name: value for name, value in self._source().items() if name != AGE_KEY_FILE_FIELD}
 
 
 class FnoxSpace(SecretUtils, BaseSpace):
@@ -38,29 +69,46 @@ class FnoxSpace(SecretUtils, BaseSpace):
     #: fnox keys to track; a subclass's value replaces its parent's.
     fnox_secrets: ClassVar[tuple[str, ...]] = ()
 
-    #: Chicken-and-egg credentials fnox's own providers need before any remote
-    #: fetch works — fnox resolves provider credentials from ENV ONLY, so these
-    #: are stored in the local vault (paste via ``bake setup-fnox``) and exported
-    #: to env when the vault is built (env wins). ``FNOX_<PROVIDER>_*`` names;
-    #: base is empty (having fnox says nothing about which provider).
+    #: Credentials fnox's providers read only from the environment: variable name to prompt label.
     fnox_seed_secrets: ClassVar[Mapping[str, str]] = {}
 
-    _exported_seeds: set[str] = PrivateAttr(default_factory=set)
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
+        super().__pydantic_init_subclass__(**kwargs)
+        for name, fallbacks in FNOX_ENV_FALLBACKS.items():
+            for fallback in fallbacks:
+                if fallback in cls.fnox_seed_secrets:
+                    raise BakebookError(
+                        f"{cls.__qualname__} lists `{fallback}` in `fnox_seed_secrets`, but fnox "
+                        f"reads it only when `{name}` is not set. Declare `{name}` instead."
+                    )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return super().settings_customise_sources(
+            settings_cls,
+            init_settings,
+            env_settings,
+            # a repo's `.env` could name an age key of its author, who then reads each saved secret
+            _WithoutTheAgeKeyFile(dotenv_settings),
+            file_secret_settings,
+        )
 
     def _age_key_file(self) -> Path:
-        return self.fnox_age_key_file or DEFAULT_AGE_KEY_FILE
+        return expand_home(self.fnox_age_key_file or DEFAULT_AGE_KEY_FILE)
 
     def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
         return (
             *super().get_secret_fetch_fns(),
-            *(
-                DeclaredFnoxFetchFn(key, seed_secrets=tuple(self.fnox_seed_secrets))
-                for key in self.fnox_secrets
-            ),
-            *(
-                SeedSecretFetchFn(key=name, label=label)
-                for name, label in self.fnox_seed_secrets.items()
-            ),
+            *(DeclaredFnoxFetchFn(key, read_seeds=self._read_seeds) for key in self.fnox_secrets),
+            *(SeedSecretFetchFn(name) for name in self.fnox_seed_secrets),
         )
 
     def _build_registry(self) -> RefreshableCacheRegistry[str | None]:
@@ -74,39 +122,59 @@ class FnoxSpace(SecretUtils, BaseSpace):
         return type(FnoxCache.__name__, (FnoxCache,), {"age_key_file": self.fnox_age_key_file})
 
     def _file_cache(self, key: str) -> FnoxCache[str | None]:
-        return self._fnox_cache_cls()(
+        cache = self._fnox_cache_cls()(
             key=key,
             fetch_fn=NullFetchFn[str | None](key),
             namespace=self.get_secret_namespace(),
             cached_type=str | None,
         )
+        cache.on_value = self.vault().on_value
+        return cache
+
+    def _report(self, value: str) -> str:
+        if value and (on_value := self.vault().on_value):
+            on_value(value)
+        return value
 
     def _keys_a_fetch_needs(self) -> tuple[str, ...]:
         return tuple(name for name in self.fnox_seed_secrets if not seed_secret_in_env(name))
 
-    def vault(self) -> RefreshableCacheRegistry[str | None]:
-        first_build = self._vault is None
-        vault = super().vault()
-        if first_build:
-            for name in self.fnox_seed_secrets:
-                if vault.has_value(name):
-                    self._export_seed_secret(name, vault.get(name))
-        return vault
+    def get_secret(self, key: str) -> str | None:
+        if key in self.fnox_seed_secrets and seed_secret_in_env(key):
+            return self._read_seed(key)
+        return super().get_secret(key)
 
-    def _export_seed_secret(self, name: str, value: str | None) -> None:
-        if value and not seed_secret_in_env(name):
-            os.environ[name] = value
-            self._exported_seeds.add(name)
+    def get_seed_secrets(self) -> dict[str, str]:
+        seeds = self._read_seeds()
+        causes = self._unreadable_store_causes(name for name, value in seeds.items() if not value)
+        if causes:
+            raise SecretError("; ".join(causes), store_causes=causes)
+        return {name: value for name, value in seeds.items() if value}
+
+    def resolve_secret(self, key: str) -> str:
+        try:
+            return self._report(fetch_from_fnox(key, self._read_seeds()))
+        except SecretError as e:
+            raise self._with_store_cause(e, self._keys_a_fetch_needs()) from None
+
+    def _read_seeds(self) -> dict[str, str | None]:
+        return {name: self._read_seed(name) for name in self.fnox_seed_secrets}
+
+    def _read_seed(self, name: str) -> str | None:
+        if variable := seed_secret_env_var(name):
+            return self._report(os.environ[variable])
+        vault = self.vault()
+        return vault.get(name) if vault.has_value(name) else None
 
     def _secret_state(self, key: str, status: EntryStatus) -> str:
-        if key in self.fnox_seed_secrets:
-            # building the vault exports each stored seed
-            variable = None if key in self._exported_seeds else seed_secret_env_var(key)
-            if variable:
-                return f"set in the environment by {variable}"
-            if status.stored:
-                return "stored, not tested"
+        if key in self.fnox_seed_secrets and (variable := seed_secret_env_var(key)):
+            return f"set in the environment by {variable}"
         return super()._secret_state(key, status)
+
+    def _what_get_would_do(self, key: str) -> str | None:
+        if key in self.fnox_seed_secrets and (variable := seed_secret_env_var(key)):
+            return f"Would print {key} from the environment variable {variable}"
+        return super()._what_get_would_do(key)
 
     def _get_mise_tools(self) -> set[str]:
         # mise's registry name for bws, the CLI fnox's bitwarden-sm provider runs
@@ -139,7 +207,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
                             command="setup-fnox",
                         ),
                         at="project",
-                        help="Check each seed secret is in env or cached",
+                        help="Check each seed secret is in env or stored",
                     ),
                 }
             )
@@ -155,7 +223,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
         super().check_setup_dev(fast)
         self._assert_age_key()
 
-    @command(help="Create the age key and ask for each seed secret not yet cached")
+    @command(help="Create the age key, test each seed secret, ask for a missing or rejected one")
     def setup_fnox(self) -> None:
         self._ensure_age_key()
         steps = self._get_setup_dev_steps()
@@ -165,53 +233,168 @@ class FnoxSpace(SecretUtils, BaseSpace):
 
     def _ensure_age_key(self) -> None:
         key_file = self._age_key_file()
-        if key_file.exists():
+        if has_age_key(key_file):
             console.success(f"age key: {key_file}")
             return
         with self.ctx.step("Generating age key"):
             if not self.ctx.dry_run:
-                key_file.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    key_file.parent.mkdir(parents=True, exist_ok=True)
+                except OSError as e:
+                    msg = f"cannot create the folder of the age key {key_file}: {e.strerror}"
+                    raise SecretError(msg) from e
             # TODO: drop -pq=false once fnox 1.52.0 ships post-quantum age keys: https://github.com/jdx/fnox/pull/1297
-            self.ctx.run(["age-keygen", "-pq=false", "-o", str(key_file)])
-        console.success(f"age key: {key_file}")
+            try:
+                self.ctx.run(["age-keygen", "-pq=false", "-o", str(key_file)])
+            except FileNotFoundError as e:
+                msg = (
+                    "age-keygen not found. Install it (`mise install age`) or run `bake setup-dev`."
+                )
+                raise SecretError(msg) from e
+        if not self.ctx.dry_run:
+            console.success(f"age key: {key_file}")
 
     def _assert_age_key(self) -> None:
         # read-only check, safe under dry-run
         key_file = self._age_key_file()
         console.cmd(f"test -f {key_file}")
-        if not key_file.exists():
+        if not has_age_key(key_file):
             msg = f"age key not found: {key_file} — run `bake setup-fnox`"
             raise SecretError(msg)
         console.success(f"age key: {key_file}")
 
     def _ensure_seed_secrets(self) -> None:
         # callers run _ensure_age_key() first — the store's provider needs it
-        if not self.fnox_seed_secrets:
+        if self.fnox_seed_secrets:
+            check_fnox_runs()
+        if self.ctx.dry_run:
+            self._report_seed_secrets_dry_run()
             return
-        for name, label in self.fnox_seed_secrets.items():
-            if self._file_cache(name).has_value():
-                console.success(f"{name}: cached")
-            elif self.ctx.dry_run:
-                source = "store {} from env" if os.environ.get(name) else "prompt for {}"
-                console.info(f"Would {source.format(name)} (dry run)")
-            else:
-                self._store_seed_secret(name, label)
+        self._store_entries_again()
+        found = {name: self._find_seed_secret(name) for name in self.fnox_seed_secrets}
+        seeds = {name: seed for name, seed in found.items() if seed}
+        missing = [name for name in found if name not in seeds]
+        if not found:
+            return
+        if missing:
+            untested = f"{', '.join(missing)} is not set"
+        else:
+            seeds, untested = self._test_seed_secrets(seeds)
+        for name, seed in seeds.items():
+            self._keep_seed_secret(name, seed, untested)
+        if missing:
+            msg = f"Not set: {', '.join(missing)}. Run `bake setup-fnox` in a terminal to paste it."
+            raise SecretError(msg)
 
-    def _store_seed_secret(self, name: str, label: str) -> None:
-        if not os.environ.get(name) and cache_utils.can_prompt():
+    def _report_seed_secrets_dry_run(self) -> None:
+        for name in self.fnox_seed_secrets:
+            if os.environ.get(name):
+                action = f"test and store {name} from env"
+            elif self._file_cache(name).has_value():
+                action = f"test {name} from the store"
+            else:
+                action = f"prompt for {name}"
+            console.info(f"Would {action} (dry run)")
+
+    def _store_entries_again(self) -> None:
+        # an entry saved without `--env false` is handed out by `fnox exec`
+        for key in self.vault().list_cache_keys():
+            cache = self._file_cache(key)
+            try:
+                stored = cache.has_value()
+            except SecretError as e:
+                if key not in self.fnox_seed_secrets:
+                    console.warning(f"{key}: not stored again: {e.message}", **console.VERBATIM)
+                continue
+            if stored:
+                cache.store_again()
+
+    def _find_seed_secret(self, name: str) -> _Candidate | None:
+        if exported := os.environ.get(name):
+            return _Candidate(self._report(exported), "exported")
+        if stored := self._stored_seed(name):
+            return _Candidate(stored, "stored")
+        return self._ask_for_seed_secret(name)
+
+    def _stored_seed(self, name: str) -> str | None:
+        in_file = self._file_cache(name)
+        return in_file.get() if in_file.has_value() else None
+
+    def _ask_for_seed_secret(self, name: str) -> _Candidate | None:
+        label = self.fnox_seed_secrets[name]
+        if cache_utils.can_prompt():
             console.info(f"{label} will be stored age-encrypted as {name}")
         try:
-            token = self.vault().refresh(name)
+            return _Candidate(self._report(UserInputFetchFn(name, label=label)()), "pasted")
         except FetchDeclinedError:
-            self._report_skipped_seed_secret(name)
-            return
-        in_file = self._file_cache(name)
-        if not in_file.has_value():
-            msg = f"{name} was not saved to {in_file._cache_file()}"
-            raise SecretError(msg)
-        # the vault exported only what was stored when it was built
-        self._export_seed_secret(name, token)
-        console.success(f"{name}: cached")
+            return None
+
+    def _test_seed_secrets(
+        self, seeds: dict[str, _Candidate]
+    ) -> tuple[dict[str, _Candidate], str | None]:
+        try:
+            return seeds, self._why_untested(seeds)
+        except ProviderRejectedError as e:
+            stored = [name for name, seed in seeds.items() if seed.source == "stored"]
+            if not stored:
+                raise self._rejected_seeds_error(seeds) from None
+            console.warning(
+                f"fnox's provider rejected {' or '.join(seeds)}: {e.reason.splitlines()[0]}",
+                **console.VERBATIM,
+            )
+        answers = {name: self._ask_for_seed_secret(name) for name in stored}
+        pasted = {name: seed for name, seed in answers.items() if seed}
+        if not pasted:
+            raise self._rejected_seeds_error(seeds)
+        seeds = seeds | pasted
+        try:
+            return seeds, self._why_untested(seeds)
+        except ProviderRejectedError:
+            raise self._rejected_seeds_error(seeds) from None
+
+    def _why_untested(self, seeds: Mapping[str, _Candidate]) -> str | None:
+        if not self.fnox_secrets:
+            return "`fnox_secrets` is empty, so there is no secret to fetch"
+        try:
+            value = fetch_from_fnox(
+                self.fnox_secrets[0], {name: seed.value for name, seed in seeds.items()}
+            )
+            self._report(value)
+        except ProviderRejectedError:
+            raise
+        except SecretError as e:
+            return e.reason
+        return None
+
+    def _rejected_seeds_error(self, seeds: Mapping[str, _Candidate]) -> SecretError:
+        lines = seed_source_advice({name: seed.source for name, seed in seeds.items()})
+        summary = "fnox's provider rejected its credential, so no new seed secret was stored."
+        if any(seed.source == "pasted" for seed in seeds.values()):
+            lines.append("Run `bake setup-fnox` again to paste another one.")
+        return SecretError("\n".join([summary, *lines]))
+
+    def _keep_seed_secret(self, name: str, seed: _Candidate, untested: str | None) -> None:
+        if untested and seed.source == "exported":
+            stored = self._stored_seed(name)
+            if stored and stored != seed.value:
+                console.warning(
+                    f"{name}: kept the stored one. The exported one differs, and was not tested "
+                    f"and not stored. To replace the stored one, run `bake secret set {name}`. "
+                    f"Not tested: {untested}",
+                    **console.VERBATIM,
+                )
+                return
+        verb = "kept" if seed.source == "stored" else "stored"
+        if seed.source != "stored":
+            self.vault().set(name, seed.value)
+            in_file = self._file_cache(name)
+            if in_file.get() != seed.value:
+                msg = f"{name} was not saved to {in_file._cache_file()}"
+                raise SecretError(msg)
+        if untested:
+            console.warning(f"{name}: {verb}, not tested: {untested}", **console.VERBATIM)
+        else:
+            console.success(f"{name}: tested, {verb}")
 
     def _has_seed_secrets(self) -> bool:
         if not self.fnox_seed_secrets:
@@ -219,10 +402,4 @@ class FnoxSpace(SecretUtils, BaseSpace):
         vault = self.vault()
         return all(
             seed_secret_in_env(name) or vault.has_value(name) for name in self.fnox_seed_secrets
-        )
-
-    def _report_skipped_seed_secret(self, name: str) -> None:
-        console.info(
-            f"Skipped {name} — provider-backed fetches will fail auth until it is set "
-            "(rerun `bake setup-fnox`)"
         )

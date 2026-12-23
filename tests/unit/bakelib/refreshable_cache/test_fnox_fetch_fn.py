@@ -8,7 +8,11 @@ import pytest
 
 from bake.ui.logger import strip_ansi
 from bakelib.refreshable_cache import FetchDeclinedError, FnoxFetchFn, SecretError
-from bakelib.refreshable_cache.fnox import SeedSecretFetchFn, fetch_from_fnox
+from bakelib.refreshable_cache.fnox import (
+    ProviderRejectedError,
+    SeedSecretFetchFn,
+    fetch_from_fnox,
+)
 from bakelib.refreshable_cache.registry import RefreshableCacheRegistry
 from bakelib.refreshable_cache.utils import UserInputFetchFn, can_prompt
 
@@ -63,7 +67,15 @@ class TestArgvShape:
 
         monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
         FnoxFetchFn(key="MY_KEY")()
-        assert seen == [["fnox", "--no-daemon", "get", "MY_KEY"]]
+        assert seen == [["fnox", "config-files"], ["fnox", "--no-daemon", "get", "MY_KEY"]]
+
+
+def test_a_fetch_drops_only_the_newline_fnox_adds(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 0, stdout="  a\tb \r\n\nc\n\n", stderr="")
+
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
+    assert FnoxFetchFn(key="MY_KEY")() == "  a\tb \r\n\nc\n"
 
 
 class TestContract:
@@ -115,7 +127,7 @@ def test_real_missing_key_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
         FnoxFetchFn(key="MY_KEY")()
     err = caught.value.message
     assert "fnox get MY_KEY failed" in err
-    assert "seed secret is missing" not in err  # plain miss is not an auth failure
+    assert "credential" not in err  # plain miss is not an auth failure
 
 
 def test_missing_binary_raises_clear_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -126,26 +138,21 @@ def test_missing_binary_raises_clear_error(monkeypatch: pytest.MonkeyPatch, tmp_
 
 
 class TestSeedSecretFetchFn:
-    def test_declines_with_hint_without_terminal(
-        self, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: False)
-        with pytest.raises(FetchDeclinedError):
-            SeedSecretFetchFn(key="FNOX_X_TOKEN", label="Tok")()
-        err = strip_ansi(capsys.readouterr().err)
-        assert "FNOX_X_TOKEN needs a terminal" in err
-        assert "bake setup-fnox" in err
-
-    def test_refresh_without_terminal_keeps_stored_value_and_continues(
+    def test_declines_and_names_setup_fnox_without_asking(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: False)
+        monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
+        monkeypatch.setenv("FNOX_X_TOKEN", "from-env")
+        with pytest.raises(FetchDeclinedError) as caught:
+            SeedSecretFetchFn(key="FNOX_X_TOKEN")()
+        hint = "Run `bake setup-fnox`, which asks for a seed secret, tests it and stores it."
+        assert hint in caught.value.message
+
+    def test_refresh_keeps_stored_value_and_continues(self) -> None:
         registry = RefreshableCacheRegistry[str](
             namespace="test-seed-secret-refresh", cached_type=str
         )
-        registry.insert_cache(
-            "FNOX_X_TOKEN", fetch_fn=SeedSecretFetchFn(key="FNOX_X_TOKEN", label="Tok")
-        )
+        registry.insert_cache("FNOX_X_TOKEN", fetch_fn=SeedSecretFetchFn(key="FNOX_X_TOKEN"))
         registry.insert_cache("OTHER", fetch_fn=lambda: "fresh")
         registry.set("FNOX_X_TOKEN", "stored")
         registry.set("OTHER", "old")
@@ -155,19 +162,6 @@ class TestSeedSecretFetchFn:
             assert registry.get("OTHER") == "fresh"
         finally:
             registry.delete_all()
-
-    def test_prompts_on_terminal(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
-        monkeypatch.setattr(
-            "bakelib.refreshable_cache.utils.typer.prompt", lambda *_a, **_k: "pasted"
-        )
-        assert SeedSecretFetchFn(key="FNOX_X_TOKEN", label="Tok")() == "pasted"
-
-    def test_empty_input_declines(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
-        monkeypatch.setattr("bakelib.refreshable_cache.utils.typer.prompt", lambda *_a, **_k: "")
-        with pytest.raises(FetchDeclinedError):
-            SeedSecretFetchFn(key="FNOX_X_TOKEN", label="Tok")()
 
 
 class TestUserInputFetchFn:
@@ -184,12 +178,12 @@ class TestUserInputFetchFn:
     def test_label_defaults_to_key_in_prompt(self, monkeypatch: pytest.MonkeyPatch) -> None:
         prompts: list[str] = []
 
-        def fake_prompt(text: str, **_k: object) -> str:
+        def fake_prompt(_key: str, text: str) -> str:
             prompts.append(text)
             return "v"
 
         monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
-        monkeypatch.setattr("bakelib.refreshable_cache.utils.typer.prompt", fake_prompt)
+        monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", fake_prompt)
         assert UserInputFetchFn(key="DB_PASSWORD")() == "v"
         assert UserInputFetchFn(key="DB_PASSWORD", label="DB pw")() == "v"
         assert prompts == [
@@ -199,7 +193,7 @@ class TestUserInputFetchFn:
 
     def test_empty_input_declines(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
-        monkeypatch.setattr("bakelib.refreshable_cache.utils.typer.prompt", lambda *_a, **_k: "")
+        monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", lambda *_a, **_k: "")
         with pytest.raises(FetchDeclinedError):
             UserInputFetchFn(key="DB_PASSWORD")()
 
@@ -209,7 +203,7 @@ class TestUserInputFetchFn:
 
         monkeypatch.setenv("DB_PASSWORD", "from-env")
         monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: False)
-        monkeypatch.setattr("bakelib.refreshable_cache.utils.typer.prompt", no_prompt)
+        monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", no_prompt)
         assert UserInputFetchFn(key="DB_PASSWORD")() == "from-env"
 
     def test_empty_env_value_falls_back_to_the_prompt(
@@ -217,12 +211,8 @@ class TestUserInputFetchFn:
     ) -> None:
         monkeypatch.setenv("DB_PASSWORD", "")
         monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
-        monkeypatch.setattr("bakelib.refreshable_cache.utils.typer.prompt", lambda *_a, **_k: "v")
+        monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", lambda *_a, **_k: "v")
         assert UserInputFetchFn(key="DB_PASSWORD")() == "v"
-
-    def test_seed_secret_is_a_user_input_fetch_fn(self) -> None:
-        assert issubclass(SeedSecretFetchFn, UserInputFetchFn)
-        assert SeedSecretFetchFn(key="K").label == "seed secret"
 
 
 @pytest.mark.parametrize("is_tty", [True, False])
@@ -235,34 +225,25 @@ def test_can_prompt_follows_stdin_tty(monkeypatch: pytest.MonkeyPatch, is_tty: b
     assert can_prompt() is is_tty
 
 
-class TestAuthFailedHint:
-    def test_returns_hint_when_auth_failed_marker_present(self) -> None:
-        from bakelib.refreshable_cache.fnox import _auth_failed_hint
-
-        hint = _auth_failed_hint("Error: auth_failed: provider rejected token")
-        assert hint is not None
-        assert "bake setup-fnox" in hint
-        assert "env wins over the store" in hint
-
-    def test_returns_none_for_other_errors(self) -> None:
-        from bakelib.refreshable_cache.fnox import _auth_failed_hint
-
-        assert _auth_failed_hint("Error: decryption failed") is None
-
-
 class TestFetchFailureOutput:
     def test_failure_prints_summary(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            if argv[1:] == ["config-files"]:
+                return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
             return subprocess.CompletedProcess(argv, 1, stdout="", stderr="Error: no such secret")
 
         monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
         with pytest.raises(SecretError):
             FnoxFetchFn(key="MY_KEY")()
 
-    def test_auth_failure_prints_seed_secret_hint(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_auth_failure_says_which_fetches_get_a_stored_seed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            if argv[1:] == ["config-files"]:
+                return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
             return subprocess.CompletedProcess(
-                argv, 1, stdout="", stderr="Error: auth_failed: provider rejected the token"
+                argv, 1, stdout="", stderr="Error: fnox::provider::auth_failed (link)"
             )
 
         monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
@@ -270,62 +251,411 @@ class TestFetchFailureOutput:
             FnoxFetchFn(key="MY_KEY")()
         err = caught.value.message
         assert "fnox get MY_KEY failed" in err
-        assert "seed secret is missing" in err
-        assert "env wins over the store" in err
+        assert "only to fetch a key listed in `fnox_secrets`" in err
+        assert "unset or update it" in err
+
+
+BOTH = '[secrets]\nMY_KEY = { provider = "bws", value = "id", default = "fake-fallback" }\n'
+
+
+def _warn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, warning: str, config: str = BOTH
+) -> list[object]:
+    fnox_toml = tmp_path / "fnox.toml"
+    fnox_toml.write_text(config, encoding="utf-8")
+    envs: list[object] = []
+
+    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if argv[1:] == ["config-files"]:
+            assert kwargs["env"] == {"NO_GRAPHICS": None}
+            return subprocess.CompletedProcess(argv, 0, stdout=f"{fnox_toml}\n", stderr="")
+        envs.append(kwargs["env"])
+        return subprocess.CompletedProcess(argv, 0, stdout="fake-fallback\n", stderr=warning)
+
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
+    return envs
+
+
+def _fall_back(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cause: str) -> list[object]:
+    # how fnox 1.54.0 warns, on exit 0, that it printed the key's `default`
+    warning = (
+        "\x1b[2m2026-12-24T10:00:00.000000Z\x1b[0m \x1b[33m WARN\x1b[0m "
+        "\x1b[2mfnox_core::secret_resolver\x1b[0m\x1b[2m:\x1b[0m Falling back to default value for "
+        f"secret 'MY_KEY' after provider resolution failed: Bitwarden Secrets Manager: {cause}\n"
+    )
+    return _warn(monkeypatch, tmp_path, warning)
+
+
+def test_a_default_that_hides_a_failed_provider_is_a_failed_fetch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    envs = _fall_back(monkeypatch, tmp_path, "command failed: fake-quoted")
+    with pytest.raises(SecretError) as caught:
+        fetch_from_fnox("MY_KEY", {"FNOX_A_TOKEN": "fake-seed"})
+    assert "fnox get MY_KEY failed: fnox warned" in caught.value.message
+    assert "cannot tell the value from a `default`" in caught.value.message
+    assert "run `fnox --if-missing error get MY_KEY`" in caught.value.message
+    assert "fake-" not in caught.value.message
+    # RUST_LOG=error in the shell, or `if_missing = "ignore"` on the key, would hide the warning
+    assert envs == [
+        {
+            "NO_GRAPHICS": "1",
+            "FNOX_A_TOKEN": "fake-seed",
+            "RUST_LOG": "warn",
+            "FNOX_IF_MISSING": "error",
+        }
+    ]
+
+
+PLAIN = '[secrets]\nMY_KEY = { provider = "bws", value = "id" }\n'
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        BOTH,
+        '[secrets]\nMY_KEY = { default = "d" }\n',
+        '[secrets]\nMY_KEY = { a_later_way = "id", default = "d" }\n',
+        '[profiles.ci.secrets]\nMY_KEY = { provider = "bws", value = "id", default = "d" }\n',
+        f'{PLAIN}[profiles.ci]\ninherits = ["base"]\n',
+        "[providers.age]\n",
+        "not = [toml",
+        '[secrets]\nMY_KEY = "a later form"\n',
+        "secrets = 1\n",
+    ],
+    ids=[
+        "provider",
+        "no-provider",
+        "unknown-field",
+        "profile",
+        "inherits",
+        "undeclared",
+        "unreadable",
+        "string",
+        "no-table",
+    ],
+)
+def test_any_warning_fails_the_fetch_of_a_key_that_may_have_a_default(
+    config: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    envs = _warn(monkeypatch, tmp_path, "WARN words no bake has seen", config)
+    with pytest.raises(SecretError, match="fnox warned") as caught:
+        fetch_from_fnox("MY_KEY", {"FNOX_A_TOKEN": "fake-seed"})
+    assert not isinstance(caught.value, ProviderRejectedError)
+    assert "FNOX_IF_MISSING" in str(envs)
+
+
+def test_a_byte_order_mark_does_not_make_a_key_look_like_it_has_a_default(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    envs = _warn(monkeypatch, tmp_path, "WARN any words", f"\ufeff{PLAIN}")
+    assert fetch_from_fnox("MY_KEY") == "fake-fallback"
+    assert "FNOX_IF_MISSING" not in str(envs)
+
+
+def test_a_key_without_a_default_keeps_its_if_missing_and_its_warnings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    other = 'OTHER = { provider = "bws", value = "id", default = "d" }\n'
+    envs = _warn(monkeypatch, tmp_path, "WARN any words", f"{PLAIN}{other}")
+    assert fetch_from_fnox("MY_KEY") == "fake-fallback"
+    assert envs == [{"NO_GRAPHICS": "1", "RUST_LOG": "warn"}]
+
+
+ANSWER = 'Received error\n  │ message from server: [400 Bad Request] {"error":"invalid_client"}'
+
+
+@pytest.mark.parametrize(
+    ("stderr", "rejected"),
+    [
+        ("Error: fnox::provider::auth_failed (link)\n\n  x Access token not found", True),
+        (f"Error: fnox::provider::cli_failed (link)\n\n  x command failed: {ANSWER}", True),
+        ("Error: fnox::secret::not_found (link)\n\n  x 'invalid_client_secret' not found", False),
+        ("Error: fnox::secret::not_found (link)\n\n  x 'auth_failed_secret' not found", False),
+        ("Error: fnox::provider::cli_failed (link)\n\n  x no 'invalid_client' there", False),
+        (f"Error: fnox::provider::api_error (link)\n\n  x {ANSWER}", False),
+    ],
+    ids=["auth", "answer", "named-client", "named-auth", "client-elsewhere", "other-code"],
+)
+def test_only_fnoxs_code_or_bitwardens_answer_is_a_rejection(
+    stderr: str, rejected: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if argv[1:] == ["config-files"]:
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(argv, 1, stdout="", stderr=stderr)
+
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
+    with pytest.raises(SecretError) as caught:
+        fetch_from_fnox("MY_KEY", {"FNOX_A_TOKEN": "fake-seed"})
+    assert isinstance(caught.value, ProviderRejectedError) == rejected
+
+
+@pytest.mark.parametrize(
+    ("cause", "rejected"),
+    [
+        ("authentication failed: Access token not found", True),
+        ('command failed: [400 Bad Request] {"error":"invalid_client"}', True),
+        ("command failed: no secret named invalid_client_secret", False),
+        ("command failed: proxy authentication failed: 407", False),
+    ],
+)
+def test_a_hidden_failure_is_a_rejection_by_the_same_rule(
+    cause: str, rejected: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fall_back(monkeypatch, tmp_path, cause)
+    with pytest.raises(SecretError) as caught:
+        fetch_from_fnox("MY_KEY", {"FNOX_A_TOKEN": "fake-seed"})
+    assert isinstance(caught.value, ProviderRejectedError) == rejected
+    assert ("To see why" in caught.value.message) != rejected
 
 
 class TestMissingSeedSecretOutput:
     @staticmethod
     def _fail(monkeypatch: pytest.MonkeyPatch, stderr: str) -> None:
         def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            if argv[1:] == ["config-files"]:
+                return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
             return subprocess.CompletedProcess(argv, 1, stdout="", stderr=stderr)
 
         monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
 
     def _fail_auth(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self._fail(monkeypatch, "Error: auth_failed: provider rejected the token")
+        self._fail(monkeypatch, "Error: fnox::provider::auth_failed (link)")
 
     def test_names_each_unset_seed_secret_and_setup_fnox(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         self._fail_auth(monkeypatch)
-        monkeypatch.delenv("FNOX_A_TOKEN", raising=False)
-        monkeypatch.delenv("FNOX_B_TOKEN", raising=False)
         with pytest.raises(SecretError) as caught:
-            fetch_from_fnox("MY_KEY", ("FNOX_A_TOKEN", "FNOX_B_TOKEN"))
+            fetch_from_fnox("MY_KEY", {"FNOX_A_TOKEN": None, "FNOX_B_TOKEN": None})
         err = caught.value.message
         assert "Seed secrets FNOX_A_TOKEN, FNOX_B_TOKEN are not set" in err
         assert "bake setup-fnox" in err
-        assert "env wins over the store" not in err
+        assert "rejected its credential" not in err
 
-    def test_env_value_counts_as_set(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self._fail_auth(monkeypatch)
-        monkeypatch.setenv("FNOX_A_TOKEN", "from-env")
-        with pytest.raises(SecretError) as caught:
-            fetch_from_fnox("MY_KEY", ("FNOX_A_TOKEN",))
-        err = caught.value.message
-        assert "Seed secret" not in err
-        assert "env wins over the store" in err
-
-    def test_bws_access_token_counts_for_fnox_bws_access_token(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        self._fail_auth(monkeypatch)
-        monkeypatch.delenv("FNOX_BWS_ACCESS_TOKEN", raising=False)
-        monkeypatch.setenv("BWS_ACCESS_TOKEN", "from-env")
-        with pytest.raises(SecretError) as caught:
-            fetch_from_fnox("MY_KEY", ("FNOX_BWS_ACCESS_TOKEN",))
-        err = caught.value.message
-        assert "Seed secret" not in err
-        assert "env wins over the store" in err
-
-    def test_other_failure_does_not_blame_an_unset_seed_secret(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("seed", [None, "fake-seed"], ids=["unset", "set"])
+    def test_other_failure_does_not_blame_a_seed_secret(
+        self, seed: str | None, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         self._fail(monkeypatch, "Error: secret not found: MY_KEY")
-        monkeypatch.delenv("FNOX_A_TOKEN", raising=False)
         with pytest.raises(SecretError) as caught:
-            fetch_from_fnox("MY_KEY", ("FNOX_A_TOKEN",))
+            fetch_from_fnox("MY_KEY", {"FNOX_A_TOKEN": seed})
         err = caught.value.message
-        assert "fnox get MY_KEY failed: Error: secret not found: MY_KEY" in err
+        assert "fnox get MY_KEY failed: fnox gave no error code" in err
         assert "Seed secret" not in err
+        assert "FNOX_A_TOKEN" not in err
+
+
+def _explained(cause: str, code: str = "", help_text: str = "", snippet: str = "") -> str:
+    # how fnox 1.54.0 prints an error with NO_GRAPHICS set: no box, no colour, no wrapped line
+    lines = [f"Error: {cause}", "    Diagnostic severity: error", *([snippet] if snippet else [])]
+    lines += [f"diagnostic help: {help_text}"] if help_text else []
+    lines += [f"diagnostic code: {code}", "For more details, see:", "https://x"] if code else []
+    return "\n".join([*lines, "", ""])
+
+
+def _failed_get(
+    monkeypatch: pytest.MonkeyPatch, stderr: str, seeds: dict[str, str | None] | None = None
+) -> SecretError:
+    def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if argv[1:] == ["config-files"]:
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(argv, 1, stdout="", stderr=stderr)
+
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
+    with pytest.raises(SecretError) as caught:
+        fetch_from_fnox("MY_KEY", seeds)
+    return caught.value
+
+
+class TestFailedFetchMessage:
+    @pytest.mark.parametrize(
+        ("code", "sentence"),
+        [
+            ("fnox::config::invalid_toml", "a fnox config file is not valid TOML"),
+            ("fnox::config::not_found", "fnox found no config file"),
+            ("fnox::config::read_failed", "fnox cannot read one of its config files"),
+            ("fnox::config::validation_failed", "fnox refuses its config as not valid"),
+            ("fnox::encryption::age::identity_not_found", "the age key is missing"),
+            ("fnox::encryption::age::identity_read_failed", "cannot be read"),
+            ("fnox::not_in_build", "this build of fnox leaves out a feature"),
+            ("fnox::provider::cli_not_found", "command-line tool is not installed"),
+            ("fnox::secret::not_found", "the active fnox profile does not declare the key"),
+        ],
+    )
+    @pytest.mark.parametrize("form", ["explained", "first-line"])
+    def test_a_known_code_gets_bakes_own_sentence_and_none_of_fnoxs_text(
+        self, code: str, sentence: str, form: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        snippet = (
+            "Begin snippet for /fake-folder/fnox.toml starting at line 2, column 1\n\n"
+            'snippet line 2: K = { default = "fake-default" }\n'
+            "    label at line 2, column 20: fake-label"
+        )
+        stderr = (
+            _explained("cannot use 'fake-cause'", code, "Did you mean 'fake-name'?", snippet)
+            if form == "explained"
+            else f"Error: {code} (link)\n\n  x cannot use 'fake-cause'\n  help: fake-help"
+        )
+        lines = _failed_get(monkeypatch, stderr).message.splitlines()
+        assert sentence in lines[0]
+        assert lines[0].endswith(f" ({code})")
+        assert lines[1].startswith("To see why, run `fnox --if-missing error get MY_KEY`")
+        assert "fake-" not in str(lines)
+
+    def test_no_config_file_is_told_without_the_folder_fnox_names(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cause = "No configuration file found in /fake-folder or any parent directory"
+        message = _failed_get(monkeypatch, _explained(cause, help_text="Run fake-help")).message
+        assert message.startswith("fnox get MY_KEY failed: fnox found no config file\nTo see why, ")
+        assert "fake-" not in message
+
+    def test_a_failed_listing_of_the_config_files_shows_none_of_fnoxs_text(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            stderr = "Error: fnox::config::invalid_toml (link)\n\n  x fake-cause"
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr=stderr)
+
+        monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
+        with pytest.raises(SecretError) as caught:
+            fetch_from_fnox("MY_KEY")
+        assert caught.value.message.startswith("fnox config-files failed: a fnox config file is")
+        assert "run `fnox config-files` in a terminal" in caught.value.message
+        assert "fake-" not in caught.value.message
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "fnox::provider::cli_failed",
+            "fnox::provider::auth_failed",
+            "fnox::provider::api_error",
+            "fnox::plugin::error",
+            "fnox::config::error",
+            "fnox::config::default_provider_not_found",
+            "fnox::profile::inheritance_cycle",
+            "fnox::profile::not_found",
+            "fnox::provider::config_cycle",
+            "fnox::provider::not_configured",
+            "fnox::provider::secret_not_found",
+            "fnox::provider::timed_out",
+        ],
+    )
+    @pytest.mark.parametrize("seeds", [None, {"FNOX_A_TOKEN": "fake-seed"}], ids=["none", "seed"])
+    def test_text_from_a_provider_or_the_config_is_never_shown(
+        self, code: str, seeds: dict[str, str | None] | None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        stderr = _explained("bws: command failed: got fake-value", code, "Check fake-hint")
+        message = _failed_get(monkeypatch, stderr, seeds).message
+        export = "export its seed secrets and " if seeds else ""
+        assert message.startswith(
+            f"fnox get MY_KEY failed: {code}\n"
+            f"To see why, {export}run `fnox --if-missing error get MY_KEY` in a terminal. "
+            "bake leaves out fnox's message, since it can hold a secret."
+        )
+        assert "fake-" not in message
+
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            "Error: fnox::FAKE_VALUE (link)",
+            _explained("no provider 'a\nError: fnox::FAKE_VALUE\nb'"),
+            _explained("no provider 'a\ndiagnostic code: fnox::a_later::FAKE_VALUE\nb'"),
+        ],
+    )
+    def test_text_shaped_like_a_code_reads_as_an_unknown_error(
+        self, stderr: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        message = _failed_get(monkeypatch, stderr).message
+        assert message.startswith("fnox get MY_KEY failed: an unknown fnox error\nTo see why, run ")
+        assert "FAKE_VALUE" not in message
+
+    def test_text_shaped_like_a_code_does_not_hide_the_real_code(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        code = "fnox::provider::not_configured"
+        stderr = _explained("no provider 'a\nError: fnox::FAKE_VALUE\nb'", code)
+        message = _failed_get(monkeypatch, stderr).message
+        assert message.startswith(f"fnox get MY_KEY failed: {code}\nTo see why, ")
+        assert "FAKE_VALUE" not in message
+
+    def test_a_key_without_a_default_needs_only_a_plain_get_to_see_why(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        fnox_toml = tmp_path / "fnox.toml"
+        fnox_toml.write_text(PLAIN)
+
+        def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            listed = argv[1:] == ["config-files"]
+            stdout, stderr = (f"{fnox_toml}\n", "") if listed else ("", "any words")
+            return subprocess.CompletedProcess(argv, int(not listed), stdout=stdout, stderr=stderr)
+
+        monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
+        with pytest.raises(SecretError, match=r"To see why, run `fnox get MY_KEY` in a terminal"):
+            fetch_from_fnox("MY_KEY")
+
+    @pytest.mark.parametrize(
+        ("config", "code", "told"),
+        [
+            (BOTH, "fnox::config::error", True),
+            (BOTH, "fnox::provider::api_error", False),
+            (PLAIN, "fnox::config::error", False),
+        ],
+        ids=["may-have-a-default", "other-code", "no-default"],
+    )
+    def test_says_that_bake_made_an_optional_key_fail(
+        self,
+        config: str,
+        code: str,
+        told: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        fnox_toml = tmp_path / "fnox.toml"
+        fnox_toml.write_text(config)
+
+        def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            listed = argv[1:] == ["config-files"]
+            stdout, stderr = (f"{fnox_toml}\n", "") if listed else ("", _explained("x", code))
+            return subprocess.CompletedProcess(argv, int(not listed), stdout=stdout, stderr=stderr)
+
+        monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
+        with pytest.raises(SecretError) as caught:
+            fetch_from_fnox("MY_KEY")
+        sentence = (
+            "\nbake ran fnox with `--if-missing error`, so an optional key with no value "
+            "fails here though plain `fnox get MY_KEY` works."
+        )
+        assert (sentence in caught.value.message) == told
+
+    @pytest.mark.parametrize(
+        "stderr",
+        [_explained("fake-value"), "Error: fake-value", "fake-value", ""],
+        ids=["explained", "plain", "no-error", "empty"],
+    )
+    def test_an_error_without_a_code_is_not_shown(
+        self, stderr: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        message = _failed_get(monkeypatch, stderr).message
+        assert message.startswith("fnox get MY_KEY failed: fnox gave no error code\nTo see why, ")
+        assert "fake-" not in message
+
+    def test_a_providers_error_line_above_fnoxs_own_error_is_not_shown(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        own = _explained("Secret 'MY_KEY' not found", "fnox::secret::not_found")
+        stderr = f"WARN bws: command failed:\nError: bad token fake-value\n{own}"
+        message = _failed_get(monkeypatch, stderr).message
+        assert "(fnox::secret::not_found)\n" in message
+        assert "fake-" not in message
+
+    def test_a_rejected_seed_gets_bakes_own_advice(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        stderr = _explained(
+            f"command failed: {ANSWER}", "fnox::provider::cli_failed", "Check your configuration"
+        )
+        error = _failed_get(monkeypatch, stderr, {"FNOX_A_TOKEN": "fake-seed"})
+        assert isinstance(error, ProviderRejectedError)
+        assert "\nfnox's provider rejected its credential.\nFNOX_A_TOKEN" in error.message
+        assert "Check your configuration" not in error.message

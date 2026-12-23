@@ -78,6 +78,8 @@ class RefreshableCacheRegistry(Generic[T]):
         if cached_type is not None:
             self.cached_type = cached_type
         self._caches: dict[str, RefreshableCache[T]] = {}
+        #: Called with each value read or fetched, by the caches inserted after it is set.
+        self.on_value: Callable[[T], None] | None = None
 
     # ── Handle (cache repo) ──
 
@@ -99,6 +101,7 @@ class RefreshableCacheRegistry(Generic[T]):
         cache = self._build_cache(
             key=key, fetch_fn=fetch_fn, ttl=ttl, stop=stop, wait=wait, cached_type=cached_type
         )
+        cache.on_value = self.on_value
         self._caches[key] = cache
         return cache
 
@@ -153,10 +156,16 @@ class RefreshableCacheRegistry(Generic[T]):
         self.get_cache(key).delete()
 
     def delete_all(self) -> None:
+        self._delete_each(self.delete)
+
+    def check_delete_all(self) -> None:
+        self._delete_each(lambda key: self.get_cache(key).check_usable("delete"))
+
+    def _delete_each(self, delete: Callable[[str], None]) -> None:
         failures: dict[str, SecretError] = {}
-        for key, cache in self._caches.items():
+        for key in self._caches:
             try:
-                cache.delete()
+                delete(key)
             except Exception as e:
                 failures[key] = SecretError(_safe_reason(e))
         self._raise_failures("delete", failures)
@@ -164,13 +173,22 @@ class RefreshableCacheRegistry(Generic[T]):
     def refresh(self, key: str) -> T:
         return self.get_cache(key).refresh()
 
+    def check_refresh(self, key: str) -> None:
+        self.get_cache(key).check_refresh()
+
     def refresh_all(self) -> list[str]:
+        return self._refresh_each(self.refresh)
+
+    def check_refresh_all(self) -> list[str]:
+        return self._refresh_each(self.check_refresh)
+
+    def _refresh_each(self, refresh: Callable[[str], object]) -> list[str]:
         refreshed: list[str] = []
         declined: list[FetchDeclinedError] = []
         failures: dict[str, SecretError] = {}
-        for key, cache in self._caches.items():
+        for key in self._caches:
             try:
-                cache.refresh()
+                refresh(key)
             except FetchDeclinedError as e:
                 declined.append(e)
             except SecretError as e:

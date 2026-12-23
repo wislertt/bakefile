@@ -5,7 +5,7 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, ParamSpec, TypeVar
 
 from pydantic import BaseModel, TypeAdapter
 from typing_extensions import TypedDict
@@ -32,6 +32,9 @@ P = ParamSpec("P")
 F = TypeVar("F", bound=Callable[..., Any])
 T = TypeVar("T")
 CachedT = TypeVar("CachedT")
+
+
+StoreAction = Literal["save", "delete"]
 
 
 class CacheEntry(BaseModel, Generic[CachedT]):
@@ -131,6 +134,14 @@ class RefreshableCache(ABC, Generic[CachedT]):
                 raise TypeError(msg)
 
         self._adapter = TypeAdapter(CacheEntry[return_type])
+        self.on_value: Callable[[CachedT], None] | None = None
+
+    def _report_value(self, value: CachedT) -> None:
+        if self.on_value is not None and not _is_empty(value):
+            self.on_value(value)
+
+    def store_name(self) -> str:
+        return type(self).__name__
 
     def _get_full_key(self) -> str:
         return f"{self._namespace}:{self._key}"
@@ -173,6 +184,7 @@ class RefreshableCache(ABC, Generic[CachedT]):
         if cached is None:
             logger.debug(f"Cache miss for key '{self._key}', fetching value")
             return self._fetch(unreadable_causes)
+        self._report_value(cached.value)
         if self._is_expired(cached.timestamp):
             logger.debug(f"Cache expired for key '{self._key}', fetching fresh value")
             return self._fetch(unreadable_causes)
@@ -190,9 +202,16 @@ class RefreshableCache(ABC, Generic[CachedT]):
             entry, causes = self._read_with_causes()
         except Exception as e:
             entry, causes = None, [self._name_failure(e)]
+        if entry is not None:
+            self._report_value(entry.value)
         return EntryStatus(
             stored=entry is not None, typed=self._is_typed(), unreadable_causes=tuple(causes)
         )
+
+    def can_fetch(self) -> bool:
+        fetch_fn = self._fetch_fn
+        can_ask = isinstance(fetch_fn, UserInputFetchFn) and fetch_fn.can_answer()
+        return can_ask or not self._is_typed()
 
     def _is_typed(self) -> bool:
         return isinstance(self._fetch_fn, NullFetchFn | UserInputFetchFn)
@@ -207,12 +226,14 @@ class RefreshableCache(ABC, Generic[CachedT]):
 
     def _call_fetch_fn(self) -> CachedT:
         try:
-            return self._fetch_fn()
+            value = self._fetch_fn()
         except (SystemExit, Exit) as e:
             # sys.exit(0) would pass for success, and an exit message may hold a value
             stop = type(e).__name__
             msg = f"Could not fetch '{self._key}': its fetch function raised {stop}"
             raise SecretError(msg) from None
+        self._report_value(value)
+        return value
 
     def _fetch(self, unreadable_causes: list[str]) -> CachedT:
         """Fetch value from source and cache it."""
@@ -258,20 +279,49 @@ class RefreshableCache(ABC, Generic[CachedT]):
 
     def refresh(self) -> CachedT:
         """Force refresh: fetch fresh value, then replace the cached one."""
+        self.check_refresh()
+        value = self._fetch_for_refresh()
+        self.set(value)
+        return value
+
+    def check_refresh(self) -> None:
+        if not self.can_fetch():
+            # fetches nothing, so it raises just as refresh() would
+            self._fetch_for_refresh()
+        self.check_usable("save")
+        self.check_fetch()
+
+    def check_fetch(self) -> None:
+        if isinstance(self._fetch_fn, FetchFn):
+            self._fetch_fn.check_fetch()
+
+    def check_usable(self, action: StoreAction) -> None:
+        """Raise what ``action`` would when the store as a whole cannot be used.
+
+        It changes nothing. A damaged entry passes, since a save or a delete repairs it.
+        """
+
+    def _fetch_for_refresh(self) -> CachedT:
+        hint = None
         try:
             value = self._call_fetch_fn()
-        except FetchDeclinedError:
+        except FetchDeclinedError as e:
             value = None
+            hint = e.hint
         if value is None or _is_empty(value):
-            causes = self.status().unreadable_causes
+            status = self.status()
+            causes = status.unreadable_causes
+            if hint is None and not status.stored and not self.can_fetch():
+                hint = f"Run `bake secret set {self._key}` to store a value."
             outcome = (
                 f"and the store cannot be read. {'; '.join(causes)}"
                 if causes
                 else "so any stored value is kept."
             )
             msg = f"Secret '{self._key}' not refreshed: nothing was fetched, {outcome}"
-            raise FetchDeclinedError(self._key, msg, store_causes=causes)
-        self.set(value)
+            raise FetchDeclinedError(
+                self._key, msg, hint=None if causes else hint, store_causes=causes
+            )
         return value
 
     def catch_refresh(self, func: Callable[P, T]) -> Callable[P, T]:
@@ -329,6 +379,9 @@ class RefreshableCache(ABC, Generic[CachedT]):
 class KeyringCache(RefreshableCache[CachedT]):
     """Cache using system keyring for persistent storage."""
 
+    def store_name(self) -> str:
+        return "the system keyring"
+
     def _get_entry(self) -> CacheEntry[CachedT] | None:
         logger.debug(
             f"KeyringCache: getting entry for namespace='{self._namespace}', key='{self._key}'"
@@ -383,6 +436,13 @@ class KeyringCache(RefreshableCache[CachedT]):
                 "KeyringCache: entry not found for deletion "
                 f"(namespace='{self._namespace}', key='{self._key}')"
             )
+
+    def check_usable(self, action: StoreAction) -> None:
+        _ = action
+        # pre-3.15-lazy
+        import keyring as kr
+
+        kr.get_password(self._namespace, self._key)
 
     def _may_have_entry(self) -> bool:
         # pre-3.15-lazy
@@ -483,6 +543,10 @@ class ChainedCache(RefreshableCache[CachedT]):
             for backend in backends
         ]
 
+    def store_name(self) -> str:
+        lasting = [b for b in self._backends if not isinstance(b, MemoryCache)]
+        return " and ".join(b.store_name() for b in lasting or self._backends)
+
     def _get_entry(self) -> CacheEntry[CachedT] | None:
         return self._read_with_causes()[0]
 
@@ -536,8 +600,11 @@ class ChainedCache(RefreshableCache[CachedT]):
         )
         self._on_every_backend("delete", lambda backend: backend.delete())
 
+    def check_usable(self, action: StoreAction) -> None:
+        self._on_every_backend(action, lambda backend: backend.check_usable(action))
+
     def _on_every_backend(
-        self, action: str, act: Callable[[RefreshableCache[CachedT]], None]
+        self, action: StoreAction, act: Callable[[RefreshableCache[CachedT]], None]
     ) -> None:
         causes: list[str] = []
         for i, backend in enumerate(self._backends):

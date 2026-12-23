@@ -74,3 +74,8 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 |                                         | `mono-mc`            | drive                                                                    |
 |                                         | `mono-units`         | drive                                                                    |
 |                                         | `mono-events`        | drive                                                                    |
+| [Secrets](./secrets.md)                 | `secret-keyring`     | drive                                                                    |
+|                                         | `secret-fnox`        | drive                                                                    |
+|                                         | `secret-setup-fnox`  | drive                                                                    |
+|                                         | `secret-errors`      | drive                                                                    |
+|                                         | `secret-no-leak`     | drive                                                                    |

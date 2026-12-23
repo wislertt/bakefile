@@ -1,3 +1,4 @@
+import sys
 from collections.abc import Iterable
 from itertools import takewhile
 from typing import Annotated, Any
@@ -6,7 +7,8 @@ import typer
 from pydantic import PrivateAttr
 
 from bake import Bakebook, GroupKwargs, command, console
-from bake._typer_compat import Abort
+from bake._typer_compat import Abort, ClickContext, UsageError
+from bake.cli.common.context import BakeCommand
 from bake.utils.exceptions import BakebookError
 from bakelib.refreshable_cache import (
     FetchDeclinedError,
@@ -17,7 +19,9 @@ from bakelib.refreshable_cache import (
     RefreshableCacheRegistry,
     SecretError,
 )
+from bakelib.refreshable_cache import utils as cache_utils
 from bakelib.refreshable_cache.cache import EntryStatus
+from bakelib.refreshable_cache.fnox import SeedSecretFetchFn
 from bakelib.refreshable_cache.registry import KeysFailedError
 
 SECRET_GROUP = "secret"
@@ -29,8 +33,43 @@ def _error_without_text(action: str, key: str, error: Exception) -> SecretError:
     return SecretError(f"Could not {action} '{key}': {type(error).__name__}")
 
 
-def _echo_line(text: str) -> None:
-    console.echo(text, soft_wrap=True, **console.VERBATIM)
+def _echo_line(text: str, *, stderr: bool = False) -> None:
+    console.echo(text, stderr=stderr, soft_wrap=True, **console.VERBATIM)
+
+
+def _mask(value: str | None) -> None:
+    if value:
+        console.github_action_add_mask(value)
+
+
+class _SetCommand(BakeCommand):
+    ignore_unknown_options = True
+    allow_extra_args = True
+
+    def parse_args(self, ctx: ClickContext, args: list[str]) -> list[str]:
+        rest = super().parse_args(ctx, args)
+        if ctx.resilient_parsing:
+            return rest
+        key = ctx.params.get("key") or ""
+        # the parser's own errors would repeat the value
+        if rest or "=" in key or key.startswith("-"):
+            raise UsageError(
+                "A value on the command line lands in the shell history, so `set` takes none. "
+                "Run `bake secret set KEY` and type the value, or pipe it in: "
+                "`some-command | bake secret set KEY`.",
+                ctx=ctx,
+            )
+        return rest
+
+
+def _read_value(key: str) -> str:
+    if cache_utils.can_prompt():
+        return cache_utils.ask_hidden(key, f"Value of {key}")
+    if sys.stdin is None:
+        return ""
+    # bytes, since text mode turns each \r\n of the value into \n
+    value = cache_utils.decode_value(key, sys.stdin.buffer.read(), "stdin")
+    return value.removesuffix("\r\n" if value.endswith("\r\n") else "\n")
 
 
 def _name_shared_place_once(causes: list[str]) -> list[str]:
@@ -64,6 +103,7 @@ class SecretUtils(Bakebook):
     def vault(self) -> RefreshableCacheRegistry[str | None]:
         if self._vault is None:
             vault = self._build_registry()
+            vault.on_value = _mask
             for fetch_fn in self.get_secret_fetch_fns():
                 vault.insert_cache(fetch_fn.key, fetch_fn=fetch_fn)
             self._vault = vault
@@ -76,7 +116,9 @@ class SecretUtils(Bakebook):
 
     def get_group_kwargs(self) -> dict[str, GroupKwargs]:
         group_kwargs = super().get_group_kwargs()
-        group_kwargs[SECRET_GROUP] = GroupKwargs(help="Manage cached secrets")
+        group_kwargs[SECRET_GROUP] = GroupKwargs(
+            help="Secrets stored on this machine. bake never changes a remote."
+        )
         return group_kwargs
 
     @command(
@@ -145,7 +187,12 @@ class SecretUtils(Bakebook):
             return error
         if self._unreadable_store_causes(self._keys_a_fetch_needs()):
             error = error.without_hint()
-        unnamed = [cause for cause in causes if cause not in error.store_causes]
+        unnamed = [
+            cause
+            for cause in causes
+            # a cause is the cache's name, then its reason
+            if cause not in error.store_causes and cause.partition(": ")[2] != error.reason
+        ]
         if not unnamed:
             return error
         reason = "; ".join(unnamed)
@@ -161,12 +208,40 @@ class SecretUtils(Bakebook):
             msg = f"Secret key '{key}' not tracked. Run `bake secret list` to see tracked keys."
             raise SecretError(msg)
 
-    @command(name="get", group_name=SECRET_GROUP, help="Get a cached secret value")
+    @command(
+        name="get",
+        group_name=SECRET_GROUP,
+        help="Print the exact value of a secret, from the store or freshly fetched.",
+    )
     def secret_get(
         self,
         key: Annotated[str, typer.Argument(help="Secret key")],
     ) -> None:
         self._require_tracked_key(key)
+        if self.ctx.dry_run:
+            try:
+                would = self._what_get_would_do(key)
+            except SecretError as e:
+                raise self._with_store_cause(e, (key, *self._keys_a_fetch_needs())) from None
+            if would is None:
+                self._value_or_error(key)
+            else:
+                # stdout is for the value alone
+                _echo_line(would, stderr=True)
+            return
+        # bytes, since text loses its colour codes in a pipe and gets \r\n line ends on Windows
+        typer.echo(self._value_or_error(key).encode())
+
+    def _what_get_would_do(self, key: str) -> str | None:
+        cache = self.vault().get_cache(key)
+        if cache.has_value():
+            return f"Would print {key} from {cache.store_name()}"
+        if cache.can_fetch():
+            cache.check_fetch()
+            return f"Would fetch {key}, save it in {cache.store_name()} and print it"
+        return None
+
+    def _value_or_error(self, key: str) -> str:
         value = None
         error = None
         try:
@@ -178,59 +253,165 @@ class SecretUtils(Bakebook):
         if not value:
             if error is None:
                 seen = RefreshableCache._warned_causes
-                error = SecretError(f"Secret '{key}' not found.", store_causes=seen)
+                hint = f"Run `bake secret set {key}` to store a value."
+                nothing_to_fetch = not self.vault().get_cache(key).can_fetch()
+                error = SecretError(
+                    f"Secret '{key}' not found.",
+                    hint=hint if nothing_to_fetch else None,
+                    store_causes=seen,
+                )
             raise self._with_store_cause(error, (key, *self._keys_a_fetch_needs()))
-        console.echo(value)
+        return value
 
-    @command(name="set", group_name=SECRET_GROUP, help="Set a secret value in cache")
+    @command(
+        name="set",
+        group_name=SECRET_GROUP,
+        cls=_SetCommand,
+        help="Save a value on this machine only. The remote is never changed.",
+    )
     def secret_set(
         self,
         key: Annotated[str, typer.Argument(help="Secret key")],
-        value: Annotated[str, typer.Argument(help="Secret value")],
     ) -> None:
         self._require_tracked_key(key)
-        self.vault().set(key, value)
-        console.success(f"Secret '{key}' set.")
+        self.vault().get_cache(key).check_usable("save")
+        if self.ctx.dry_run:
+            self._echo_would("save", [key])
+            return
+        self.vault().set(key, _read_value(key))
+        console.success(self._saved_message(key), **console.VERBATIM)
 
-    @command(name="del", group_name=SECRET_GROUP, help="Delete secret(s) from cache")
+    def _echo_would(self, verb: str, keys: Iterable[str], preposition: str = "in") -> None:
+        for key in keys:
+            store = self.vault().get_cache(key).store_name()
+            _echo_line(f"Would {verb} {key} {preposition} {store}")
+
+    def _saved_message(self, key: str) -> str:
+        cache = self.vault().get_cache(key)
+        saved = f"Saved {key} in {cache.store_name()} on this machine."
+        if not cache.status().typed:
+            return (
+                f"{saved} The remote is unchanged; "
+                f"`bake secret refresh {key}` replaces this value with the remote one."
+            )
+        saved = f"{saved} bake keeps no other copy."
+        if key in self._seed_keys():
+            return f"{saved} It is saved, not tested: `bake setup-fnox` tests it."
+        return saved
+
+    @command(
+        name="del",
+        group_name=SECRET_GROUP,
+        help="Delete from this machine's store. The remote is never changed.",
+    )
     def secret_del(
         self,
         key: Annotated[str | None, typer.Argument(help="Secret key")] = None,
+        delete_all: Annotated[
+            bool, typer.Option("--all", help="Delete every tracked secret, seed secrets included")
+        ] = False,
     ) -> None:
+        if (key is None) is not delete_all:
+            raise UsageError(
+                "Name one key, as in `bake secret del KEY`, "
+                "or delete every tracked secret with `bake secret del --all`."
+            )
         if key is None:
-            self.vault().delete_all()
-            console.success("All tracked secrets deleted.")
+            self._delete_all()
             return
 
         self._require_tracked_key(key)
-        self.vault().delete(key)
-        console.success(f"Secret '{key}' deleted.")
+        cache = self.vault().get_cache(key)
+        before = cache.status()
+        absent = not before.stored and not before.unreadable_causes
+        nothing = f"Nothing to delete: {cache.store_name()} holds no {key}."
+        cache.check_usable("delete")
+        if self.ctx.dry_run:
+            if absent:
+                _echo_line(nothing)
+            else:
+                self._echo_would("delete", [key], "from")
+            return
+        # also when absent, since an empty entry of an older bake reads as absent
+        cache.delete()
+        if absent:
+            console.info(nothing, **console.VERBATIM)
+        else:
+            console.success(f"Secret '{key}' deleted.")
+
+    def _delete_all(self) -> None:
+        vault = self.vault()
+        if self.ctx.dry_run:
+            vault.check_delete_all()
+            _echo_line(f"Would delete every tracked secret (namespace: {vault.namespace}):")
+            self._echo_would("delete", vault.list_cache_keys(), "from")
+            return
+        seeds = {key: vault.get_cache(key).status() for key in self._seed_keys()}
+        try:
+            vault.delete_all()
+        except KeysFailedError as e:
+            self._warn_deleted_seeds({k: s for k, s in seeds.items() if k not in e.failures})
+            raise
+        console.success(
+            f"All tracked secrets deleted (namespace: {vault.namespace}). "
+            "Only the copies on this machine are gone, no remote was changed.",
+            **console.VERBATIM,
+        )
+        self._warn_deleted_seeds(seeds)
+
+    def _warn_deleted_seeds(self, seeds: dict[str, EntryStatus]) -> None:
+        deleted = [key for key, before in seeds.items() if before.stored]
+        unknown = [
+            key for key, before in seeds.items() if not before.stored and before.unreadable_causes
+        ]
+        for what, keys in (("deleted", deleted), ("that may have been deleted", unknown)):
+            if keys:
+                console.warning(
+                    f"Seed secrets {what}: {', '.join(keys)}. "
+                    "Run `bake setup-fnox` to store them again."
+                )
+
+    def _seed_keys(self) -> list[str]:
+        return [fn.key for fn in self.get_secret_fetch_fns() if isinstance(fn, SeedSecretFetchFn)]
 
     @command(
-        name="refresh", group_name=SECRET_GROUP, help="Refresh secret(s) by fetching fresh value(s)"
+        name="refresh",
+        group_name=SECRET_GROUP,
+        help="Fetch again from the remote and replace the local copy.",
     )
     def secret_refresh(
         self,
         key: Annotated[str | None, typer.Argument(help="Secret key")] = None,
     ) -> None:
         if key is None:
-            try:
-                refreshed = self.vault().refresh_all()
-            except KeysFailedError as e:
-                raise self._with_store_cause(e, self._keys_a_fetch_needs()) from None
-            if len(refreshed) == len(self.vault().list_cache_keys()):
-                console.success("All tracked secrets refreshed.")
-            elif refreshed:
-                console.success(f"Refreshed: {', '.join(refreshed)}.")
+            self._refresh_all()
             return
-
         self._require_tracked_key(key)
+        vault = self.vault()
+        refresh = vault.check_refresh if self.ctx.dry_run else vault.refresh
         try:
-            self.vault().refresh(key)
+            refresh(key)
         except (FetchDeclinedError, Abort):
             raise
         except SecretError as e:
             raise self._with_store_cause(e, self._keys_a_fetch_needs()) from None
         except Exception as e:
             raise _error_without_text("refresh", key, e) from None
-        console.success(f"Secret '{key}' refreshed.")
+        if self.ctx.dry_run:
+            self._echo_would("refresh", [key])
+        else:
+            console.success(f"Secret '{key}' refreshed.")
+
+    def _refresh_all(self) -> None:
+        vault = self.vault()
+        refresh_all = vault.check_refresh_all if self.ctx.dry_run else vault.refresh_all
+        try:
+            refreshed = refresh_all()
+        except KeysFailedError as e:
+            raise self._with_store_cause(e, self._keys_a_fetch_needs()) from None
+        if self.ctx.dry_run:
+            self._echo_would("refresh", refreshed)
+        elif len(refreshed) == len(vault.list_cache_keys()):
+            console.success("All tracked secrets refreshed.")
+        elif refreshed:
+            console.success(f"Refreshed: {', '.join(refreshed)}.")

@@ -8,6 +8,7 @@ from keyring.backends.fail import Keyring as NoKeyring
 from keyring.errors import NoKeyringError, PasswordDeleteError
 from typer.testing import CliRunner
 
+from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import (
@@ -252,16 +253,17 @@ class _Book(SecretUtils):
 
 
 @pytest.mark.parametrize(
-    "args", [["set", "K", FAKE_VALUE], ["del", "K"], ["del"], ["refresh", "K"], ["refresh"]]
+    "args", [["set", "K"], ["del", "K"], ["del", "--all"], ["refresh", "K"], ["refresh"]]
 )
 def test_set_del_and_refresh_without_a_keyring_show_one_error(args: list[str]) -> None:
     keyring.set_keyring(NoKeyring())
-    result = runner.invoke(_Book()._app, ["secret", *args])
+    result = runner.invoke(_Book()._app, ["secret", *args], input=FAKE_VALUE, obj=context().obj)
     output = " ".join(strip_ansi(result.output).split())
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert "KeyringCache: No recommended backend was available." in output
     assert f"Secret 'K' {args[0]}" not in output
+    assert "Saved" not in output
     assert "deleted." not in output
     assert result.stdout == ""
     assert FAKE_VALUE not in output
@@ -269,9 +271,14 @@ def test_set_del_and_refresh_without_a_keyring_show_one_error(args: list[str]) -
 
 def test_del_the_keyring_refuses_exits_1(monkeypatch: pytest.MonkeyPatch) -> None:
     book = _Book()
-    assert runner.invoke(book._app, ["secret", "set", "K", FAKE_VALUE]).exit_code == 0
+    assert (
+        runner.invoke(
+            book._app, ["secret", "set", "K"], input=FAKE_VALUE, obj=context().obj
+        ).exit_code
+        == 0
+    )
     _deny_deletes(monkeypatch)
-    result = runner.invoke(book._app, ["secret", "del", "K"])
+    result = runner.invoke(book._app, ["secret", "del", "K"], obj=context().obj)
     assert result.exit_code == 1
     assert "denied by the user" in strip_ansi(result.output)
     assert result.stdout == ""
@@ -279,7 +286,7 @@ def test_del_the_keyring_refuses_exits_1(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_get_without_a_keyring_prints_only_the_value_on_stdout() -> None:
     keyring.set_keyring(NoKeyring())
-    result = runner.invoke(_Book()._app, ["secret", "get", "K"])
+    result = runner.invoke(_Book()._app, ["secret", "get", "K"], obj=context().obj)
     assert result.exit_code == 0
     assert result.stdout == f"{FAKE_VALUE}\n"
     assert strip_ansi(result.stderr).count("KeyringCache") == 1

@@ -169,7 +169,7 @@ Read `CONTRIBUTING.md` before running tests.
 
 The modules of `tests/utils/` whose use the name does not show:
 
-- `fake_fnox.py` - `FakeFnox`: stands in for the `fnox` CLI with a store, a remote and an error code to fail each verb with, plus the codes fnox reports for a missing entry and a lost age key, and `ERROR_FORMS`, the ways fnox prints an error
+- `fake_fnox.py` - `FakeFnox`: stands in for the `fnox` CLI with a store, a remote, the credentials that remote asks for and an error code to fail each verb with, plus the codes fnox reports for a missing entry and a lost age key, and `ERROR_FORMS`, the ways fnox prints an error
 - `design_doc.py` - `design_doc_differences`: the managed files, Editable blocks and Template hooks that differ between the parts tables of the Factory design doc (`src/bakelib/factories/README.md` and the files it points to) and a set of managed files. A row or a file heading marked "(planned)" is skipped. `list_under`: the items of the list below a heading, which the check of the "Which home for which content" list compares
 - `deploy_events.py` - `older_format`: a deploy event's JSON without its `unit`, the format bake no longer reads
 - `markdown.py` - `section`: the text of one `## ` section of a Markdown file
@@ -207,7 +207,7 @@ Available in `tests/conftest.py`:
 - `no_fnox_in_the_checkout` (autouse, unit and integration `conftest.py`) - Refuse bake's fnox runner in the test process when it would read this checkout's config (no `-c`, current folder in the checkout), and fail the test at teardown if it was reached. It does not see a command the test starts
 - `isolate_keyring_backend` (autouse, unit and integration `conftest.py`) - An in-memory keyring per test
 - `fresh_secret_run` (autouse, `tests/unit/bakelib/conftest.py`) - Empty the memory cache and the set of store causes already warned about, as in a new run
-- `scratch_machine` (`tests/unit/bakelib/conftest.py`) - A bootstrapped `fnox.local.toml` in `tmp_path`, with the environment put back after the test
+- `scratch_machine` (`tests/unit/bakelib/conftest.py`) - A bootstrapped `fnox.local.toml` in `tmp_path`
 - `no_rustup_temp_cleanup` (autouse, `tests/unit/conftest.py`) - Stub `_cleanup_rustup_temp_dirs`, so unit tests that reach `rustup update` never delete the real `~/.rustup/tmp` and `~/.rustup/downloads`
 - `isolate_machine_locks` (autouse, `tests/unit/conftest.py`) - Point `machine_locks_dir()` at a temp folder, so a step with a machine lock never waits on, or blocks, a real bake on this machine
 - `pin_platform` (autouse, `tests/unit/conftest.py`) - Set `bake_settings.platform` to `"macos"`, the one supported platform, so setup-dev and update plans get no unsupported-platform rows on Linux or Windows hosts. A test of another platform patches `bake_settings.platform` itself

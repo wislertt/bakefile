@@ -147,6 +147,7 @@ class RunKwargs(PopenKwargs, _CoreRunKwargs, total=False):
     echo_cmd: str | None
     dry_run: bool | None
     interactive: bool
+    input: str | None
     _encoding: str | None
 
 
@@ -253,6 +254,7 @@ def run(
     decode_errors: DecodeErrors = "replace",
     redact: bool = False,
     interactive: bool = False,
+    input: str | None = None,
     **kwargs: Unpack[PopenKwargs],
 ) -> StrOrNoneCompletedProcess:
     """Run a command with optional streaming and output capture.
@@ -353,6 +355,11 @@ def run(
         Raises ``ValueError`` with ``capture_output=True``, ``stream=False``,
         ``collapse=True`` or ``redact=True``, since bake never sees the
         output. Default is False.
+    input : str | None, optional
+        Text for the command's stdin, sent unchanged in ``_encoding`` (UTF-8 by
+        default). bake never prints or logs it, so a secret goes here and not in
+        ``cmd``. Raises ``ValueError`` unless ``stream=False``, and together
+        with ``stdin``. Default is None (stdin is inherited).
     timeout : float | None, optional
         Maximum time in seconds to wait for the command to complete.
         If the command exceeds this time, it will be killed and
@@ -403,6 +410,7 @@ def run(
     >>> run("/path/to/binary arg", echo_cmd="binary arg")  # Override display
     >>> run("slow-command", timeout=30)       # Timeout after 30 seconds
     """
+    _validate_input(input, stream=stream, has_stdin="stdin" in kwargs)
     _validate_interactive(
         interactive=interactive,
         capture_output=capture_output,
@@ -484,6 +492,7 @@ def run(
             timeout=timeout,
             _encoding=_encoding,
             decode_errors=decode_errors,
+            input=input,
             **kwargs,
         )
 
@@ -603,6 +612,15 @@ def _validate_params(stream: bool, capture_output: bool, collapse: bool = False)
         raise ValueError("At least one of `stream` or `capture_output` must be True")
     if collapse and not stream:
         raise ValueError("`collapse` needs `stream=True`: it shows streamed output while it runs")
+
+
+def _validate_input(input: str | None, *, stream: bool, has_stdin: bool) -> None:
+    if input is None:
+        return
+    if stream:
+        raise ValueError("`input` needs `stream=False`")
+    if has_stdin:
+        raise ValueError("`input` and `stdin` cannot be used together")
 
 
 def _needs_temp_file(cmd: CmdType, *, shell: bool) -> bool:
@@ -1485,6 +1503,7 @@ def _run_without_split(
     drain_timeout: float | None = 10.0,
     _encoding: str | None = None,
     decode_errors: DecodeErrors = "replace",
+    input: str | None = None,
     **kwargs: Unpack[PopenKwargs],
 ) -> StrOrNoneCompletedProcess:
     # Pipe captures are always raw; the flag only matters on the PTY split path
@@ -1493,6 +1512,11 @@ def _run_without_split(
     _ = drain_timeout
     # Prepare environment (merges with system env to preserve SYSTEMROOT on Windows)
     env = _prepare_subprocess_env(env, color=color, held=capture_output)
+
+    encoding = _encoding or "utf-8"
+    input_bytes = None if input is None else input.encode(encoding)
+    if input_bytes is not None:
+        kwargs["stdin"] = subprocess.PIPE
 
     # Use Popen instead of run() for better cleanup control on KeyboardInterrupt
     with _subprocess_create_lock:
@@ -1513,7 +1537,7 @@ def _run_without_split(
         contextlib.nullcontext() if capture_output else _pipe_sigwinch_forwarder(proc),
     ):
         try:
-            stdout_bytes, stderr_bytes = proc.communicate(timeout=timeout)
+            stdout_bytes, stderr_bytes = proc.communicate(input_bytes, timeout=timeout)
         except subprocess.TimeoutExpired:
             _kill_process_tree(proc)
             proc.wait()
@@ -1525,7 +1549,6 @@ def _run_without_split(
 
     # Handle output based on capture_output and encoding
     if capture_output:
-        encoding = _encoding or "utf-8"
         # When capture_output=True, we set stdout=PIPE and stderr=PIPE,
         # so communicate() returns bytes
         assert isinstance(stdout_bytes, (bytes, type(None)))

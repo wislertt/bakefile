@@ -1,13 +1,13 @@
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
 from typer.testing import CliRunner
 
 from bake import Bakebook
+from bake.cli.common.context import context
 from bake.steps.init import InitStep, base_init_steps
 from bake.steps.steps import Steps
 from bake.ui.logger import strip_ansi
@@ -24,14 +24,19 @@ class FakeFnox:
         self.fetched: list[str] = []
         self.store: dict[str, str] = {}
 
-    def __call__(self, argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def __call__(
+        self, argv: list[str], *, input: str | None = None, **_kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        if argv[1:] == ["config-files"]:
+            return self._answer(argv, "")
         args = argv[2:]
         if args[0] == "get":
             self.fetched.append(args[1])
             return self._answer(argv, self.remote.get(args[1]))
-        _config, _file, verb, key, *rest = args
+        _config, _file, verb, key, *_flags = args
         if verb == "set":
-            self.store[key] = rest[0]
+            assert input is not None
+            self.store[key] = input
             return self._answer(argv, "")
         if verb == "remove":
             return self._answer(argv, self.store.pop(key, None))
@@ -45,10 +50,8 @@ class FakeFnox:
 
 
 @pytest.fixture
-def fnox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeFnox:
-    cache_file = tmp_path / "fnox.local.toml"
-    cache_file.write_text("# bootstrapped\n", encoding="utf-8")
-    monkeypatch.setenv("BAKE_FNOX_CACHE_FILE", str(cache_file))
+def fnox(monkeypatch: pytest.MonkeyPatch, scratch_machine: None) -> FakeFnox:
+    _ = scratch_machine
     monkeypatch.setattr(MemoryCache, "_storage", {})
     fake = FakeFnox({"API_KEY": "fake-api", "DB_KEY": "fake-db"})
     monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake)
@@ -56,7 +59,7 @@ def fnox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeFnox:
 
 
 def _run(bakebook: SecretUtils, *args: str) -> str:
-    result = runner.invoke(bakebook._app, ["secret", *args])
+    result = runner.invoke(bakebook._app, ["secret", *args], obj=context().obj)
     assert result.exit_code == 0, result.output
     return strip_ansi(result.stdout)
 
@@ -192,6 +195,17 @@ def test_a_class_that_sets_the_removed_registry_class_is_refused(
     assert "_cache_registry_cls" in message
     assert "mix in `FnoxSpace`" in message
     assert "PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring" in message
+
+
+@pytest.mark.parametrize("bases", [(FnoxSpace,), (OwnDvc, FnoxSpace)])
+def test_a_providers_fallback_variable_is_refused_as_a_seed(bases: tuple[type, ...]) -> None:
+    seeds = {"BWS_ACCESS_TOKEN": "Bitwarden token"}
+    with pytest.raises(BakebookError) as raised:
+        type("FallbackBook", bases, {"__module__": __name__, "fnox_seed_secrets": seeds})
+    message = str(raised.value)
+    assert "FallbackBook" in message
+    assert "`BWS_ACCESS_TOKEN`" in message
+    assert "Declare `FNOX_BWS_ACCESS_TOKEN` instead" in message
 
 
 class OwnMixin(Bakebook):

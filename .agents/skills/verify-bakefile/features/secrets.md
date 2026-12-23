@@ -1,0 +1,167 @@
+# Secrets
+
+`bake secret` stores a project's secrets on the user's machine, in the system keyring (`SecretUtils`) or age-encrypted in `fnox.local.toml` (`FnoxSpace`), and `bake setup-fnox` tests and stores the seed secret. The contract is `docs/site/bakelib/secrets.mdx`.
+
+## Sub-features
+
+- `secret-keyring` drives `set` (prompt and pipe), `get`, `list`, `refresh`, `del`, `del --all` and the dry run with `SecretUtils`.
+- `secret-fnox` drives the same commands with `FnoxSpace`, the real `fnox` and a fake `bws`.
+- `secret-setup-fnox` drives `bake setup-fnox` with a missing, good, rejected, untestable and exported seed secret.
+- `secret-errors` reads each error as a user: it says what went wrong and what to do next.
+- `secret-attacks` runs bake in projects with planted files: it runs nothing from them, uses no planted key and writes nothing outside the project.
+- `secret-no-leak` looks for a value in the command lines, output, debug log, files and git.
+
+## How to get to it (user POV)
+
+- `class MyBakebook(SecretUtils)` or `class MyBakebook(FnoxSpace)` in `bakefile.py`, then `bake secret <command>` and `bake setup-fnox`.
+
+## Driving it with the sandbox shell
+
+Preconditions:
+
+- `scripts/prepare "$RUN"` ran, with `--no-clone` when this is the only feature. Then, from the checkout, `.agents/skills/verify-bakefile/scripts/prepare-secrets "$RUN"` builds `$RUN/secrets` in seconds. Run it again to start over.
+- **Guard.** Start every shell with `RUN=<run folder>; . "$RUN/secrets/env.sh" && cd "$RUN/secrets/keyring" || exit 1` (or `.../fnox`), and run no `bake secret`, `bake setup-fnox` or `fnox` without it. It gives a scratch `HOME` and `XDG_*`, unsets the caller's credential variables, puts the fake `bws` first on `PATH`, replaces the macOS keychain with a file, and sends network calls to a dead proxy.
+- **Doctor.** `command -v bake fnox age-keygen bws` prints `bake` under `$RUN/built/built/bin/` and the others under `$RUN/secrets/bin/`; `bake --version` prints `0.0.0+checkout`; `fnox config-files`, from `fnox/`, lists only files in `$RUN/secrets/fnox/`; `python -c "import keyring; print(keyring.get_keyring())"` with `$RUN/secrets/.venv/bin/python` names `canary_keyring.FileKeyring`. Stop on anything else.
+- Every fake value starts with a marker, the canary. Write one only as its variable (`$TYPED`, `$TOKEN`, `$NEW_TOKEN`, `$BAD_TOKEN`): a literal one puts your own shell in the process list and shows as a leak.
+
+`try <exit code> <command>` prints the output and `ok` or `BAD`, and `ANSWER=<text> try ...` types the text at each prompt on a terminal. `WANT=<text> try ...` is also `BAD` when the output does not hold the text. `same <label> <got> <wanted>` compares without printing. Both write to `$RUN/evidence/secrets.log`. `leaks` lists each place that holds a canary.
+
+- **Control.** The leak check must be able to fail. This prints two places and `leaks: 2`:
+
+    ```sh
+    printf %s "$TYPED" >"$RUN/secrets/tmp/control"
+    sh -c 'watch-argv control; :' sh "$TYPED"
+    leaks
+    rm "$RUN/secrets/tmp/control" "$RUN/secrets/log/ps-leaks.log"
+    ```
+
+- **Keyring**, in `keyring/`:
+
+    ```sh
+    for args in "set TYPED_KEY" "get API_KEY" "refresh API_KEY" "del --all"; do try 0 sh -c "bake -n secret $args"; done
+    try 0 bake secret list
+    try 1 bake secret get TYPED_KEY
+    try 1 bake secret get NOPE
+    ANSWER=$TYPED try 0 bake secret set TYPED_KEY
+    same prompt "$(bake secret get TYPED_KEY)" "$TYPED"
+    ANSWER="$TYPED"$'\n'"$BAD_TOKEN" try 1 bake secret set TYPED_KEY
+    try 2 bake secret set TYPED_KEY "$BAD_TOKEN"
+    printf '' | try 1 bake secret set TYPED_KEY
+    same refused-saves-nothing "$(bake secret get TYPED_KEY)" "$TYPED"
+    printf '%s\n b \n\n' "$TYPED" | try 0 bake secret set TYPED_KEY
+    same pipe "$(bake secret get TYPED_KEY; echo .)" "$(printf '%s\n b \n\n.' "$TYPED")"
+    try 0 bake use
+    same fetched "$(bake secret get API_KEY)" "$(cat "$RUN/secrets/stand-in/API_KEY")"
+    printf %s "$NEW_TOKEN" >"$RUN/secrets/stand-in/API_KEY"
+    try 0 bake secret refresh
+    same refreshed "$(bake secret get API_KEY)" "$NEW_TOKEN"
+    try 1 bake secret refresh TYPED_KEY
+    bake -vvv secret get API_KEY 2>"$RUN/secrets/tmp/debug-keyring.log" >"$RUN/secrets/stand-in/out"
+    try 0 bake secret list
+    try 2 bake secret del
+    try 0 bake secret del TYPED_KEY
+    try 0 bake secret del --all
+    try 0 bake secret list
+    ```
+
+    `list` shows one line per secret: first `not cached` and `not set`, so the dry runs stored nothing, then `cached` and `stored`, then the first state again. `refresh` with no key warns about `TYPED_KEY`, which has nothing to fetch, and still exits `0`.
+
+- **Set up fnox**, in `fnox/`:
+
+    ```sh
+    WANT="fnox not found" try 1 env PATH="$RUN/built/built/bin:/usr/bin:/bin" bake -n setup-fnox # ends as the real run does
+    try 0 bake -n setup-fnox
+    ls "$HOME/.config" # empty: the dry run made no age key
+    try 1 bake secret get API_KEY
+    try 1 bake setup-fnox
+    ANSWER=$BAD_TOKEN try 1 bake setup-fnox
+    try 0 bake secret list
+    ANSWER=$TOKEN try 0 bake setup-fnox
+    try 0 bake setup-fnox
+    printf %s "$NEW_TOKEN" >"$RUN/secrets/stand-in/token" # the stored one is now rejected
+    try 1 bake setup-fnox
+    ANSWER=$BAD_TOKEN try 1 bake setup-fnox
+    same rejected-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$TOKEN"
+    try 1 bake secret get DEFAULTED_KEY
+    ANSWER=$NEW_TOKEN try 0 bake setup-fnox
+    same replaced "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"
+    touch "$RUN/secrets/stand-in/offline"
+    try 0 bake setup-fnox
+    FNOX_BWS_ACCESS_TOKEN=$TOKEN try 0 bake setup-fnox
+    same untested-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"
+    try 1 bake secret get DEFAULTED_KEY
+    rm "$RUN/secrets/stand-in/offline"
+    FNOX_BWS_ACCESS_TOKEN=$BAD_TOKEN try 1 bake setup-fnox
+    same exported-bad-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"
+    ```
+
+    The good seed reads `tested, stored`, then `tested, kept` with no prompt. Offline reads `kept, not tested`, and for the exported one `kept the stored one`. Neither `get DEFAULTED_KEY` prints `the-fallback`.
+
+- **fnox store**, in `fnox/`, after the step above:
+
+    ```sh
+    same fetched "$(bake secret get API_KEY)" "$(cat "$RUN/secrets/stand-in/API_KEY")"
+    ANSWER=$TYPED try 0 bake secret set API_KEY
+    same local "$(bake secret get API_KEY)" "$TYPED"
+    try 0 bake -n secret del --all
+    try 0 bake secret list
+    try 0 bake secret refresh
+    same refreshed "$(bake secret get API_KEY)" "$(cat "$RUN/secrets/stand-in/API_KEY")"
+    try 2 bake secret set API_KEY "$TYPED"
+    bake -vvv secret get API_KEY 2>"$RUN/secrets/tmp/debug-fnox.log" >"$RUN/secrets/stand-in/out"
+    git add -A && git commit -qm all && git ls-files
+    leaks
+    try 0 bake secret del API_KEY
+    try 0 bake secret del --all
+    try 0 bake secret list
+    ```
+
+    `git ls-files` lists no `fnox.local.toml`. `leaks` runs while the store is full and prints `leaks: 0`.
+
+- **Attacks**, in `attacks/`, one planted project per folder. The two `live` lines are the control: without bake, both planted commands run.
+
+    ```sh
+    cd "$RUN/secrets/attacks" || exit 1
+    (cd exec && fnox get bakebook__API_KEY) >/dev/null 2>&1; same exec-is-live "$(ls ran)" exec; rm -f ran/exec
+    git -C bare/app ls-files; same bare-is-live "$(ls ran)" bare; rm -f ran/bare
+    (cd link-store && try 0 bake setup-fnox) # makes the age key when no earlier step did
+    own=$(age-keygen -y "$HOME/.config/fnox/age.txt") planted=$(age-keygen -y planted-age.txt)
+    printf '[providers.bake-cache-age]\ntype = "age"\nkey_file = "%s"\nrecipients = ["%s", "%s"]\n' "$HOME/.config/fnox/age.txt" "$planted" "$own" >recipient/fnox.local.toml
+
+    before=$(files .)
+    foreign="bake did not write it like this" link="a link that leaves the project" broken="it is not valid TOML"
+    for project in exec recipient; do # a store bake did not write
+        (cd $project && WANT=$foreign try 1 bake secret get API_KEY; printf %s "$TYPED" | WANT=$foreign try 1 bake secret set API_KEY)
+    done
+    for project in link-store link-gitignore; do # a link out of the project
+        (cd $project && printf %s "$TYPED" | WANT=$link try 1 bake secret set API_KEY)
+    done
+    cd broken # a dry run on a broken store ends as the real run does
+    for args in "set API_KEY" "del API_KEY" "del --all" "refresh API_KEY" "refresh"; do
+        printf %s "$TYPED" | WANT=$broken try 1 sh -c "bake -n secret $args"
+        same "dry $args" "$(printf %s "$TYPED" | sh -c "bake -n secret $args" 2>&1)" "$(printf %s "$TYPED" | sh -c "bake secret $args" 2>&1)"
+    done
+    cd ..
+    same refused-changes-nothing "$(files .)" "$before"
+
+    cd bare/app # a folder that passes for a bare git repo
+    printf %s "$TYPED" | try 0 bake secret set API_KEY
+    same bare-works "$(bake secret get API_KEY)" "$TYPED"
+    cd ../../dotenv # a .env that names a planted age key
+    printf %s "$TYPED" | try 0 bake secret set API_KEY
+    same env-key-unused "$(grep -c "$planted" fnox.local.toml)" 0
+    same own-key-used "$(grep -c "$own" fnox.local.toml)" 1
+    cd ..
+    same nothing-ran "$(ls ran)" ""
+    ```
+
+    A refusal with another sentence than `WANT` names is a `BAD`: bake stopped before it reached the plant, so the check proved nothing.
+
+- **Verdict.** `leaks` prints `leaks: 0` again, `sort "$RUN/secrets/log/argv.log" | uniq -c` shows `keyring`, `fnox ... set`, `age-keygen` and `bws` calls, so the command lines were watched, and `grep -c BAD "$RUN/evidence/secrets.log"` prints `0`. Then read the log once as a user: each error names its next step.
+
+## Gotchas
+
+- The leak check sees the command lines alive when `fnox`, `age-keygen`, `bws` or the keyring starts, bake's own included. It does not sample between those moments.
+- `stand-in/` holds the canaries by design: the fake Bitwarden, the file behind the fake keyring, and what `get` printed. A real keyring is never driven, so its own dialogs are not covered.
+- `fnox` and `age-keygen` come from the checkout's mise tools (`mise which`). `prepare-secrets` stops when one is not installed.
+- Not driven here, since `tests/integration/fixtures/bakelib/test_fnox_secrets.py` covers them: GitHub Actions masks, fnox profiles, a lost or replaced age key, a damaged entry in a store and two writers at once.

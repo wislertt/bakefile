@@ -150,12 +150,20 @@ class MyBakebook(FnoxSpace):
 
 **Reading**
 
-- A read has three outcomes: a value, no entry, or an unreadable store. A missing cache file is "no entry". "Unreadable" covers a failed decrypt, a missing age key, broken TOML, an entry that is not in bake's format, a missing `fnox`, and a missing keyring.
+- A read has three outcomes: a value, no entry, or an unreadable store. A missing cache file is "no entry". "Unreadable" covers a failed decrypt, a missing or replaced age key, a fnox store that bake refuses (see "Which fnox store bake accepts"), an entry that is not in bake's format, a missing `fnox`, and a missing keyring.
 - **No value**: a null or an empty string. Neither is ever stored, in any backend, and one stored by an older bake reads as "no entry". `get_secret()` still returns what the fetch function returned, so a caller whose dry run fetches `""` keeps working. The `get` command reports it as not found, exit 1.
 - **An unreadable store does not stop a fetch**, in `get_secret()` as well as `get`, with the one exception below. When a value was fetched but the cache could not be read or saved, bake warns on stderr, once per cause in a run, and gives the caller the value. A CI runner with no age key or keyring works that way today.
-- **A broken default cache file stops the fetch**: `fnox get` loads `fnox.local.toml` itself, so when that file is broken TOML or may not be read, the fetch fails too. `get` and `get_secret()` then give the cause and the file, and `get` exits 1.
+- **A local file bake refuses stops every fetch**: `fnox get` loads `fnox.local.toml` and `.fnox.local.toml` itself, from the project and every parent folder, wherever the store is. bake checks each one first. A hand-written one, one that git tracks, a broken one or one that may not be read stops the fetch before fnox loads it. `get` and `get_secret()` then give the cause and the file, and `get` exits 1.
 - When the store is unreadable and there is nothing to fetch from, the error gives the store's cause, not "not set".
 - The cache uses the bakebook's `fnox_age_key_file` when that is set. Today the setup steps use it and the cache does not.
+
+**Which fnox store bake accepts**: bake checks the file before each fnox call on it, and refuses it with an error. The error names the file and the reason, and says to delete the file and run `bake setup-fnox`. For a file bake did not write, it also says to move hand-written content to `fnox.toml` first. A refused file is left as it was.
+
+- Accepted: one provider, `bake-cache-age`, of type `age` with one key file and one recipient, and nothing else in it. Entries sit in `[secrets]` or `[profiles.<name>.secrets]`. Each has that provider, a value, and either `env = false` or no `env` field, which is how the last release wrote it (tested with the real fnox). A missing or empty file is "no entry".
+- Refused, whatever it holds: a file git tracks, or a link to one. A tracked path whose file is missing or empty refuses a save only. The error also names `git rm --cached`.
+- Refused: broken TOML, and any other field, provider, provider type or top-level table. A provider can hold a command that fnox runs.
+- Refused: a store whose key file is not the current one, whose recipient is not the current age key's, or whose age key is missing. This error says to restore the old age key or set `fnox_age_key_file` back, or to delete the file.
+- A read gives fnox the text bake checked, on stdin. Windows has no path for stdin, so fnox opens the file there. A save checks the copy again after fnox wrote it, before the copy replaces the file.
 
 **Writing**
 
@@ -175,7 +183,7 @@ class MyBakebook(FnoxSpace):
 - A refresh that has nothing to fetch from keeps the stored value and says so. That means a typed key, a fetch that returned no value, or a prompt with no terminal. With a named key it exits 1. A bare `refresh` goes on to the other keys and does not fail for it.
 - A fetch or save that failed keeps the old value. The fnox store saves to a copy beside the file, reads the entry back from the copy, and only then replaces the file with it. A save that does not read back leaves the file as it was, whether or not the key had an entry. With the right age key, a save replaces a damaged entry, or one that is not in bake's format. `refresh` catches any exception a fetch function raises, goes on to the other keys, and exits 1 at the end. It prints the reason of a bakelib error, and only the type's name for any other exception, whose text may hold a value. Ctrl-C still stops it. A fetch function that exits, `sys.exit(0)` included, is a failed fetch in every command and in `get_secret()`.
 
-**Replaced age key**: the error for a failed decrypt names the cache file, and says to restore the old age key, or to delete the file and run `bake setup-fnox`. For when only one entry is damaged, it also names `bake secret set KEY` and `bake secret refresh KEY`, which replace the entry, and `bake secret del KEY`, which deletes it. bake does not delete the file: the file may hold values that were typed in, and the old key may come back.
+**Replaced age key**: bake compares the store's recipient with the age key before it calls fnox. The error for a missing, moved or replaced key, or a failed decrypt, names the cache file, and says to restore the old age key, or to delete the file and run `bake setup-fnox`. For when only one entry is damaged, it also names `bake secret set KEY` and `bake secret refresh KEY`, which replace the entry, and `bake secret del KEY`, which deletes it. bake does not delete the file: the file may hold values that were typed in, and the old key may come back.
 
 **Typed and fetched keys**: a key is "typed" when it has no remote source: a seed, or a key whose fetch function returns nothing by design (`NullFetchFn`) or asks the user (`UserInputFetchFn`). Every other key is "fetched".
 
@@ -187,7 +195,7 @@ class MyBakebook(FnoxSpace):
 | `get KEY`              | Writes the value and one newline straight to stdout, past rich, whoever runs it.                       |
 | `set KEY`              | Hidden prompt on a terminal, else stdin minus one final newline. An empty value is an error, exit 1.   |
 | `set KEY VALUE`        | Usage error, exit 2, that does not repeat the value.                                                   |
-| `del KEY`              | Deletes one entry.                                                                                     |
+| `del KEY`              | Deletes one entry, or says that the store holds none, exit 0.                                          |
 | `del`, `del KEY --all` | Usage error, exit 2.                                                                                   |
 | `del --all`            | Deletes every tracked entry, seeds included, as ADR 0003 makes a seed a tracked secret like any other. |
 | `refresh [KEY]`        | As under "The store".                                                                                  |
@@ -196,18 +204,20 @@ class MyBakebook(FnoxSpace):
 
 ```text
 Secrets (namespace: bakebook):
-  FNOX_BWS_ACCESS_TOKEN (typed): stored, not tested
+  FNOX_BWS_ACCESS_TOKEN (typed): stored
   CLAUDE_GLM_AUTH_TOKEN (fetched): cached
   OTHER_TOKEN (fetched): not cached
 ```
 
-- **`list` states**: a fetched key is `cached` or `not cached`. A typed key is `stored` or `not set`, and a stored seed is `stored, not tested`: `list` makes no network call, so it never vouches for a seed. A seed set in the environment is shown as coming from there, with the variable's name. A key in an unreadable store is `cannot be read`. The cause and the file are named once, after the lines.
+- **`list` states**: a fetched key is `cached` or `not cached`. A typed key is `stored` or `not set`, a stored seed included. `list` makes no network call, so it never vouches for a seed, and the docs say so. A seed set in the environment is shown as coming from there, with the variable's name. A key in an unreadable store is `cannot be read`. The cause and the file are named once, after the lines.
 - **Names and help**: the names `set`, `del` and `refresh` stay, and the wording says that they act on this machine. A name with "cache" in it was rejected: a typed key has no other copy, and `del` and `refresh` are just as local as `set`. The help texts are:
     - group: "Secrets stored on this machine. bake never changes a remote."
     - `set`: "Save a value on this machine only. The remote is never changed."
     - `del`: "Delete from this machine's store. The remote is never changed."
     - `refresh`: "Fetch again from the remote and replace the local copy."
-- **`del --all` result**: says that it deleted local copies only, and names each seed it deleted.
+- **`del --all` result**: says that it deleted local copies only, and names the namespace and each seed it deleted. The dry run names the namespace too.
+- **Unusable store**: `set`, `del` and `refresh` check the store as a whole before they ask or fetch, and `bake -n` makes the same check. With a broken or refused store file, a lost age key, a locked keyring or no `fnox` on `PATH`, both exit 1 with the same error. `del` needs no `fnox` when there is no store file. `refresh` also checks the config files that fnox would load, so a refused `fnox.local.toml` in a parent folder stops it and its dry run. One damaged entry passes, since these commands repair it. `bake -n secret get` fails only where the real `get` stops before it fetches (nothing to fetch, no `fnox`, a refused config file), since an unreadable store does not stop a fetch.
+- **`refresh` of an unset key with nothing to fetch**: the error also names `bake secret set KEY`, as `get` does.
 - **`set` result**: names the store, as in "Saved KEY in fnox.local.toml on this machine." or "... in the system keyring on this machine." For a fetched key it adds: "The remote is unchanged; `bake secret refresh KEY` replaces this value with the remote one." For a typed key it adds "bake keeps no other copy." instead, since refresh cannot replace it. For a seed it also says "saved, not tested" and names `bake setup-fnox` as the test.
 - **Old `set` form**: the refusal says to run `bake secret set KEY` or to pipe the value in. It holds for a value that starts with a dash too, which the parser would otherwise quote as an unknown option.
 
@@ -220,33 +230,35 @@ Secrets (namespace: bakebook):
 **Reach**
 
 - bake never writes a seed into its own environment. It adds the seeds to the environment of the fnox child that fetches a value, and to no other child. A cache read or write needs none.
-- `FnoxSpace` gets one accessor, `get_seed_secrets()`. It returns each seed that is set, by name. For each it looks at the seed's own variable, then the provider's fallback name, then the store: the order fnox itself uses, where the environment wins. It never prompts. The helper that runs fnox takes an environment, so a bakebook can pass the result on.
+- `FnoxSpace` gets one accessor, `get_seed_secrets()`. It returns each seed that is set, by name. For each it looks at the seed's own variable, then the provider's fallback name, then the store: the order fnox itself uses, where the environment wins. A bakebook that declares the fallback name itself as a seed is refused when its class is made, since fnox prefers the other variable, and the error names that one. It never prompts. The helper that runs fnox takes an environment, so a bakebook can pass the result on.
 - `FnoxSpace` gets `resolve_secret(key)`: it fetches the value through fnox with the seeds, past the cache and without storing it, and raises a `SecretError` with the reason when that fails, an expired seed for one. `setup-fnox` tests a seed with it.
-- bake passes a value to `fnox set` on stdin, which fnox stores unchanged (seen).
+- bake passes a value to `fnox set` on stdin. fnox trims the whitespace around what it reads there (`fnox set --help`, 1.54.0). bake sends JSON, so a value's own whitespace sits inside quotes and is stored unchanged.
 - bake stores its entries with `--env false`. `fnox get` still reads them, and `fnox exec` and `fnox export` leave them out (seen). `fnox export --all` still shows them.
 
 **`bake setup-fnox`**
 
 There is no `--replace` flag. For the declared seeds, it does this:
 
-| Seed                                   | What happens                                                                                                   |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Exported under its own name            | Used without asking, also when it differs from the stored one. Tested, then stored.                            |
-| Stored, and the test passes            | Kept, nothing asked.                                                                                           |
-| Stored, and Bitwarden rejects it       | Asks for a new one, hidden. The new one is tested, then stored. Empty input keeps the old one, and exits 1.    |
-| Missing                                | Asks for it, hidden. Tested, then stored.                                                                      |
-| Any, and the test could not be made    | Not a rejection: the seed is kept or stored, nothing more is asked, and it warns "not tested" with the reason. |
-| Exported or pasted, and it is rejected | Not stored, the old one stays, exit 1. For an exported one the error names the variable.                       |
-| Must be asked for, with no terminal    | Exit 1.                                                                                                        |
+| Seed                                   | What happens                                                                                                |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Exported under its own name            | Used without asking. Tested, then stored, also over a different stored one.                                 |
+| Stored, and the test passes            | Kept, nothing asked.                                                                                        |
+| Stored, and Bitwarden rejects it       | Asks for a new one, hidden. The new one is tested, then stored. Empty input keeps the old one, and exits 1. |
+| Missing                                | Asks for it, hidden. Tested, then stored.                                                                   |
+| Any, and the test could not be made    | Not a rejection: nothing more is asked, and it warns "not tested" with the reason. See the rule below.      |
+| Exported or pasted, and it is rejected | Not stored, the old one stays, exit 1. For an exported one the error names the variable.                    |
+| Must be asked for, with no terminal    | Exit 1.                                                                                                     |
 
 - **The test** is one `resolve_secret()` of the first key in `fnox_secrets`, its value thrown away, with the candidate seeds passed under their own names, so that `BWS_ACCESS_TOKEN` in the shell does not answer for a stored seed. A replaced seed costs a second one.
-- **Its limits**, which the docs state: it is one network call. It cannot tell several seeds apart, so on a rejection it names and asks for each of them that is not exported. It proves nothing when the first secret's provider needs no seed. With no `fnox_secrets` there is nothing to test, and it says "not tested".
-- **Only fnox's `auth_failed` is a rejection.** Offline, a provider that is down, a missing `fnox` or a secret that does not exist is "could not be tested".
-- To swap a seed that still works, export the new one, or run `bake secret set` with the seed's name.
+- **An untested exported seed never replaces a different stored one.** That covers a provider that is down, another declared seed that is missing, and an empty `fnox_secrets`. The stored seed stays, and bake says that the exported one was not tested and not stored, and that `bake secret set` with the seed's name replaces it. With nothing stored, the untested seed is stored. A seed pasted after the stored one was rejected replaces it, tested or not.
+- **Its limits**, which the docs state: it is one network call. It cannot tell several seeds apart, so on a rejection it names them all and asks again for each one that came from the store. It proves nothing when the first secret's provider needs no seed. With no `fnox_secrets` there is nothing to test, and it says "not tested".
+- **A rejection is fnox's error code `fnox::provider::auth_failed`, or its `cli_failed` with Bitwarden's answer `"error":"invalid_client"` below it.** A secret whose name holds either word is not one. Anything else is "could not be tested", and never drops or replaces a stored seed: offline, a provider that is down or limits requests (429, 503), or a secret that does not exist. A missing `fnox` is neither: bake reads and writes the store through it, so `setup-fnox` shows that cause and exits 1. Proved on 2026-12-24: the real Bitwarden answers a bad token with `Received error message from server: [400 Bad Request] {"error":"invalid_client"}` and exit 1, and fnox 1.54.0 prints `cli_failed` on its `Error:` line with that text below it. For a failed fnox call, bake never shows fnox's own text, which may quote the config, where a secret may sit in the wrong field, or a provider's answer. It shows fnox's error code, bake's own sentence for the codes in `FNOX_REASONS`, and, when a fetch or `fnox config-files` fails, the `fnox` command that shows the message in a terminal. With no code, it says that fnox found no config file, or that it gave no error code.
+- **A key's `default` never hides a failed provider.** fnox 1.54.0 then prints the `default`, exits 0 and warns "Falling back to default value for secret" on stderr (seen). bake asks only whether the key has a `default`, never what provider it has. It looks for the key in every file `fnox config-files` lists, in every profile's table. When it cannot tell (a file it cannot read, a form it does not know, the key in no listed file, a profile with `inherits`, whose file fnox does not list), it treats the key as having one. For such a key, bake sets `FNOX_IF_MISSING=error` and takes any stderr output at exit 0 as a failed fetch, in `setup-fnox` and in `get`, whatever its words. An optional key with no value then fails too, with `fnox::config::error`, and the message says that bake ran fnox with `--if-missing error`. The message says only that fnox warned, since the warning may be harmless, such as an audit log fnox cannot write (seen). For any other key, bake leaves `if_missing` alone and a warning at exit 0 fails nothing, so an optional key stays optional. Every fetch sets `RUST_LOG=warn`, since `RUST_LOG=error` and `if_missing = "ignore"` each hide the warning (seen). Only a rejection is still read from the warning's words: with other words the seed is "not tested", never "tested". The `default` of a key with no provider is the value: fnox prints it with no warning (seen). fnox's audit log cannot tell a `default` from a fetched value (seen).
+- To swap a seed that still works, export the new one, which must pass the test, or run `bake secret set` with the seed's name.
 - It exits 0 only when every declared seed is stored, was not rejected, and was read back from the file. The in-memory layer cannot answer that check: it hides a failed save from the same process (seen).
 - It stores each tracked entry it can read once more, unchanged, so older entries take the `--env false` flag. There is no other migration. An entry that is no longer tracked keeps no flag until the user deletes it.
 
-**Errors**: the error for a rejected seed says where the rejected value came from. From the store, it names `bake setup-fnox`. From the environment, it names the variable to unset or update. A seed that the store holds but cannot give back is reported with the store's cause.
+**Errors**: the error for a rejected seed says where the rejected value came from. From the store, it names `bake setup-fnox`. From the environment, it names the variable to unset or update. When another seed is missing, the error names both. A seed that the store holds but cannot give back is reported with the store's cause.
 
 ### Docs
 
@@ -294,12 +306,17 @@ There is no `--replace` flag. For the declared seeds, it does this:
 
 **Store calls and the user's fnox settings**: bake runs fnox on the store without `FNOX_AGE_KEY`, which fnox prefers to the store's own key file, and with `FNOX_CONFIG_DIR` set to a path that holds no config, since fnox adds its global config to every `-c` file. A fetch keeps both.
 
-**The store's age key file**: a store keeps the key file it was made with. When `fnox_age_key_file` names another one, a write raises an error with both paths. An age key file with more than one identity is refused before the store is made.
+**The store's age key file**: a store keeps the key file it was made with. When `fnox_age_key_file` names another one, a read or a write raises an error with both paths. An age key file with more than one identity is refused before the store is made.
 
-**Writes to the fnox store**: `set`, `refresh` and `del` hold one lock per store file, so two bake processes never lose a write that reported success. The lock does not use `machine_lock()`, which writes the command line, and so the value, to a file. The copy is named `new-<file name>.local.toml`, which the `*.local.toml` line in `.gitignore` covers and fnox accepts. A link to a file on another filesystem is refused, since the file cannot be replaced in one step there.
+**Writes to the fnox store**: `set`, `refresh` and `del` hold one lock per store file, so two bake processes never lose a write that reported success. The lock does not use `machine_lock()`, which writes the command line, and so the value, to a file. The copy is named `new-<file name>.local.toml`, which the `*.local.toml` line in `.gitignore` covers and fnox accepts. A link to a file on another filesystem is refused, since the file cannot be replaced in one step there. A store or `.gitignore` in the project that links out of it is refused too, with an error that names the link. A link that stays inside keeps working, and so does a store that `BAKE_FNOX_CACHE_FILE` or `cache_file` puts elsewhere.
+
+**The store's file name**: bake refuses a store named `fnox.<name>.toml` or `.fnox.<name>.toml`, except `fnox.local.toml` and `.fnox.local.toml`. fnox 1.54.0 takes such a file for a profile's config and finds no secret in it (seen).
 
 **Known limits of the fnox store**, not fixed:
 
+- The copy bake writes to during a save can be swapped after the check and before fnox opens it. On Windows the same holds for the file a read opens.
+- An untracked store with an entry that someone else encrypted to the user's own public key is accepted. A public key is enough to encrypt.
+- When `git ls-files` fails, or git is not installed, bake takes the file as untracked, and only the check of its content guards.
 - A `fnox set` or `fnox remove` run by hand on the store ignores the lock. Run while bake saves, it can lose its own change or bake's.
 - The lock file lives in the user's cache folder. Two processes with a different `HOME` or `XDG_CACHE_HOME` do not share it.
 - A store file that is itself a mount point, such as one file mounted into a container, cannot be replaced, so a save there is refused.
@@ -314,8 +331,8 @@ There is no `--replace` flag. For the declared seeds, it does this:
 3. `list` exits 1 when the store cannot be read.
 4. `setup-fnox` exits 1 with no terminal and no exported seed. Today it says "Skipped" and exits 0.
 5. An exported seed is stored without asking, but not when the provider rejects it: a stale variable would otherwise overwrite a working seed.
-6. A seed that could not be tested is still stored, with a warning and exit 0, so that `setup-fnox` works offline.
-7. `list` shows a stored seed as `stored, not tested` instead of remembering rejections. A record of them would be state that goes stale when the token changes.
+6. A seed that could not be tested is still stored when the store holds no other, with a warning and exit 0, so that `setup-fnox` works offline.
+7. `list` shows a stored seed as `stored`, also after a rejection. It said `stored, not tested` until a new-user review saw that right after `setup-fnox` had said `tested, stored`. A record of them would be state that goes stale when the token changes.
 8. `refresh` on a seed has nothing to fetch, and names `bake setup-fnox`. Today it prompts, and would store a seed nobody tested.
 9. `get_seed_secrets()` and `resolve_secret()` are public, so that `list-bws` and readiness checks have one supported way.
 10. A replaced age key gives an error with instructions. bake deletes nothing itself.
@@ -324,4 +341,4 @@ There is no `--replace` flag. For the declared seeds, it does this:
 **To confirm while building.**
 
 - That the GitHub Actions runner honours `::add-mask::` on stderr, and decodes `%25` there (ticket 03, on a real runner). If it does not honour stderr, stop and ask: the mask and the exact value then conflict.
-- That fnox does not report a network failure as `auth_failed` (ticket 04). fnox decides by words in the error of Bitwarden's CLI.
+- Confirmed on 2026-12-24 (ticket 04): fnox 1.54.0 reports a refused connection, a 429 and a 503 as `cli_failed`, not `auth_failed`, with a fake `bws` that prints those errors. It also reports the real answer to a bad token (400 `invalid_client`) as `cli_failed`, so bake looks for `invalid_client` in the text too. fnox decides by words in the error of Bitwarden's CLI.

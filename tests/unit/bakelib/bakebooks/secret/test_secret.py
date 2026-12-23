@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import pytest
 from typer.testing import CliRunner
 
+from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib.bakebooks.secret.secret import SECRET_GROUP, SecretUtils
 from bakelib.refreshable_cache import FetchDeclinedError, FetchFn, NullFetchFn, SecretError
@@ -12,6 +13,11 @@ runner = CliRunner()
 NAMESPACE = "test-secret"
 KEY_1 = "test-key-1"
 KEY_2 = "test-key-2"
+GROUP_HELP = "Secrets stored on this machine. bake never changes a remote."
+
+
+def _text(output: str) -> str:
+    return " ".join(strip_ansi(output).replace("│", " ").split())
 
 
 class _SecretUtils(SecretUtils):
@@ -33,12 +39,29 @@ class TestSecretUtilsInit:
         bakebook = SecretUtils()
         group_kwargs = bakebook.get_group_kwargs()
         assert SECRET_GROUP in group_kwargs
-        assert group_kwargs[SECRET_GROUP].help == "Manage cached secrets"
+        assert group_kwargs[SECRET_GROUP].help == GROUP_HELP
 
     def test_group_help_shows_in_cli(self) -> None:
         result = runner.invoke(SecretUtils()._app, ["--help"])
         assert "secret" in result.output
-        assert "Manage cached secrets" in result.output
+        assert GROUP_HELP in _text(result.output)
+
+    @pytest.mark.parametrize(
+        ("command", "text"),
+        [
+            ((), GROUP_HELP),
+            (("set",), "Save a value on this machine only. The remote is never changed."),
+            (("del",), "Delete from this machine's store. The remote is never changed."),
+            (("refresh",), "Fetch again from the remote and replace the local copy."),
+            (("get",), "Print the exact value of a secret, from the store or freshly fetched."),
+        ],
+    )
+    def test_help_says_what_changes_on_this_machine(
+        self, command: tuple[str, ...], text: str
+    ) -> None:
+        output = _text(runner.invoke(SecretUtils()._app, ["secret", *command, "--help"]).output)
+        assert text in output
+        assert "cache" not in output
 
     def test_vault_namespace_defaults_to_bakebook(self) -> None:
         bakebook = SecretUtils()
@@ -103,7 +126,7 @@ class TestSecretGet:
         bakebook = _SecretUtils()
         bakebook.vault().set(KEY_1, "my-secret-value")
 
-        result = runner.invoke(bakebook._app, ["secret", "get", KEY_1])
+        result = runner.invoke(bakebook._app, ["secret", "get", KEY_1], obj=context().obj)
         assert result.exit_code == 0
         assert "my-secret-value" in result.stdout
 
@@ -113,7 +136,7 @@ class TestSecretGet:
                 return "test-secret-get-errors"
 
         bakebook = FreshSecretUtils()
-        result = runner.invoke(bakebook._app, ["secret", "get", KEY_1])
+        result = runner.invoke(bakebook._app, ["secret", "get", KEY_1], obj=context().obj)
         assert result.exit_code == 1
 
     def test_get_raises_for_undeclared_key(self) -> None:
@@ -133,12 +156,16 @@ class TestSecretGet:
 class TestSecretSet:
     def test_set_stores_value(self) -> None:
         bakebook = _SecretUtils()
-        result = runner.invoke(bakebook._app, ["secret", "set", KEY_1, "my-value"])
+        result = runner.invoke(
+            bakebook._app, ["secret", "set", KEY_1], input="my-value", obj=context().obj
+        )
         assert result.exit_code == 0
         assert bakebook.get_secret(KEY_1) == "my-value"
 
     def test_set_untracked_key_exits_cleanly(self) -> None:
-        result = runner.invoke(SecretUtils()._app, ["secret", "set", "unknown-key", "v"])
+        result = runner.invoke(
+            SecretUtils()._app, ["secret", "set", "unknown-key"], input="v", obj=context().obj
+        )
         output = strip_ansi(result.output)
 
         assert result.exit_code == 1
@@ -151,22 +178,24 @@ class TestSecretDel:
         bakebook = _SecretUtils()
         bakebook.vault().set(KEY_1, "value-to-delete")
 
-        result = runner.invoke(bakebook._app, ["secret", "del", KEY_1])
+        result = runner.invoke(bakebook._app, ["secret", "del", KEY_1], obj=context().obj)
         assert result.exit_code == 0
         assert bakebook.get_secret(KEY_1) is None
 
-    def test_del_no_args_deletes_all(self) -> None:
+    def test_del_all_deletes_all(self) -> None:
         bakebook = _SecretUtils()
         bakebook.vault().set(KEY_1, "value-1")
         bakebook.vault().set(KEY_2, "value-2")
 
-        result = runner.invoke(bakebook._app, ["secret", "del"])
+        result = runner.invoke(bakebook._app, ["secret", "del", "--all"], obj=context().obj)
         assert result.exit_code == 0
         assert bakebook.get_secret(KEY_1) is None
         assert bakebook.get_secret(KEY_2) is None
 
     def test_del_untracked_key_exits_cleanly(self) -> None:
-        result = runner.invoke(SecretUtils()._app, ["secret", "del", "unknown-key"])
+        result = runner.invoke(
+            SecretUtils()._app, ["secret", "del", "unknown-key"], obj=context().obj
+        )
         output = strip_ansi(result.output)
 
         assert result.exit_code == 1
@@ -201,7 +230,7 @@ class TestSecretRefresh:
         bakebook = _SecretUtils()
         bakebook.vault().set(KEY_1, "value-to-refresh")
 
-        result = runner.invoke(bakebook._app, ["secret", "refresh", KEY_1])
+        result = runner.invoke(bakebook._app, ["secret", "refresh", KEY_1], obj=context().obj)
         assert result.exit_code == 1
         assert "not refreshed" in result.output
         assert bakebook.get_secret(KEY_1) == "value-to-refresh"
@@ -215,14 +244,16 @@ class TestSecretRefresh:
         bakebook.vault().set(KEY_1, "value-1")
         bakebook.vault().set(KEY_2, "value-2")
 
-        result = runner.invoke(bakebook._app, ["secret", "refresh"])
+        result = runner.invoke(bakebook._app, ["secret", "refresh"], obj=context().obj)
         assert result.exit_code == 0
         assert "All tracked secrets refreshed." in strip_ansi(result.output)
         assert bakebook.get_secret(KEY_1) == f"proj-bake/{KEY_1}"
         assert bakebook.get_secret(KEY_2) == f"proj-bake/{KEY_2}"
 
     def test_refresh_untracked_key_exits_cleanly(self) -> None:
-        result = runner.invoke(SecretUtils()._app, ["secret", "refresh", "unknown-key"])
+        result = runner.invoke(
+            SecretUtils()._app, ["secret", "refresh", "unknown-key"], obj=context().obj
+        )
         output = strip_ansi(result.output)
 
         assert result.exit_code == 1
@@ -249,7 +280,7 @@ class TestDecliningSource:
         bakebook = _DecliningSecretUtils()
         bakebook.vault().set(KEY_1, "kept")
         try:
-            result = runner.invoke(bakebook._app, ["secret", "refresh", KEY_1])
+            result = runner.invoke(bakebook._app, ["secret", "refresh", KEY_1], obj=context().obj)
             assert result.exit_code == 1
             assert bakebook.get_secret(KEY_1) == "kept"
         finally:
@@ -259,7 +290,7 @@ class TestDecliningSource:
     def test_nothing_stored_exits_cleanly(self, args: list[str]) -> None:
         bakebook = _DecliningSecretUtils()
         bakebook.vault().delete(KEY_1)
-        result = runner.invoke(bakebook._app, ["secret", *args])
+        result = runner.invoke(bakebook._app, ["secret", *args], obj=context().obj)
         output = strip_ansi(result.output)
         assert result.exit_code == 1
         assert "Traceback" not in output
@@ -376,7 +407,7 @@ class TestSecretUtilsProjectSecretFetch:
     def test_cli_get_after_refresh_shows_fetched_value(self) -> None:
         bakebook = _ProjectSecretUtils()
         bakebook.vault().refresh(KEY_1)
-        result = runner.invoke(bakebook._app, ["secret", "get", KEY_1])
+        result = runner.invoke(bakebook._app, ["secret", "get", KEY_1], obj=context().obj)
         assert result.exit_code == 0
         assert f"proj-bake/secret-{KEY_1}" in strip_ansi(result.stdout)
 

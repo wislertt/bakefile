@@ -87,6 +87,13 @@ It needs `stream=True` (the default). Without an interactive terminal (CI, piped
 self.ctx.run("brew upgrade --yes", interactive=True)
 ```
 
+`input` sends text to the command's stdin, unchanged. Bake never prints or logs it, so pass a secret there and not in the command line, which any process list shows. It needs `stream=False`, so also `capture_output=True`; add `redact=True` when the command's output may hold the secret:
+
+```python
+login = ["docker", "login", "-u", "me", "--password-stdin", "registry.example.com"]
+self.ctx.run(login, input=token, stream=False, capture_output=True)
+```
+
 ## Steps
 
 `with self.ctx.step(name):` groups the commands of one piece of work under a name. It opens with `● name` and ends with the step's own result line and time, also when a command or your code raises (the exception re-raises after the `✗` line). Inside a step a command that passes prints no result line of its own, whatever the log verbosity, as the step's line reports it; a failing command keeps its line, its name dimmed so the step's bold line stands out. On a terminal a command that prints nothing, here `uv sync`, leaves no line at all:

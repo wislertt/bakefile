@@ -6,6 +6,7 @@ from typer.testing import CliRunner
 
 from bake import command
 from bake._typer_compat import ClickException
+from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import (
@@ -33,13 +34,20 @@ class _Book(SecretUtils):
 
 def _fail_fnox(monkeypatch: pytest.MonkeyPatch, stderr: str) -> None:
     def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if argv[1:] == ["config-files"]:
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
         return subprocess.CompletedProcess(argv, 1, stdout="fake-value", stderr=stderr)
 
     monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
 
 
+def _not_found(cause: str) -> str:
+    code = "fnox::secret::not_found"
+    return f"Error: {cause}\n    Diagnostic severity: error\ndiagnostic code: {code}\n"
+
+
 def _error_shown(args: list[str]) -> str:
-    result = runner.invoke(_Book()._app, args)
+    result = runner.invoke(_Book()._app, args, obj=context().obj)
     output = strip_ansi(result.output)
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
@@ -57,12 +65,12 @@ def test_secret_errors_are_click_exceptions() -> None:
 
 
 @pytest.mark.parametrize("args", COMMANDS)
-def test_failed_fetch_shows_one_error_with_its_brackets(
+def test_failed_fetch_shows_one_error_without_fnoxs_text(
     monkeypatch: pytest.MonkeyPatch, args: list[str]
 ) -> None:
-    _fail_fnox(monkeypatch, "no entry a[/x]b [bold]c")
+    _fail_fnox(monkeypatch, _not_found("no entry fake-value"))
     output = _error_shown([*args, "REMOTE_KEY"])
-    assert "fnox get REMOTE_KEY failed: no entry a[/x]b [bold]c" in output
+    assert "fnox get REMOTE_KEY failed: the active fnox profile does not declare" in output
     assert "fake-value" not in output
 
 
@@ -103,7 +111,7 @@ def test_a_bare_declined_fetch_shows_one_error() -> None:
         def get_secret_fetch_fns(self) -> tuple[FetchFn[str], ...]:
             return (Declining("BARE_KEY"),)
 
-    result = runner.invoke(Book()._app, ["secret", "get", "BARE_KEY"])
+    result = runner.invoke(Book()._app, ["secret", "get", "BARE_KEY"], obj=context().obj)
     output = strip_ansi(result.output)
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
@@ -114,11 +122,3 @@ def test_a_bare_declined_fetch_shows_one_error() -> None:
 def test_untracked_key_shows_one_error_with_its_brackets(args: list[str]) -> None:
     output = _error_shown([*args, "a[/x]b"])
     assert "Secret key 'a[/x]b' not tracked." in output
-
-
-def test_terminal_escapes_in_the_cli_message_are_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
-    link = "\x1b]8;;https://example.com\x1b\\not_found\x1b]8;;\x1b\\"
-    _fail_fnox(monkeypatch, f"\x1b[31mError\x1b[0m: {link}")
-    with pytest.raises(SecretError) as caught:
-        FnoxFetchFn(key="REMOTE_KEY")()
-    assert caught.value.format_message() == "fnox get REMOTE_KEY failed: Error: not_found"

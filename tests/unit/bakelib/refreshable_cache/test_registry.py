@@ -470,3 +470,18 @@ class TestRegistryHeterogeneousFetch:
             fetch_fn=functools.partial(get_secret, project_id="proj-1", secret_id="db"),
         )
         assert registry.get("db") == "proj-1/db"
+
+
+@pytest.mark.parametrize(
+    ("backends", "name"),
+    [
+        ([KeyringCache], "the system keyring"),
+        ([MemoryCache, KeyringCache], "the system keyring"),
+        ([MemoryCache], "MemoryCache"),
+    ],
+)
+def test_store_name_is_that_of_the_store_that_lasts(
+    backends: list[type[RefreshableCache]], name: str
+) -> None:
+    cache = make_registry("reg-store-name", backends=backends).insert_cache("k")
+    assert cache.store_name() == name

@@ -8,6 +8,7 @@ from bakelib.refreshable_cache import (
     MemoryCache,
     RefreshableCacheRegistry,
 )
+from bakelib.refreshable_cache.utils import ask_hidden, can_prompt
 
 
 @dataclass(frozen=True)
@@ -126,3 +127,28 @@ class TestCallableFetchFn:
 
         assert (fn(), fn()) == ("value", "value")
         assert len(calls) == 2
+
+
+def test_ask_hidden_uses_the_plain_hidden_prompt_on_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[tuple[str, object]] = []
+
+    def prompt(text: str, *, hide_input: bool, **_kwargs: object) -> str:
+        asked.append((text, hide_input))
+        return "fake-typed"
+
+    monkeypatch.setattr("bakelib.refreshable_cache.utils.sys.platform", "win32")
+    monkeypatch.setattr("bakelib.refreshable_cache.utils.typer.prompt", prompt)
+
+    assert ask_hidden("DEMO_TOKEN", "Value of DEMO_TOKEN") == "fake-typed"
+    assert asked == [("Value of DEMO_TOKEN", True)]
+
+
+def test_a_closed_stdin_is_no_terminal_and_an_empty_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("sys.stdin", None)
+
+    assert not can_prompt()
+    assert ask_hidden("DEMO_TOKEN", "Value of DEMO_TOKEN") == ""

@@ -10,7 +10,7 @@ from keyring.errors import KeyringLocked
 from pydantic import PrivateAttr
 from typer.testing import CliRunner, Result
 
-from bake.ui.logger import strip_ansi
+from bake.cli.common.context import context
 from bakelib import FnoxSpace
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import (
@@ -19,6 +19,7 @@ from bakelib.refreshable_cache import (
     NullFetchFn,
     SecretError,
 )
+from tests.utils.cli import flat
 from tests.utils.fake_fnox import LOST_KEY, FakeFnox
 
 pytestmark = pytest.mark.usefixtures("scratch_machine")
@@ -92,16 +93,12 @@ def store(
     return Store(_Fetches(), put_keyring, lock)
 
 
-def _flat(text: str) -> str:
-    return " ".join(strip_ansi(text).replace("│", " ").split())
-
-
 def _run(book: SecretUtils, *args: str) -> Result:
-    return CliRunner().invoke(book._app, ["secret", *args])
+    return CliRunner().invoke(book._app, ["secret", *args], obj=context().obj)
 
 
 def _failure(result: Result) -> str:
-    output = _flat(result.output)
+    output = flat(result.output)
     assert result.exit_code == 1, output
     assert isinstance(result.exception, SystemExit)
     assert "fake-" not in output
@@ -123,7 +120,7 @@ def test_get_warns_once_when_the_read_failed_and_the_save_worked(store: Store) -
     again = _run(store.book, "get", "API_KEY")
 
     assert (first.exit_code, first.stdout.strip()) == (0, "fake-fetched")
-    assert _flat(first.stderr).count("not in bake's format") == 1
+    assert flat(first.stderr).count("not in bake's format") == 1
     assert "fake-" not in first.stderr
     assert (again.exit_code, again.stdout.strip(), again.stderr) == (0, "fake-fetched", "")
 
@@ -140,7 +137,7 @@ def test_get_secret_warns_once_per_cause(
 
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert _flat(captured.err).count(cause) == 1
+    assert flat(captured.err).count(cause) == 1
 
 
 def test_get_of_a_typed_key_gives_the_cause_of_an_unreadable_store(store: Store) -> None:
@@ -208,7 +205,7 @@ def test_get_secret_of_an_empty_fetch_warns_once_of_an_unreadable_store(
 
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert _flat(captured.err).count(cause) == 1
+    assert flat(captured.err).count(cause) == 1
 
 
 def test_get_secret_warns_of_each_damaged_entry(
@@ -218,7 +215,7 @@ def test_get_secret_warns_of_each_damaged_entry(
         store.put(key, "fake-garbage")
         assert store.book.get_secret(key)
 
-    err = _flat(capsys.readouterr().err)
+    err = flat(capsys.readouterr().err)
     for key in ("API_KEY", "DB_KEY"):
         assert err.count(f"the stored entry for '{key}' is not in bake's format") == 1
 
@@ -246,7 +243,7 @@ def test_a_bare_refresh_warns_of_an_unreadable_typed_key(store: Store) -> None:
     result = _run(store.book, "refresh")
 
     assert result.exit_code == 0, result.output
-    assert "not in bake's format" in _flat(result.stderr)
+    assert "not in bake's format" in flat(result.stderr)
     assert "fake-" not in result.output
 
 
@@ -276,7 +273,7 @@ def test_a_rejected_seed_in_the_environment_keeps_its_hint_on_an_unreadable_stor
 
     output = _get_remote_key_from_an_unreadable_store(fnox, tmp_path)
 
-    assert "it may be stale: env wins over the store" in output
+    assert f"{SEED} came from the environment" in output
     assert LOST_KEY[0] in output
 
 

@@ -14,6 +14,7 @@ from bake.ui.logger import strip_ansi
 from bakelib import FnoxSpace
 from bakelib.refreshable_cache import (
     FetchFn,
+    FnoxCache,
     MemoryCache,
     NullFetchFn,
     RefreshableCacheRegistry,
@@ -35,13 +36,11 @@ class Demo(FnoxSpace):
 
 
 @pytest.fixture
-def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    path = tmp_path / "fnox.local.toml"
-    path.write_text("# bootstrapped\n", encoding="utf-8")
-    monkeypatch.setenv("BAKE_FNOX_CACHE_FILE", str(path))
+def store(monkeypatch: pytest.MonkeyPatch, scratch_machine: None, tmp_path: Path) -> Path:
+    _ = scratch_machine
     for name in (SEED, "FNOX_PROFILE"):
         monkeypatch.setenv(name, "")
-    return path
+    return tmp_path / "fnox.local.toml"
 
 
 @pytest.fixture
@@ -59,8 +58,8 @@ def space(tmp_path: Path) -> Demo:
     return Demo(fnox_age_key_file=key_file)
 
 
-def _invoke(space: FnoxSpace, *args: str) -> Result:
-    return CliRunner().invoke(space._app, args)
+def _invoke(space: FnoxSpace, *args: str, stdin: str = "") -> Result:
+    return CliRunner().invoke(space._app, args, input=stdin, obj=context().obj)
 
 
 def _invoke_setup_fnox(space: FnoxSpace, folder: Path) -> Result:
@@ -69,7 +68,7 @@ def _invoke_setup_fnox(space: FnoxSpace, folder: Path) -> Result:
 
 
 def _error(result: Result) -> str:
-    output = " ".join(strip_ansi(result.output).split())
+    output = " ".join(strip_ansi(result.output).replace("│", " ").split())
     assert result.exit_code == 1, output
     assert isinstance(result.exception, SystemExit)
     assert "fake-" not in output
@@ -85,9 +84,9 @@ def test_set_exits_1_when_the_file_did_not_take_the_value(
     fnox: FakeFnox, space: Demo, verb: str, code: str
 ) -> None:
     fnox.fails[verb] = code
-    output = _error(_invoke(space, "secret", "set", "API_KEY", "fake-new"))
+    output = _error(_invoke(space, "secret", "set", "API_KEY", stdin="fake-new"))
     assert code in output
-    assert "' set." not in output
+    assert "Saved" not in output
 
 
 @pytest.mark.parametrize(("verb", "code"), FAILED_SAVES)
@@ -103,7 +102,7 @@ def test_setup_fnox_fails_when_the_file_did_not_take_the_seed(
     fnox.fails[verb] = code
     output = _error(_invoke_setup_fnox(space, tmp_path))
     assert code in output
-    assert f"{SEED}: cached" not in output
+    assert f"{SEED}: tested, stored" not in output
 
 
 @pytest.mark.usefixtures("fnox")
@@ -124,7 +123,7 @@ def test_setup_fnox_fails_when_only_memory_took_the_seed(
     output = _error(_invoke_setup_fnox(memory_only, tmp_path))
     # the error box wraps long paths
     assert f"{SEED}wasnotsavedto{store}" in "".join(output.replace("│", "").split())
-    assert f"{SEED}: cached" not in output
+    assert f"{SEED}: tested, stored" not in output
 
 
 def test_setup_fnox_reports_a_seed_it_read_back(
@@ -137,7 +136,7 @@ def test_setup_fnox_reports_a_seed_it_read_back(
     monkeypatch.setenv(SEED, "fake-seed")
     result = _invoke_setup_fnox(space, tmp_path)
     assert result.exit_code == 0, result.output
-    assert f"{SEED}: cached" in strip_ansi(result.output)
+    assert f"{SEED}: tested, stored" in strip_ansi(result.output)
     assert json.loads(fnox.saved(store)[f"bakebook__{SEED}"])["value"] == "fake-seed"
 
 
@@ -217,7 +216,7 @@ def test_the_cache_encrypts_to_the_bakebooks_age_key(store: Path, tmp_path: Path
     key_file.parent.mkdir()
     subprocess.run([age_keygen, "-pq=false", "-o", key_file], capture_output=True, check=True)
     store.unlink()
-    result = _invoke(Demo(fnox_age_key_file=key_file), "secret", "set", "API_KEY", "fake-new")
+    result = _invoke(Demo(fnox_age_key_file=key_file), "secret", "set", "API_KEY", stdin="fake-new")
     assert result.exit_code == 0, result.output
     assert f'key_file = "{key_file.as_posix()}"' in store.read_text(encoding="utf-8")
 
@@ -233,3 +232,98 @@ def test_no_debug_line_holds_a_value(
         space.vault().set("DB_KEY", "fake-new")
     assert "FnoxCache" in caplog.text
     assert "fake-" not in caplog.text
+
+
+@pytest.mark.usefixtures("fnox")
+def test_del_all_names_each_stored_seed_it_deleted(space: Demo) -> None:
+    for key in (SEED, "TYPED"):
+        assert _invoke(space, "secret", "set", key, stdin="fake-one").exit_code == 0
+
+    result = _invoke(space, "secret", "del", "--all")
+
+    output = " ".join(strip_ansi(result.output).split())
+    assert result.exit_code == 0, output
+    assert f"Seed secrets deleted: {SEED}." in output
+    assert "`bake setup-fnox`" in output
+    assert not space.vault().has_value(SEED)
+    assert "Seed secrets" not in _invoke(space, "secret", "del", "--all").output
+
+
+@pytest.mark.usefixtures("fnox")
+def test_ctrl_c_during_del_all_claims_no_deleted_seed(
+    monkeypatch: pytest.MonkeyPatch, space: Demo
+) -> None:
+    assert _invoke(space, "secret", "set", SEED, stdin="fake-one").exit_code == 0
+
+    def stop(_: object) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FnoxCache, "delete", stop)
+        result = _invoke(space, "secret", "del", "--all")
+
+    assert result.exit_code == 130
+    assert "deleted" not in result.output
+    assert space.vault().has_value(SEED)
+
+
+def test_del_all_does_not_claim_a_seed_it_could_not_read_was_stored(
+    fnox: FakeFnox, space: Demo
+) -> None:
+    fnox.fails["get"] = LOST_KEY[0]
+
+    result = _invoke(space, "secret", "del", "--all")
+
+    output = " ".join(strip_ansi(result.output).split())
+    assert result.exit_code == 0, output
+    assert f"Seed secrets that may have been deleted: {SEED}." in output
+    assert "Seed secrets deleted" not in output
+
+
+def test_del_all_that_failed_for_one_key_names_the_seed_it_deleted(
+    monkeypatch: pytest.MonkeyPatch, fnox: FakeFnox, space: Demo
+) -> None:
+    _ = fnox
+    assert _invoke(space, "secret", "set", SEED, stdin="fake-one").exit_code == 0
+    typed = space.vault().get_cache("TYPED")
+
+    def refuse() -> None:
+        raise SecretError("refused")
+
+    monkeypatch.setattr(typed, "delete", refuse)
+    result = _invoke(space, "secret", "del", "--all")
+
+    output = " ".join(strip_ansi(result.output).split())
+    assert result.exit_code == 1
+    assert f"Seed secrets deleted: {SEED}." in output
+    assert "All tracked secrets deleted" not in output
+
+
+@pytest.mark.parametrize(
+    ("key", "note"),
+    [
+        ("API_KEY", "The remote is unchanged; `bake secret refresh API_KEY` replaces"),
+        ("TYPED", "bake keeps no other copy."),
+        (SEED, "bake keeps no other copy. It is saved, not tested: `bake setup-fnox` tests it."),
+    ],
+)
+@pytest.mark.usefixtures("fnox")
+def test_set_names_the_cache_file_and_what_else_holds_the_value(
+    space: Demo, key: str, note: str
+) -> None:
+    result = _invoke(space, "secret", "set", key, stdin="fake-one")
+
+    output = " ".join(strip_ansi(result.output).split())
+    assert result.exit_code == 0, output
+    assert f"Saved {key} in fnox.local.toml on this machine. {note}" in output
+    assert ("not tested" in output) is (key == SEED)
+
+
+def test_del_does_not_say_a_key_it_could_not_read_was_missing(fnox: FakeFnox, space: Demo) -> None:
+    fnox.fails["get"] = LOST_KEY[0]
+
+    result = _invoke(space, "secret", "del", "TYPED")
+
+    assert result.exit_code == 0, result.output
+    assert "Secret 'TYPED' deleted." in strip_ansi(result.output)
+    assert "Nothing to delete" not in result.output

@@ -65,7 +65,7 @@ class EnvBakebook(Bakebook, Generic[E]):
         if file_secret_settings is not None:
             file_secret_settings = _ExcludeEnvFieldSource(file_secret_settings, settings_cls)
 
-        return BaseSettings.settings_customise_sources(
+        return super().settings_customise_sources(
             settings_cls=settings_cls,
             init_settings=init_settings,
             env_settings=env_settings,

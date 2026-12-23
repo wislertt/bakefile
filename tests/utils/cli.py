@@ -20,6 +20,11 @@ COMMANDS: dict[str, Callable[[], None]] = {
 }
 
 
+def flat(text: str) -> str:
+    # the error box wraps a sentence at any space, by how long the test's own paths are
+    return " ".join(strip_ansi(text).replace("│", " ").split())
+
+
 class CaptureOutput(NamedTuple):
     out: str
     err: str

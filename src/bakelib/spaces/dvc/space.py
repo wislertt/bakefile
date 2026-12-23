@@ -243,7 +243,7 @@ class DvcSpace(SecretUtils, BaseSpace):
                 missing.append(key)
         if missing:
             msg = "Missing DVC remote credentials. Set them with:\n" + "\n".join(
-                f"  bake secret set {key} <value>" for key in missing
+                f"  bake secret set {key}" for key in missing
             )
             raise SecretError(msg)
         return env
@@ -359,7 +359,7 @@ class DvcSpace(SecretUtils, BaseSpace):
                 console.error(
                     f"dvc remote '{self.dvc_remote_name}' unreachable "
                     f"({probe_url}): check the url and creds "
-                    "(bake secret set …)"
+                    "(`bake secret set KEY`)"
                 )
                 raise typer.Exit(1)
 
@@ -584,7 +584,9 @@ class DvcSpace(SecretUtils, BaseSpace):
             return False
         env = self._remote_env()
         if env is None:
-            console.echo(style.dim("(remote check skipped: missing creds — bake secret set …)"))
+            console.echo(
+                style.dim("(remote check skipped: missing creds, run `bake secret set KEY`)")
+            )
             return False
         result = self.ctx.run(
             ["dvc", "data", "status", "--json", "--not-in-remote"],

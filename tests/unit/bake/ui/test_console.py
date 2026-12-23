@@ -273,27 +273,35 @@ class TestGitHubActions:
     ) -> None:
         local_run.github_actions, local_run.bake_nested = True, True
         console.github_action_add_mask("my-secret-token")
-        assert "::add-mask::my-secret-token" in capsys.readouterr().out
+        assert "::add-mask::my-secret-token" in capsys.readouterr().err
 
     @pytest.mark.parametrize(
-        "secret", ["sk-123[bold]abc", "token:smile:x", "http://x.io/123", "abc 123 " * 20]
+        ("secret", "masks"),
+        [
+            ("sk-123[bold]abc", ["sk-123[bold]abc"]),
+            ("token:smile:x", ["token:smile:x"]),
+            ("http://x.io/123", ["http://x.io/123"]),
+            ("abc 123 " * 20, ["abc 123 " * 20]),
+            ("a\tb", ["a\tb"]),
+            ("p\u00e4ss\u2713", ["p\u00e4ss\u2713"]),
+            ("50%25", ["50%2525"]),
+            ("one\r\n\n \t\n\r\n two\n", ["one", " two"]),
+            ("three\rfour%0D", ["three%0Dfour%250D", "three", "four%250D"]),
+            (" \r\n\n", []),
+        ],
     )
-    def test_mask_prints_the_secret_as_written_on_a_colour_terminal(
-        self, local_run: BakeSettings, monkeypatch: pytest.MonkeyPatch, secret: str
+    def test_mask_prints_each_line_of_the_secret_as_the_runner_reads_it(
+        self,
+        local_run: BakeSettings,
+        capsysbinary: pytest.CaptureFixture[bytes],
+        secret: str,
+        masks: list[str],
     ) -> None:
         local_run.github_actions = True
-        buf = io.StringIO()
-        tty = console.Console(
-            file=buf,
-            force_terminal=True,
-            color_system="truecolor",
-            no_color=False,
-            width=40,
-            legacy_windows=False,
-        )
-        monkeypatch.setattr(console, "out", tty)
         console.github_action_add_mask(secret)
-        assert buf.getvalue() == f"::add-mask::{secret}\n"
+        captured = capsysbinary.readouterr()
+        assert captured.err == "".join(f"::add-mask::{mask}\n" for mask in masks).encode()
+        assert captured.out == b""
 
 
 class TestCmd:
@@ -546,15 +554,6 @@ class TestStderrOverride:
         other = getattr(captured, "out" if expected_stream == "err" else "err")
         assert "routed message" in strip_ansi(expected)
         assert other == ""
-
-
-def test_github_action_add_mask_prints_to_stdout(capsys: pytest.CaptureFixture[str]) -> None:
-    with mock.patch("bake.ui.console.bake_settings") as mock_settings:
-        mock_settings.github_actions = True
-        console.github_action_add_mask("my-secret-token")
-        captured = capsys.readouterr()
-        assert "::add-mask::my-secret-token" in captured.out
-        assert captured.err == ""
 
 
 def test_github_action_add_mask_does_nothing_when_not_github_actions(

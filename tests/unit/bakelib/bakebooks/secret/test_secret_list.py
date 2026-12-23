@@ -92,7 +92,7 @@ def test_keyring_list_prints_one_unwrapped_line_per_secret(monkeypatch: pytest.M
     ]
 
 
-def test_fnox_list_never_vouches_for_a_stored_seed(fnox: FakeFnox, fnox_book: FnoxBook) -> None:
+def test_fnox_list_shows_a_stored_seed_as_stored(fnox: FakeFnox, fnox_book: FnoxBook) -> None:
     for key in ("API_KEY", "TYPED", SEED):
         fnox.entries[f"bakebook__{key}"] = _entry("fake-value")
 
@@ -104,7 +104,7 @@ def test_fnox_list_never_vouches_for_a_stored_seed(fnox: FakeFnox, fnox_book: Fn
         "  API_KEY (fetched): cached",
         "  ASKED (typed): not set",
         f"  {LONG_KEY} (fetched): not cached",
-        f"  {SEED} (typed): stored, not tested",
+        f"  {SEED} (typed): stored",
         "  TYPED (typed): stored",
     ]
 

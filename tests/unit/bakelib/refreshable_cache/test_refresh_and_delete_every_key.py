@@ -8,6 +8,7 @@ from pydantic import PrivateAttr
 from typer.testing import CliRunner
 
 from bake._typer_compat import Abort, Exit
+from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import (
@@ -32,7 +33,7 @@ class _TypedBook(SecretUtils):
 
 
 def _run(book: SecretUtils, *args: str) -> tuple[int, str]:
-    result = runner.invoke(book._app, ["secret", *args])
+    result = runner.invoke(book._app, ["secret", *args], obj=context().obj)
     assert result.exception is None or isinstance(result.exception, SystemExit)
     return result.exit_code, " ".join(strip_ansi(result.output).replace("│", " ").split())
 
@@ -55,7 +56,7 @@ def test_del_tries_every_key_and_names_each_that_failed(monkeypatch: pytest.Monk
         delete(service, username)
 
     monkeypatch.setattr(keyring.get_keyring(), "delete_password", denied)
-    code, output = _run(book, "del")
+    code, output = _run(book, "del", "--all")
 
     assert code == 1
     assert "denied for A" in output
@@ -256,7 +257,9 @@ def test_ctrl_c_stops_a_refresh(stop: BaseException, code: int, args: list[str])
         fetched.append("Z")
         return "new"
 
-    result = runner.invoke(_book(K=_raises(stop), Z=later)._app, ["secret", *args])
+    result = runner.invoke(
+        _book(K=_raises(stop), Z=later)._app, ["secret", *args], obj=context().obj
+    )
     assert result.exit_code == code
     assert fetched == []
     assert "Could not refresh" not in strip_ansi(result.output)
