@@ -983,8 +983,8 @@ bake has no exemption option. Use the tool itself:
 
 mise refuses a config with `[settings]`, which the delay and `RustSpace` add, until it is trusted on that machine.
 
-- **bake's own mise commands** run without `mise trust` on a config whose only settings are the delay and `RustSpace`'s `idiomatic_version_file_enable_tools = ["rust"]`, and whose tools are plain names with plain versions, such as `uv = "latest"` or `"npm:prettier" = ["3", "4"]`. A plain version is a version number, `latest`, `lts`, `stable`, `beta` or `nightly`. bake trusts that config for the length of each command. This wins over `mise trust --ignore` and mise's paranoid mode.
-- **Any other config** needs `mise trust`, for bake too: one with another setting, another table such as `[env]` or `[tasks]`, a tool with options, a tool from a plugin backend (`asdf` or `vfox`), a tool or version given as a path or git source, or a template. Read the file, then run `mise trust` once in the folder.
+- **bake's own mise commands** run without `mise trust` on a config whose only settings are the delay and `RustSpace`'s `idiomatic_version_file_enable_tools = ["rust"]`, and whose tools are plain versions, such as `uv = "latest"` or a list of them. bake trusts that config for the length of each command. This wins over `mise trust --ignore` and mise's paranoid mode.
+- **Any other config** needs `mise trust`, for bake too: one with another setting, another table such as `[env]` or `[tasks]`, a tool with options, or a template. Read the file, then run `mise trust` once in the folder.
 - **mise by hand**: run `mise trust` once, whatever the config holds beside these settings. When `bake setup-dev` adds the delay and nothing but these settings needs trust, it says so.
 - **Tools behind a mise shim**: `uv`, `npm` or `bun` started through a shim is refused until the config is trusted, also when bake starts it. For a config bake trusts, a full `bake setup-dev` is not affected, since its `mise install` records the trust first. A run without the tools tier, such as `bake setup-dev -f` or the `release-age` step alone, needs `mise trust` before it.
 
