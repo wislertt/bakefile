@@ -1,0 +1,4 @@
+- **Stale steering**: `tests/README.md` says unit tests run nothing outside the test process. In a full run on macOS, 93 test functions in 20 files under `tests/unit/` started real `uv`, `mise` or `bakefile`, not only `test_find_python.py` and one mise test as the `unit-suite-real-tools` backlog item says. The sentence is still uncorrected.
+- **Automated checks**: the commit hook's `ruff check --fix` removes a fixture imported into `tests/conftest.py` but missing from its `__all__`, and the hook then passes on the second commit with the tests broken. Add a new shared fixture to both.
+- **Navigation**: `tests/README.md` does not say that a fixture in `tests/utils/fixtures.py` must be listed in both the import and `__all__` of `tests/conftest.py`.
+- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `tests/README.md`
