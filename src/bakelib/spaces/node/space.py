@@ -78,6 +78,20 @@ def _with_version(content: str, version: str) -> str | None:
     return None
 
 
+def _workspace_members(root: Path) -> set[Path]:
+    package_json = root / PACKAGE_JSON
+    if not package_json.exists():
+        return set()
+    patterns = json.loads(package_json.read_text(encoding="utf-8")).get("workspaces", [])
+    if isinstance(patterns, dict):
+        patterns = patterns.get("packages", [])
+    members: set[Path] = set()
+    for pattern in patterns:
+        folders = set(root.glob(pattern.removeprefix("!")))
+        members = members - folders if pattern.startswith("!") else members | folders
+    return members
+
+
 class BaseNodeSpace(_BuildSpace):
     lint_script: ClassVar[str | None] = "lint"
     typecheck_script: ClassVar[str | None] = "typecheck"
@@ -88,6 +102,11 @@ class BaseNodeSpace(_BuildSpace):
 
     def _node_path(self, name: str) -> Path:
         return Path(in_project_dir(self.node_project_dir, name))
+
+    def _node_root(self) -> Path:
+        # npm and bun read their config file only here, not in a workspace member
+        project, *parents = folder_and_parents(self.node_project_dir)
+        return next((root for root in parents if project in _workspace_members(root)), project)
 
     def _package_manager(self) -> str:
         self._method_not_available("_package_manager")
@@ -244,7 +263,7 @@ class BunSpace(BaseNodeSpace):
         return [
             *files,
             TomlReleaseAge(
-                self._node_path("bunfig.toml"),
+                self._node_root() / "bunfig.toml",
                 days * SECONDS_PER_DAY,
                 relock=lambda: self._node_run("bun install --lockfile-only"),
                 table=("install",),
@@ -295,7 +314,7 @@ class NpmSpace(BaseNodeSpace):
         return [
             *files,
             NpmrcReleaseAge(
-                self._node_path(".npmrc"),
+                self._node_root() / ".npmrc",
                 str(days),
                 relock=lambda: self._node_run("npm install --package-lock-only"),
             ),

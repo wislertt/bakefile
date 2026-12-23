@@ -118,3 +118,46 @@ class TestCiCache:
             key_files = SubfolderNpmSpace()._get_ci_cache_key_files()
 
         assert {"package-lock.json", "nodejs/package.json"} <= key_files
+
+
+@pytest.mark.parametrize(("space_cls", "config"), [(BunSpace, "bunfig.toml"), (NpmSpace, ".npmrc")])
+class TestReleaseAgeFolder:
+    # npm and bun read only the workspace root's file, so a line in the member does nothing
+    @pytest.mark.parametrize(
+        ("workspaces", "folder"),
+        [
+            (["packages/*"], "."),
+            (["./packages/a/"], "."),
+            ({"packages": ["packages/**"]}, "."),
+            (["packages/*", "!packages/a"], "packages/a"),
+            (["apps/*"], "packages/a"),
+            (None, "packages/a"),
+        ],
+        ids=["glob", "exact", "yarn-style", "excluded", "another-folder", "no-workspace"],
+    )
+    def test_the_line_goes_where_the_package_manager_reads_it(
+        self,
+        space_cls: type[BunSpace],
+        config: str,
+        workspaces: object,
+        folder: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        runs: list[Run],
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        member = Path("packages/a")
+        member.mkdir(parents=True)
+        (member / "package.json").write_text('{"name": "a"}')
+        if workspaces is not None:
+            Path("package.json").write_text(json.dumps({"workspaces": workspaces}))
+
+        attrs = {"node_project_dir": "packages/a", "release_age_days": 1}
+        space = type("MemberSpace", (space_cls,), attrs)()
+
+        with context(chdir=tmp_path):
+            space.setup_dev(no_tiers=True, include=["release-age"])
+            space.lint(no_tiers=True, include=["release-age"])
+
+        assert [path.parent for path in Path().rglob(config)] == [Path(folder)]
+        assert [run.cwd for run in runs] == ["packages/a"]

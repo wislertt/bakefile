@@ -37,12 +37,13 @@ bake writes it into the config file of each tool the repo uses, in that tool's o
     | -------- | -------------------------------------------------------- | ------------------------------------------------- |
     | uv       | `pyproject.toml` at the uv root                          | `[tool.uv]` `exclude-newer = "1 day"`             |
     | uv       | the PEP 723 block of `bakefile.py`                       | the same table, as comments                       |
-    | npm      | `.npmrc` in the Project folder                           | `min-release-age=1` (days)                        |
-    | bun      | `bunfig.toml` in the Project folder                      | `[install]` `minimumReleaseAge = 86400` (seconds) |
+    | npm      | `.npmrc` at the workspace root                           | `min-release-age=1` (days)                        |
+    | bun      | `bunfig.toml` at the workspace root                      | `[install]` `minimumReleaseAge = 86400` (seconds) |
     | cargo    | `.cargo/config.toml` in the Project folder               | `[registry]` `global-min-publish-age = "1 day"`   |
     | mise     | the repo's `mise.toml` or `.mise.toml`, whichever exists | `[settings]` `minimum_release_age = "1d"`         |
     | Renovate | `.github/renovate.json5`, through its managed template   | `minimumReleaseAge: "1 day"`                      |
 
+- npm and bun ignore their config file in a workspace member (checked on 2026-12-23), so its line goes to the workspace root, as for uv. Without a workspace, that is the Project folder.
 - Each Space writes only its own tool's file. Only the Space for the package manager in use writes a Node file.
 - The PEP 723 block is edited only when no `pyproject.toml` sits beside `bakefile.py`: uv reads that file's `[tool.uv]` for the script too.
 - A `bake setup-dev` step adds a missing line and creates a missing file. It edits TOML with tomlkit and keeps comments and other keys. It re-locks right after, so the lock matches.
