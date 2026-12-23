@@ -24,6 +24,7 @@ from bakelib.utils._mise import (
     RUST,
     add_missing_mise_tools,
     enable_mise_version_file,
+    local_mise_tools,
     mise_reads_version_file,
     run_mise,
 )
@@ -268,10 +269,16 @@ class RustSpace(BaseSpace):
         super()._upgrade_mise_tools()
         self._lock_subfolder_pin()
 
+    def _migrate_after_update(self) -> None:
+        self._apply_pending_migrations()
+        self._lock_subfolder_pin()
+
     def _lock_subfolder_pin(self) -> None:
+        cwd = project_cwd(self.rust_project_dir)
         # mise run at the root drops a subfolder's rust from mise.lock
-        if project_cwd(self.rust_project_dir) is not None:
-            self._install_from_project_dir()
+        if cwd is not None and RUST in local_mise_tools(self.ctx, cwd=cwd):
+            # a plain mise install leaves the lock alone once rust is installed
+            run_mise(self.ctx, f"install {RUST}", cwd=cwd)
 
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         tools = super()._get_required_cli_tools()
@@ -398,6 +405,7 @@ class RustSpace(BaseSpace):
             super()
             ._get_update_steps(**options)
             .replace("mise-upgrade", machine_lock=RUSTUP_MACHINE_LOCK)
+            .replace("apply-migrations", run=self._migrate_after_update)
             .add(
                 {
                     # in a phase before project, so rust-version-check reads the new toolchain
