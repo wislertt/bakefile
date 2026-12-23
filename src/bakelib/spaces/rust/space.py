@@ -24,9 +24,8 @@ from bakelib.utils._mise import (
     RUST,
     add_missing_mise_tools,
     enable_mise_version_file,
-    mise_config,
+    mise_file_listing,
     mise_reads_version_file,
-    read_mise_config,
     remove_mise_tool,
     run_mise,
 )
@@ -224,6 +223,14 @@ def _pinned_channel(pin: Path) -> str | None:
     return tables.get("toolchain", {}).get("channel")
 
 
+def _listed_rust(config: Path) -> dict[str, object]:
+    # mise may also name rust-toolchain.toml itself, or a .tool-versions, which is not TOML
+    if config.suffix != ".toml":
+        return {}
+    tools = tomllib.loads(config.read_text(encoding="utf-8")).get("tools", {})
+    return {key: tools[key] for key in (RUST, f"core:{RUST}") if key in tools}
+
+
 class RustSpace(BaseSpace):
     rust_project_dir: ClassVar[str] = "."
 
@@ -274,20 +281,26 @@ class RustSpace(BaseSpace):
         # mise takes a rust its config lists over the one rust-toolchain.toml pins
         pin = Path(find_up(self.rust_project_dir, RUST_TOOLCHAIN))
         channel = _pinned_channel(pin)
-        config = mise_config()
-        listed = read_mise_config().get("tools", {}).get(RUST)
-        if channel is None or config is None or listed is None:
+        if channel is None:
             return
-        # what setup-dev adds while there is no pin
-        if listed == "latest":
+        cleared: set[Path] = set()
+        # mise names one file at a time; a dry run keeps naming the first
+        while (config := mise_file_listing(self.ctx, RUST)) and config not in cleared:
+            listed = _listed_rust(config)
+            if not listed:
+                return
+            for key, version in listed.items():
+                # what setup-dev adds while there is no pin
+                if version == "latest":
+                    continue
+                console.error(
+                    f"{config} lists {key} = {version!r}, which mise uses over the {channel!r} "
+                    f"that {pin.as_posix()} pins: remove {key} from {config}, or remove the pin",
+                    markup=False,
+                )
+                raise typer.Exit(1)
             remove_mise_tool(self.ctx, RUST, config)
-            return
-        console.error(
-            f"{config} lists rust = {listed!r}, which mise uses over the {channel!r} that "
-            f"{pin.as_posix()} pins: remove rust from {config}, or remove the pin",
-            markup=False,
-        )
-        raise typer.Exit(1)
+            cleared.add(config)
 
     def _install_from_project_dir(self) -> None:
         run_mise(self.ctx, "install", cwd=project_cwd(self.rust_project_dir))
