@@ -597,6 +597,16 @@ def test_lint_names_setup_dev_for_a_missing_renovate_delay_unless_the_file_is_de
     assert f"minimumReleaseAge is missing, but release_age_days = 1 needs '1 day': {fix} " in output
 
 
+def test_lint_skips_the_renovate_delay_when_the_bakebook_drops_the_file() -> None:
+    class NoRenovateFileSpace(SyncedRenovateSpace):
+        def _get_managed_files(self) -> dict[str, ManagedFile]:
+            files = super()._get_managed_files()
+            del files[RENOVATE_CONFIG]
+            return files
+
+    assert not lint(NoRenovateFileSpace)
+
+
 @pytest.mark.parametrize(
     ("command", "step"), [("setup_dev", "mise-tools"), ("update", "mise-upgrade")]
 )
