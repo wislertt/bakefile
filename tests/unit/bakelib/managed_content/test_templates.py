@@ -50,6 +50,7 @@ from bakelib.spaces.github_settings import (
     GitHubSettingsSpace,
     ZervFlowGitHubSettingsSpace,
 )
+from bakelib.spaces.misc import RenovateSpace
 from bakelib.spaces.node import BunSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace
@@ -215,6 +216,11 @@ class ZervFlowGatesGitHubSettingsSpace(GitHubSettingsSpace, ZervFlowGatesSpace):
         ]
 
 
+class ReleaseAgeRenovateSpace(RenovateSpace):
+    bake_manage_content = True
+    release_age_days = 1
+
+
 class DvcPreCommitSpace(DvcSpace, PreCommitSpace):
     bake_manage_content = True
 
@@ -340,6 +346,7 @@ SUITE = TemplateSuite(
         ZervFlowPinLastJobSpace,
         CompanySecuritySpace,
         DvcPreCommitSpace,
+        ReleaseAgeRenovateSpace,
         LocalMarkdownFactory,
         ZervFlowLocalMarkdownFactory,
         SharedGlossaryFactory,

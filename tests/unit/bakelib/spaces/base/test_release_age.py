@@ -1,8 +1,9 @@
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
+from toml_sort.cli import cli as toml_sort
 
 from bake import Context, context
 from bake.ui.logger import strip_ansi
@@ -11,6 +12,7 @@ from bakelib.spaces.misc import RenovateSpace
 from bakelib.spaces.node import BunSpace, NpmSpace
 from bakelib.spaces.python import PythonSpace
 from bakelib.spaces.rust import RustSpace
+from bakelib.utils._release_age import ScriptReleaseAge
 from tests.utils.cli import exit_code
 from tests.utils.runs import Run
 
@@ -72,6 +74,7 @@ TOOLS = {
         ("mise lock", "mise lock --check"),
     ),
 }
+TOOLS["dot-mise"] = replace(TOOLS["mise"], path=".mise.toml")
 
 
 @pytest.fixture(params=list(TOOLS.values()), ids=list(TOOLS))
@@ -122,6 +125,32 @@ def test_setup_dev_adds_the_line_keeps_the_rest_and_relocks_once(
     assert file.read_text() == tool.after
     assert len(runs) == len(tool.relock)
     assert "s3cret" not in "".join(capsys.readouterr())
+
+
+@pytest.mark.parametrize(
+    ("name", "flags"),
+    [
+        ("uv", ["--sort-first=project,dependency-groups"]),
+        ("mise", ["--sort-table-keys"]),
+    ],
+)
+def test_the_line_is_stable_under_the_toml_sort_lint_steps(
+    name: str, flags: list[str], runs: list[Run]
+) -> None:
+    tool = TOOLS[name]
+    file = write(tool.path, tool.before)
+    sort = ["--sort-inline-arrays", "--in-place", *flags, tool.path]
+    setup_dev(tool.space)
+    toml_sort(sort)
+    once = file.read_text()
+    assert "# keep" in once
+    runs.clear()
+
+    setup_dev(tool.space)
+    toml_sort(sort)
+    assert file.read_text() == once
+    assert runs == []
+    assert not lint(tool.space)
 
 
 def test_setup_dev_keeps_crlf_line_endings(tool: Tool, runs: list[Run]) -> None:
@@ -207,6 +236,90 @@ def test_a_hand_written_exemption_is_left_alone_and_passes_lint(
     setup_dev(tool.space)
     assert file.read_text().startswith(before)
     assert not lint(tool.space)
+
+
+@pytest.mark.parametrize(
+    ("name", "entry", "step", "command"),
+    [
+        ("uv", '[tool.uv]\nexclude-newer-package = { ruff = "0 days" }\n', "uv-upgrade", "uv lock"),
+        ("npm", "min-release-age-exclude[]=oxfmt\n", "npm-update", "npm update"),
+        ("mise", "[tools]\noxfmt = 'latest'\n", "mise-upgrade", "mise upgrade"),
+    ],
+)
+def test_update_leaves_a_one_off_exemption_to_the_tool(
+    name: str,
+    entry: str,
+    step: str,
+    command: str,
+    runs: list[Run],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("bakelib.spaces.base._tools.add_missing_mise_tools", lambda *_: None)
+    tool = TOOLS[name]
+    file = write(tool.path, f"{PROJECT}\n{entry}" if name == "uv" else entry)
+    Path("mise.lock").touch()
+    setup_dev(tool.space)
+    written = file.read_text()
+    assert entry in written
+    runs.clear()
+
+    with context(chdir=Path.cwd(), dry_run=False):
+        space_with(tool.space, 1).update(no_tiers=True, include=[step])
+
+    commands = [run.cmd for run in runs]
+    assert any(cmd.startswith(command) for cmd in commands)
+    assert not [cmd for cmd in commands if "newer" in cmd or "age" in cmd]
+    assert file.read_text() == written
+    assert not lint(tool.space)
+
+
+def test_a_file_the_line_cannot_be_added_to_is_kept_and_named(
+    runs: list[Run], capsys: pytest.CaptureFixture[str]
+) -> None:
+    # tomlkit writes a key after a dotted table into that table
+    text = "tool.x = 1\nname = 1\n"
+    file = write("pyproject.toml", text)
+    assert exit_code(lambda: setup_dev(PythonSpace)) == 1
+    assert "cannot add [tool.uv] exclude-newer to pyproject.toml: add it by hand" in " ".join(
+        strip_ansi("".join(capsys.readouterr())).split()
+    )
+    assert file.read_text() == text
+    assert runs == []
+
+
+def test_a_script_without_a_block_is_kept_and_named() -> None:
+    script = write("bakefile.py", "import bake\n")
+    file = ScriptReleaseAge(
+        script, "1 day", relock=lambda: None, table=("tool", "uv"), name="exclude-newer"
+    )
+    assert file.value() is None
+    with pytest.raises(ValueError, match=r"bakefile\.py has no PEP 723 block"):
+        file.add_line()
+    assert script.read_text() == "import bake\n"
+
+
+@pytest.mark.parametrize("failing", ["write", "relock"])
+def test_a_failed_step_prints_no_other_npmrc_line(
+    failing: str,
+    runs: list[Run],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _ = runs
+    write(".npmrc", f"{TOKEN}\nname=caf\xe9\n")
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError(13, "Permission denied", ".npmrc")
+
+    if failing == "write":
+        monkeypatch.setattr(Path, "write_bytes", fail)
+    else:
+        monkeypatch.setattr(Context, "run", fail)
+    assert exit_code(lambda: setup_dev(NpmSpace)) == 1
+    printed = strip_ansi("".join(capsys.readouterr()))
+    assert "Permission denied" in printed
+    assert "s3cret" not in printed
+    assert "caf" not in printed
 
 
 @pytest.mark.parametrize("beside", [True, False], ids=["pyproject-beside", "script-alone"])
