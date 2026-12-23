@@ -83,10 +83,18 @@ def check_mise_lock(ctx: Context) -> None:
         _fail_on_rejected_lock(ctx)
 
 
+def _mise_rejects_lock(ctx: Context) -> bool:
+    result = run_mise(ctx, "lock --check", check=False)
+    return result is not None and result.returncode != 0
+
+
 def _fail_on_rejected_lock(ctx: Context) -> None:
     # mise lock and mise upgrade only warn about a tool they could not lock in full
-    result = run_mise(ctx, "lock --check", check=False)
-    if result is not None and result.returncode != 0:
+    if not _mise_rejects_lock(ctx):
+        return
+    # bun adds its -baseline platforms to the lock; the check then wants them for every tool
+    run_mise(ctx, "lock")
+    if _mise_rejects_lock(ctx):
         console.error(
             f"CI cannot install {MISE_LOCK}: `mise lock --check` rejects it. A tool published "
             "within mise's minimum release age is a common cause: lock an older version, or "

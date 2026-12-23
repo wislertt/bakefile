@@ -1,4 +1,5 @@
 import os
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
@@ -185,3 +186,41 @@ def test_a_missing_lock_is_created_unless_mise_says_lockfiles_are_off(
     setup(mock_ctx)
 
     assert [run.cmd for run in runs].count("mise lock") == locks
+
+
+@pytest.mark.parametrize(
+    ("setup", "lock_exists"),
+    [
+        (install_mise_tools, False),
+        (lock_mise_tools, False),
+        (upgrade_mise_tools, False),
+        (upgrade_mise_tools, True),
+    ],
+    ids=["install", "lock", "upgrade", "upgrade-existing-lock"],
+)
+def test_a_rejected_lock_that_another_mise_lock_completes_passes(
+    setup: Callable[[Context], None],
+    lock_exists: bool,
+    tmp_path: Path,
+    mock_ctx: Context,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("mise.toml").write_text('[tools]\nbun = "1"\nnode = "26"\n')
+    lock = Path("mise.lock")
+    partial, complete = "bun has linux-x64-baseline", "bun and node have linux-x64-baseline"
+    if lock_exists:
+        lock.write_text(partial)
+
+    # mise lock fills only the platforms a lock already has, and bun adds its own to a new one
+    def run(self: Context, cmd: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        _ = self
+        if cmd == "mise lock":
+            lock.write_text(complete if lock.exists() else partial)
+        rejected = cmd == "mise lock --check" and lock.read_text() != complete
+        return subprocess.CompletedProcess(cmd, int(rejected), "", "")
+
+    monkeypatch.setattr(Context, "run", run)
+    setup(mock_ctx)
+
+    assert lock.read_text() == complete

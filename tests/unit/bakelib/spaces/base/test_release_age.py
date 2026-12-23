@@ -619,6 +619,17 @@ def test_lint_names_setup_dev_for_a_missing_renovate_delay_unless_the_file_is_de
     assert f"minimumReleaseAge is missing, but release_age_days = 1 needs '1 day': {fix} " in output
 
 
+def test_setup_dev_leaves_the_renovate_delay_to_the_managed_content_sync(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    write(RENOVATE_CONFIG, "{\n}\n")
+    write("mise.toml", TOOLS["mise"].before)
+    record_runs(monkeypatch)
+    setup_dev(SyncedRenovateSpace)
+    assert Path(RENOVATE_CONFIG).read_text() == "{\n}\n"
+    assert Path("mise.toml").read_text() == TOOLS["mise"].after
+
+
 def test_lint_skips_the_renovate_delay_when_the_bakebook_drops_the_file() -> None:
     class NoRenovateFileSpace(SyncedRenovateSpace):
         def _get_managed_files(self) -> dict[str, ManagedFile]:
