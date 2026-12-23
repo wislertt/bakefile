@@ -9,7 +9,7 @@
 Saving and deleting:
 
 - [ ] With no age key, a read-only file, broken TOML, or no `fnox` on PATH, `set` and `setup-fnox` show an error and exit 1, and print no success line.
-- [ ] `set` succeeds when at least one persistent backend in the chain stored the value, and shows an error and exits 1 when none did, as with no keyring. The in-memory layer does not count.
+- [ ] `set` succeeds only when every backend in the chain stored the value. Otherwise it shows one error naming each backend that failed and exits 1, as with no keyring. A test chain with two persistent backends, the first failing, covers it.
 - [ ] The same failed write makes `set` exit 1 and lets `get` return the fetched value with a warning.
 - [ ] `setup-fnox` reads each seed back from the file before it reports success. A save that only the in-memory layer took makes it exit 1.
 - [ ] `del` on a store that refuses the write shows an error and exits 1. `del` of a tracked key with no entry exits 0.

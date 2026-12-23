@@ -162,7 +162,8 @@ class MyBakebook(FnoxSpace):
 
 **Writing**
 
-- Whether `set` works depends on the backends, never on whether the key has a source. A write succeeds when at least one persistent backend in the chain stored it, and raises when none did. The in-memory layer does not count: its copy is gone when the command ends.
+- Whether `set` works depends on the backends, never on whether the key has a source. A write succeeds only when every backend in the chain stored it. It tries them all, then raises one error that names each backend that failed. Otherwise a failed earlier backend could still return its old value after a reported success.
+- `set` has no flag to accept a partial save: no chain has two persistent backends today. Python code that accepts one catches `SecretError`.
 - A delete that fails in a persistent backend raises, even when the in-memory layer took it.
 - `ChainedCache.set` raises that error. Only the fetch path catches it and warns, so `get` and `get_secret()` still return the fetched value while `set` exits 1.
 - Backends try to write and report; none declares in advance whether it can.
