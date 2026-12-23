@@ -6,6 +6,8 @@ Status: needs-triage
 
 The same code runs on a laptop and on a remote machine (a server, a CI runner, a VM). The laptop keeps fetched secrets on disk; the remote machine often must not. The code should not need an `if` for that.
 
+2026-12-23, the maintainer: CI always uses `memory`, so it needs no clean-up step, and the docs describe none.
+
 ## Agreed shape
 
 | Where             | Name                     | Values                                                  |
