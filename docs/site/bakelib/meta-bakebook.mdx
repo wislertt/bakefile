@@ -47,7 +47,7 @@ A SubBakebook can be a `MetaBakebook` itself, so `bake foreach` nests.
 
 - `--include <glob>`, `--exclude <glob>`: run only, or skip, SubBakebooks whose path matches; repeatable. A pattern that matches no SubBakebook fails the run.
 - `-c N`, `--concurrency N`: how many SubBakebooks run at once, with the meaning it has in [`bake lint`](/bakelib/spaces#running-lint): `0` is one per CPU (the default), `1` runs them one at a time with live output, `N` is that many.
-- `--fail-fast` / `--no-fail-fast`: with `--fail-fast` (the default), no SubBakebook starts after one fails; those already running finish. `--no-fail-fast` starts the remaining ones too.
+- `--fail-fast` / `--no-fail-fast`: with `--fail-fast` (the default), no SubBakebook starts after one fails; those already running finish, and the summary names each one not started (`- infra (not started)`). `--no-fail-fast` starts the remaining ones too.
 - `-v`, `--verbose`: show each SubBakebook's output, passing ones included, under its result line. A foreach command declared [`verbose`](#foreach-commands) also gets `-v` appended, so its own steps unfold inside each SubBakebook; any other command gets no `-v`, so `bake foreach -v hello` does not fail with "No such option". This `-v` goes after `foreach`; the global `bake -v` sets the log level only.
 
 A SubBakebook that lacks the command fails like any other failure. The run ends with a summary and exits non-zero when any SubBakebook failed.
