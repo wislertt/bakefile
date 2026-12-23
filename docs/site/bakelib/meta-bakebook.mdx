@@ -169,6 +169,26 @@ bake foreach update -- --help  # bake update --help in every SubBakebook
 - A command whose entry sets no `concurrency` uses `foreach_concurrency`, an int that defaults to `0`. Set it to make a root run its SubBakebooks in order by default (Terraform layers, for example).
 - `verbose=True` (default `False`) says the command takes `-v`, as the [stepped commands](/concepts/stepped-commands) `lint`, `setup-dev` and `update` do. Under `bake foreach -v`, foreach appends `-v` after the command's arguments, defaults included, only for such a command.
 
+### Updating every SubBakebook
+
+When the root is [also a Space](#with-a-root-space), the usual command is `bake update && bake foreach update`. The root upgrades the machine-wide tools once, and `args=["-f"]` keeps each SubBakebook to its project steps.
+
+- `-f` steps down from each SubBakebook's own default tier. When those defaults or the bakefile versions differ, declare `args=["--tier", "project"]`, which selects exactly that tier.
+- mise reads the config of the current folder and its parents, never of subfolders. The root's `bake update` therefore misses a SubBakebook's own mise config, and so does a project-only foreach: those tools fall behind with no warning.
+
+Keep tool versions in the root's mise config, where the root's `bake update` upgrades them. A SubBakebook that needs a mise config of its own moves `mise-upgrade` to the project tier in its own `bakefile.py`:
+
+```python
+from bakelib import PythonSpace, UpdateSteps
+
+
+class MySpace(PythonSpace):
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        return super()._get_update_steps(**options).replace("mise-upgrade", tier="project")
+```
+
+`bake foreach update` then covers its tools with no special arguments. The step runs plain `mise upgrade`, so it also upgrades the root's and the global tools that mise sees from that folder.
+
 ### A foreach command's SubBakebooks
 
 A command that only some SubBakebooks have lists them in `sub_bakebooks`, as paths or globs written like the MetaBakebook's own; it defaults to all of them. `bake foreach build` then runs only where `build` exists, instead of failing in the rest:

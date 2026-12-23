@@ -117,7 +117,9 @@ def test_update_prints_a_row_per_step_in_stage_order_and_adds_a_passing_tally(
     [
         ({"slow": 1}, ALL_IN_ORDER),
         ({"fast": 1}, ["pre", "project-a", "project-b"]),
-        ({"fast": 2}, ["pre", "project-a", "project-b"]),
+        pytest.param(
+            {"fast": 2}, ["pre", "project-a", "project-b"], id="fast=2 stops at the lowest tier"
+        ),
         ({"tier": ["platform"]}, ["platform-a"]),
         ({"tier": ["tools"]}, ["tools-anchor", "tools-a"]),
         ({"tier": ["tools", "platform"]}, ["platform-a", "tools-anchor", "tools-a"]),

@@ -79,7 +79,6 @@ def test_update_prints_one_merged_tally_for_its_two_processes(project: Path) -> 
     assert json.loads((project / "seen.json").read_text()) is None
 
 
-# a step of each tier on both sides of the process boundary
 TIERS_BAKEFILE = """
 from functools import partial
 from pathlib import Path
