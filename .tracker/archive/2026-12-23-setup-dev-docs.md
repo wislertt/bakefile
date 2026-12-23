@@ -1,0 +1,4 @@
+- **Stale steering**: `.agents/skills/verify-bakefile/scripts/prepare` writes an `env.sh` that leaves `CARGO_HOME` and `RUSTUP_HOME` as the caller set them. Its sandbox moves only `HOME` and the `XDG_*` folders, so `setup-dev` in a Rust clone would run `rustup update` on the caller's real toolchains.
+- **Navigation**: the default tier of a stepped command is written in five places of the site: the hook table, "Setup-dev steps", "Running setup-dev" and "Update steps" in `docs/site/bakelib/spaces.mdx`, and "Tiers" in `docs/site/concepts/stepped-commands.mdx`. A change of default has to find each one.
+- **Navigation**: `tests/unit/bakelib/factories/test_contributing.py` holds the fixed text of `contributing.md` by hand, beside its `.expected` files. `bake update-expected` does not rewrite it.
+- **Read**: `CONTRIBUTING.md`, `docs/agents/debrief.md`, `docs/agents/steering.md`, `tests/README.md`, `.agents/skills/verify-bakefile/SKILL.md`
