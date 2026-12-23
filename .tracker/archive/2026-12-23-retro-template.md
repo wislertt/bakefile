@@ -1,2 +1,2 @@
-- **Stale steering**: `.tracker/state/retro/no-record-of-declined-finding.md` is settled: the Watch step in `docs/agents/steering.md` now keeps a declined finding's watch with a `Declined:` line. The next retro can delete the watch.
+- **Stale steering**: `.tracker/state/retro/no-record-of-declined-finding.md` is settled. "Running a retro" in `docs/agents/steering.md` now keeps a declined finding's watch with a `Declined:` line. The next retro can delete the watch.
 - **Read**: `docs/agents/steering.md`, `docs/agents/debrief.md`, `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `docs/site/bakelib/managed-content.mdx`, `src/bakelib/factories/_docs/retro.md`, `src/bakelib/factories/_docs/tracker-factory.md`, `tests/_docs/managed-content.md`
