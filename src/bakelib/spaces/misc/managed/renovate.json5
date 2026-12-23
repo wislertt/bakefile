@@ -3,6 +3,7 @@
     extends: ["config:recommended"],
 {% endeditable %}
     $schema: "https://docs.renovatebot.com/renovate-schema.json",
+    {% hook release_age %}
 {% editable repo %}
 {% endeditable %}
 }

@@ -1,0 +1,272 @@
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from bake import Context, context
+from bake.ui.logger import strip_ansi
+from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.misc import RenovateSpace
+from bakelib.spaces.node import BunSpace, NpmSpace
+from bakelib.spaces.python import PythonSpace
+from bakelib.spaces.rust import RustSpace
+from tests.utils.cli import exit_code
+from tests.utils.runs import Run
+
+PROJECT = '# keep\n[project]\nname = "t"\nversion = "0"\n'
+SCRIPT = '# /// script\n# dependencies = ["bakefile[lib]"]\n# ///\nimport bake\n'
+TOKEN = "//registry.example.com/:_authToken=s3cret"
+
+
+@dataclass(frozen=True)
+class Tool:
+    space: type[BaseSpace]
+    path: str
+    before: str
+    after: str
+    other_value: str
+    relock: tuple[str, ...]
+
+
+TOOLS = {
+    "uv": Tool(
+        PythonSpace,
+        "pyproject.toml",
+        f"{PROJECT}\n[tool.uv]\npackage = false # why\n\n[tool.uv.sources]\nx = {{ path = '.' }}\n",
+        f"{PROJECT}\n[tool.uv]\npackage = false # why\n"
+        "exclude-newer = \"1 day\"\n\n[tool.uv.sources]\nx = { path = '.' }\n",
+        f'{PROJECT}\n[tool.uv]\nexclude-newer = "9 days"\n',
+        ("uv lock",),
+    ),
+    "npm": Tool(
+        NpmSpace,
+        ".npmrc",
+        f"; keep\n{TOKEN}",
+        f"; keep\n{TOKEN}\nmin-release-age=1\n",
+        f"{TOKEN}\nmin-release-age = 9\n",
+        ("npm install --package-lock-only",),
+    ),
+    "bun": Tool(
+        BunSpace,
+        "bunfig.toml",
+        "# keep\n[install]\nexact = true\n",
+        "# keep\n[install]\nexact = true\nminimumReleaseAge = 86400\n",
+        "[install]\nminimumReleaseAge = 9\n",
+        ("bun install --lockfile-only",),
+    ),
+    "cargo": Tool(
+        RustSpace,
+        ".cargo/config.toml",
+        "# keep\n[build]\njobs = 2\n",
+        '# keep\n[build]\njobs = 2\n\n[registry]\nglobal-min-publish-age = "1 day"\n',
+        '[registry]\nglobal-min-publish-age = "9 days"\n',
+        ("cargo update --workspace",),
+    ),
+    "mise": Tool(
+        BaseSpace,
+        "mise.toml",
+        '# keep\n[tools]\nuv = "latest"\n',
+        '# keep\n[tools]\nuv = "latest"\n\n[settings]\nminimum_release_age = "1d"\n',
+        '[settings]\nminimum_release_age = "9d"\n',
+        ("mise lock", "mise lock --check"),
+    ),
+}
+
+
+@pytest.fixture(params=list(TOOLS.values()), ids=list(TOOLS))
+def tool(request: pytest.FixtureRequest) -> Tool:
+    return request.param
+
+
+@pytest.fixture(autouse=True)
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text(PROJECT)
+    return tmp_path
+
+
+def space_with(space: type[BaseSpace], days: int | None) -> BaseSpace:
+    return type(space.__name__, (space,), {"release_age_days": days})()
+
+
+def setup_dev(space: type[BaseSpace], days: int | None = 1, *, dry_run: bool = False) -> None:
+    with context(chdir=Path.cwd(), dry_run=dry_run):
+        space_with(space, days).setup_dev(no_tiers=True, include=["release-age"])
+
+
+def lint(space: type[BaseSpace], days: int | None = 1) -> int | None:
+    with context(chdir=Path.cwd()):
+        return exit_code(
+            lambda: space_with(space, days).lint(no_tiers=True, include=["release-age"])
+        )
+
+
+def write(path: str, text: str) -> Path:
+    file = Path(path)
+    file.parent.mkdir(exist_ok=True)
+    file.write_bytes(text.encode())
+    return file
+
+
+def test_setup_dev_adds_the_line_keeps_the_rest_and_relocks_once(
+    tool: Tool, runs: list[Run], capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = write(tool.path, tool.before)
+
+    setup_dev(tool.space)
+    assert file.read_text() == tool.after
+    assert [run.cmd for run in runs] == list(tool.relock)
+
+    setup_dev(tool.space)
+    assert file.read_text() == tool.after
+    assert len(runs) == len(tool.relock)
+    assert "s3cret" not in "".join(capsys.readouterr())
+
+
+def test_setup_dev_keeps_crlf_line_endings(tool: Tool, runs: list[Run]) -> None:
+    _ = runs
+    file = write(tool.path, tool.before.replace("\n", "\r\n"))
+    setup_dev(tool.space)
+    assert file.read_bytes().decode() == tool.after.replace("\n", "\r\n")
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("npm", "min-release-age=1\n"),
+        ("bun", "[install]\nminimumReleaseAge = 86400\n"),
+        ("cargo", '[registry]\nglobal-min-publish-age = "1 day"\n'),
+    ],
+)
+def test_setup_dev_creates_a_missing_file(name: str, text: str, runs: list[Run]) -> None:
+    _ = runs
+    setup_dev(TOOLS[name].space)
+    assert Path(TOOLS[name].path).read_text() == text
+
+
+def test_an_existing_value_is_kept_and_lint_names_both(
+    tool: Tool, runs: list[Run], capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = write(tool.path, tool.other_value)
+    setup_dev(tool.space)
+    assert file.read_text() == tool.other_value
+    assert runs == []
+    capsys.readouterr()
+
+    assert lint(tool.space) == 1
+    output = " ".join(strip_ansi("".join(capsys.readouterr())).split())
+    assert tool.path in output
+    assert "9" in output
+    assert "release_age_days = 1" in output
+    assert "s3cret" not in output
+
+
+def test_lint_passes_on_the_written_line_and_fails_without_it(
+    tool: Tool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tool.path, tool.after)
+    assert not lint(tool.space)
+    capsys.readouterr()
+
+    write(tool.path, tool.before)
+    assert lint(tool.space) == 1
+    output = strip_ansi("".join(capsys.readouterr()))
+    assert tool.path in output
+    assert "s3cret" not in output
+
+
+def test_dry_run_writes_nothing(tool: Tool, runs: list[Run]) -> None:
+    _ = runs
+    file = write(tool.path, tool.before)
+    setup_dev(tool.space, dry_run=True)
+    assert file.read_text() == tool.before
+
+
+def test_unset_adds_no_step(tool: Tool, mock_ctx: Context) -> None:
+    with mock_ctx:
+        space = space_with(tool.space, None)
+        assert "release-age" not in space._get_setup_dev_steps()
+        assert "release-age" not in space._get_lint_steps()
+
+
+@pytest.mark.parametrize(
+    ("name", "entry"),
+    [
+        ("uv", 'exclude-newer-package = { ruff = "0 days" }\n'),
+        ("npm", "min-release-age-exclude[]=oxfmt\n"),
+    ],
+)
+def test_a_hand_written_exemption_is_left_alone_and_passes_lint(
+    name: str, entry: str, runs: list[Run]
+) -> None:
+    _ = runs
+    tool = TOOLS[name]
+    before = f"{PROJECT}\n[tool.uv]\n{entry}" if name == "uv" else entry
+    file = write(tool.path, before)
+    setup_dev(tool.space)
+    assert file.read_text().startswith(before)
+    assert not lint(tool.space)
+
+
+@pytest.mark.parametrize("beside", [True, False], ids=["pyproject-beside", "script-alone"])
+def test_a_script_gets_its_own_line_only_without_a_pyproject_beside_it(
+    beside: bool, runs: list[Run]
+) -> None:
+    if not beside:
+        Path("pyproject.toml").unlink()
+    script = write("bakefile.py", SCRIPT)
+    with context(chdir=Path.cwd(), dry_run=False) as ctx:
+        ctx.obj.bakefile_path = script
+        space_with(BaseSpace, 1).setup_dev(no_tiers=True, include=["release-age"])
+
+    added = '#\n# [tool.uv]\n# exclude-newer = "1 day"\n'
+    assert script.read_text() == (
+        SCRIPT if beside else SCRIPT.replace("# ///\nimport", f"{added}# ///\nimport")
+    )
+    assert [run.cmd for run in runs] == ([] if beside else ["bakefile lock"])
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ('{\n    // minimumReleaseAge: "9 days"\n    minimumReleaseAge: "1 day",\n}\n', None),
+        ('{\n    minimumReleaseAge: "1 day",\n    minimumReleaseAge: "9 days",\n}\n', 1),
+        ('{\n    packageRules: [{ minimumReleaseAge: "1 day" }],\n}\n', 1),
+    ],
+    ids=["equal", "repo-value-wins", "only-in-a-package-rule"],
+)
+def test_lint_reads_the_top_level_renovate_delay(text: str, code: int | None) -> None:
+    write(".github/renovate.json5", text)
+
+    class ManagedRenovateSpace(RenovateSpace):
+        bake_manage_content = True
+
+    assert (lint(ManagedRenovateSpace) or None) == code
+
+
+@pytest.mark.parametrize(
+    ("command", "step"), [("setup_dev", "mise-tools"), ("update", "mise-upgrade")]
+)
+def test_a_lock_ci_cannot_install_fails_the_mise_step_with_the_setting_unset(
+    command: str,
+    step: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write("mise.toml", '[tools]\nuv = "latest"\n')
+    monkeypatch.setattr("bakelib.utils._mise.add_missing_mise_tools", lambda *_: None)
+    monkeypatch.setattr("bakelib.spaces.base._tools.add_missing_mise_tools", lambda *_: None)
+
+    def run(self: Context, cmd: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        _ = self
+        return subprocess.CompletedProcess(cmd, int(cmd == "mise lock --check"), "", "")
+
+    monkeypatch.setattr(Context, "run", run)
+    with context(chdir=Path.cwd(), dry_run=True):
+        space = BaseSpace()
+        code = exit_code(lambda: getattr(space, command)(no_tiers=True, include=[step]))
+    assert code == 1
+    assert "CI cannot install mise.lock" in " ".join(
+        strip_ansi("".join(capsys.readouterr())).split()
+    )

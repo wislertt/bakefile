@@ -10,20 +10,25 @@ class InvalidInlineMetadataError(ValueError):
     pass
 
 
-def read_inline(bakefile_path: Path) -> dict[str, Any] | None:
-    script = bakefile_path.read_text(encoding="utf-8")
+def find_inline(script: str) -> re.Match[str] | None:
     name = "script"
     matches = [m for m in re.finditer(_INLINE_REGEX, script) if m.group("type") == name]
 
     if len(matches) > 1:
         raise ValueError(f"Multiple {name} blocks found")
-    if len(matches) == 1:
-        content = "".join(
-            line[2:] if line.startswith("# ") else line[1:]
-            for line in matches[0].group("content").splitlines(keepends=True)
-        )
-        return tomllib.loads(content)
-    return None
+    return matches[0] if matches else None
+
+
+def inline_toml(block: re.Match[str]) -> str:
+    return "".join(
+        line[2:] if line.startswith("# ") else line[1:]
+        for line in block.group("content").splitlines(keepends=True)
+    )
+
+
+def read_inline(bakefile_path: Path) -> dict[str, Any] | None:
+    block = find_inline(bakefile_path.read_text(encoding="utf-8"))
+    return None if block is None else tomllib.loads(inline_toml(block))
 
 
 def is_standalone_bakefile(bakefile_path: Path) -> bool:

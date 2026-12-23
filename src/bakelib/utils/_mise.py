@@ -4,7 +4,9 @@ import shutil
 from collections.abc import Set as AbstractSet
 from pathlib import Path
 
-from bake import Context
+import typer
+
+from bake import Context, console
 
 MISE_CONFIGS = (".mise.toml", "mise.toml")
 MISE_LOCK = "mise.lock"
@@ -24,10 +26,34 @@ def setup_mise(ctx: Context) -> None:
     ctx.run("brew install mise")
 
 
-def create_missing_mise_lock(ctx: Context) -> None:
-    if Path(MISE_LOCK).exists() or not any(Path(config).exists() for config in MISE_CONFIGS):
+def mise_config() -> Path | None:
+    return next((Path(config) for config in MISE_CONFIGS if Path(config).exists()), None)
+
+
+def check_mise_lock(ctx: Context) -> None:
+    if mise_config() is None:
         return
+    # mise lock and mise upgrade only warn about a tool they could not lock in full
+    result = ctx.run("mise lock --check", check=False)
+    if result is not None and result.returncode != 0:
+        console.error(
+            f"CI cannot install {MISE_LOCK}: `mise lock --check` rejects it. A tool published "
+            "within mise's minimum release age is a common cause: lock an older version, or "
+            "try again once it is old enough",
+            markup=False,
+        )
+        raise typer.Exit(1)
+
+
+def lock_mise_tools(ctx: Context) -> None:
     ctx.run("mise lock")
+    check_mise_lock(ctx)
+
+
+def create_missing_mise_lock(ctx: Context) -> None:
+    if Path(MISE_LOCK).exists() or mise_config() is None:
+        return
+    lock_mise_tools(ctx)
 
 
 def install_mise_tools(ctx: Context) -> None:
@@ -40,6 +66,7 @@ def install_mise_tools(ctx: Context) -> None:
 def upgrade_mise_tools(ctx: Context) -> None:
     create_missing_mise_lock(ctx)
     ctx.run("mise upgrade")
+    check_mise_lock(ctx)
 
 
 def _strip_mise_options(tool: str) -> str:

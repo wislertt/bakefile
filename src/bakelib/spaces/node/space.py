@@ -16,6 +16,12 @@ from bakelib.spaces.base import (
     UpdateSteps,
 )
 from bakelib.spaces.base._build import _BuildSpace
+from bakelib.utils._release_age import (
+    SECONDS_PER_DAY,
+    NpmrcReleaseAge,
+    ReleaseAgeFile,
+    TomlReleaseAge,
+)
 from bakelib.utils.dry_run import echo_would_set_version
 from bakelib.utils.project_dir import find_up, folder_and_parents, in_project_dir, project_cwd
 
@@ -231,6 +237,21 @@ class BunSpace(BaseNodeSpace):
     def _package_manager(self) -> str:
         return "bun"
 
+    def _get_release_age_files(self, days: int) -> list[ReleaseAgeFile]:
+        files = super()._get_release_age_files(days)
+        if self._package_manager() != "bun":
+            return files
+        return [
+            *files,
+            TomlReleaseAge(
+                self._node_path("bunfig.toml"),
+                days * SECONDS_PER_DAY,
+                relock=lambda: self._node_run("bun install --lockfile-only"),
+                table=("install",),
+                name="minimumReleaseAge",
+            ),
+        ]
+
     def _bun_install(self) -> str:
         cwd = project_cwd(self.node_project_dir)
         return BUN_INSTALL if cwd is None else f"{BUN_INSTALL} --cwd {cwd}"
@@ -266,6 +287,19 @@ class NpmSpace(BaseNodeSpace):
 
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         return {**super()._get_required_cli_tools(), "npm": None}
+
+    def _get_release_age_files(self, days: int) -> list[ReleaseAgeFile]:
+        files = super()._get_release_age_files(days)
+        if self._package_manager() != "npm":
+            return files
+        return [
+            *files,
+            NpmrcReleaseAge(
+                self._node_path(".npmrc"),
+                str(days),
+                relock=lambda: self._node_run("npm install --package-lock-only"),
+            ),
+        ]
 
     def _npm_install(self) -> str:
         cwd = project_cwd(self.node_project_dir)

@@ -20,6 +20,7 @@ from bakelib.spaces.base import (
     UpdateSteps,
 )
 from bakelib.spaces.base.steps import RUSTUP_MACHINE_LOCK, CiWorkflow
+from bakelib.utils._release_age import ReleaseAgeFile, TomlReleaseAge, in_days
 from bakelib.utils.dry_run import echo_would_remove, echo_would_set_version
 from bakelib.utils.project_dir import find_up, folder_and_parents, in_project_dir, project_cwd
 
@@ -230,6 +231,18 @@ class RustSpace(BaseSpace):
         tools["cargo-binstall"] = None
         tools["cargo-tarpaulin"] = None
         return tools
+
+    def _get_release_age_files(self, days: int) -> list[ReleaseAgeFile]:
+        return [
+            *super()._get_release_age_files(days),
+            TomlReleaseAge(
+                Path(in_project_dir(self.rust_project_dir, ".cargo/config.toml")),
+                in_days(days),
+                relock=lambda: self._rust_run("cargo update --workspace"),
+                table=("registry",),
+                name="global-min-publish-age",
+            ),
+        ]
 
     def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         # rustup races on a concurrent run in another bake process
