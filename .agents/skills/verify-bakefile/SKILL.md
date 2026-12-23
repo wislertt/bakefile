@@ -26,7 +26,7 @@ It prints `$RUN/env.sh`. It accepts only a folder outside the checkout that is n
 - `env.sh` points `HOME` and every `XDG_*` folder at `$RUN/home`, so mise, uv Python, uv tools and the pre-commit cache install into the run folder, and the user's own mise config and tools are neither read nor changed. It drops the caller's `MISE_*` variables and mise tool folders from `PATH` (keeping the caller's `uv`, and its `uvx` when present, last), stops mise's config search at `$RUN`, drops the variables that move a tool's folder or settings out of `HOME` (`CARGO_*`, `RUSTUP_*`, `UV_*`, `NPM_*`, `BUN_*`, `PRE_COMMIT_*` and the others `scripts/prepare` lists), so `rustup` and the rest change only the run's copies, puts the wheel's `bake` first on `PATH` and the run's own mise shims next, trusts the clone's `.mise.toml`, and sets `BROWSER=/usr/bin/false` and `NO_COLOR=1`.
 - `env.sh` passes on a `GITHUB_TOKEN` (or `GH_TOKEN`, as `GITHUB_TOKEN`) already set in the caller's environment, and no other credential. Never read a token from `gh`, the keychain or any secret store. With no token set, `update`'s `actions-up` step may hit GitHub's anonymous rate limit: record that as an environment limit, not a bakefile failure.
 - Never run `env`, `printenv` or `set -x` in a sweep: they print token values. Evidence holds token names only, never values.
-- Run `bake setup-dev` plain: its tools and project tiers stay inside `$RUN`. Its platform tier (`-s`, `-a`) and that of plain `bake update` are `brew update`, `brew upgrade` and `brew cleanup`, which change the whole machine whatever `HOME` is, so `update` runs with `-f`. Run a platform tier only on a machine you may change.
+- Run `bake setup-dev` and `bake update` plain: their tools and project tiers stay inside `$RUN`. Their platform tier (`-s`, `-a`) runs `brew update`, `brew upgrade` and `brew cleanup`, which change the whole machine whatever `HOME` is. Run a platform tier only on a machine you may change.
 - Two runs never share a run folder. Never drive the checkout or a clone you did not make.
 
 ## Doctor
@@ -52,12 +52,12 @@ Each feature file has the recipe. The release sweep, in order, in the clone:
 
 ```sh
 bake setup-dev -v
-bake update -f -v
+bake update -v
 bake lint
 bake test
 ```
 
-Then `git status --short` and `git diff --stat` in the clone: `update -f` may rewrite `uv.lock`, `bake.lock`, managed files and action pins, and `lint` must leave the tree as `update -f` left it. Drive the `bakefile` and `bf` recipes in `features/bakefile-cli.md` from the clone too.
+Then `git status --short` and `git diff --stat` in the clone: `update` may rewrite `uv.lock`, `bake.lock`, managed files and action pins, and `lint` must leave the tree as `update` left it. Drive the `bakefile` and `bf` recipes in `features/bakefile-cli.md` from the clone too.
 
 After the release sweep, drive `features/deploy-events.md` in the same clone, whose first precondition commits the sweep's state. Drive `features/monorepo.md` in its own `$RUN/mono`. Both pages fake GitHub Actions and point `origin` at a local bare repo, so follow their safety preconditions to the letter.
 
