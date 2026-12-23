@@ -940,6 +940,9 @@ It is `None` by default: no config file changes and each tool keeps its own defa
 
 - Without a workspace, the root is the [Project folder](#project-folder).
 - The setting also replaces the 3 days `actions-up` and the [pin sources](/bakelib/managed-content#the-zerv-flow) wait, so with `1` GitHub Actions wait less than by default.
+- With a `uv.toml` beside `pyproject.toml`, the line goes to the top level of `uv.toml`, since uv then ignores `[tool.uv]`.
+- With a `.cargo/config`, the line goes there instead of `.cargo/config.toml`, since cargo then ignores `config.toml`.
+- When the re-lock fails, `bake setup-dev` puts the config file back as it was, and the next `bake setup-dev` tries again.
 - An existing value is kept: `bake setup-dev` warns, and the `release-age` step of `bake lint` fails until you change one of the two. Lint also fails on a missing line. It compares the value as written, so `"24 hours"` does not pass for `"1 day"`.
 - When you remove the setting, delete the lines by hand. Only Renovate's goes by itself, at the next sync.
 - `pre-commit autoupdate` has no such option, so hooks get no delay.
@@ -959,6 +962,7 @@ bake has no exemption option. Use the tool itself:
 
 - For uv and npm, a flag alone does not last. uv undoes it at the next plain `uv lock`, `uv sync` or `uv run`; `npm update` moves the package back, or fails when `package.json` asks for the new version.
 - bake leaves an entry as it is. Delete it once the release is older than the delay.
+- With a `uv.toml`, the uv entry goes there too, at the top level.
 - A uv entry covers that package only: a dependency that is too new needs its own.
 
 ### Limits of the delay
@@ -969,10 +973,10 @@ bake has no exemption option. Use the tool itself:
 
 ### Trusting the mise config
 
-mise runs a config that has only `[tools]`, but refuses one with `[settings]`, which the delay adds, until it is trusted on that machine.
+mise refuses a config with `[settings]`, which the delay adds, until it is trusted on that machine.
 
-- **bake's own mise commands**: bake trusts the project's mise config, for the length of each mise command it runs, only when its top-level tables are nothing but `tools` and `settings`, and `settings` holds only `minimum_release_age`. For such a config this wins over `mise trust --ignore` and mise's paranoid mode.
-- **Any other config**, such as one with `[env]` or a second setting, needs your own `mise trust`, for bake too. Read the file first.
+- **bake's own mise commands** run without `mise trust` on a config whose only setting is the delay and whose tools are plain versions, such as `uv = "latest"` or a list of them. bake trusts that config for the length of each command. This wins over `mise trust --ignore` and mise's paranoid mode.
+- **Any other config** needs `mise trust`, for bake too: one with another setting, another table such as `[env]` or `[tasks]`, a tool with options, or a template. Read the file, then run `mise trust` once in the folder.
 - **mise by hand**: run `mise trust` once, whatever the config holds beside the delay. `bake setup-dev` says so when it adds the file's first setting.
 - **Tools behind a mise shim**: `uv`, `npm` or `bun` started through a shim is refused until the config is trusted, also when bake starts it. For a config bake trusts, a full `bake setup-dev` is not affected, since its `mise install` records the trust first. A run without the tools tier, such as `bake setup-dev -ff` or the `release-age` step alone, needs `mise trust` before it.
 
