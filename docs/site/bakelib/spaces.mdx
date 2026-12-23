@@ -503,7 +503,7 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 | `bake lint`      | `_get_lint_steps()`      | `LintSteps`     | `LintStep`     | `pre-format`, `format`, `check`               | **`fast`**, `slow`                 |
 | `bake test`      | `_get_test_steps()`      | `TestSteps`     | `TestStep`     | `prepare`, `test`                             | **`unit`**, `integration`, `e2e`   |
 | `bake setup-dev` | `_get_setup_dev_steps()` | `SetupDevSteps` | `SetupDevStep` | `pre`, `platform`, `tools`, `project`, `post` | `project`, **`tools`**, `platform` |
-| `bake update`    | `_get_update_steps()`    | `UpdateSteps`   | `UpdateStep`   | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
+| `bake update`    | `_get_update_steps()`    | `UpdateSteps`   | `UpdateStep`   | `pre`, `platform`, `tools`, `project`, `post` | `project`, **`tools`**, `platform` |
 
 These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import from `bake`. Each Space extends its parent's collection with `super()`, and the hook is the way a project changes the steps. `lint()`, `test()` and `setup_dev()` are [decorated stepped commands](/concepts/stepped-commands#your-own-stepped-command), so a child overrides one only to add a parameter. `update()` and its hidden `post-update` stay hand-written on the runner's lower pieces, which stay internal: update plans before it runs and runs its `post` phase in a second bake process. A child never overrides `update()`; it changes `_get_update_steps()`.
 
@@ -638,7 +638,7 @@ self.lint(slow=1, exclude=["gen-*"], fail_fast=True, concurrency=1)
 A step that changes state outside the project (a `brew` or `rustup` upgrade) names a **machine lock**: `LintStep(run, machine_lock="brew")`. The step holds that name while it runs, and a step asking for the same name waits, in any bake process of the current user on this machine. Two names do not block each other. A waiting step has no timeout (Ctrl-C is the way out) and says who holds the machine lock, again about every 30 seconds with the time waited:
 
 ```
-waiting for machine lock "brew": held by pid 4312 (bake update in ~/repos/zerv), 2m30s
+waiting for machine lock "brew": held by pid 4312 (bake update -s in ~/repos/zerv), 2m30s
 ```
 
 - The lock is an OS file lock on `bake/locks/<name>.lock` under `XDG_CACHE_HOME` (or `~/.cache`). The file stays after release; the lock itself is free the moment its holder ends, also when it is killed. A holder that is alive but stuck (a forgotten password prompt) keeps it, which is what the waiting line is for.
@@ -856,7 +856,7 @@ A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally
 
 ## Update steps
 
-`bake update` is a stepped command like setup-dev, with the same three tiers and the same five phases: `pre`, `platform`, `tools`, `project` and `post`. Its default tier is `platform`, so plain `bake update` runs all three tiers. A Space returns its steps from `_get_update_steps()` as an `UpdateSteps` collection of `UpdateStep`, with the fields and the verbs of a [setup-dev step](#setup-dev-steps).
+`bake update` is a stepped command like setup-dev, with the same three tiers and the same five phases: `pre`, `platform`, `tools`, `project` and `post`. Its default tier is `tools` too, so plain `bake update` runs the tools and project tiers and no brew step ([Running update](#running-update)). A Space returns its steps from `_get_update_steps()` as an `UpdateSteps` collection of `UpdateStep`, with the fields and the verbs of a [setup-dev step](#setup-dev-steps).
 
 `pre` means with the code and files as they are, before anything is upgraded. `post` is a process boundary: `bake update` runs every selected step in the earlier phases, then starts a second bake process, the hidden `bake post-update` command, which builds the steps again from the code the upgrades just installed and runs the ones in `post` or in a phase added after it. So a step in `post` applies the new version's Migrations and templates, not the outgoing ones. No second process starts when no selected step sits there.
 
@@ -890,7 +890,7 @@ A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally
 - `actions-up` runs in `post`, after `managed-content-refresh`, and then relocks the managed files when managed content is on. A managed workflow it changed before the refresh would no longer match `bake.lock`, so the refresh would have to read it with the upgraded template, and fail wherever that template changed a fixed line.
 - The parallel steps are the two uv steps of the tools tier and every project step except `action-pin-sources`. Every other step runs alone, so a step a project adds at `project` without `parallel=True` starts once the batch before it has ended.
 - The three brew steps hold the machine lock `brew`, and `brew-upgrade` is an interactive step. `rustup` holds `rustup`, and so does `mise-upgrade` in a `RustSpace` project.
-- `rustup` is a tools step, so `bake update -ff` leaves the Rust toolchain alone and makes no machine-wide change.
+- `rustup` is a tools step, so `bake update -f` leaves the Rust toolchain alone and makes no machine-wide change.
 
 ```python
 from bakelib import PythonSpace, UpdateStep, UpdateSteps
@@ -915,12 +915,30 @@ class MySpace(PythonSpace):
 
 ### Running update
 
-`bake update` takes the flags of [setup-dev](#running-setup-dev) and stops at the first failure by default too. Since its default is the top tier, `-f` leaves out the platform tier, `-ff` the tools tier too, and `-s` only adds back what `-f` left out. The tier flags, `--no-tiers`, `--include`, `--exclude`, `--fail-fast`, `--concurrency` and `-v` are passed on to `bake post-update`, so a selection covers the steps of both processes, and `--plan` lists them all.
+| Command          | Upgrades                                                 | Runs                                  |
+| ---------------- | -------------------------------------------------------- | ------------------------------------- |
+| `bake update -s` | the machine's Homebrew packages too (macOS only for now) | the platform, tools and project tiers |
+| `bake update`    | the tools and the project's dependencies                 | the tools and project tiers           |
+| `bake update -f` | the project's dependencies                               | the project tier                      |
+
+To keep Homebrew in a repo's plain `bake update`, make `platform` the default tier of its update steps. `-f` then leaves out only the platform tier, and `-ff` the tools tier too:
+
+```python
+from bakelib import PythonSpace, UpdateSteps
+
+
+class MySpace(PythonSpace):
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        return super()._get_update_steps(**options).set_default_tier("platform")
+```
+
+`bake update` takes the flags of [setup-dev](#running-setup-dev) and stops at the first failure by default too. The tier flags, `--no-tiers`, `--include`, `--exclude`, `--fail-fast`, `--concurrency` and `-v` are passed on to `bake post-update`, so a selection covers the steps of both processes, and `--plan` lists them all.
 
 - After a fail-fast stop, `post-update` does not start. With `--no-fail-fast` it starts whatever failed before it, and `bake update` still exits 1.
 - The two processes end with one run summary and one tally (`update  14 passed in 41s`), printed by `bake update`, and `post-update` has no row of its own: the entries of `post-update` come after its own, and a step failed, or skipped after a fail-fast stop, counts in that tally whichever process it belongs to.
 - If `post-update` ends without reporting its steps, the tally counts only the steps before `post` and an error entry says so and names the command that was started.
 - `bake --dry-run update` prints the `bake post-update` command and does not start it.
+- In older versions of bakefile, `bake update -f` ran the tools tier too. In the one run where such a version upgrades itself, it passes `-f` on to the new `post-update`, which runs the project tier only, so a repo's own `post` steps in the tools tier are skipped that once. bakelib has no such step. The next plain `bake update` runs them.
 
 ## Release-age delay
 

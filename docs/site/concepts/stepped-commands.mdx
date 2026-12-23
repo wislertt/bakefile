@@ -90,17 +90,17 @@ A step that never applies to a kind of repo is left out of the collection rather
 
 ## Tier and phase
 
-The two are separate on purpose. A **tier** answers "does this step run in this run?" and a **phase** answers "when?". Neither sets the other: `managed-content-lock` is a `project` step, so `bake update -ff` still runs it, and it sits at `pre`, before every upgrade.
+The two are separate on purpose. A **tier** answers "does this step run in this run?" and a **phase** answers "when?". Neither sets the other: `managed-content-lock` is a `project` step, so `bake update -f` still runs it, and it sits at `pre`, before every upgrade.
 
 ### Tiers
 
 A command declares its tiers in order, cheapest first, and a **default tier**. A plain run selects every tier up to the default. Each `-s` selects one tier more, each `-f` one tier less, never past either end: the first tier is always selected, so `bake lint -f` still runs the fast steps. `--tier NAME` picks tiers exactly and may repeat. `--all-tiers` (`-a`) picks every tier, however many the command has. `--tier` and `--all-tiers` cannot be used with each other, or with `-s` or `-f`.
 
-| Command     | Tiers                          | Plain run          | Flags                                                                        |
-| ----------- | ------------------------------ | ------------------ | ---------------------------------------------------------------------------- |
-| `lint`      | `fast`, `slow`                 | `fast`             | `-s` adds `slow`                                                             |
-| `setup-dev` | `project`, `tools`, `platform` | `project`, `tools` | `-s` adds `platform`, `-f` leaves out `tools`                                |
-| `update`    | `project`, `tools`, `platform` | all three          | `-f` leaves out `platform`, `-ff` leaves out `tools` too; `-s` adds one back |
+| Command     | Tiers                          | Plain run          | Flags                                         |
+| ----------- | ------------------------------ | ------------------ | --------------------------------------------- |
+| `lint`      | `fast`, `slow`                 | `fast`             | `-s` adds `slow`                              |
+| `setup-dev` | `project`, `tools`, `platform` | `project`, `tools` | `-s` adds `platform`, `-f` leaves out `tools` |
+| `update`    | `project`, `tools`, `platform` | `project`, `tools` | `-s` adds `platform`, `-f` leaves out `tools` |
 
 So `bake lint --tier slow` runs only the slow steps, `bake update --tier tools --tier platform` runs every step but the project ones, and `bake lint -a` runs every lint step, as CI does. `--help` names no tier, since a project can [add one](#adding-a-tier); `--plan` prints the command's tiers. An unknown name fails and suggests the closest one:
 
@@ -421,7 +421,7 @@ Every stepped command takes these flags, and each is also a Python argument (`se
 | `-c N`, `--concurrency N`        | How many parallel steps run at once: `0` (the default) is one per CPU, `1` runs every step in order |
 | `-v`, `--verbose`                | Show every step's output, passing ones included: no step or batch row folds                         |
 
-All three commands take `-s` and `-f`. The default of `bake update` is already its top tier, so there `-s` changes the selection only after `-f` (`-ff -s` runs the same steps as `-f`), or when a Space declares a lower default tier.
+`bake setup-dev` and `bake update` have one tier on each side of their default, so a second `-s` or `-f` changes nothing there unless a project adds a tier or changes the default.
 
 - Lint keeps going after a failure, so one run shows everything to fix. Test, setup-dev, update, build, deploy and bd stop at the first failure, so a later step never runs on a broken state: a test step never runs after its `prepare` step failed. `--fail-fast` and `--no-fail-fast` flip either default.
 - A run whose selection holds no step prints `Nothing to run: no step of <command> is selected.` and exits 0, with no tally: `bake test --tier e2e` in a project with no end-to-end tests, or `bake build` in one with no build steps.
