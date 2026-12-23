@@ -148,6 +148,7 @@ class TestToolSetup:
             ".env.local",
             "fnox.local.toml",
             "!.scratch/**",
+            "!.worktrees/**",
             "!.claude/worktrees/**",
         ]
 

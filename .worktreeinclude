@@ -10,6 +10,7 @@ fnox.local.toml
 
 # Never copied from these folders, unless an entry of yours below names the file
 !.scratch/**
+!.worktrees/**
 !.claude/worktrees/**
 
 # Your own entries go below

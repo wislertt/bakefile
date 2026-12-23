@@ -3603,7 +3603,7 @@ class TestWorktreeInclude:
             "*.local.md\n*.local.toml\n.claude/settings.local.json\n.env\n.env.local\n"
             "fnox.local.toml\n\n"
             "# Never copied from these folders, unless an entry of yours below names the file\n"
-            "!.scratch/**\n!.claude/worktrees/**\n\n"
+            "!.scratch/**\n!.worktrees/**\n!.claude/worktrees/**\n\n"
             f"{REPO_BLOCK}"
         )
         assert include.read_text() == f"{written}certs/dev.pem\n"
@@ -3659,6 +3659,8 @@ class TestWorktreeInclude:
         left_out = {
             ".scratch/.env",
             ".scratch/task/notes.local.md",
+            ".worktrees/fix/.env",
+            ".worktrees/fix/app.local.toml",
             ".claude/worktrees/fix/.env",
             ".claude/worktrees/fix/app.local.toml",
         }
@@ -3672,11 +3674,9 @@ class TestWorktreeInclude:
 
         assert _listed_by_worktree_include(project) == local_files
 
-        include.write_text(f"{include.read_text()}.scratch/.env\n.claude/worktrees/fix/.env\n")
-        assert _listed_by_worktree_include(project) == local_files | {
-            ".scratch/.env",
-            ".claude/worktrees/fix/.env",
-        }
+        named = {".scratch/.env", ".worktrees/fix/.env", ".claude/worktrees/fix/.env"}
+        include.write_text("".join([include.read_text(), *(f"{name}\n" for name in sorted(named))]))
+        assert _listed_by_worktree_include(project) == local_files | named
 
 
 SHA_1 = "1" * 40

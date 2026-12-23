@@ -33,11 +33,12 @@ class _LintSpace(_MigrationsSpace):
         ]
         for file, value in wrong:
             found = "is missing" if value is None else f"is {value!r}"
-            fix = (
-                "run `bake setup-dev` to add it"
-                if value is None
-                else "change one of the two by hand"
-            )
+            if value is not None:
+                fix = "change one of the two by hand"
+            elif file.added_by_setup_dev:
+                fix = "run `bake setup-dev` to add it"
+            else:
+                fix = "add it by hand"
             console.error(
                 f"{file.path.as_posix()}: {file.key} {found}, but release_age_days = "
                 f"{self.release_age_days} needs {file.wanted!r}: {fix}",

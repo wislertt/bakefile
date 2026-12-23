@@ -10,8 +10,10 @@ from toml_sort.cli import cli as toml_sort
 
 from bake import Context, context
 from bake.ui.logger import strip_ansi
+from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.misc import RenovateSpace
+from bakelib.spaces.misc.renovate import RENOVATE_CONFIG
 from bakelib.spaces.node import BunSpace, NpmSpace
 from bakelib.spaces.python import PythonSpace
 from bakelib.spaces.rust import RustSpace
@@ -300,6 +302,31 @@ def test_a_failed_relock_puts_the_file_and_its_lock_back_so_the_next_run_locks_a
     assert not lint(tool.space)
 
 
+@pytest.mark.parametrize("target_existed", [True, False], ids=["target-existed", "dangling"])
+@pytest.mark.parametrize("replaced", [True, False], ids=["link-replaced", "link-written-through"])
+def test_a_failed_relock_keeps_symlinks_and_puts_their_targets_back(
+    target_existed: bool, replaced: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    links = {".npmrc": "shared-npmrc", "package-lock.json": "shared-lock"}
+    for link, target in links.items():
+        Path(link).symlink_to(target)
+        if target_existed:
+            write(target, "old\n")
+    before = files()
+
+    def run(_self: Context, _cmd: str, **_kwargs: object) -> None:
+        for link in links:
+            if replaced:
+                Path(link).unlink()
+            write(link, "new\n")
+        raise typer.Exit(1)
+
+    monkeypatch.setattr(Context, "run", run)
+    assert exit_code(lambda: setup_dev(NpmSpace)) == 1
+    assert {link: Path(link).readlink().as_posix() for link in links} == links
+    assert files() == before
+
+
 def test_a_failed_relock_puts_a_script_and_its_lock_back(monkeypatch: pytest.MonkeyPatch) -> None:
     Path("pyproject.toml").unlink()
     script = write("bakefile.py", SCRIPT)
@@ -541,6 +568,33 @@ def test_lint_reads_the_top_level_renovate_delay(text: str, code: int | None) ->
         bake_manage_content = True
 
     assert (lint(ManagedRenovateSpace) or None) == code
+
+
+class SyncedRenovateSpace(RenovateSpace):
+    bake_manage_content = True
+
+
+class DetachedRenovateSpace(SyncedRenovateSpace):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        return {**files, RENOVATE_CONFIG: files[RENOVATE_CONFIG].detach()}
+
+
+@pytest.mark.parametrize(
+    ("space", "fix"),
+    [
+        (SyncedRenovateSpace, "run `bake setup-dev` to add it"),
+        (DetachedRenovateSpace, "add it by hand"),
+    ],
+    ids=["synced", "detached"],
+)
+def test_lint_names_setup_dev_for_a_missing_renovate_delay_unless_the_file_is_detached(
+    space: type[BaseSpace], fix: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(RENOVATE_CONFIG, "{\n}\n")
+    assert lint(space) == 1
+    output = " ".join(strip_ansi("".join(capsys.readouterr())).split())
+    assert f"minimumReleaseAge is missing, but release_age_days = 1 needs '1 day': {fix} " in output
 
 
 @pytest.mark.parametrize(

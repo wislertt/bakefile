@@ -36,6 +36,10 @@ class ReleaseAgeFile(ABC):
     @abstractmethod
     def key(self) -> str: ...
 
+    @property
+    def added_by_setup_dev(self) -> bool:
+        return True
+
     @abstractmethod
     def _value_in(self, text: str) -> object | None: ...
 
@@ -64,24 +68,34 @@ class WritableReleaseAgeFile(ReleaseAgeFile):
         self.path.write_bytes(written.replace("\n", newline).encode(self.encoding))
 
     def add_line_and_relock(self) -> None:
+        links = {path: path.readlink() for path in self._paths() if path.is_symlink()}
         before = self._contents()
         try:
             self.add_line()
             self.relock()
         except BaseException:
             # a kept line would look done to the next run, which would then never re-lock
-            after = self._contents()
-            for path in after.keys() - before.keys():
-                path.unlink()
-            for path, content in before.items():
-                if after.get(path) != content:
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(content)
+            self._restore(links, before)
             raise
 
+    def _restore(self, links: dict[Path, Path], before: dict[Path, bytes]) -> None:
+        for link, target in links.items():
+            if not link.is_symlink():
+                link.unlink(missing_ok=True)
+                link.symlink_to(target)
+        after = self._contents()
+        for path in after.keys() - before.keys():
+            (path.resolve() if path in links else path).unlink()
+        for path, content in before.items():
+            if after.get(path) != content:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+
+    def _paths(self) -> list[Path]:
+        return [self.path, *self.locks()]
+
     def _contents(self) -> dict[Path, bytes]:
-        paths = [self.path, *self.locks()]
-        return {path: path.read_bytes() for path in paths if path.is_file()}
+        return {path: path.read_bytes() for path in self._paths() if path.is_file()}
 
 
 @dataclass(frozen=True)
@@ -168,9 +182,15 @@ class NpmrcReleaseAge(WritableReleaseAgeFile):
 
 @dataclass(frozen=True)
 class RenovateReleaseAge(ReleaseAgeFile):
+    synced: bool
+
     @property
     def key(self) -> str:
         return _RENOVATE_KEY
+
+    @property
+    def added_by_setup_dev(self) -> bool:
+        return self.synced
 
     def _value_in(self, text: str) -> object | None:
         # a package rule may hold its own delay, so only the top level counts

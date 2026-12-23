@@ -20,6 +20,7 @@ class RenovateSpace(BaseSpace):
 
     def _get_release_age_files(self, days: int) -> list[ReleaseAgeFile]:
         files = super()._get_release_age_files(days)
-        if RENOVATE_CONFIG not in self._get_managed_files():
+        if (config := self._get_managed_files().get(RENOVATE_CONFIG)) is None:
             return files
-        return [*files, RenovateReleaseAge(Path(RENOVATE_CONFIG), in_days(days))]
+        age = RenovateReleaseAge(Path(RENOVATE_CONFIG), in_days(days), synced=not config.detached)
+        return [*files, age]
