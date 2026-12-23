@@ -404,3 +404,13 @@ class TestOnlyPublishedReleasesAreTrusted:
         config = tmp_path / "mise.toml"
         config.write_text(f'[settings]\nminimum_release_age = "{age}"\n')
         assert needs_trust_only_for_bake_settings(config) is trusted
+
+    @pytest.mark.parametrize(
+        "text", ['settings = "x"\n', f'tools = "x"\n{SETTINGS}'], ids=["settings", "tools"]
+    )
+    def test_a_config_with_a_value_for_a_table_is_not_trusted(
+        self, text: str, tmp_path: Path
+    ) -> None:
+        config = tmp_path / "mise.toml"
+        config.write_text(text)
+        assert needs_trust_only_for_bake_settings(config) is False

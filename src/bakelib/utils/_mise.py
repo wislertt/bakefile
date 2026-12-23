@@ -72,7 +72,9 @@ def needs_trust_only_for_bake_settings(config: Path) -> bool:
         tables = tomllib.loads(config.read_text(encoding="utf-8"))
     except ValueError:
         return False
-    settings = tables.get("settings", {})
+    settings, tools = tables.get("settings", {}), tables.get("tools", {})
+    if not isinstance(settings, dict) or not isinstance(tools, dict):
+        return False
     allowed = {MISE_RELEASE_AGE, MISE_VERSION_FILE_TOOLS}
     if not tables.keys() <= {"tools", "settings"} or not settings or settings.keys() - allowed:
         return False
@@ -80,7 +82,7 @@ def needs_trust_only_for_bake_settings(config: Path) -> bool:
         return False
     if not _matches(_RELEASE_AGE, settings.get(MISE_RELEASE_AGE, "1d")):
         return False
-    return all(_is_published_release(*tool) for tool in tables.get("tools", {}).items())
+    return all(_is_published_release(*tool) for tool in tools.items())
 
 
 def _is_published_release(name: str, versions: object) -> bool:
