@@ -761,7 +761,7 @@ MANAGED_STEPS = {**BASE_STEPS, "managed-content-sync": ("project", "pre", *ALONE
     [
         (BaseSpace, BASE_STEPS),
         (ManagedSpace, MANAGED_STEPS),
-        (PythonSpace, {**BASE_STEPS, "uv-python-upgrade": ("tools", "tools", *PARALLEL)}),
+        (PythonSpace, {**BASE_STEPS, "uv-python-install": ("tools", "tools", *PARALLEL)}),
         (RustSpace, {**BASE_STEPS, "rustup": ("tools", "tools", True, False, "rustup")}),
         (SubmodulesSpace, {**BASE_STEPS, "submodules-sync": ("tools", "tools", *PARALLEL)}),
         (NpmSpace, BASE_STEPS),
@@ -811,7 +811,7 @@ SETUP_DEV_PLAN = [
     "brew-cleanup platform - brew yes",
     "mise platform - brew yes",
     "tools mise-tools tools - - yes",
-    "┌ uv-python-upgrade tools - - yes",
+    "┌ uv-python-install tools - - yes",
     "│ rustup tools - rustup yes",
     "└ submodules-sync tools - - yes Check out the git submodules at their pinned commits",
     "project clean project - - yes Remove gitignored files but the default excludes",

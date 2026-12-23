@@ -366,7 +366,7 @@ class PythonSpace(BaseSpace):
 
     def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         install = SetupDevStep(self._install_python, tier="tools", at="tools", parallel=True)
-        return super()._get_setup_dev_steps(**options).add({"uv-python-upgrade": install})
+        return super()._get_setup_dev_steps(**options).add({"uv-python-install": install})
 
     def _install_python(self) -> None:
         self.ctx.run("uv python install", cwd=project_cwd(self._uv_root()))

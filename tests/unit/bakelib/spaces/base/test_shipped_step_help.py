@@ -46,6 +46,7 @@ TOOL_NAMED = {
     "mise",
     "mise-tools",
     "mise-upgrade",
+    "uv-python-install",
     "uv-python-upgrade",
     "uv-tool-upgrade",
     "uv-upgrade",

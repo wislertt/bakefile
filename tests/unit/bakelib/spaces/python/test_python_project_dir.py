@@ -157,7 +157,7 @@ class TestSubfolderProject:
         self, project: Path, runs: list[Run]
     ) -> None:
         with context(chdir=project, dry_run=True):
-            SubfolderSpace().setup_dev(no_tiers=True, include=["uv-python-upgrade"])
+            SubfolderSpace().setup_dev(no_tiers=True, include=["uv-python-install"])
 
         assert runs == [Run("uv python install", "python")]
 
