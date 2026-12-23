@@ -6,7 +6,7 @@ This directory contains the test suite for the bakefile project.
 
 ```
 tests/
-├── unit/              # Fast unit tests
+├── unit/              # Fast unit tests, mostly mocked
 │   ├── _bake_launcher/  # Launcher tests (mocked, no subprocess)
 │   ├── bake/         # Bake-specific tests
 │   │   ├── bakebook/
@@ -38,12 +38,14 @@ tests/
 
 Pick the suite by what the test runs for real, not by the area it covers:
 
-| Suite                | Runs for real                                                                                                                                                                                                                 | Time per test       | Where it runs                                  |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------------- |
-| `tests/unit/`        | Nothing outside the test process: subprocess and tools mocked                                                                                                                                                                 | Well under a second | `bake test`, every PR, full matrix             |
-| `tests/integration/` | Real `bake`, `bakefile` or Python processes, and local tools (uv, git) on a temp fixture or the repo's own environment                                                                                                        | Under 10 seconds    | `bake test-integration`, every PR, full matrix |
-| `tests/e2e/`         | A whole user workflow, or an environment built from an empty uv cache: an example project through `setup-dev -f` and `update -f` (mise tools, uv Python installs), the built wheel's wrappers, a release downloaded from PyPI | Minutes are fine    | `bake test-e2e`, every PR, full matrix         |
+| Suite                | Runs for real                                                                                                                                                                                                                                       | Time per test       | Where it runs                                  |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------------- |
+| `tests/unit/`        | The code under test in the test process, with subprocesses mocked by default. A test may start a local tool (uv, mise, `bakefile`) on its own temp folder when that is only its setup or one step of the code it covers. No network beyond loopback | Well under a second | `bake test`, every PR, full matrix             |
+| `tests/integration/` | Real `bake`, `bakefile` or Python processes, and local tools (uv, git) on a temp fixture or the repo's own environment                                                                                                                              | Under 10 seconds    | `bake test-integration`, every PR, full matrix |
+| `tests/e2e/`         | A whole user workflow, or an environment built from an empty uv cache: an example project through `setup-dev -f` and `update -f` (mise tools, uv Python installs), the built wheel's wrappers, a release downloaded from PyPI                       | Minutes are fine    | `bake test-e2e`, every PR, full matrix         |
 
+- A test whose subject is what a real tool does (which environment uv builds, which keys `mise list` prints) belongs in integration. It stays in unit only when no other unit test covers a line of `src/` it runs, since only unit tests run under coverage.
+- The `no_network` fixture refuses network access in the unit test process only. It cannot see a command the test starts, so a real `uv add` or `uv lock` there can still reach PyPI: mock it, or move the test to integration, unless the coverage rule above keeps it.
 - A test that needs more than about 10 seconds, or that changes machine-wide tools (brew, mise, rustup), belongs in e2e. Split it if only part of it is slow.
 - A test that talks to a service we do not run (a package registry's upload endpoint) is e2e, and its assertions must show the service refused the request, so a test can never change anything there.
 - All three suites run under pytest-xdist (`-n auto`), so each test works in its own `tmp_path` or sandbox and never in shared state.
@@ -53,9 +55,9 @@ Pick the suite by what the test runs for real, not by the area it covers:
 
 **Characteristics:**
 
-- Use mocks to avoid subprocess calls
+- Use mocks to avoid subprocess calls; some tests still start a local tool, as the table above allows
 - Test logic in isolation
-- No external dependencies
+- No network beyond loopback in the test process, which `no_network` enforces
 
 **When to write unit tests:**
 
@@ -178,6 +180,7 @@ The modules of `tests/utils/` whose use the name does not show:
 - `bakefiles/run_summary.py` - The `bakefile.py` the run summary tests copy into a temp project and run through `run_cli`
 - `text_encoding.py` - `calls_without_encoding`: the lines of a Python source that read or write text with no `encoding=`, which `tests/unit/test_text_encoding.py` runs over `src/`. `refuse_default_encoding_for_non_ascii`, on for every suite: `Path.read_text()` or `write_text()` with no `encoding=` fails a test when the text is not ASCII, since it would fail on Windows before Python 3.15. It sees calls in the test process only
 - `sync.py` - `in_project`, `files_of` and `sync_error`: run a managed-content sync in a temp project, and read the error of one that must fail and change no file (only `bake.lock` with `records_edits=True`)
+- `uv.py` - `synced` and `failed`: the result of a `uv sync` that names a script environment's Python, and of a uv command that fails, for a mocked `run_uv`
 - `startup_trace.py` - `run_traced`, `TracedRun` and `installed_command`: run an installed command with the startup trace on and read the trace
 - `startup_e2e.py` - The end-to-end startup harness: `sandbox`, `own_sandbox`, `run_cell`, `interrupt_cell`, the builders and environment-state helpers, `ubuntu_only`, the built wheel (`built_bakefile`, `build_bakefile`), the version pair helpers (`release_versions`, `last_release_wheel`, `wheel_version`, `build_release_wrappers`) and the wall time summary
 - `stepped.py` - What the stepped command tests share: the test Spaces (`SteppedSpace` with echo-only lint, setup-dev and update steps, `MarkerSpace` with `MarkerFirst`, `MarkerAfterStack` and the `BOTH_ORDERS` parametrisation for both base orders, `ManagedSpace` and `ManagedPythonSpace` (managed content on), `PlatformSpace`, `ConfiguredDvcSpace`), the readers of what a run printed (`commands_ran`, `step_rows`, `padded_step_rows`, `plain_text`), and `failing`, `invoke`, `standalone_bakefile` and `NoLive`
