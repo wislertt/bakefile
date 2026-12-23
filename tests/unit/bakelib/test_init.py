@@ -37,6 +37,7 @@ EXPORTS = {
     "DeployJob",
     "CiVars",
     "CleanUtils",
+    "DesignPrinciplesFactory",
     "DevEnvBakebook",
     "DvcSpace",
     "EnvBakebook",
