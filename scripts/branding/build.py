@@ -15,7 +15,7 @@ OG_LOCKUP_W = 620
 OG_TAG_W = 760
 OG_GAP = 64
 TOUCH = 180
-# the mark fills 65% of the touch icon, inside the corners iOS rounds off
+# keeps the mark inside the corners iOS rounds off
 TOUCH_VIEW = 80
 
 CONTRAST = [
@@ -60,11 +60,10 @@ def og_card(mode):
     lockup, lw, lh = brand.lockup_parts(mode)
     scale = OG_LOCKUP_W / lw
     rec, (x0, y0, x1, y1), _ = brand.text(brand.TAGLINE, brand.TAG_FONT, 100)
-    tag = OG_TAG_W / (x1 - x0)
-    top = (OG_H - (lh * scale + OG_GAP + (y1 - y0) * tag)) / 2
-    tag_x = (OG_W - OG_TAG_W) / 2 - x0 * tag
-    tag_y = top + lh * scale + OG_GAP - y0 * tag
-    # the glow ends before the card edge, so the docs hero meets the page colour
+    tag_scale = OG_TAG_W / (x1 - x0)
+    top = (OG_H - (lh * scale + OG_GAP + (y1 - y0) * tag_scale)) / 2
+    tag_x = (OG_W - OG_TAG_W) / 2 - x0 * tag_scale
+    tag_y = top + lh * scale + OG_GAP - y0 * tag_scale
     body = (
         '<defs><radialGradient id="glow" cx="0.5" cy="0.45" r="0.75">'
         f'<stop offset="0" stop-color="{colours["glow"]}"/>'
@@ -73,7 +72,7 @@ def og_card(mode):
         f'<rect width="{OG_W}" height="{OG_H}" fill="url(#glow)"/>'
         f'<g transform="translate({brand.num((OG_W - OG_LOCKUP_W) / 2)} {brand.num(top)}) '
         f'scale({brand.num(scale)})">{lockup}</g>'
-        f'<path d="{brand.text_path(rec, tag_x, tag_y, tag)}" fill="{colours["ink_soft"]}"/>'
+        f'<path d="{brand.text_path(rec, tag_x, tag_y, tag_scale)}" fill="{colours["ink_soft"]}"/>'
     )
     return brand.svg((0, 0, OG_W, OG_H), body, "bakefile")
 

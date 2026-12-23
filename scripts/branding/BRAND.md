@@ -1,10 +1,10 @@
 # bakefile brand
 
-This file holds the design decisions: the idea, the colours, the tagline and the design constants. The generators are described in [`README.md`](./README.md). Change a value in `brand.py`, rebuild, then update this file.
+This file holds the design decisions: the idea, the colours, the tagline and the design constants. [`README.md`](./README.md) describes the generators. Change a value in `brand.py`, rebuild, then update this file.
 
 ## Idea
 
-The mark is a run button that is also a slice of layer cake. The two amber layers are the shared base tasks. The red piece on top is your project. The slice lines run parallel to the lower edge of the triangle.
+The mark is a run button that is also a slice of layer cake. The two amber layers are the shared base tasks. The red piece on top is your project. The gaps run parallel to the lower edge of the triangle.
 
 "Stack your tasks, then run them" describes the mark inside the project. It is not a tagline and does not appear in public copy.
 
@@ -27,7 +27,7 @@ The brand has two hues, red and amber, on warm neutral surfaces. Contrast ratios
 | link       | `#C43D1C` | `#F6A21E` | 4.87:1 and 8.61:1       |
 
 - `ink` is the wordmark and body text. `ink-soft` is the OG card tagline and secondary text.
-- `glow` is the centre of the OG card wash. The wash ends before the card edge, so the edge is `surface`.
+- `glow` is the centre colour of the OG card background. The glow ends before the card edge, so the edge is `surface`.
 - White text on a `red-deep` button has 5.21:1.
 - `red` has 3.19:1 on the light surface and `amber` has 1.94:1. Neither is a text colour there. Use `red-deep` for links on light.
 - `red` has 5.24:1 on the dark surface. Links on dark still use `amber`, so each mode has one link colour.
@@ -59,9 +59,9 @@ All lengths are units of the 64 by 64 box of `bakefile-mark.svg`. `brand.py` hol
 ### Mark
 
 - The triangle has corners at (12, 6), (59.5, 32) and (12, 58). Its left edge sits on a whole pixel at 32, 48, 256 and 512 px.
-- Two cuts parallel to the lower edge split it into two amber layers and the red piece. Each gap is 2.3 wide.
+- Two gaps parallel to the lower edge split it into two amber layers and the red piece. Each gap is 2.3 wide.
 - Each amber layer is 8.2 thick. The red piece is three layers thick, 24.6.
-- Every corner has radius 1.3. Each piece is straight lines and circular arcs, 4 or 3 of each.
+- Every corner has radius 1.3. Each piece is straight lines and circular arcs. Each amber layer has 4 of each, the red piece 3.
 - The triangle sits 3 units right of the box centre, so its weight looks centred.
 
 ### Small drawing
@@ -91,7 +91,7 @@ All lengths are units of the 64 by 64 box of `bakefile-mark.svg`. `brand.py` hol
 
 ### Other assets
 
-- The apple touch icon is 180 px with an opaque light `surface`, because iOS puts black behind transparency. The mark fills 65% of its height.
+- The apple touch icon is 180 px with an opaque light `surface`, because iOS puts black behind transparency. The mark fills 63% of its height.
 - The OG cards are 1200 by 630. The lockup is 620 wide. The tagline is Inter Medium in `ink-soft`, 760 wide, 64 below the lockup.
 
 ## Avoid

@@ -23,17 +23,23 @@ MODES = {"light": LIGHT, "dark": DARK}
 
 BOX = 64
 MID = BOX / 2
-# the left edge sits on a whole pixel at 32, 48, 256 and 512 px
-FULL = {"left": 12, "tip": 59.5, "half": 26, "gap": 2.3, "radius": 1.3, "layers": 2, "top": 3}
-# scaled by 52/47.5 so the left edge sits on a whole pixel at 16 and 24 px
+FULL = {
+    "left": 12,
+    "tip": 59.5,
+    "half": 26,
+    "gap": 2.3,
+    "radius": 1.3,
+    "layers": 2,
+    "red_layers": 3,
+}
 SMALL = {
     "left": 8,
     "tip": 60,
-    "half": 28.463,
+    "half": 26 * 52 / 47.5,
     "gap": 4.16,
     "radius": 1.75,
     "layers": 1,
-    "top": 2.32,
+    "red_layers": 2.32,
 }
 
 WORD = "bakefile"
@@ -100,7 +106,7 @@ def slice_parts(spec):
     normal = (-half / run, -(tip - left) / run)
     height = 2 * half * (tip - left) / run
     layers, gap = spec["layers"], spec["gap"]
-    layer = (height - layers * gap) / (layers + spec["top"])
+    layer = (height - layers * gap) / (layers + spec["red_layers"])
     base = triangle[2]
     amber = [
         clip(triangle, base, normal, n * (layer + gap), n * (layer + gap) + layer)

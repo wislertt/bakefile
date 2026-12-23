@@ -27,7 +27,6 @@ html:not(.dark) .sd-hero-dark {
     display: none;
 }
 
-/* terminal preview GIF: it keeps its own navy theme, so the border matches the GIF, not the page */
 .sd-preview {
     border: 1px solid #3b6fa5;
     border-radius: 10px;

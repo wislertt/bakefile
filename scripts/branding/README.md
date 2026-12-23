@@ -29,7 +29,7 @@ The README and published PyPI pages load the lockup files by URL, and the docs s
 
 ## Rebuild
 
-Run from the repo root. `build.py` declares its dependencies inline, so [uv](https://docs.astral.sh/uv/) installs them on the fly:
+Run from the repo root. `build.py` declares its dependencies inline, so [uv](https://docs.astral.sh/uv/) installs them:
 
 ```bash
 uv run scripts/branding/build.py
