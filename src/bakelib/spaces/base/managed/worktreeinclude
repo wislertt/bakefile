@@ -2,6 +2,10 @@
 # Local files copied into new worktrees; to change them, override _get_local_files()
 {{ bakefile.local_files_section }}
 
+# Never copied from these folders, unless an entry of yours below names the file
+!.scratch/**
+!.claude/worktrees/**
+
 # Your own entries go below
 {% editable repo %}
 {% endeditable %}

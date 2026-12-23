@@ -81,7 +81,7 @@ hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
 
 [managed-content.".worktreeinclude"]
 template = "bakelib.spaces.base:worktreeinclude"
-hash = "sha256:7ca786d0842d479eb2e9c2a2d0bf24e268dc005b1a7db46ed2cc125d40649aa9"
+hash = "sha256:5a8d580a84ea4d20d31918543aca3fce4eb38c3d8880bb77401033fdcc211801"
 
 [managed-content."AGENTS.md"]
 template = "bakelib.factories:agents.md"

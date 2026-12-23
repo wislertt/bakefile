@@ -3575,6 +3575,17 @@ class LocalFileSpace(ManagedSpace):
         return super()._get_local_files() | {"sub/.env"}
 
 
+def _listed_by_worktree_include(project: Path) -> set[str]:
+    listed = subprocess.run(
+        ["git", "ls-files", "--others", "--ignored", "--exclude-from=.worktreeinclude"],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return set(listed.stdout.splitlines())
+
+
 class TestWorktreeInclude:
     def test_sync_writes_the_sorted_local_files_and_keeps_the_repo_block(
         self, ctx: Context, project: Path
@@ -3591,6 +3602,8 @@ class TestWorktreeInclude:
             "# Local files copied into new worktrees; to change them, override _get_local_files()\n"
             "*.local.md\n*.local.toml\n.claude/settings.local.json\n.env\n.env.local\n"
             "fnox.local.toml\n\n"
+            "# Never copied from these folders, unless an entry of yours below names the file\n"
+            "!.scratch/**\n!.claude/worktrees/**\n\n"
             f"{REPO_BLOCK}"
         )
         assert include.read_text() == f"{written}certs/dev.pem\n"
@@ -3631,6 +3644,39 @@ class TestWorktreeInclude:
 
         assert samples.keys() == ManagedSpace()._get_local_files()
         assert set(ignored) == set(samples.values())
+
+    def test_git_lists_no_file_in_scratch_or_a_worktree_until_the_repo_block_names_it(
+        self, ctx: Context, project: Path
+    ) -> None:
+        local_files = {
+            ".env",
+            ".env.local",
+            "app.local.toml",
+            "notes.local.md",
+            "fnox.local.toml",
+            ".claude/settings.local.json",
+        }
+        left_out = {
+            ".scratch/.env",
+            ".scratch/task/notes.local.md",
+            ".claude/worktrees/fix/.env",
+            ".claude/worktrees/fix/app.local.toml",
+        }
+        for name in local_files | left_out:
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text("x\n")
+        include = project / ".worktreeinclude"
+        with ctx:
+            ManagedSpace().managed_content_sync()
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+
+        assert _listed_by_worktree_include(project) == local_files
+
+        include.write_text(f"{include.read_text()}.scratch/.env\n.claude/worktrees/fix/.env\n")
+        assert _listed_by_worktree_include(project) == local_files | {
+            ".scratch/.env",
+            ".claude/worktrees/fix/.env",
+        }
 
 
 SHA_1 = "1" * 40

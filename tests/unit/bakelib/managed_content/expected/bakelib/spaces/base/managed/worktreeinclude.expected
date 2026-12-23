@@ -8,4 +8,8 @@
 .env.local
 fnox.local.toml
 
+# Never copied from these folders, unless an entry of yours below names the file
+!.scratch/**
+!.claude/worktrees/**
+
 # Your own entries go below
