@@ -12,11 +12,11 @@ The mark is a run button that is also a slice of layer cake. The two amber layer
 
 The brand has two hues, red and amber, on warm neutral surfaces. Contrast ratios are WCAG 2 ratios that `build.py` prints.
 
-| Name       | Value     | Role                                                                    |
-| ---------- | --------- | ----------------------------------------------------------------------- |
-| `red`      | `#EE5A36` | The top piece of the mark. Graphics only.                               |
-| `amber`    | `#F6A21E` | The two layers of the mark. Links and active items on the dark surface. |
-| `red-deep` | `#C43D1C` | Links and active items on the light surface. Button fill in both modes. |
+| Name       | Value     | Role                                                        |
+| ---------- | --------- | ----------------------------------------------------------- |
+| `red`      | `#EE5A36` | The top piece of the mark. Graphics only.                   |
+| `amber`    | `#F6A21E` | The two layers of the mark. The accent on the dark surface. |
+| `red-deep` | `#C43D1C` | The accent on the light surface. Button fill in both modes. |
 
 | Role       | Light     | Dark      | Contrast on its surface |
 | ---------- | --------- | --------- | ----------------------- |
@@ -24,15 +24,15 @@ The brand has two hues, red and amber, on warm neutral surfaces. Contrast ratios
 | `glow`     | `#FFFFFF` | `#1F2027` |                         |
 | `ink`      | `#2B1B12` | `#FFF3E2` | 15.50:1 and 16.34:1     |
 | `ink-soft` | `#6B574B` | `#B8AC9F` | 6.36:1 and 8.04:1       |
-| link       | `#C43D1C` | `#F6A21E` | 4.87:1 and 8.61:1       |
+| accent     | `#C43D1C` | `#F6A21E` | 4.87:1 and 8.61:1       |
 
-- `ink` is the wordmark and body text. `ink-soft` is the OG card tagline and secondary text.
+- `ink` is the wordmark, headings and body text. The accent marks active items and links. `ink-soft` is the OG card tagline and secondary text.
 - `glow` is the centre colour of the OG card background. The glow ends before the card edge, so the edge is `surface`.
 - White text on a `red-deep` button has 5.21:1.
-- `red` has 3.19:1 on the light surface and `amber` has 1.94:1. Neither is a text colour there. Use `red-deep` for links on light.
-- `red` has 5.24:1 on the dark surface. Links on dark still use `amber`, so each mode has one link colour.
+- `red` has 3.19:1 on the light surface and `amber` has 1.94:1. Neither is a text colour there: use `red-deep`.
+- `red` has 5.24:1 on the dark surface. The accent on dark is still `amber`, so each mode has one accent.
 - The full-colour mark is the same on both surfaces. Only the wordmark changes colour.
-- `docs/site/docs.json` maps `colors.primary` and `colors.dark` to `red-deep`, `colors.light` to `amber`, and `background.color` to the two surfaces. `docs/site/custom.css` sets body text to `ink`.
+- `docs/site/docs.json` and `docs/site/custom.css` apply these colours to the docs site.
 
 ## Tagline
 
