@@ -161,6 +161,35 @@ def test_setup_dev_keeps_crlf_line_endings(tool: Tool, runs: list[Run]) -> None:
 
 
 @pytest.mark.parametrize(
+    ("name", "before", "hinted"),
+    [
+        ("mise", "[tools]\n", True),
+        ("dot-mise", "[tools]\n", True),
+        ("mise", "[settings]\njobs = 2\n", False),
+        ("uv", PROJECT, False),
+    ],
+    ids=["first-setting", "first-setting-dot-mise", "other-setting", "other-tool"],
+)
+def test_setup_dev_says_to_run_mise_trust_only_after_the_first_mise_setting(
+    name: str, before: str, hinted: bool, runs: list[Run], capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ = runs
+    tool = TOOLS[name]
+    write(tool.path, before)
+    setup_dev(tool.space, dry_run=True)
+    assert "mise trust" not in "".join(capsys.readouterr())
+
+    setup_dev(tool.space)
+    printed = " ".join(strip_ansi("".join(capsys.readouterr())).split())
+    hint = f"Run `mise trust` to use mise by hand here: it asks for trust now that {tool.path}"
+    assert (hint in printed) == hinted
+    assert ("mise trust" in printed) == hinted
+
+    setup_dev(tool.space)
+    assert "mise trust" not in "".join(capsys.readouterr())
+
+
+@pytest.mark.parametrize(
     ("name", "text"),
     [
         ("npm", "min-release-age=1\n"),

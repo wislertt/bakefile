@@ -1,5 +1,6 @@
 import subprocess
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ from bake import Context
 class Run:
     cmd: str
     cwd: str | None = None
+    env: Mapping[str, str | None] | None = field(default=None, compare=False)
 
 
 def record_runs(monkeypatch: pytest.MonkeyPatch, stdout: str = "") -> list[Run]:
@@ -21,7 +23,8 @@ def record_runs(monkeypatch: pytest.MonkeyPatch, stdout: str = "") -> list[Run]:
         _ = self
         text = cmd if isinstance(cmd, str) else " ".join(map(str, cmd))
         cwd = kwargs.get("cwd")
-        recorded.append(Run(text, None if cwd is None else Path(cwd).as_posix()))
+        path = None if cwd is None else Path(cwd).as_posix()
+        recorded.append(Run(text, path, env=kwargs.get("env")))
         return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=stdout, stderr="")
 
     monkeypatch.setattr(Context, "run", record)

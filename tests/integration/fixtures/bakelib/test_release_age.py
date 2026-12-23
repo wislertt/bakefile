@@ -17,6 +17,7 @@ import pytest
 
 from bake import Context, context
 from bakelib.spaces.python import PythonSpace
+from bakelib.utils._mise import local_mise_tools
 
 TOOL = "early-tool"
 DEPENDENCY = "early-dep"
@@ -203,3 +204,26 @@ def test_a_mise_pipx_upgrade_by_flag_survives_the_next_update(ctx: Context) -> N
     space._upgrade_mise_tools()
     space._check_release_age()
     assert mise_locked() == [NEW]
+
+
+@pytest.fixture
+def untrusted_ctx(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> Context:
+    # mise trusts every config in CI
+    for name in ("CI", "GITHUB_ACTIONS", "CONTINUOUS_INTEGRATION", "MISE_TRUSTED_CONFIG_PATHS"):
+        monkeypatch.delenv(name, raising=False)
+    return ctx
+
+
+def test_bake_locks_after_adding_the_first_mise_setting_and_records_no_trust(
+    untrusted_ctx: Context, tmp_path: Path
+) -> None:
+    Path("mise.toml").write_text(f'[tools]\n"{PIPX_TOOL}" = "latest"\n')
+    space = OneDaySpace()
+    space.setup_dev(no_tiers=True, include=["release-age"])
+    assert mise_locked() == [OLD]
+    assert local_mise_tools(untrusted_ctx) == {PIPX_TOOL}
+
+    by_hand = untrusted_ctx.run("mise lock --check", check=False, capture_output=True)
+    assert by_hand.returncode != 0
+    assert "not trusted" in by_hand.stderr
+    assert not (tmp_path / "mise-state" / "trusted-configs").exists()

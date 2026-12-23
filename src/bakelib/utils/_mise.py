@@ -1,15 +1,23 @@
 import json
+import os
 import re
 import shutil
+import tomllib
 from collections.abc import Set as AbstractSet
 from pathlib import Path
+from typing import Any
 
 import typer
+from typing_extensions import Unpack
 
 from bake import Context, console
+from bake.ui.run import StrOrNoneCompletedProcess
+from bake.ui.run.main import RunKwargs
 
 MISE_CONFIGS = (".mise.toml", "mise.toml")
 MISE_LOCK = "mise.lock"
+MISE_RELEASE_AGE = "minimum_release_age"
+_TRUSTED_PATHS = "MISE_TRUSTED_CONFIG_PATHS"
 NPM_BACKEND_PREFIX = "npm:"
 NODE = "node"
 NODE_SPEC = f"{NODE}@lts"
@@ -30,11 +38,33 @@ def mise_config() -> Path | None:
     return next((Path(config) for config in MISE_CONFIGS if Path(config).exists()), None)
 
 
+def mise_settings() -> dict[str, Any]:
+    config = mise_config()
+    if config is None:
+        return {}
+    try:
+        return tomllib.loads(config.read_text(encoding="utf-8")).get("settings", {})
+    except ValueError:
+        # mise names the bad line itself when bake runs it
+        return {}
+
+
+def run_mise(
+    ctx: Context, command: str, *, capture_output: bool = False, **kwargs: Unpack[RunKwargs]
+) -> StrOrNoneCompletedProcess:
+    config = mise_config()
+    # mise refuses a config with the line bake adds; trusted here for this command only
+    if config is not None and MISE_RELEASE_AGE in mise_settings():
+        trusted = [os.environ.get(_TRUSTED_PATHS), str(config.absolute())]
+        kwargs["env"] = {_TRUSTED_PATHS: os.pathsep.join(filter(None, trusted))}
+    return ctx.run(f"mise {command}", capture_output=capture_output, **kwargs)
+
+
 def check_mise_lock(ctx: Context) -> None:
     if mise_config() is None:
         return
     # mise lock and mise upgrade only warn about a tool they could not lock in full
-    result = ctx.run("mise lock --check", check=False)
+    result = run_mise(ctx, "lock --check", check=False)
     if result is not None and result.returncode != 0:
         console.error(
             f"CI cannot install {MISE_LOCK}: `mise lock --check` rejects it. A tool published "
@@ -46,7 +76,7 @@ def check_mise_lock(ctx: Context) -> None:
 
 
 def lock_mise_tools(ctx: Context) -> None:
-    ctx.run("mise lock")
+    run_mise(ctx, "lock")
     check_mise_lock(ctx)
 
 
@@ -58,14 +88,14 @@ def create_missing_mise_lock(ctx: Context) -> None:
 
 def install_mise_tools(ctx: Context) -> None:
     create_missing_mise_lock(ctx)
-    ctx.run("mise install")
-    ctx.run("mise doctor")
-    ctx.run("mise list --local")
+    run_mise(ctx, "install")
+    run_mise(ctx, "doctor")
+    run_mise(ctx, "list --local")
 
 
 def upgrade_mise_tools(ctx: Context) -> None:
     create_missing_mise_lock(ctx)
-    ctx.run("mise upgrade")
+    run_mise(ctx, "upgrade")
     check_mise_lock(ctx)
 
 
@@ -80,8 +110,9 @@ def local_mise_tools(ctx: Context) -> set[str]:
     if shutil.which("mise") is None:
         return set()
     # read-only: run even in dry-run so a preview sees the real tools
-    result = ctx.run(
-        "mise list --local --current --json",
+    result = run_mise(
+        ctx,
+        "list --local --current --json",
         stream=False,
         echo=False,
         capture_output=True,
@@ -107,4 +138,4 @@ def add_missing_mise_tools(ctx: Context, tools: AbstractSet[str]) -> None:
         return
     with ctx.step("Adding missing mise tools"):
         for tool in missing_tools:
-            ctx.run(f"mise use '{tool}'")
+            run_mise(ctx, f"use '{tool}'")

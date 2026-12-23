@@ -20,7 +20,7 @@ from bakelib.spaces.base import (
     UpdateSteps,
 )
 from bakelib.spaces.base.ci_context import CiContext
-from bakelib.utils._mise import add_missing_mise_tools, local_mise_tools
+from bakelib.utils._mise import add_missing_mise_tools, local_mise_tools, run_mise
 
 from .action_pins import bump_action_pins
 from .ci_context import GitHubActionsContext
@@ -95,7 +95,7 @@ class MoveToArbitre(Migration):
         tools = local_mise_tools(ctx)
         for tool in REPLACED_MISE_TOOLS:
             if tool in tools:
-                ctx.run(f"mise unuse {tool}")
+                run_mise(ctx, f"unuse {tool}")
         add_missing_mise_tools(ctx, ARBITRE_MISE_TOOLS)
         if _baseline_to_rename():
             console.cmd(f"mv {OLD_BASELINE} {BASELINE}")

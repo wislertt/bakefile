@@ -36,10 +36,12 @@ from bake.utils.settings import (
     PlatformType,
 )
 from bakelib.utils._mise import (
+    MISE_RELEASE_AGE,
     add_missing_mise_tools,
     install_mise_tools,
     lock_mise_tools,
     mise_config,
+    mise_settings,
     setup_mise,
     upgrade_mise_tools,
 )
@@ -222,7 +224,7 @@ class _ToolsSpace(_LintSpace):
                     f"{days}d",
                     relock=lambda: lock_mise_tools(self.ctx),
                     table=("settings",),
-                    name="minimum_release_age",
+                    name=MISE_RELEASE_AGE,
                 )
             )
         bakefile = self.ctx.obj.bakefile_path
@@ -262,8 +264,16 @@ class _ToolsSpace(_LintSpace):
             if self.ctx.dry_run:
                 console.echo(f"Would add {line} to {path}", highlight=False, markup=False)
             else:
+                first_mise_setting = file.path == mise_config() and not mise_settings()
                 file.add_line()
                 console.success(f"Added {line} to {path}", markup=False)
+                if first_mise_setting:
+                    console.echo(
+                        f"Run `mise trust` to use mise by hand here: it asks for trust now that "
+                        f"{path} has [settings]",
+                        highlight=False,
+                        markup=False,
+                    )
             file.relock()
 
     def _get_install_commands(self) -> list[str]:
