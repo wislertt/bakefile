@@ -7,7 +7,7 @@
 - `setup-example` sets up bakefile's own `examples/python-package` from a copy.
 - `setup-clean` sets up the same example in a container that holds only git and mise, with plain `setup-dev` and `-f`.
 - `setup-downstream` sets up a fresh clone of a real downstream (leetcode-py).
-- `setup-rust` sets up a fresh clone of a Rust downstream (zerv), as a contributor with only mise does.
+- `setup-rust` sets up a fresh clone of a Rust downstream (zerv), as a contributor with only mise and a C compiler does.
 - `setup-release-age` shows the lines `release_age_days` adds to each tool's config file, and when mise asks for trust.
 
 ## How to get to it (user POV)
@@ -30,7 +30,7 @@ Preconditions:
 - **Keep an existing value.** Add `minimum_release_age = "3d"` under `[settings]` in `.mise.toml` and run the preview again. It prints `Kept [settings] minimum_release_age = '3d' in .mise.toml: release_age_days = 1 needs '1d'`, and no `mise lock`.
 - **mise trust.** Run `unset MISE_TRUSTED_CONFIG_PATHS` in this shell, then `bake lint --no-tiers --include pending-migrations`, which makes bake run `mise list`. It fails with `are not trusted` and names `mise trust`, since `.mise.toml` holds other settings. Replace `.mise.toml` with a `[settings]` of only `minimum_release_age = "1d"` and a `[tools]` of only `uv = "latest"`: the same command passes, while `mise ls --local` by hand is still refused. No `trusted-configs` folder appears in `$RUN/home/.local/state/mise` that was not there before.
 - **Undo.** Run `git restore bakefile.py .mise.toml`, and start the next drive in a fresh shell, which sets the trust again.
-- **Rust clone.** In a fresh shell run `. "$RUN/env.sh" && git clone https://github.com/wislertt/zerv "$RUN/zerv" && cd "$RUN/zerv"`, then `uv add --dev --no-sync "bakefile @ $(cat "$RUN/wheel.txt")"` (no `[lib]`: it pulls in the published `zerv-version`, a circular dependency). `mise ls --local` is refused, since `env.sh` trusts leetcode-py alone, so run `mise trust` as a contributor does. Then `bake setup-dev -v > "$RUN/evidence/setup-rust.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/setup-rust.log"`. Exit code `0`, with a `✓` row for `rustup`; `rustup show home` prints `$RUN/home/.rustup`.
+- **Rust clone.** In a fresh shell run `. "$RUN/env.sh" && git clone https://github.com/wislertt/zerv "$RUN/zerv" && cd "$RUN/zerv"`, then `uv add --dev --no-sync "bakefile @ $(cat "$RUN/wheel.txt")"` (no `[lib]`: it pulls in the published `zerv-version`, a circular dependency). `mise ls --local` is refused, since `env.sh` trusts leetcode-py alone, so run `mise trust` as a contributor does. Then `bake setup-dev -v > "$RUN/evidence/setup-rust.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/setup-rust.log"`. Exit code `0`, with no `rustup` row: `mise-tools` installs Rust. `.mise.toml` no longer lists `aqua:rust-lang/rustup`, `mise ls --local rust` names `rust-toolchain.toml` as the source, `cargo --version` prints the version pinned there, and `rustup show home` prints `$RUN/home/.rustup`.
 
 ## Gotchas
 
