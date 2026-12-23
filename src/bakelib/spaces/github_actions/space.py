@@ -120,6 +120,7 @@ class GitHubActionsSpace(BaseSpace, CiVars):
     _kept_steps: ClassVar[str] = "arbitre and pin bumps"
     # every bakelib workflow template passes pedantic; None lets .github/arbitre.yaml decide
     arbitre_profile: ClassVar[Literal["correctness", "default", "pedantic"] | None] = "pedantic"
+    arbitre_online_strict: ClassVar[bool] = True
 
     def _get_ci_context(self) -> CiContext:
         return GitHubActionsContext() if bake_settings.github_actions else super()._get_ci_context()
@@ -145,9 +146,7 @@ class GitHubActionsSpace(BaseSpace, CiVars):
             .add(
                 {
                     "arbitre": LintStep(self._arbitre, tier="fast", at="check", parallel=True),
-                    "arbitre-online": LintStep(
-                        lambda: self._arbitre("--online"), at="check", parallel=True
-                    ),
+                    "arbitre-online": LintStep(self._arbitre_online, at="check", parallel=True),
                 }
             )
         )
@@ -156,6 +155,10 @@ class GitHubActionsSpace(BaseSpace, CiVars):
         # --profile overrides the config file's profile, so pass it only when set
         profile = ["--profile", self.arbitre_profile] if self.arbitre_profile else []
         self.ctx.run(" ".join(["arbitre", *profile, *flags]))
+
+    def _arbitre_online(self) -> None:
+        strict = bake_settings.ci and self.arbitre_online_strict
+        self._arbitre("--online=strict" if strict else "--online")
 
     def _actions_up(self):
         # Separate method for overriding - subclasses can customize the command
