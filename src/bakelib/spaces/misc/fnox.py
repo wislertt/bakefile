@@ -4,13 +4,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, ClassVar
 
-from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
 
 from bake import command
 from bake._params import fast_option
 from bake.ui import console
 from bake.utils.exceptions import BakebookError
+from bakelib._settings_sources import ExcludeFieldSource
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import utils as cache_utils
 from bakelib.refreshable_cache.cache import EntryStatus, MemoryCache
@@ -51,18 +51,6 @@ class _Candidate:
     source: SeedSource
 
 
-class _WithoutTheAgeKeyFile(PydanticBaseSettingsSource):
-    def __init__(self, source: PydanticBaseSettingsSource) -> None:
-        super().__init__(source.settings_cls)
-        self._source = source
-
-    def get_field_value(self, field: FieldInfo, field_name: str) -> tuple[Any, str, bool]:
-        return self._source.get_field_value(field, field_name)
-
-    def __call__(self) -> dict[str, Any]:
-        return {name: value for name, value in self._source().items() if name != AGE_KEY_FILE_FIELD}
-
-
 class FnoxSpace(SecretUtils, BaseSpace):
     fnox_age_key_file: Path | None = None
 
@@ -97,7 +85,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
             init_settings,
             env_settings,
             # a repo's `.env` could name an age key of its author, who then reads each saved secret
-            _WithoutTheAgeKeyFile(dotenv_settings),
+            ExcludeFieldSource(dotenv_settings, AGE_KEY_FILE_FIELD),
             file_secret_settings,
         )
 
