@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 from collections.abc import Callable
@@ -14,6 +15,7 @@ from bakelib.utils._mise import (
     add_missing_mise_tools,
     install_mise_tools,
     lock_mise_tools,
+    needs_trust_only_for_bake_settings,
     upgrade_mise_tools,
 )
 from tests.utils.runs import record_runs
@@ -256,3 +258,147 @@ def test_a_rejected_lock_that_another_mise_lock_completes_passes(
     setup(mock_ctx)
 
     assert lock.read_text() == complete
+
+
+class TestOnlyPlainToolsAreTrusted:
+    SETTINGS = '[settings]\nminimum_release_age = "1d"\n'
+
+    def _trusts(self, tmp_path: Path, name: str, version: object) -> bool:
+        config = tmp_path / "mise.toml"
+        # a JSON string, list, number or boolean is also a TOML one
+        tool = f"{json.dumps(name)} = {json.dumps(version)}"
+        config.write_text(f"{self.SETTINGS}[tools]\n{tool}\n", encoding="utf-8")
+        return needs_trust_only_for_bake_settings(config)
+
+    @pytest.mark.parametrize(
+        "version",
+        [
+            "latest",
+            "lts",
+            "stable",
+            "beta",
+            "nightly",
+            "nightly-2026-12-01",
+            "1",
+            "1.7.1",
+            "v1.2.3",
+            "1.2.3-rc.1+build_5",
+            ["1.7", "latest"],
+        ],
+        ids=repr,
+    )
+    def test_a_plain_version_is_trusted(self, version: object, tmp_path: Path) -> None:
+        assert self._trusts(tmp_path, "uv", version)
+
+    @pytest.mark.parametrize(
+        "version",
+        [
+            "path:./evil",
+            "path:/tmp/evil",
+            "PATH:./evil",
+            " path:./evil",
+            "1.2.3 path:./evil",
+            "ref:main",
+            "rev:abc123",
+            "tag:v1",
+            "branch:main",
+            "prefix:1.2",
+            "sub-1:latest",
+            "file:evil",
+            "https://example.invalid/x",
+            "./evil",
+            "../evil",
+            "/tmp/evil",
+            "~/evil",
+            "1/../../evil",
+            "1\\evil",
+            "main",
+            "system",
+            "latest\n",
+            "-1",
+            "\u0661.2",
+            "",
+            1,
+            True,
+            ["1.7", "path:./evil"],
+            [["1.7"]],
+        ],
+        ids=repr,
+    )
+    def test_any_other_version_is_refused(self, version: object, tmp_path: Path) -> None:
+        assert not self._trusts(tmp_path, "uv", version)
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "uv",
+            "bitwarden-secrets-manager",
+            "core:node",
+            "aqua:cargo-bins/cargo-binstall",
+            "aqua:kubernetes/kubernetes/kubectl",
+            "github:BurntSushi/ripgrep",
+            "gitlab:group/tool",
+            "forgejo:owner/tool",
+            "ubi:owner/tool",
+            "cargo:cargo-audit",
+            "conda:graphviz",
+            "dotnet:csharpier",
+            "gem:rubocop",
+            "npm:oxfmt",
+            "npm:@antfu/ni",
+            "pipx:pre-commit",
+            "go:github.com/owner/tool/cmd/tool",
+        ],
+    )
+    def test_a_tool_from_a_registry_or_a_release_is_trusted(
+        self, name: str, tmp_path: Path
+    ) -> None:
+        assert self._trusts(tmp_path, name, "latest")
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "asdf:owner/plugin",
+            "asdf:https://example.invalid/x",
+            "vfox:owner/plugin",
+            "vfox:https://example.invalid/x",
+            "http:tool",
+            "s3:tool",
+            "spm:owner/tool",
+            "nosuch:tool",
+            "npm:./evil",
+            "npm:file:evil",
+            "npm:owner/repo",
+            "npm:git+https://example.invalid/x",
+            "pipx:./evil",
+            "pipx:owner/repo",
+            "pipx:git+https://example.invalid/x",
+            "cargo:https://example.invalid/x",
+            "cargo:owner/repo",
+            "gem:./evil.gem",
+            "go:./evil",
+            "go:github.com/../evil",
+            "github:owner/..",
+            "aqua:owner",
+            "./evil",
+            "../evil",
+            "/tmp/evil",
+            "-evil",
+            "uv\n",
+            "",
+        ],
+        ids=repr,
+    )
+    def test_any_other_tool_is_refused(self, name: str, tmp_path: Path) -> None:
+        assert not self._trusts(tmp_path, name, "latest")
+
+    @pytest.mark.parametrize(
+        ("age", "trusted"),
+        [("1d", True), ("6 months", True), ("2026-12-01T00:00:00Z", True), ("", False)],
+    )
+    def test_the_release_age_is_a_duration_or_a_date(
+        self, age: str, trusted: bool, tmp_path: Path
+    ) -> None:
+        config = tmp_path / "mise.toml"
+        config.write_text(f'[settings]\nminimum_release_age = "{age}"\n')
+        assert needs_trust_only_for_bake_settings(config) is trusted

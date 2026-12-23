@@ -31,6 +31,16 @@ _MISE_TOOL_SPEC = re.compile(
     r"(?:@(?P<version>.*))?$"
 )
 
+_WORD = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
+_PLAIN_VERSION = re.compile(r"latest|lts|stable|beta|nightly(?:-[0-9-]+)?|v?[0-9][A-Za-z0-9_.+-]*")
+# asdf and vfox run a plugin's code; a path or git source may point into the repo
+_PLAIN_TOOL = re.compile(
+    rf"(?:(?:core|cargo|conda|dotnet|gem|npm|pipx):)?{_WORD}"
+    rf"|npm:@{_WORD}/{_WORD}"
+    rf"|(?:aqua|forgejo|github|gitlab|go|ubi):{_WORD}(?:/{_WORD})+"
+)
+_RELEASE_AGE = re.compile(r"[A-Za-z0-9 :.+-]+")
+
 
 def setup_mise(ctx: Context) -> None:
     ctx.run("brew install mise")
@@ -57,11 +67,20 @@ def needs_trust_only_for_bake_settings(config: Path) -> bool:
         return False
     if settings.get(MISE_VERSION_FILE_TOOLS, [RUST]) != [RUST]:
         return False
-    # mise itself asks for trust for a tool with options or a template, which can run a command
-    texts = [settings.get(MISE_RELEASE_AGE, "")]
-    for name, versions in tables.get("tools", {}).items():
-        texts += [name, *(versions if isinstance(versions, list) else [versions])]
-    return all(isinstance(text, str) and not {"{", "["} & set(text) for text in texts)
+    if not _matches(_RELEASE_AGE, settings.get(MISE_RELEASE_AGE, "1d")):
+        return False
+    return all(
+        _matches(_PLAIN_TOOL, name)
+        and all(
+            _matches(_PLAIN_VERSION, version)
+            for version in (versions if isinstance(versions, list) else [versions])
+        )
+        for name, versions in tables.get("tools", {}).items()
+    )
+
+
+def _matches(shape: re.Pattern[str], value: object) -> bool:
+    return isinstance(value, str) and shape.fullmatch(value) is not None
 
 
 def run_mise(
