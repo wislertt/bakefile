@@ -63,6 +63,19 @@ class WritableReleaseAgeFile(ReleaseAgeFile):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_bytes(written.replace("\n", newline).encode(self.encoding))
 
+    def add_line_and_relock(self) -> None:
+        before = self.path.read_bytes() if self.path.is_file() else None
+        self.add_line()
+        try:
+            self.relock()
+        except BaseException:
+            # a kept line would look done to the next run, which would then never re-lock
+            if before is None:
+                self.path.unlink()
+            else:
+                self.path.write_bytes(before)
+            raise
+
 
 @dataclass(frozen=True)
 class TomlReleaseAge(WritableReleaseAgeFile):

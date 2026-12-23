@@ -14,7 +14,7 @@ from bakelib.spaces.python import PythonSpace
 from bakelib.spaces.rust import RustSpace
 from bakelib.utils._release_age import ScriptReleaseAge
 from tests.utils.cli import exit_code
-from tests.utils.runs import Run
+from tests.utils.runs import Run, record_runs
 
 PROJECT = '# keep\n[project]\nname = "t"\nversion = "0"\n'
 SCRIPT = '# /// script\n# dependencies = ["bakefile[lib]"]\n# ///\nimport bake\n'
@@ -201,6 +201,33 @@ def test_setup_dev_creates_a_missing_file(name: str, text: str, runs: list[Run])
     _ = runs
     setup_dev(TOOLS[name].space)
     assert Path(TOOLS[name].path).read_text() == text
+
+
+@pytest.mark.parametrize("existed", [True, False], ids=["file-existed", "file-created"])
+def test_a_failed_relock_puts_the_file_back_so_the_next_run_locks_again(
+    existed: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    tool = TOOLS["bun"]
+    before = tool.before.replace("\n", "\r\n").encode()
+    file = Path(tool.path)
+    if existed:
+        file.write_bytes(before)
+
+    def fail(_self: Context, cmd: str, **_kwargs: object) -> None:
+        raise subprocess.CalledProcessError(1, cmd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Context, "run", fail)
+        assert exit_code(lambda: setup_dev(tool.space)) == 1
+    assert (file.read_bytes() if file.exists() else None) == (before if existed else None)
+    assert "Added" not in "".join(capsys.readouterr())
+
+    runs = record_runs(monkeypatch)
+    setup_dev(tool.space)
+    assert [run.cmd for run in runs] == list(tool.relock)
+    assert not lint(tool.space)
 
 
 @pytest.mark.parametrize(

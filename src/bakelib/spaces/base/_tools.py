@@ -263,18 +263,18 @@ class _ToolsSpace(_LintSpace):
                 continue
             if self.ctx.dry_run:
                 console.echo(f"Would add {line} to {path}", highlight=False, markup=False)
-            else:
-                first_mise_setting = file.path == mise_config() and not mise_settings(file.path)
-                file.add_line()
-                console.success(f"Added {line} to {path}", markup=False)
-                if first_mise_setting:
-                    console.echo(
-                        f"Run `mise trust` to use mise by hand here: it asks for trust now that "
-                        f"{path} has [settings]",
-                        highlight=False,
-                        markup=False,
-                    )
-            file.relock()
+                file.relock()
+                continue
+            first_mise_setting = file.path == mise_config() and not mise_settings(file.path)
+            file.add_line_and_relock()
+            console.success(f"Added {line} to {path}", markup=False)
+            if first_mise_setting:
+                console.echo(
+                    f"Run `mise trust` to use mise by hand here: it asks for trust now that "
+                    f"{path} has [settings]",
+                    highlight=False,
+                    markup=False,
+                )
 
     def _get_install_commands(self) -> list[str]:
         return []
