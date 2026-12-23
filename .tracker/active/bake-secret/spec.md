@@ -133,7 +133,7 @@ class MyBakebook(FnoxSpace):
 
 ### Classes
 
-- `SecretUtils` and `FnoxSpace` lose their type parameter. A tracked secret's value is `str | None`.
+- `SecretUtils` and `FnoxSpace` lose their type parameter. One still written, as in `FnoxSpace[str]`, raises a `BakebookError` that says to remove it. A tracked secret's value is `str | None`.
 - `FnoxSpace` gains `fnox_secrets`, a tuple of fnox key names, next to `fnox_seed_secrets`. Both are plain class attributes, and a subclass's value replaces its parent's.
 - `get_secret_fetch_fns()` stays, for a bakebook whose secrets do not come from fnox. `get_secret_namespace()`, `get_secret()` and `vault()` stay.
 - `FnoxSpace` picks its cache backend through one private method that builds the registry. The class attribute for the registry class goes, and so do the two registry subclasses that existed only to fill it.
@@ -231,7 +231,7 @@ Secrets (namespace: bakebook):
 
 - bake never writes a seed into its own environment. It adds the seeds to the environment of the fnox child that fetches a value, and to no other child. A cache read or write needs none.
 - `FnoxSpace` gets one accessor, `get_seed_secrets()`. It returns each seed that is set, by name. For each it looks at the seed's own variable, then the provider's fallback name, then the store: the order fnox itself uses, where the environment wins. A bakebook that declares the fallback name itself as a seed is refused when its class is made, since fnox prefers the other variable, and the error names that one. It never prompts. The helper that runs fnox takes an environment, so a bakebook can pass the result on.
-- `FnoxSpace` gets `resolve_secret(key)`: it fetches the value through fnox with the seeds, past the cache and without storing it, and raises a `SecretError` with the reason when that fails, an expired seed for one. `setup-fnox` tests a seed with it.
+- `FnoxSpace` gets `resolve_secret(key)`: it fetches the value through fnox with the seeds, past the cache and without storing it, and raises a `SecretError` with the reason when that fails, an expired seed for one. An empty value raises too: it is "no value", which `get` reports as not found. `setup-fnox` tests a seed with it.
 - bake passes a value to `fnox set` on stdin. fnox trims the whitespace around what it reads there (`fnox set --help`, 1.54.0). bake sends JSON, so a value's own whitespace sits inside quotes and is stored unchanged.
 - bake stores its entries with `--env false`. `fnox get` still reads them, and `fnox exec` and `fnox export` leave them out (seen). `fnox export --all` still shows them.
 

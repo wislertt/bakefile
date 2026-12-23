@@ -28,6 +28,14 @@ SECRET_GROUP = "secret"
 REMOVED_REGISTRY_ATTRIBUTE = "_cache_registry_cls"
 
 
+def removed_type_parameter_error(cls: type) -> BakebookError:
+    name = cls.__name__
+    return BakebookError(
+        f"`{name}` no longer takes a type parameter, since every secret is text. Remove the "
+        f"square brackets after `{name}`, as in `class MyBakebook({name})`."
+    )
+
+
 def _error_without_text(action: str, key: str, error: Exception) -> SecretError:
     # the text of a foreign error may hold a secret value
     return SecretError(f"Could not {action} '{key}': {type(error).__name__}")
@@ -82,6 +90,11 @@ def _name_shared_place_once(causes: list[str]) -> list[str]:
 
 class SecretUtils(Bakebook):
     _vault: RefreshableCacheRegistry[str | None] | None = PrivateAttr(default=None)
+
+    def __class_getitem__(cls, typevar_values: Any) -> Any:
+        if cls is SecretUtils:
+            raise removed_type_parameter_error(cls)
+        return super().__class_getitem__(typevar_values)
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
