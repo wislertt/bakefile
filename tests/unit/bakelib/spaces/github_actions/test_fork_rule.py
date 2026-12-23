@@ -1,28 +1,24 @@
 import re
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 
 from bakelib.spaces.base.steps import OWN_REPO
 from bakelib.spaces.python.space import CODECOV, SONARQUBE_SCAN
-
-REPO_ROOT = Path(__file__).resolve().parents[5]
-SNAPSHOTS = (
-    REPO_ROOT / "tests/unit/bakelib/managed_content/expected/bakelib/spaces/github_actions/managed"
+from tests.utils.shipped_workflows import (
+    LOCAL_WORKFLOW,
+    shipped_workflows,
+    top_level_split,
+    triggers_of,
+    unwrap,
+    workflow_name,
 )
-OWN_WORKFLOWS = REPO_ROOT / ".github/workflows"
+
 # a workflow_run run's own pull_request is absent, so its gate reads the triggering run's repo
 WORKFLOW_RUN_OWN_REPO = "github.event.workflow_run.head_repository.full_name == github.repository"
 BAKE_DEPLOY = re.compile(r"\bbake deploy(?![\w-])")
-LOCAL_WORKFLOW = re.compile(r"^[.$]/\.github/workflows/(?P<name>[^/@]+)$")
 # minting an OIDC token writes nothing, and a fork's run gets none, so the test job keeps it
 NOT_A_WRITE = frozenset({"id-token"})
-
-
-def _workflow_name(path: Path) -> str:
-    return path.name.removesuffix(".expected").split("@", 1)[0]
 
 
 def _runs_bake_deploy(job: dict) -> bool:
@@ -45,62 +41,27 @@ def _deploys(job: dict, deploying_workflows: set[str]) -> bool:
     return _runs_bake_deploy(job) or (called is not None and called["name"] in deploying_workflows)
 
 
-def _triggers(workflow: dict) -> set[str]:
-    # PyYAML reads the key `on` as True
-    triggers = workflow.get("on", workflow.get(True)) or {}
-    return {triggers} if isinstance(triggers, str) else set(triggers)
-
-
-# the depth before each character, outside string literals; None inside one
-def _depths(condition: str) -> list[int | None]:
-    depths, depth, quoted = [], 0, False
-    for char in condition:
-        quoted ^= char == "'"
-        depths.append(None if quoted or char == "'" else depth)
-        depth += {"(": 1, ")": -1}.get(char, 0) if not quoted else 0
-    return depths
-
-
-def _top_level_split(condition: str, operator: str) -> list[str]:
-    depths = _depths(condition)
-    cuts = [
-        index
-        for index in range(len(condition))
-        if depths[index] == 0 and condition.startswith(operator, index)
-    ]
-    starts = [0, *(cut + len(operator) for cut in cuts)]
-    return [condition[a:b].strip() for a, b in zip(starts, [*cuts, len(condition)], strict=True)]
-
-
-def _unwrap(condition: str) -> str:
-    condition = condition.strip()
-    # outer parentheses wrap the whole condition when the depth never drops back to 0 inside
-    while condition.startswith("(") and condition.endswith(")") and 0 not in _depths(condition)[1:]:
-        condition = condition[1:-1].strip()
-    return condition
-
-
 # a gate guards the job only as the whole condition or a top-level && conjunct
 def _is_gated(job: dict, workflow: dict) -> bool:
-    gates = {_unwrap(OWN_REPO)}
-    gates |= {WORKFLOW_RUN_OWN_REPO} if "workflow_run" in _triggers(workflow) else set()
-    condition = _unwrap(str(job.get("if", "")).strip().removeprefix("${{").removesuffix("}}"))
+    gates = {unwrap(OWN_REPO)}
+    gates |= {WORKFLOW_RUN_OWN_REPO} if "workflow_run" in triggers_of(workflow) else set()
+    condition = unwrap(str(job.get("if", "")).strip().removeprefix("${{").removesuffix("}}"))
     if condition in gates:
         return True
-    if len(_top_level_split(condition, "||")) > 1:
+    if len(top_level_split(condition, "||")) > 1:
         return False
-    return any(_unwrap(part) in gates for part in _top_level_split(condition, "&&"))
+    return any(unwrap(part) in gates for part in top_level_split(condition, "&&"))
 
 
 def fork_rule_problems(workflows: dict[str, dict]) -> list[str]:
     deploying = {
-        _workflow_name(Path(key))
+        workflow_name(key)
         for key, workflow in workflows.items()
         if any(_runs_bake_deploy(job) for job in workflow["jobs"].values())
     }
     problems = []
     for key, workflow in workflows.items():
-        if "pull_request_target" in _triggers(workflow):
+        if "pull_request_target" in triggers_of(workflow):
             problems.append(f"{key}: triggers on pull_request_target")
         for name, job in workflow["jobs"].items():
             reasons = [f"holds {grant}" for grant in _writes(job, workflow)]
@@ -108,22 +69,6 @@ def fork_rule_problems(workflows: dict[str, dict]) -> list[str]:
             if reasons and not _is_gated(job, workflow):
                 problems.append(f"{key}: job {name} {', '.join(reasons)} with no own-repo gate")
     return problems
-
-
-def _load(paths: list[Path]) -> dict[str, dict]:
-    loaded = {
-        path.relative_to(REPO_ROOT).as_posix(): yaml.safe_load(path.read_text()) for path in paths
-    }
-    return {key: workflow for key, workflow in loaded.items() if "jobs" in workflow}
-
-
-def _shipped_workflows() -> dict[str, dict]:
-    snapshots = [
-        path
-        for path in SNAPSHOTS.glob("*.yml*.expected")
-        if not path.name.endswith(".blocks.expected")
-    ]
-    return _load([*snapshots, *OWN_WORKFLOWS.glob("*.yml")])
 
 
 # GitHub reads a missing property, or one of null, as null
@@ -164,13 +109,13 @@ def _pull_request(head_repo: str) -> dict:
 
 class TestForkRule:
     def test_every_shipped_workflow_gates_its_deploying_and_writing_jobs(self) -> None:
-        workflows = _shipped_workflows()
+        workflows = shipped_workflows()
 
         assert any(key.startswith(".github/") for key in workflows)
         assert fork_rule_problems(workflows) == []
 
     def test_the_walk_sees_the_jobs_the_rule_covers(self) -> None:
-        workflows = _shipped_workflows()
+        workflows = shipped_workflows()
         ungated = {
             key: {**workflow, "jobs": {n: {**j, "if": ""} for n, j in workflow["jobs"].items()}}
             for key, workflow in workflows.items()
