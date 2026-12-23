@@ -19,10 +19,12 @@ from bake.ui.logger import (
     capsys_to_logs,
     has_messages_in_logs,
     setup_logging,
+    strip_ansi,
 )
 from bake.utils import BakebookError
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.exceptions import PythonNotFoundError
+from bake.utils.settings import bake_settings
 from tests.utils.uv import INLINE_BAKEFILE, failed, synced
 
 
@@ -315,6 +317,28 @@ class TestSyncScriptEnv:
 
 
 class TestResyncScriptEnv:
+    def test_reinstalls_the_env_and_warns(
+        self, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        bakefile_path = tmp_path / DEFAULT_FILE_NAME
+        bakefile_path.write_text(INLINE_BAKEFILE)
+        (tmp_path / f"{DEFAULT_FILE_NAME}.lock").write_text("")
+        healed = tmp_path / "healed" / "bin" / "python"
+        healed.parent.mkdir(parents=True)
+        healed.touch()
+
+        with patch("bake.manage.find_python.run_uv", return_value=synced(healed)) as uv:
+            result = resync_script_env(bakefile_path, Path("/broken/bin/python"), "bake.cli.bake")
+
+        assert result == healed
+        assert uv.call_args.args[0][:4] == ["sync", "--script", DEFAULT_FILE_NAME, "--frozen"]
+        assert uv.call_args.args[0][-1] == "--reinstall"
+        err = strip_ansi(capfd.readouterr().err)
+        assert (
+            f"Script environment at {Path('/broken/bin/python')} is broken "
+            "(cannot import bake.cli.bake). Re-syncing." in err
+        )
+
     def test_a_failed_sync_returns_none_and_prints_the_error(
         self, tmp_path: Path, capfd: pytest.CaptureFixture[str]
     ) -> None:
@@ -341,6 +365,27 @@ class TestResyncScriptEnv:
         assert result is None
         uv.assert_not_called()
         assert "Re-syncing" not in capfd.readouterr().err
+
+
+def test_find_python_path_counts_script_envs_in_the_envs_own_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(bake_settings, "bake_script_env_warn_limit", 2)
+    monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
+    # Default lookup points elsewhere, as with cache-dir set in uv.toml
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "elsewhere"))
+    bakefile_path = tmp_path / DEFAULT_FILE_NAME
+    bakefile_path.write_text(INLINE_BAKEFILE)
+    environments_dir = tmp_path / "real-cache" / "environments-v2"
+    (environments_dir / "bakefile-0000000000000001").mkdir(parents=True)
+    python = environments_dir / "bakefile-0000000000000000" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.touch()
+    with patch("bake.manage.find_python.run_uv", return_value=synced(python)):
+        find_python_path(bakefile_path)
+    assert "uv has 2 bakefile-* script environments" in strip_ansi(capfd.readouterr().err)
 
 
 def test_find_python_project_venv_creation_fails(
