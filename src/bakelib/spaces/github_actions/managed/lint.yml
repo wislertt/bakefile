@@ -45,6 +45,8 @@ jobs:
             {% hook after_install %}
             {% hook hook_tool_run %}
             - name: run-lint
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
               run: bake lint --all-tiers
             {% hook after_test %}
 {% editable lint_steps %}

@@ -29,7 +29,7 @@ MIN_NPM_CLI_TEXT = ".".join(map(str, MIN_NPM_CLI))
 PULL_REQUEST_EVENT = "pull_request"
 # the npm error code of a package that has no such name: an answer, not a failed lookup
 NOT_FOUND = "E404"
-# npm serves a new version minutes after it accepts the upload
+# npm serves an upload minutes later; one deploy's waits share this, inside its 25-minute job
 NPM_RETRY_SECONDS = 10
 NPM_RETRY_LIMIT_SECONDS = 600
 
@@ -92,6 +92,10 @@ def _echo(notice: str) -> None:
     console.echo(notice, highlight=False)
 
 
+def npm_retry() -> Retry:
+    return Retry(NPM_RETRY_SECONDS, NPM_RETRY_LIMIT_SECONDS, say=_echo)
+
+
 @dataclass
 class PhaseReport:
     uploaded: list[str] = field(default_factory=list)
@@ -108,6 +112,7 @@ class NpmPublisher(Publisher):
     valid_registries: tuple[str, ...] = get_args(NpmRegistry)
     version_format: ClassVar["zerv.OutputFormat"] = "semver"
     needs_version: ClassVar[bool] = True
+    _phases_retry: Retry | None = None
 
     # required by Publisher, never called: NodeLibSpace uploads through publish_phases
     def _upload_command(self, *, token: bool, check: bool) -> str:  # pragma: no cover
@@ -158,16 +163,22 @@ class NpmPublisher(Publisher):
         version: str,
         npm_args: Sequence[str],
         *,
+        retry: Retry | None = None,
         dry_run: bool = False,
     ) -> PhaseReport:
         report = PhaseReport()
-        for index, phase in enumerate(phases):
-            names = [
-                self._publish_tarball(ctx, tarball, version, npm_args, report, dry_run=dry_run)
-                for tarball in phase
-            ]
-            if not dry_run and index < len(phases) - 1:
-                self.wait_until_served(ctx, names, version, npm_args)
+        self._phases_retry = retry or npm_retry()
+        try:
+            for index, phase in enumerate(phases):
+                names = [
+                    self._publish_tarball(ctx, tarball, version, npm_args, report, dry_run=dry_run)
+                    for tarball in phase
+                ]
+                if not dry_run and index < len(phases) - 1:
+                    # no retry passed: an override of the wait may not take one
+                    self.wait_until_served(ctx, names, version, npm_args)
+        finally:
+            self._phases_retry = None
         return report
 
     def _publish_tarball(
@@ -208,22 +219,30 @@ class NpmPublisher(Publisher):
         return name
 
     def wait_until_served(
-        self, ctx: "Context", names: Sequence[str], version: str, npm_args: Sequence[str]
+        self,
+        ctx: "Context",
+        names: Sequence[str],
+        version: str,
+        npm_args: Sequence[str],
+        *,
+        retry: Retry | None = None,
     ) -> None:
+        retry = retry or self._phases_retry or npm_retry()
         console.echo(
             f"Waiting for {len(names)} packages at {version} to show on {self.registry}",
             highlight=False,
         )
-        retry = Retry(NPM_RETRY_SECONDS, NPM_RETRY_LIMIT_SECONDS, say=_echo)
-        missing = self._unserved(ctx, names, version, npm_args)
-        while missing and retry.again(
-            f"{len(missing)} not served yet, checking again in {retry.seconds}s"
-        ):
-            missing = self._unserved(ctx, missing, version, npm_args)
+        with retry.waiting():
+            missing = self._unserved(ctx, names, version, npm_args)
+            while missing and retry.again(
+                f"{len(missing)} not served yet, checking again in {retry.seconds}s"
+            ):
+                missing = self._unserved(ctx, missing, version, npm_args)
         if missing:
             console.error(
-                f"{', '.join(missing)} at {version} not served after {retry.waited}s, so the next "
-                "phase is not published. Re-run the job once npm serves them.",
+                f"{', '.join(missing)} at {version} not served after {retry.waited:.0f}s of "
+                "waiting, summed over the deploy, so the next phase is not published. Re-run the "
+                "job once npm serves them.",
                 markup=False,
             )
             raise typer.Exit(1)
@@ -238,13 +257,12 @@ __all__ = [
     "LOCAL_NPM",
     "MIN_NPM_CLI_TEXT",
     "NPM",
-    "NPM_RETRY_LIMIT_SECONDS",
-    "NPM_RETRY_SECONDS",
     "PULL_REQUEST_EVENT",
     "NpmPublisher",
     "NpmRegistry",
     "PhaseReport",
     "dist_tag",
+    "npm_retry",
     "refuse_build_metadata",
     "refuse_release_on_pull_request",
     "require_npm_cli",

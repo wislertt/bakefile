@@ -18,6 +18,8 @@ MAX_ATTEMPTS = 32
 BACKOFF_BASE_SECONDS = 0.1
 BACKOFF_CAP_SECONDS = 4.0
 OBJECT_WRITE_ATTEMPTS = 5
+GIT_TIMEOUT_SECONDS = 60
+RETRY_SECONDS = 300
 # each stores a loose object, whose rename Git for Windows can lose to a writer sharing the clone
 _OBJECT_WRITERS = frozenset({"hash-object", "write-tree", "commit-tree"})
 _OBJECT_WRITE_RACE = re.compile(r"unable to write file .*: Permission denied")
@@ -80,22 +82,31 @@ def _scrubbed_git_env() -> dict[str, str | None]:
 
 
 def run_git(
-    ctx: Context, *args: str, check: bool = False, paths: bool = False
+    ctx: Context,
+    *args: str,
+    check: bool = False,
+    paths: bool = False,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    # hooksPath on no folder, so a git call that writes the index runs no hook
-    return ctx.run(
-        ["git", "-c", f"core.hooksPath={os.devnull}", *_SAFE_CONFIG, *args],
-        capture_output=True,
-        check=check,
-        stream=False,
-        echo=False,
-        color=False,
-        dry_run=False,
-        env=_scrubbed_git_env(),
-        decode_errors=_PATH_DECODING if paths else "replace",
-        # the fixed hardening flags would crowd the failing git subcommand out of the error line
-        echo_cmd=" ".join(["git", *map(_without_credentials, args)]),
-    )
+    # the fixed hardening flags would crowd the failing git subcommand out of the error line
+    shown = " ".join(["git", *map(_without_credentials, args)])
+    try:
+        # hooksPath on no folder, so a git call that writes the index runs no hook
+        return ctx.run(
+            ["git", "-c", f"core.hooksPath={os.devnull}", *_SAFE_CONFIG, *args],
+            capture_output=True,
+            check=check,
+            stream=False,
+            echo=False,
+            color=False,
+            dry_run=False,
+            env=_scrubbed_git_env(),
+            decode_errors=_PATH_DECODING if paths else "replace",
+            echo_cmd=shown,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise subprocess.TimeoutExpired(shown, exc.timeout) from None
 
 
 class TreeEntry(NamedTuple):
@@ -141,13 +152,41 @@ _SCP_LIKE = re.compile(r"(?:[^@/]+@)?(?P<host>[^:/]+):(?P<path>.*)")
 
 
 class DataBranchError(Exception):
-    def __init__(self, branch: str, detail: str, *, hint: bool = True) -> None:
+    def __init__(
+        self,
+        branch: str,
+        detail: str,
+        *,
+        hint: bool = True,
+        outcome: str = "Could not write to",
+    ) -> None:
         advice = (
             f"\nIf a ruleset or branch protection blocks it, set `{BRANCH_SETTING}` "
             "to a branch name they allow."
         )
-        super().__init__(f"Could not write to branch '{branch}': {detail}{advice if hint else ''}")
+        super().__init__(f"{outcome} branch '{branch}': {detail}{advice if hint else ''}")
         self.branch = branch
+
+
+class _GitTimeoutError(DataBranchError):
+    def __init__(self, branch: str, command: str) -> None:
+        super().__init__(branch, _timed_out(command), hint=False)
+
+
+# the remote may have taken the push before the time limit stopped git
+class PushOutcomeUnknownError(DataBranchError):
+    def __init__(self, branch: str, remote: str, commit: str) -> None:
+        super().__init__(
+            branch,
+            f"{_timed_out('push')}. The write landed if `git fetch {remote} {branch}`, then "
+            f"`git merge-base --is-ancestor {commit} FETCH_HEAD`, both exit 0.",
+            hint=False,
+            outcome="May have written to",
+        )
+
+
+def _timed_out(command: str) -> str:
+    return f"git {command} timed out after {GIT_TIMEOUT_SECONDS} seconds"
 
 
 class ExistingPathsError(Exception):
@@ -183,6 +222,7 @@ class _Git:
         self.hooks = scratch / "hooks"
         self.hooks.mkdir()
         self.scratch = scratch
+        self.retry_until = time.monotonic() + RETRY_SECONDS
 
     def run(
         self,
@@ -208,17 +248,29 @@ class _Git:
         ]
         with contextlib.ExitStack() as stack:
             handle = stack.enter_context(stdin.open("rb")) if stdin is not None else None
-            return self.ctx.run(
-                command,
-                capture_output=True,
-                check=False,
-                stream=False,
-                echo=False,
-                cwd=self.cwd,
-                env=env,
-                stdin=handle,
-                decode_errors=_PATH_DECODING if paths else "replace",
+            try:
+                return self.ctx.run(
+                    command,
+                    capture_output=True,
+                    check=False,
+                    stream=False,
+                    echo=False,
+                    cwd=self.cwd,
+                    env=env,
+                    stdin=handle,
+                    decode_errors=_PATH_DECODING if paths else "replace",
+                    # a signer may wait for its user to type a passphrase or touch a key
+                    timeout=None if as_user else GIT_TIMEOUT_SECONDS,
+                )
+            except subprocess.TimeoutExpired:
+                raise _GitTimeoutError(self.branch, args[0]) from None
+
+    def wait_to_retry(self, attempt: int, failure: str) -> None:
+        if time.monotonic() >= self.retry_until:
+            raise DataBranchError(
+                self.branch, f"gave up retrying after {RETRY_SECONDS} seconds: {failure}"
             )
+        _backoff(attempt)
 
     def retried(
         self,
@@ -303,7 +355,7 @@ def write_data_branch(
             if not _lost_race(git, remote, tip, rejection):
                 raise DataBranchError(branch, rejection)
             if attempt < MAX_ATTEMPTS:
-                _backoff(attempt)
+                git.wait_to_retry(attempt, rejection)
         raise DataBranchError(
             branch,
             f"the push was still rejected after {MAX_ATTEMPTS} tries as the branch tip kept moving",
@@ -497,7 +549,7 @@ def _fetch_tip(git: _Git, remote: str) -> str | None:
             return tip
         # Windows refuses a write of an object that another writer sharing the clone is writing
         if attempt < MAX_ATTEMPTS:
-            _backoff(attempt)
+            git.wait_to_retry(attempt, f"git fetch failed: {fetched.stderr.strip()}")
     raise DataBranchError(git.branch, f"git fetch failed: {fetched.stderr.strip()}")
 
 
@@ -597,9 +649,12 @@ def _lost_race(git: _Git, remote: str, tip: str | None, rejection: str) -> bool:
 
 
 def _push(git: _Git, remote: str, commit: str) -> str | None:
-    pushed = git.run(
-        "push", "--porcelain", _RECEIVE_PACK, remote, f"{commit}:refs/heads/{git.branch}"
-    )
+    try:
+        pushed = git.run(
+            "push", "--porcelain", _RECEIVE_PACK, remote, f"{commit}:refs/heads/{git.branch}"
+        )
+    except _GitTimeoutError:
+        raise PushOutcomeUnknownError(git.branch, remote, commit) from None
     if pushed.returncode == 0:
         return None
     return f"{pushed.stdout.strip()}\n{pushed.stderr.strip()}".strip()

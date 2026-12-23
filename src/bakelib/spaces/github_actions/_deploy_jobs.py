@@ -38,7 +38,7 @@ NOT_A_MANUAL_RUN = "github.event_name != 'workflow_dispatch'"
 DEPLOY_HEAD = """\
 name: deploy-{registry}
 {gates}runs-on: {{% editable {block}_runs_on %}}ubuntu-26.04{{% endeditable %}}
-timeout-minutes: {{% editable {block}_timeout %}}15{{% endeditable %}}
+timeout-minutes: {{% editable {block}_timeout %}}{timeout}{{% endeditable %}}
 {permissions}env:
 {env}defaults:
     run:
@@ -95,7 +95,7 @@ jobs:
         name: {job}
         if: ${{{{ {own_repo} }}}}
         runs-on: {{% editable {block}_runs_on %}}ubuntu-26.04{{% endeditable %}}
-        timeout-minutes: {{% editable {block}_timeout %}}15{{% endeditable %}}
+        timeout-minutes: {{% editable {block}_timeout %}}{timeout}{{% endeditable %}}
         env:
 {env}        steps:
 """
@@ -281,7 +281,7 @@ def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsCon
         deploy_env["BAKE_PUBLISH_TOKEN"] = registry_job.token
     deploy_run = 'bake deploy --registry "$REGISTRY"'
     # a deploy that records its event names the version; a dry run records none
-    records_events = config.event_unit is not None
+    records_events = registry_job.records_events and config.event_unit is not None
     records_version = records_events and config.real_deploy_steps
     if records_version:
         deploy_env["GH_TOKEN"] = GH_TOKEN
@@ -325,7 +325,7 @@ def _permissions(deploy: DeployJob, registry_job: RegistryJob, event_unit: str |
         for scope, permission in registry_job.permissions.items()
         if not (deploy.dry_run and permission.access == "write")
     }
-    if event_unit is not None and not deploy.dry_run:
+    if registry_job.records_events and event_unit is not None and not deploy.dry_run:
         held = grants.pop("contents", None)
         reasons = (*(held.reasons if held else ()), EVENTS_WHY)
         grants = {"contents": Grant("write", reasons), **grants}
@@ -341,6 +341,7 @@ def _head(deploy: DeployJob, registry_job: RegistryJob, event_unit: str | None) 
         registry=deploy.registry,
         gates=_gates(deploy, registry_job),
         block=_job_names(deploy.registry)[1],
+        timeout=registry_job.timeout_minutes,
         permissions=_permissions(deploy, registry_job, event_unit),
         env=_env_lines(env, "    "),
     )
@@ -391,6 +392,7 @@ def deploy_workflow(
         WORKFLOW_HEAD.format(
             job=job,
             block=block,
+            timeout=registry_job.timeout_minutes,
             own_repo=OWN_REPO,
             inputs=indent(indent(indent(inputs))),
             env=indent(indent(indent(_env_lines(env)))),

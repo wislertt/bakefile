@@ -17,10 +17,9 @@ from .npm import (
     LOCAL_NPM,
     MIN_NPM_CLI_TEXT,
     NPM,
-    NPM_RETRY_LIMIT_SECONDS,
-    NPM_RETRY_SECONDS,
     NpmPublisher,
     PhaseReport,
+    npm_retry,
     refuse_build_metadata,
     refuse_release_on_pull_request,
     require_npm_cli,
@@ -30,13 +29,16 @@ from .verdaccio import VERDACCIO_IMAGE, Verdaccio
 if TYPE_CHECKING:
     from bake.cli.common.context import Context
 
-LOCAL_NPM_JOB = RegistryJob({}, publisher=NpmPublisher, dist="by-target")
+# a Rehearsal reaches no user, so its job needs no write token to record it
+LOCAL_NPM_JOB = RegistryJob({}, publisher=NpmPublisher, dist="by-target", records_events=False)
 NPM_JOB = RegistryJob(
     {"id-token": TokenPermission("write", "upload by trusted publishing")},
     publisher=NpmPublisher,
     dist="by-target",
     # npm trusted publishing checks only the calling workflow, so ci and cd share one upload
     reusable=True,
+    # room for setup, uploads, 10 minutes of npm waits and 5 of recording the deploy event
+    timeout_minutes=25,
 )
 # a scoped package is private on its first publish unless told otherwise
 NPM_ARGS = ("--registry", NPM_REGISTRY, "--access", "public")
@@ -55,6 +57,7 @@ class _Upload:
     version: str
     dry_run: bool = False
     phases: list[list[Path]] = field(default_factory=list)
+    retry: Retry = field(default_factory=npm_retry, init=False)
 
     @property
     def npm_args(self) -> Sequence[str]:
@@ -71,6 +74,7 @@ class _Upload:
             self.version,
             self.npm_args,
             dry_run=dry_run,
+            retry=self.retry,
         )
         console.info(f"{step}: {report.summary()}", markup=False)
         mark_step("passed", report.summary())
@@ -156,9 +160,9 @@ class NodeLibSpace(BaseLibSpace):
                     lambda: check_registry_has_packages(
                         self.ctx,
                         NPM,
-                        self._npm_packages()[-1],
+                        [name for phase in self._npm_packages()[-1:] for name in phase],
                         version,
-                        retry=Retry(NPM_RETRY_SECONDS, NPM_RETRY_LIMIT_SECONDS),
+                        retry=upload.retry,
                     ),
                     at=SETTLE_PHASE,
                     help="Wait until npm has every package of the last Publish phase",

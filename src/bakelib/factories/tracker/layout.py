@@ -14,10 +14,11 @@ TICKET_NAME = re.compile(rf"\d{{2,}}-{_SLUG}\.md")
 SINGLE_DEBRIEF_NAME = re.compile(rf"\d{{4}}-\d{{2}}-\d{{2}}-{_SLUG}\.md")
 DEBRIEF_TASKS = ("implement", "review", "review-fix", "follow-up")
 _DATE = r"\d{4}-\d{2}-\d{2}"
-# a later whole-spec review round the same day, from 02
+# a later round the same day, from 02
 _ROUND = r"(?:0[2-9]|[1-9]\d+)"
 DEBRIEF_NAME = re.compile(
-    rf"{_DATE}-(?:(?:\d{{2,}}-)?(?:{'|'.join(DEBRIEF_TASKS)})|review(?:-fix)?-{_ROUND})\.md"
+    rf"{_DATE}-(?:(?:\d{{2,}}-)?(?:{'|'.join(DEBRIEF_TASKS)})|review(?:-fix)?-{_ROUND}"
+    rf"|(?:\d{{2,}}-)?follow-up-{_ROUND})\.md"
 )
 REVIEW_FIX_NAME = re.compile(rf"{_DATE}-(?:\d{{2,}}-review-fix|review-fix(?:-({_ROUND}))?)\.md")
 REVIEW_NAME = re.compile(rf"{_DATE}-review(?:-({_ROUND}))?\.md")
@@ -86,8 +87,9 @@ def _debrief_name_problems(root: Path, debriefs: Path) -> Iterator[str]:
         if not DEBRIEF_NAME.fullmatch(debrief.name):
             yield (
                 f"{_rel(root, debrief)}: a debrief must be named <YYYY-MM-DD>-<NN>-<task>.md, "
-                f"<YYYY-MM-DD>-<task>.md, or <YYYY-MM-DD>-review-<NN>.md or "
-                f"<YYYY-MM-DD>-review-fix-<NN>.md with <NN> from 02, "
+                f"<YYYY-MM-DD>-<task>.md, or, for a later round the same day, "
+                f"<YYYY-MM-DD>-review-<NN>.md, <YYYY-MM-DD>-review-fix-<NN>.md or "
+                f"<YYYY-MM-DD>-[<NN>-]follow-up-<NN>.md with the last <NN> from 02, "
                 f"<task> one of {', '.join(DEBRIEF_TASKS)}; rename it"
             )
 

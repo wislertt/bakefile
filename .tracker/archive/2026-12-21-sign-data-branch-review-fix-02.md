@@ -1,3 +1,0 @@
-- **Coding standards**: `src/bakelib/utils/data_branch.py` twice resolved the signing identity itself (`git config user.*`, then `git var GIT_COMMITTER_IDENT`) and twice disagreed with real git, which `FakeGit` in `tests/unit/bakelib/utils/test_data_branch.py` could not catch; the signed `commit-tree -S` now runs without bake's `GIT_AUTHOR_*`/`GIT_COMMITTER_*`, so git resolves identity and key as `git commit -S` does.
-- **Automated checks**: the `isolate_git_config` fixture in `tests/integration/fixtures/bakelib/test_data_branch.py` now unsets `GIT_AUTHOR_*`, `GIT_COMMITTER_*` and `EMAIL`, since the signed commit reads them from the test's environment.
-- **Read**: `AGENTS.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`

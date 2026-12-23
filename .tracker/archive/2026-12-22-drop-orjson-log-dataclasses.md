@@ -1,2 +1,0 @@
-- **Navigation**: `src/bake/ui/logger/log_json.py` writes a value as a dataclass only when its own class is decorated, and reads the fields one by one when that class has `__slots__`. An undecorated subclass is logged by `str`. `tests/unit/bake/ui/logger/test_logged_values.py` holds one case for each.
-- **Read**: `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `tests/README.md`, `docs/agents/debrief.md`, `docs/agents/pstack/comment-sicko.md`, `docs/agents/pstack/unslop.md`

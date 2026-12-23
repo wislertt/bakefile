@@ -498,6 +498,8 @@ class TestLintSteering:
         _write(project, ".tracker/active/feat/debriefs/2026-12-07-review.md", NOTE)
         _write(project, ".tracker/active/feat/debriefs/2026-12-07-review-02.md", NOTE)
         _write(project, ".tracker/active/feat/debriefs/2026-12-07-review-fix-02.md", NOTE)
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-follow-up-02.md", NOTE)
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-01-follow-up-02.md", NOTE)
         _write(project, ".tracker/archive/old/debriefs/2026-12-06-review.md", NOTE)
         _write(project, ".tracker/archive/old/debriefs/2026-12-06-03-review-fix.md", NOTE)
         _write(project, ".tracker/archive/2026-12-07-small-fix.md", f"{NOTE}\n{NOTE}")
@@ -541,9 +543,9 @@ class TestLintSteering:
                 ".tracker/active/feat/debriefs/notes.md",
                 NOTE,
                 ".tracker/active/feat/debriefs/notes.md: a debrief must be named "
-                "<YYYY-MM-DD>-<NN>-<task>.md, <YYYY-MM-DD>-<task>.md, or "
-                "<YYYY-MM-DD>-review-<NN>.md or <YYYY-MM-DD>-review-fix-<NN>.md with <NN> "
-                "from 02, <task> one of "
+                "<YYYY-MM-DD>-<NN>-<task>.md, <YYYY-MM-DD>-<task>.md, or, for a later round the "
+                "same day, <YYYY-MM-DD>-review-<NN>.md, <YYYY-MM-DD>-review-fix-<NN>.md or "
+                "<YYYY-MM-DD>-[<NN>-]follow-up-<NN>.md with the last <NN> from 02, <task> one of "
                 "implement, review, review-fix, follow-up; rename it",
             ),
             (

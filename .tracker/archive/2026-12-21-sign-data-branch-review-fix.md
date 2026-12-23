@@ -1,2 +1,0 @@
-- **Automated checks**: `FakeGit` in `tests/unit/bakelib/utils/test_data_branch.py` returned a `config --type=bool` value as stored, so a unit test pinned an invalid `commit.gpgsign` value as unsigned; it now answers `true`, `false` or git's `bad boolean` exit 128.
-- **Read**: `AGENTS.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`

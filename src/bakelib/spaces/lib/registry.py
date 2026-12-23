@@ -1,6 +1,7 @@
 import hashlib
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -32,14 +33,33 @@ class Retry:
     seconds: int
     limit_seconds: int
     say: Callable[[str], None] = _info
-    waited: int = field(default=0, init=False)
+    waited: float = field(default=0, init=False)
+    _counted_until: float | None = field(default=None, init=False)
+
+    @contextmanager
+    def waiting(self) -> Generator[None]:
+        self._counted_until = time.monotonic()
+        try:
+            yield
+        finally:
+            self._count_lookups()
+            self._counted_until = None
+
+    def _count_lookups(self) -> None:
+        if self._counted_until is not None:
+            now = time.monotonic()
+            self.waited += now - self._counted_until
+            self._counted_until = now
 
     def again(self, notice: str) -> bool:
+        self._count_lookups()
         if self.waited >= self.limit_seconds:
             return False
         self.say(notice)
         _sleep(self.seconds)
         self.waited += self.seconds
+        if self._counted_until is not None:
+            self._counted_until = time.monotonic()
         return True
 
 
@@ -120,15 +140,16 @@ def check_registry_has_version(
         console.echo(f"Would check {registry} for {package} {version}", highlight=False)
         return
     local = _dist_files(dist)
-    release = lookup_release(registry, package, version)
-    while (
-        (missing := _missing_on_registry(release, local, package, version))
-        and retry is not None
-        and retry.again(
-            f"Not on {registry} yet: {', '.join(missing)}. Retrying in {retry.seconds}s."
-        )
-    ):
+    with nullcontext() if retry is None else retry.waiting():
         release = lookup_release(registry, package, version)
+        while (
+            (missing := _missing_on_registry(release, local, package, version))
+            and retry is not None
+            and retry.again(
+                f"Not on {registry} yet: {', '.join(missing)}. Retrying in {retry.seconds}s."
+            )
+        ):
+            release = lookup_release(registry, package, version)
     if release is None:
         console.error(f"{package} {version} is not on {registry}.", markup=False)
         raise typer.Exit(1)
@@ -199,16 +220,17 @@ def check_registry_has_packages(
         for package in packages:
             console.echo(f"Would check {registry} for {package} {version}", highlight=False)
         return
-    unconfirmed = _unconfirmed(registry, packages, version)
-    while (
-        unconfirmed
-        and retry is not None
-        and retry.again(
-            f"Not on {registry} yet: {len(unconfirmed)} of {len(packages)} packages. "
-            f"Retrying in {retry.seconds}s."
-        )
-    ):
-        unconfirmed = _unconfirmed(registry, unconfirmed, version)
+    with nullcontext() if retry is None else retry.waiting():
+        unconfirmed = _unconfirmed(registry, packages, version)
+        while (
+            unconfirmed
+            and retry is not None
+            and retry.again(
+                f"Not on {registry} yet: {len(unconfirmed)} of {len(packages)} packages. "
+                f"Retrying in {retry.seconds}s."
+            )
+        ):
+            unconfirmed = _unconfirmed(registry, unconfirmed, version)
     for package in packages:
         console.echo(unconfirmed.get(package, _PRESENT).line(package, version), highlight=False)
     if unconfirmed:

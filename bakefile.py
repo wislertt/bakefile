@@ -135,6 +135,10 @@ class MyBakebook(
         # bakefile is the product here, so its own words are shared domain terms
         return [BAKEFILE_TOPIC.with_terms(FACTORY, FACTORY_SLOT, *FACTORY_TERMS)]
 
+    def _get_pre_pr_commands(self) -> dict[str, str]:
+        line = "- Integration tests (before you open a pull request): `bake test-integration`."
+        return {**super()._get_pre_pr_commands(), "test-integration": line}
+
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [
             DeployJob("cd", "pypi"),

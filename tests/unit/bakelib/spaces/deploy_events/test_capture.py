@@ -34,7 +34,7 @@ from bakelib import (
     UnitDeployEventsSpace,
 )
 from bakelib.bakebooks.environ.base import BaseSubEnv
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import BaseSpace, RegistryJob
 from bakelib.spaces.base.ci_context import CiContext, CiRun
 from bakelib.spaces.base.deployable import DEPLOY_PHASES, NAME_SEPARATOR, deploy_unit_in_name
 from bakelib.spaces.deploy_events import capture as capture_module
@@ -289,6 +289,44 @@ def test_the_opt_in_adds_the_record_step_in_any_base_order(
 
     assert result.exit_code == 0, result.output
     assert "record-event" in strip_ansi(result.output)
+
+
+class LibRecordingOnlyPypi(LibFirst):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        return {
+            "pypi": RegistryJob({}),
+            "test-pypi": RegistryJob({}, records_events=False),
+        }
+
+
+@pytest.mark.usefixtures("github")
+@pytest.mark.parametrize(("registry", "records"), [("pypi", True), ("test-pypi", False)])
+def test_a_registry_with_recording_off_deploys_and_checks_without_an_event(
+    real_ctx: Context, registry: str, records: bool
+) -> None:
+    for command, step in (("deploy", "upload"), ("check-deploy", "on-registry")):
+        args = [command, "--registry", registry, "--version", "1.2.3"]
+        result = invoke(LibRecordingOnlyPypi(), args, real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert step in strip_ansi(result.output)
+        assert ("record-event" in strip_ansi(result.output)) is records
+
+    assert sorted(_kinds()) == (["check-passed", "deployed"] if records else [])
+
+
+@pytest.mark.parametrize(("registry", "records"), [("npm", True), ("local-npm", False)])
+def test_a_local_npm_rehearsal_records_no_event(
+    real_ctx: Context, registry: str, records: bool
+) -> None:
+    class NpmLib(UnitDeployEventsSpace, NodeLibSpace): ...
+
+    args = ["deploy", "--registry", registry, "--version", "1.2.3", "--plan"]
+    result = invoke(NpmLib(), args, real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert "npm-publish" in strip_ansi(result.output)
+    assert ("record-event" in strip_ansi(result.output)) is records
 
 
 @pytest.mark.usefixtures("github")

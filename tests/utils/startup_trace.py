@@ -84,6 +84,8 @@ def run_traced(
         for k, v in os.environ.items()
         if not k.startswith("_BAKE_") and k not in _CI_COLOUR_VARS
     }
+    # a module fixture runs before the root conftest sets this, and a full uv cache adds a warning
+    base["BAKE_SCRIPT_ENV_WARN_LIMIT"] = "0"
     with tempfile.TemporaryDirectory() as tmp:
         trace_file = Path(tmp) / "trace.jsonl"
         result = subprocess.run(

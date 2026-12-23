@@ -147,7 +147,15 @@ class TestLintTracker:
             "debrief it fixes; add <YYYY-MM-DD>-review-02.md to this folder"
         ) in strip_ansi(capsys.readouterr().err)
 
-    @pytest.mark.parametrize("name", ["2026-12-07-review-01.md", "2026-12-07-review-fix-01.md"])
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "2026-12-07-review-01.md",
+            "2026-12-07-review-fix-01.md",
+            "2026-12-07-follow-up-01.md",
+            "2026-12-07-01-follow-up-01.md",
+        ],
+    )
     def test_a_round_numbered_below_02_fails(
         self, project: Path, capsys: pytest.CaptureFixture, name: str
     ) -> None:

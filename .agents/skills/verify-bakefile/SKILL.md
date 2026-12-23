@@ -18,7 +18,7 @@ The unit is the `bakefile` wheel that a merge to `main` publishes to PyPI: the `
 .agents/skills/verify-bakefile/scripts/prepare "$RUN"
 ```
 
-It prints `$RUN/env.sh`. The e2e tests build the same wheel the same way (`build_bakefile` in `tests/utils/startup_e2e.py`).
+It prints `$RUN/env.sh`. It accepts only a folder outside the checkout that is new, empty or prepared from this checkout: the marker it writes there, `.verify-bakefile-run`, names the run folder and the checkout. A new folder needs an existing parent, and the path you give has no `..` and no newline. It refuses any other before it creates or changes anything. The e2e tests build the same wheel the same way (`build_bakefile` in `tests/utils/startup_e2e.py`).
 
 ## Launch
 
@@ -70,7 +70,7 @@ After the release sweep, drive `features/deploy-events.md` in the same clone, wh
 
 ## Cleanup
 
-- `chmod -R u+w "$RUN" && rm -rf "$RUN"`: mise and uv leave read-only files, and the run started nothing that outlives its commands.
+- From the checkout, run `.agents/skills/verify-bakefile/scripts/cleanup "$RUN"`, never `rm -rf` by hand. The run started nothing that outlives its commands, so deleting the folder is enough.
 - Then check the evidence copy still exists.
 
 ## PR evidence
@@ -82,6 +82,8 @@ End the run with one bullet for the PR body's Evidence section, in this form and
 ## Helpers
 
 - `scripts/prepare <run-folder>`: builds and installs the wheel, writes `env.sh`, clones leetcode-py onto the wheel. Shown under Artifact.
+- `scripts/cleanup <run-folder>`: deletes the run folder. It deletes only a folder that holds this checkout's marker, so it refuses an empty or missing one too, and takes the same paths as `prepare`. Shown under Cleanup.
+- `scripts/run-folder.sh`: the path and marker checks, sourced by both.
 
 ## Gates
 
@@ -98,4 +100,3 @@ When a step of this skill, its feature map or the skill that made it led you wro
 - A wrong verdict, a pass on a broken feature or a fail on a working one, found by this session or a later one: the fact starts `wrong verdict:`, under **Stale steering** when the fix is in the skill or map and under **Automated checks** when it is in the e2e tests. A wrong verdict is a wrong result, so the retro routes it at once.
 - A drive step you did by hand that a helper or an e2e test could do: **Repeated work**.
 - A mistake traced to `create-verification-skill` or `maintain-verification-skill`: the label of the fix it needs, with the fact naming that agent-home skill, so a retro in another repo routes it to agent-home.
-- The tokens of a subagent that ran a verify pass ride on the line about that subagent, as the debrief doc says.

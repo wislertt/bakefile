@@ -1,5 +1,7 @@
 # Contributing
 
+{% editable intro %}
+{% endeditable %}
 ## Read first
 
 - Read `CODING_STANDARDS.md` before writing code or reviewing a diff.

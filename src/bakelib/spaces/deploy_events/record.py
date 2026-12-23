@@ -11,6 +11,7 @@ from bakelib.utils.data_branch import (
     DEFAULT_IDENTITY,
     CommitIdentity,
     ExistingPathsError,
+    PushOutcomeUnknownError,
     write_data_branch,
 )
 
@@ -177,7 +178,9 @@ def _not_pushed(
             f"Kept {count_phrase(len(kept))} in {pending} for the next deploy or "
             f"check-deploy in this clone to push: {exc}"
         )
-    if unsaved:
+    if unsaved and isinstance(exc, PushOutcomeUnknownError):
+        warnings.append(f"Unknown whether {_named(unsaved)} reached {branch}: {exc}")
+    elif unsaved:
         they = "it" if len(unsaved) == 1 else "they"
         warnings.append(f"Lost {_named(unsaved)}, as {they} did not reach {branch}: {exc}")
     return warnings

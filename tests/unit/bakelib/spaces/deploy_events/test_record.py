@@ -15,6 +15,7 @@ from bakelib.utils.data_branch import (
     DataBranchError,
     DataBranchWrite,
     ExistingPathsError,
+    PushOutcomeUnknownError,
 )
 from tests.utils.deploy_events import older_format
 
@@ -111,6 +112,16 @@ def test_a_failed_push_in_ci_loses_the_event_and_warns(
 
     assert warning.startswith("Lost the deployed event, as it did not reach bake-data:")
     assert "remote refused" in warning
+
+
+def test_a_push_that_timed_out_in_ci_does_not_call_the_event_lost(
+    real_ctx: Context, helper: FakeHelper
+) -> None:
+    helper.error = PushOutcomeUnknownError("bake-data", "origin", "c" * 40)
+
+    (warning,) = record.push_event(real_ctx, "bake-data", _event())
+
+    assert warning == f"Unknown whether the deployed event reached bake-data: {helper.error}"
 
 
 def test_ci_loses_an_event_the_branch_holds_other_content_for(

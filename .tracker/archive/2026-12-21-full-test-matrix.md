@@ -1,2 +1,0 @@
-- **Human correction**: the lighter integration-branch matrix from 82cc9faa read "the PR to an integration branch need not pass all CI" as "trim CI"; the maintainer meant the COO need not wait on every check, with CI still testing everything. Reverted in `src/bakelib/spaces/github_actions/managed/test.yml`, `bakefile.py` and `docs/site/bakelib/managed-content.mdx`, restoring the `test_os` block.
-- **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `docs/agents/debrief.md`

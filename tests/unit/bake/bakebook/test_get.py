@@ -87,14 +87,18 @@ class TestLoadModule:
 
         assert module.value == 42
 
-    def test_load_module_none_spec(self) -> None:
-        with patch(
-            "bake.bakebook.get.importlib.util.spec_from_file_location",
-            return_value=None,
+    def test_load_module_none_spec(self, tmp_path: Path) -> None:
+        module_path = tmp_path / "test_module.py"
+        module_path.write_text("value = 42")
+
+        with (
+            patch(
+                "bake.bakebook.get.importlib.util.spec_from_file_location",
+                return_value=None,
+            ),
+            pytest.raises(BakebookError, match="Failed to load"),
         ):
-            fake_path = Path("fake.py")
-            with pytest.raises(BakebookError):
-                load_module(fake_path)
+            load_module(module_path)
 
     def test_load_module_none_loader(self, tmp_path: Path) -> None:
         module_path = tmp_path / "test_module.py"

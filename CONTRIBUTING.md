@@ -16,6 +16,7 @@
 - Set up the repo: `bake setup-dev`.
 - Quick automated checks (before you commit): `bake lint`.
 - Automated checks (before you open a pull request): `bake lint --all-tiers`, then `bake test`.
+- Integration tests (before you open a pull request): `bake test-integration`.
 - Update tools and dependencies: `bake update`.
 - Every other command: `bake --help`.
 
@@ -33,7 +34,7 @@ Work is tracked as markdown files under `.tracker/`, committed to git. Read `doc
 ## More to read
 
 - Architecture and load flow: [docs/reference/architecture.md](./docs/reference/architecture.md).
-- `bake lint --all-tiers` (`-a`) adds the locked-pins guard. `bake test-integration` runs the integration tests, and `bake test-e2e` the end-to-end tests; [tests/README.md](./tests/README.md) says which suite a test belongs in. Targeted runs: `uv run pytest <path>::<test> -v`.
+- `bake lint --all-tiers` (`-a`) adds the locked-pins guard. `bake test-e2e` runs the end-to-end tests; [tests/README.md](./tests/README.md) says which suite a test belongs in. Targeted runs: `uv run pytest <path>::<test> -v`.
 - Before writing tests, read [tests/README.md](./tests/README.md).
 - After changing a managed template, run `bake update-expected`. It rewrites the `.expected` snapshots and runs `bake mc sync`, in place of `BAKE_UPDATE_EXPECTED=1` by hand.
 - To show what a change does to a command's output (`--help`, `--plan`, `-n`), run `bake cli-diff <ref> -- <args>`.
