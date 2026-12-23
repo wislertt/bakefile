@@ -12,6 +12,8 @@ What exists today: a run writes a debrief, each line with one of ten labels (`DE
 - The retro reads whole: `AGENTS.md` every time, every Steering file an approved edit touches, the docs of the code its spec changed (the module's README and the `docs/reference/` pages that name it), and the glossary entries and ADRs its spec touched, checked against the code by the `/domain-modeling` rules.
 - It proposes cuts by the prune rule in the maintenance rules: stale, said elsewhere (the executable copy stays), found by reading the repo, followed by default, too vague to change behaviour, or in conflict with another line. A line that still matters but not on every run moves behind a pointer. It may propose a doubtful line without proof. The maintainer approves each cut, and the retro commit names each one.
 
+An optional class adds a step after the prune step through `_get_retro_prune_steps()`. `DesignPrinciplesFactory` adds one for its doc (`src/bakelib/factories/_docs/design-principles-factory.md`).
+
 **Work done by hand again and again.** A label, Repeated work: steps a run did by hand that a command could do. A run cannot know it repeats another run, so it reports the steps, and the retro sees them in several debriefs. The route is a bake command when the steps are always the same, then a skill when they need judgement, then a doc behind a pointer. A command comes first because it adds no text to a Steering file (principle 7).
 
 **A rule that was written and still broken.** The retro never adds a second copy of a written rule. When a finding repeats one, the fix is a lint step or a reworded line.

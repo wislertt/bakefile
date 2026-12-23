@@ -29,12 +29,13 @@ Then run `bake mc sync`.
 
 On the first `bake mc sync`, an existing file that matches what bake writes outside its editable blocks is taken over as it is. Any other existing file stops the sync. `bake mc sync --force` then keeps your text in one editable block and writes bake's parts around it:
 
-| File                  | Your text is kept in                           |
-| --------------------- | ---------------------------------------------- |
-| `AGENTS.md`           | `pointers`: everything above `## Agent skills` |
-| `CODING_STANDARDS.md` | `body`: everything above `## Comments`         |
-| `CONTRIBUTING.md`     | `repo`                                         |
-| `GLOSSARY-MAP.md`     | `repo`: your entries, without the title lines  |
+| File                                  | Your text is kept in                                                |
+| ------------------------------------- | ------------------------------------------------------------------- |
+| `AGENTS.md`                           | `pointers`: everything above `## Agent skills`                      |
+| `CODING_STANDARDS.md`                 | `body`: everything above `## Comments`                              |
+| `CONTRIBUTING.md`                     | `repo`                                                              |
+| `GLOSSARY-MAP.md`                     | `repo`: your entries, without the title lines                       |
+| `docs/reference/design-principles.md` | `rules`, with [`DesignPrinciplesFactory`](#designprinciplesfactory) |
 
 The other files are written with default blocks, so review the diff. After a forced takeover of `AGENTS.md`, delete your own title from the block that opens with one, since bake writes `# AGENTS.md` above `intro`; `bake mc sync` reminds you while `intro` or `pointers` opens with a title. It also reminds you to move your rules under `## Rules` while the `pointers` block still holds a `##` heading: a repo upgrading from the old `body` block has all of its text in `pointers`, rules included. It does the same for a `CODING_STANDARDS.md` whose `body` still opens with its own title: delete that title and the opening line under it, since bake writes both above the block. A `.claude/CLAUDE.md` that is not the link to `AGENTS.md` also stops the sync, and `--force` replaces it.
 
@@ -83,20 +84,21 @@ The editable blocks hold what only your repo knows. A fresh repo gets a short st
 
 Each kind of content has one home, and other files point to it. Your repo carries the same table in `docs/agents/steering.md`, where a retro uses it.
 
-| You want to write down                                            | Put it in                                                                      |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| What the project is and how to use it                             | The root `README.md`, which bake does not write                                |
-| A step every contributor follows, a command to run                | `CONTRIBUTING.md`, block `repo`                                                |
-| A procedure only a maintainer runs (a release, CI conventions)    | `docs/reference/`, linked from `CONTRIBUTING.md`                               |
-| A judgement call about code, comments or prose                    | `CODING_STANDARDS.md`, block `body`                                            |
-| A rule with no exceptions                                         | A [lint step](/concepts/stepped-commands), or a test for a fact about the code |
-| What a word of your project's domain means                        | Your own glossary, or a module's `GLOSSARY.md`                                 |
-| What a tooling or workflow word means                             | The Steering file that uses it                                                 |
-| Why a decision was made                                           | An ADR in `docs/adr/`                                                          |
-| A doc for internal contributors, such as how the system works now | `docs/reference/`, or a module's README                                        |
-| A procedure only agents follow                                    | A doc of your own in `docs/agents/`                                            |
-| What an agent must know on every run                              | `AGENTS.md`: a fact, a pointer or a rule                                       |
-| Work in progress: specs, tickets, research                        | The ticket tracker (`.tracker/`)                                               |
+| You want to write down                                            | Put it in                                                                                         |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| What the project is and how to use it                             | The root `README.md`, which bake does not write                                                   |
+| A step every contributor follows, a command to run                | `CONTRIBUTING.md`, block `repo`                                                                   |
+| A procedure only a maintainer runs (a release, CI conventions)    | `docs/reference/`, linked from `CONTRIBUTING.md`                                                  |
+| A judgement call about code, comments or prose                    | `CODING_STANDARDS.md`, block `body`                                                               |
+| A rule with no exceptions                                         | A [lint step](/concepts/stepped-commands), or a test for a fact about the code                    |
+| What a word of your project's domain means                        | Your own glossary, or a module's `GLOSSARY.md`                                                    |
+| What a tooling or workflow word means                             | The Steering file that uses it                                                                    |
+| A design rule that holds in two or more areas                     | `docs/reference/design-principles.md`, with [`DesignPrinciplesFactory`](#designprinciplesfactory) |
+| Why a decision was made                                           | An ADR in `docs/adr/`                                                                             |
+| A doc for internal contributors, such as how the system works now | `docs/reference/`, or a module's README                                                           |
+| A procedure only agents follow                                    | A doc of your own in `docs/agents/`                                                               |
+| What an agent must know on every run                              | `AGENTS.md`: a fact, a pointer or a rule                                                          |
+| Work in progress: specs, tickets, research                        | The ticket tracker (`.tracker/`)                                                                  |
 
 When `AGENTS.md` points to a doc of your own, give that doc a row in the `repo` block of the Steering map, or `bake lint` fails.
 
@@ -110,16 +112,18 @@ A repo changes a Factory file in two ways.
 
 | To change                                                 | Set or override                                                         |
 | --------------------------------------------------------- | ----------------------------------------------------------------------- |
-| The [size budgets](#budgets-and-checks)                   | `pushed_char_limit`, `standards_char_limit`                             |
+| The [size budgets](#budgets-and-checks)                   | `pushed_char_limit`, `standards_char_limit`, `principles_char_limit`    |
 | A line of Read before, Rules or Agent skills              | `_get_agents_pointers()`, `_get_agents_rules()`, `_get_agents_skills()` |
 | More commands before a pull request, in `CONTRIBUTING.md` | `_get_pre_pr_commands()`                                                |
 | Workflow in `CONTRIBUTING.md`                             | `_get_contributing_workflow()`                                          |
 | Tickets in `CONTRIBUTING.md`                              | `_get_contributing_tickets()`                                           |
 | The opening of `issue-tracker.md`                         | `_get_issue_tracker_intro()`                                            |
-| The tracker rows of the Steering map                      | `_get_tracker_steering_rows()`                                          |
+| The rows classes add to the Steering map                  | `_get_steering_rows()`                                                  |
+| More homes in "Which home for which content"              | `_get_content_homes()`                                                  |
 | Where debriefs go                                         | `_get_debrief_location()`, `_get_debrief_files()`                       |
 | A debrief label of your own                               | `_get_debrief_labels()`                                                 |
 | The first steps of a retro                                | `_get_retro_read_steps()`                                               |
+| More steps after the retro's Prune step                   | `_get_retro_prune_steps()`                                              |
 | The Shared glossary terms                                 | `_get_glossary_topics()`                                                |
 | A lint step or a managed sync step                        | Remove its name in `_get_lint_steps()` or `_get_managed_sync_steps()`   |
 
@@ -172,6 +176,27 @@ For anything else, [change the template](/bakelib/managed-content#changing-a-par
 
 Subclass `BaseTicketTrackerFactory` (from `bakelib.factories`), set `factory_slot = "ticket tracker"`, add your `docs/agents/` files in `_get_managed_files()`, and return your text from the tracker methods in the table above. Declare a file with `ManagedFile(__package__, "<template>").take_over_hand_file()` so an existing hand copy is taken over, or `.take_over_hand_file(into="<block>")` to keep its text in that block on `--force`; `until="<line>"` takes the text down to that fixed line, when the hand copy may repeat one of the lines bake writes after the block. `.move_block(old, into="<block>")` keeps the edits stored under a block name the template no longer has. A subclass of a variant fills the same slot, so it counts once.
 
+## DesignPrinciplesFactory
+
+Some design rules answer questions in several areas of a repo, and they matter before a change is shaped, not when its code is reviewed. `DesignPrinciplesFactory` gives them one short doc, `docs/reference/design-principles.md`. It is optional and fills no slot, so list it in any position:
+
+```python
+from bakelib import BaseFactory, DesignPrinciplesFactory, LocalMarkdownTrackerFactory
+
+
+class MyBakebook(DesignPrinciplesFactory, LocalMarkdownTrackerFactory, BaseFactory):
+    bake_manage_content = True
+```
+
+bake writes the title, the opening and what a rule needs to enter. Your rules go in the `rules` block, each under a `###` heading with its reason and the areas it holds in. A rule for one area stays in a `## Principles` section of that area's `README.md`.
+
+The class also adds a pointer to the doc in `AGENTS.md`, and to `docs/agents/steering.md` a Steering map row, a home in "Which home for which content" and a retro step that prunes the rules.
+
+The `design-principles` lint step fails when:
+
+- a `README.md` git tracks has a `## Principles` heading and `AGENTS.md` does not name its path in backticks. Add a line to the `pointers` block, such as "Read `src/jobs/README.md` before changing a job".
+- the doc is over `principles_char_limit`, 6,000 characters by default, bake's text included.
+
 ## ZervFlowFactory
 
 `CONTRIBUTING.md` has a **Workflow** section only when a class says what the flow is. `ZervFlowFactory` is [`ZervFlowGitHubActionsSpace`](/bakelib/managed-content#the-zerv-flow) plus that text. List it in place of the Space:
@@ -207,12 +232,13 @@ It is not a slot. With plain `ZervFlowGitHubActionsSpace`, or no flow class, the
 
 ## Budgets and checks
 
-Two files have a size budget in characters, bake's text included. Change one by setting it on the bakebook:
+Two files, and the doc of `DesignPrinciplesFactory`, have a size budget in characters, bake's text included. Change one by setting it on the bakebook:
 
-| File                                            | Setting                | Default |
-| ----------------------------------------------- | ---------------------- | ------- |
-| `AGENTS.md`, and any map row with Load `pushed` | `pushed_char_limit`    | 6,000   |
-| `CODING_STANDARDS.md`                           | `standards_char_limit` | 12,000  |
+| File                                            | Setting                 | Default |
+| ----------------------------------------------- | ----------------------- | ------- |
+| `AGENTS.md`, and any map row with Load `pushed` | `pushed_char_limit`     | 6,000   |
+| `CODING_STANDARDS.md`                           | `standards_char_limit`  | 12,000  |
+| `docs/reference/design-principles.md`           | `principles_char_limit` | 6,000   |
 
 ```python
 class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
@@ -222,7 +248,7 @@ class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
 
 `CONTRIBUTING.md` has no budget. A file over its budget fails `bake lint`: cut text, or move it to a doc behind a pointer.
 
-A Factory adds three fast lint steps. Each failure names the file and the fix.
+A Factory adds three fast lint steps, and a fourth with `DesignPrinciplesFactory`. Each failure names the file and the fix.
 
 - **`steering`** fails when:
     - a file is over its budget
@@ -232,6 +258,7 @@ A Factory adds three fast lint steps. Each failure names the file and the fix.
     - a map row with Load `pointed` is not reachable from `AGENTS.md` within two pointers
     - a debrief is malformed (see below)
 - **`claude-md-link`** fails when `.claude/CLAUDE.md` is missing, is a regular file, or points anywhere but `AGENTS.md`. `bake mc sync --force` fixes it.
+- **`design-principles`** (from [`DesignPrinciplesFactory`](#designprinciplesfactory)) fails on a design rule no agent would reach, or a doc over its budget.
 - **`tracker-layout`** (from `LocalMarkdownTrackerFactory`) fails when `.tracker/` has a top-level entry other than `backlog`, `active`, `archive`, `state` and `.scratch` that git does not ignore, a ticket not named `NN-<slug>.md` or without a `Status:` line, a debrief with a name `docs/agents/debrief.md` does not allow, or a review-fix debrief with no review debrief beside it.
 
 The path rules check only text you write: files bake does not manage, editable blocks you have changed, and the lines the pointers and rules seams add. A backticked span is read as a path only when it looks like one, so a command (`bake lint`), a placeholder (`active/<slug>/`) or code (`os.path`) is never reported. Outside `AGENTS.md` a span counts only when it has a `/` and starts with an entry at the repo root.

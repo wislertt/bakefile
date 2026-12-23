@@ -8,6 +8,7 @@ from bake.cli.common.context import context
 from bakelib.factories import (
     BAKEFILE_TOPIC,
     BaseFactory,
+    DesignPrinciplesFactory,
     GlossaryTopic,
     LocalMarkdownTrackerFactory,
     ZervFlowFactory,
@@ -266,6 +267,10 @@ class SharedGlossaryFactory(LocalMarkdownFactory):
         return [BAKEFILE_TOPIC]
 
 
+class DesignPrinciplesLocalMarkdownFactory(DesignPrinciplesFactory, LocalMarkdownFactory):
+    pass
+
+
 PIN_LAST_JOB = """\
 name: call
 permissions:
@@ -350,6 +355,7 @@ SUITE = TemplateSuite(
         LocalMarkdownFactory,
         ZervFlowLocalMarkdownFactory,
         SharedGlossaryFactory,
+        DesignPrinciplesLocalMarkdownFactory,
     ],
 )
 CASES = SUITE.cases()

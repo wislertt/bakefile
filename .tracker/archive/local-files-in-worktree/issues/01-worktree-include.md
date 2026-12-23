@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-Status: ready-for-agent
+Status: resolved
 
 ## Files
 
@@ -17,14 +17,14 @@ Status: ready-for-agent
 
 ## Acceptance criteria
 
-- [ ] The default excludes of `bake clean` hold all seven patterns of today: `.env`, `.scratch`, `.local`, `*.local`, `*.local.*`, `.worktrees`, `.claude/worktrees`.
-- [ ] `bake mc sync` writes `.worktreeinclude` with the six default local files, sorted, and keeps the `repo` block on a second sync.
-- [ ] An entry a Space adds in `_get_local_files()` reaches both outputs.
-- [ ] The rendered file holds no clean-only pattern and, with `DvcSpace`, no `.dvc` or tracked data path.
-- [ ] Git ignores a sample of every listed file under the rendered `.gitignore`, which has not changed.
-- [ ] A one-line comment says why `fnox.local.toml` is listed beside `*.local.toml`.
-- [ ] A non-root bakebook writes no `.worktreeinclude`.
-- [ ] The docs cover each point under "Docs" in the spec.
+- [x] The default excludes of `bake clean` hold all seven patterns of today: `.env`, `.scratch`, `.local`, `*.local`, `*.local.*`, `.worktrees`, `.claude/worktrees`.
+- [x] `bake mc sync` writes `.worktreeinclude` with the six default local files, sorted, and keeps the `repo` block on a second sync.
+- [x] An entry a Space adds in `_get_local_files()` reaches both outputs.
+- [x] The rendered file holds no clean-only pattern and, with `DvcSpace`, no `.dvc` or tracked data path.
+- [x] Git ignores a sample of every listed file under the rendered `.gitignore`, which has not changed.
+- [x] A one-line comment says why `fnox.local.toml` is listed beside `*.local.toml`.
+- [x] A non-root bakebook writes no `.worktreeinclude`.
+- [x] The docs cover each point under "Docs" in the spec.
 
 ## Tests
 
@@ -42,3 +42,5 @@ Merges first of the three features: it is the smallest.
 - The arbitre and `deploy-report-*` backlog items, built now in their own worktrees: `spaces.mdx`, in other sections.
 
 ## Comments
+
+- 2026-12-23, implement: built as the spec says. The header case is in `TestTemplates` of `tests/unit/bakelib/spaces/base/test_managed_content.py`, beside the other file types, not in `test_engine.py`. No worktree was created with Claude Code or Orca from the generated file; the spec's trial of 2026-12-22 is the evidence for what they copy.

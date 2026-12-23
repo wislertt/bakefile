@@ -3,7 +3,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from bakelib.utils._checks import gitignored, report_problems
+from bakelib.utils._checks import gitignored, report_problems, tracked
 
 from .steering import (
     AGENTS_MD,
@@ -21,6 +21,7 @@ from .steering import (
 MAP_HEADING = "## Steering map"
 DOC_SUFFIXES = (".md", ".mdx")
 READ_LINE = "Read"
+READMES = ":(glob)**/README.md"
 SECTION_FIXES = {
     AGENTS_POINTERS: "a section of its own goes in a pointed doc, with one line here",
     AGENTS_RULES: "group rules with `###`, or move the section to a pointed doc",
@@ -30,6 +31,7 @@ _LINK = re.compile(r"\]\(\./([^)\s#]+)")
 _TABLE = re.compile(r"(?:^\|.*\n)+", re.MULTILINE)
 _ROW = re.compile(r"^\|(?P<file>[^|]*)\|(?P<load>[^|]*)\|", re.MULTILINE)
 _FENCE = re.compile(r"^(```|~~~).*?^\1", re.MULTILINE | re.DOTALL)
+_PRINCIPLES = re.compile(r"^## Principles[ \t]*$", re.MULTILINE)
 _SPAN = re.compile(r"`([^`\n]+)`")
 # a placeholder, pattern, command or code expression, never a literal path
 _NOT_A_PATH = re.compile(r"[\s<>*?{}\[\]$~|=:@…,;()'\"]")
@@ -100,6 +102,32 @@ def check_steering(
             *(p for debrief in debriefs for p in _debrief_problems(root, debrief, labels)),
         ]
     )
+
+
+def check_design_principles(root: Path, path: str, limit: CharLimit) -> None:
+    report_problems(
+        [*_char_limit_problems(root, {path: limit}), *_unreached_principles_problems(root)]
+    )
+
+
+def _unreached_principles_problems(root: Path) -> Iterator[str]:
+    agents = root / AGENTS_MD
+    text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
+    pointers = set(_doc_pointers(root, text))
+    for readme in tracked(root, READMES):
+        if readme not in pointers and _has_principles(root / readme):
+            yield (
+                f"{readme}: has a `## Principles` section and no pointer in {AGENTS_MD}; add a "
+                f'line such as "Read `{readme}` before <case>" there'
+            )
+
+
+def _has_principles(readme: Path) -> bool:
+    # git still lists a file deleted from disk
+    if not readme.is_file():
+        return False
+    text = readme.read_text(encoding="utf-8", errors="replace")
+    return bool(_PRINCIPLES.search(_FENCE.sub("", text)))
 
 
 def _section_problems(blocks: Mapping[str, BlockLines]) -> Iterator[str]:

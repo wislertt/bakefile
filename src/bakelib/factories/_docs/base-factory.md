@@ -211,18 +211,20 @@ A repo adds no term here. A child class may add a topic through the seam.
 - **Load:** pointed, before a retro or an edit to a Steering file.
 - **Guarded by:** the `steering` lint step (the Steering map's rows).
 
-| Part                                            | Owner          | Kind      | Filled by                                         |
-| ----------------------------------------------- | -------------- | --------- | ------------------------------------------------- |
-| Maintenance rules, with the prune rule          | `BaseFactory`  | fixed     | template                                          |
-| Retro: the archive, read and watch steps        | ticket tracker | patterned | hook `retro_read`, from `_get_retro_read_steps()` |
-| Retro: the route step                           | `BaseFactory`  | fixed     | template                                          |
-| Retro: the prune step                           | `BaseFactory`  | fixed     | template                                          |
-| Retro: the report step (sizes and state checks) | `BaseFactory`  | fixed     | template                                          |
-| Retro: the close step                           | `BaseFactory`  | fixed     | template                                          |
-| Which home for which content                    | `BaseFactory`  | fixed     | template                                          |
-| Steering map: bake's rows                       | `BaseFactory`  | patterned | hook `rows`, from `BAKE_ROWS` (`steering.py`)     |
-| Steering map: the tracker's rows                | ticket tracker | patterned | hook `rows`, from `_get_tracker_steering_rows()`  |
-| Steering map: the repo's rows                   | repo           | editable  | block `repo`                                      |
+| Part                                            | Owner                     | Kind      | Filled by                                           |
+| ----------------------------------------------- | ------------------------- | --------- | --------------------------------------------------- |
+| Maintenance rules, with the prune rule          | `BaseFactory`             | fixed     | template                                            |
+| Retro: the archive, read and watch steps        | ticket tracker            | patterned | hook `retro_read`, from `_get_retro_read_steps()`   |
+| Retro: the route step                           | `BaseFactory`             | fixed     | template                                            |
+| Retro: the prune step                           | `BaseFactory`             | fixed     | template                                            |
+| Retro: the report step (sizes and state checks) | `BaseFactory`             | fixed     | template                                            |
+| Retro: the close step                           | `BaseFactory`             | fixed     | template                                            |
+| Which home for which content                    | `BaseFactory`             | fixed     | template                                            |
+| Retro: prune steps from classes                 | any class                 | patterned | hook `retro_prune`, from `_get_retro_prune_steps()` |
+| Which home: lines from classes                  | any class                 | patterned | hook `homes`, from `_get_content_homes()`           |
+| Steering map: bake's rows                       | `BaseFactory`             | patterned | hook `rows`, from `BAKE_ROWS` (`steering.py`)       |
+| Steering map: rows from classes                 | ticket tracker, any class | patterned | hook `rows`, from `_get_steering_rows()`            |
+| Steering map: the repo's rows                   | repo                      | editable  | block `repo`                                        |
 
 ## `docs/agents/debrief.md`
 
@@ -287,4 +289,4 @@ All the content here is the repo's own, so bake writes none of it (principle 11)
 - What an agent must know on every run: `AGENTS.md`, as a fact or a pointer.
 - Work in progress (specs, tickets, research): the ticket tracker. It is temporary, so nothing outside it links into it: a doc that needs a finding from it states the finding itself.
 
-The Route step of the retro uses this list. The Steering map lists only Steering files, so a finding that belongs in an ADR or a reference doc has no row there to follow. A Factory repo does not have the Factory design, so `docs/agents/steering.md` carries the list under the same heading, and the Route step names that heading. `test_design_doc.py` fails when the two lists differ. The ticket tracker of the last row is the slot variant described in `src/bakelib/factories/_docs/tracker-factory.md`.
+The Route step of the retro uses this list. The Steering map lists only Steering files, so a finding that belongs in an ADR or a reference doc has no row there to follow. A Factory repo does not have the Factory design, so `docs/agents/steering.md` carries the list under the same heading, and the Route step names that heading. A class adds a home after the last item, through `_get_content_homes()`. `test_design_doc.py` fails when the two lists differ. The ticket tracker of the last row is the slot variant described in `src/bakelib/factories/_docs/tracker-factory.md`.

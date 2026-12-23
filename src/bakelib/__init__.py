@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from bakelib.bakebooks.secret import SecretUtils
     from bakelib.factories import (
         BaseFactory,
+        DesignPrinciplesFactory,
         LocalMarkdownTrackerFactory,
         ZervFlowFactory,
     )
@@ -120,6 +121,7 @@ __all__ = [
     "CiVars",
     "CleanUtils",
     "DeployJob",
+    "DesignPrinciplesFactory",
     "DevEnvBakebook",
     "DistDownload",
     "DvcSpace",
@@ -203,6 +205,7 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
     "bakelib.bakebooks.secret": ("SecretUtils",),
     "bakelib.factories": (
         "BaseFactory",
+        "DesignPrinciplesFactory",
         "LocalMarkdownTrackerFactory",
         "ZervFlowFactory",
     ),
