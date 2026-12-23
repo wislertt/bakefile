@@ -1,0 +1,52 @@
+<!-- managed by bakefile; run `bake mc view <path>` to see what you may edit -->
+
+# Design principles
+
+The design rules that hold in more than one area of this repo. They shape a change before it is written. How to write the code is in `CODING_STANDARDS.md`.
+
+- A rule enters once two areas need it. A rule for one area stays in the Principles section of that area's README, and `AGENTS.md` points to each.
+- Each rule gives the rule, its reason and the areas it holds in.
+- A rule a check can enforce becomes a lint step or a test instead.
+
+## Rules
+
+### Library scope
+
+`src/` holds only general-purpose code. A piece may be opinionated, but any repo can opt into it as it is, and nothing in it names or assumes a specific project. A need specific to particular projects, teams or organisations belongs outside `src/`, in code that subclasses and overrides ours (`docs/site/concepts/sharing-tasks.mdx`). Every part that differs between downstream repos or stacks is a named seam, so extending bakefile never means copying its code or using a private name. A change that needs such a copy has found a missing seam. A managed template or its `.expected` file holds only text that fits any user's repo; a fact about this repo goes in this repo's editable blocks.
+
+Areas: all of `src/`.
+
+### A Space declares, one Space writes
+
+A Space states what it needs as data, and the one Space that owns the file or tool renders it, so swapping the tool changes one class. Areas:
+
+- Git hooks: `_get_git_hooks()`, written by the hook-tool Space (`docs/adr/0016-git-hooks-declared-hook-tool-is-a-space.md`).
+- Deploy jobs: `PythonLibSpace` declares them in `_get_deploy_jobs()`, and the zerv flow Space writes them.
+- GitHub labels: the zerv flow declares them in `_get_github_labels()`, and `GitHubSettingsSpace` writes them.
+
+### When two declarations clash, fail and name both sides
+
+Picking one silently hides the loser. This is for declarations collected in a list. In a seam that returns a dict by id, a later class replaces an entry on purpose. Areas:
+
+- GitHub labels, settings and rulesets: `_check_clashes`.
+- zerv flow jobs and their labels.
+- Factory slots: `_check_slots`.
+- Hook tools: `check_one_hook_tool`.
+
+### An opinion is opt-in, in a class named for it
+
+A plain `<Tool>Space` holds what nearly every repo wants, and one way of working gets its own class, so a repo takes the tool without the opinion. Areas:
+
+- GitHub settings: `ZervFlowGitHubSettingsSpace` on top of `GitHubSettingsSpace`.
+- Git hook tools: `PreCommitSpace`, not `BaseSpace`.
+- The Factory: `ZervFlowFactory`, not `BaseFactory`.
+
+### Wrapped tools
+
+Do not reinvent what a wrapped tool already does: use the tool's own command by default, such as `uv sync --frozen` rather than bake tracking a lock hash (wislertt/bakefile#222).
+
+Areas:
+
+- Python environments: `uv sync --frozen`.
+- Tool versions: `mise lock` and `mise upgrade`.
+- Package versions: `zerv.render()`.

@@ -34,6 +34,7 @@ A Steering file directs an agent's work in this repo: `AGENTS.md`, which every c
 - **Watch**: read every watch in `.tracker/state/retro/`, one `<slug>.md` file per finding a past retro rejected for too few sightings, with one `Seen: <YYYY-MM-DD>` line per sighting. Route a finding when it has 3 sightings dated within the last 30 days, counting its watch's `Seen:` lines and this retro's debriefs. Each debrief is one sighting, dated by the `<YYYY-MM-DD>` in its file name, unless a watch's `Seen:` line already counts it; a session-log finding is no sighting. A finding that gives wrong results or loses data is routed at once. At Close, drop `Seen:` lines older than 30 days and any `Missed:` line (in an old-form watch, its one `Seen:` is one sighting), and delete a watch left empty or whose finding was routed. Write each rejected finding still under 3 as a watch (a title, its label, the fact and its `Seen:` lines), adding to its watch when it has one.
 - **Route**: match each finding by its label to a row of the Steering map, or, when no row fits, to its home in "Which home for which content" below. Present the proposed edits for the maintainer's approval. Never add a second copy of a written rule: propose a lint step or a reworded line instead. A wrong managed line follows the fix order in the Maintenance rules. A rejected finding becomes an ADR only when it passes the three-part test.
 - **Prune**: read the whole `AGENTS.md`, every Steering file an approved edit touches, the docs of the code the spec changed (the module's README and the `docs/reference/` pages that name it), and the glossary entries and ADRs the spec touched. Propose cuts by the Maintenance rules. Check each glossary entry and ADR against the code and apply the `/domain-modeling` rules. A doubtful line needs no proof. A pointed file that no `Read` line names across a whole spec has a badly worded pointer or is not needed. The maintainer approves each cut.
+- **Prune the design principles**: read the whole `docs/reference/design-principles.md` in every retro. Propose cutting a rule that is stale, that a lint step or test now enforces, or that `CODING_STANDARDS.md` or an ADR already says. Propose moving a rule back to its area's README when only one area still uses it, and an area rule in when a second area needs it. The maintainer approves each edit. Report the doc's size in characters before and after.
 - **Report**: apply the approved edits and cuts, then report beside the findings:
     - The size in characters of each file with a size budget (`AGENTS.md` and `CODING_STANDARDS.md`), before and after the edits.
     - Every managed file `bakefile.py` replaces with a staged copy (`ManagedFile.from_text`) or detaches (`.detach()`).
@@ -52,6 +53,7 @@ A Steering file directs an agent's work in this repo: `AGENTS.md`, which every c
 - A procedure only agents follow: `docs/agents/`.
 - What an agent must know on every run: `AGENTS.md`, as a fact or a pointer.
 - Work in progress (specs, tickets, research): the ticket tracker. It is temporary, so nothing outside it links into it: a doc that needs a finding from it states the finding itself.
+- A design rule that holds in two or more areas: `docs/reference/design-principles.md`. A rule for one area: the Principles section of its README.
 
 ## Steering map
 
@@ -70,24 +72,26 @@ Load: pushed (in every context), pointed (reached through a pointer), skill (loa
 | `GLOSSARY-MAP.md` and the glossaries it lists | pointed | Explore, Implement                          | Navigation, Stale steering                                         |
 | `docs/adr/`                                   | pointed | Explore, Retro                              | Human correction, Stale steering                                   |
 | `bake lint`                                   | check   | Implement, Automated review                 | Automated checks                                                   |
+| `docs/reference/design-principles.md`         | pointed | Explore                                     | Human correction, Stale steering                                   |
 | `docs/agents/issue-tracker.md`                | pointed | Explore, Implement, Retro                   | Navigation, Stale steering                                         |
 | `docs/agents/triage-labels.md`                | pointed | Explore                                     | Stale steering                                                     |
 
-| File                                             | Load    | Read by                     | Edit when                                       |
-| ------------------------------------------------ | ------- | --------------------------- | ----------------------------------------------- |
-| `docs/reference/architecture.md`                 | pointed | Explore, Implement          | Navigation, Stale steering                      |
-| `docs/reference/ci-caching.md`                   | pointed | Implement, Automated review | Navigation, Stale steering                      |
-| `src/bake/bakebook/README.md`                    | pointed | Implement                   | Navigation, Stale steering                      |
-| `src/bake/ui/README.md`                          | pointed | Implement                   | Navigation, Stale steering                      |
-| `src/bake/ui/logger/README.md`                   | pointed | Implement                   | Navigation, Stale steering                      |
-| `src/bakelib/factories/README.md`                | pointed | Implement, Automated review | Navigation, Stale steering                      |
-| `src/bakelib/factories/_docs/base-factory.md`    | pointed | Implement, Automated review | Navigation, Stale steering                      |
-| `src/bakelib/factories/_docs/tracker-factory.md` | pointed | Implement, Automated review | Navigation, Stale steering                      |
-| `src/bakelib/factories/_docs/retro.md`           | pointed | Implement                   | Navigation, Stale steering                      |
-| `tests/README.md`                                | pointed | Implement, Automated review | Coding standards, Tool economy, Stale steering  |
-| `tests/_docs/managed-content.md`                 | pointed | Implement, Automated review | Coding standards, Stale steering                |
-| `tests/_docs/stepped-commands.md`                | pointed | Implement, Automated review | Coding standards, Stale steering                |
-| `tests/_docs/try-a-space.md`                     | pointed | Implement                   | Navigation, Stale steering                      |
-| `docs/site/bakelib/managed-content.mdx`          | pointed | Implement, Automated review | Coding standards, Stale steering                |
-| `.claude/skills/software-factory/`               | skill   | Explore                     | Stale steering                                  |
-| `.agents/skills/verify-bakefile/`                | skill   | Implement                   | Stale steering, Automated checks, Repeated work |
+| File                                                       | Load    | Read by                     | Edit when                                       |
+| ---------------------------------------------------------- | ------- | --------------------------- | ----------------------------------------------- |
+| `docs/reference/architecture.md`                           | pointed | Explore, Implement          | Navigation, Stale steering                      |
+| `docs/reference/ci-caching.md`                             | pointed | Implement, Automated review | Navigation, Stale steering                      |
+| `src/bake/bakebook/README.md`                              | pointed | Implement                   | Navigation, Stale steering                      |
+| `src/bake/ui/README.md`                                    | pointed | Implement                   | Navigation, Stale steering                      |
+| `src/bake/ui/logger/README.md`                             | pointed | Implement                   | Navigation, Stale steering                      |
+| `src/bakelib/factories/README.md`                          | pointed | Implement, Automated review | Navigation, Stale steering                      |
+| `src/bakelib/factories/_docs/base-factory.md`              | pointed | Implement, Automated review | Navigation, Stale steering                      |
+| `src/bakelib/factories/_docs/tracker-factory.md`           | pointed | Implement, Automated review | Navigation, Stale steering                      |
+| `src/bakelib/factories/_docs/design-principles-factory.md` | pointed | Implement, Automated review | Navigation, Stale steering                      |
+| `src/bakelib/factories/_docs/retro.md`                     | pointed | Implement                   | Navigation, Stale steering                      |
+| `tests/README.md`                                          | pointed | Implement, Automated review | Coding standards, Tool economy, Stale steering  |
+| `tests/_docs/managed-content.md`                           | pointed | Implement, Automated review | Coding standards, Stale steering                |
+| `tests/_docs/stepped-commands.md`                          | pointed | Implement, Automated review | Coding standards, Stale steering                |
+| `tests/_docs/try-a-space.md`                               | pointed | Implement                   | Navigation, Stale steering                      |
+| `docs/site/bakelib/managed-content.mdx`                    | pointed | Implement, Automated review | Coding standards, Stale steering                |
+| `.claude/skills/software-factory/`                         | skill   | Explore                     | Stale steering                                  |
+| `.agents/skills/verify-bakefile/`                          | skill   | Implement                   | Stale steering, Automated checks, Repeated work |
