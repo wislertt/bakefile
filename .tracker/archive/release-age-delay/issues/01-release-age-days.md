@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-Status: ready-for-agent
+Status: resolved
 
 ## Files
 
@@ -19,15 +19,15 @@ bakefile itself does not set it in this ticket: the maintainer's repos follow af
 
 ## Acceptance criteria
 
-- [ ] Unset: no config file changes, there is no new lint failure, and `actions-up` still waits 3 days.
-- [ ] Set to 1: `bake setup-dev` writes the line of the spec's table for each tool in use (uv, npm, bun, cargo, mise, Renovate), keeps comments and other keys, and re-locks. A second run changes nothing.
-- [ ] Set: `actions-up` and the action pin bumps use the setting's value.
-- [ ] An existing value is never overwritten. `bake lint` fails on a different or missing value, naming the file and both values.
-- [ ] No message, log or error prints another line of `.npmrc`.
-- [ ] bake holds no exemption: none is written, read or forwarded, and no package name is special.
-- [ ] A one-off exemption survives the next `bake update` and `bake lint`, neither undone nor rejected, with a test per tool: mise by its flag, uv and npm by the entry of "One-off exemptions" in the spec.
-- [ ] The docs give that one-off route per tool, and say that uv undoes a flag used alone.
-- [ ] When `mise lock --check` fails after a lock or an upgrade, the `bake setup-dev` or `bake update` step fails and names the lock CI cannot install. This holds with the setting unset too.
+- [x] Unset: no config file changes, there is no new lint failure, and `actions-up` still waits 3 days.
+- [x] Set to 1: `bake setup-dev` writes the line of the spec's table for each tool in use (uv, npm, bun, cargo, mise, Renovate), keeps comments and other keys, and re-locks. A second run changes nothing.
+- [x] Set: `actions-up` and the action pin bumps use the setting's value.
+- [x] An existing value is never overwritten. `bake lint` fails on a different or missing value, naming the file and both values.
+- [x] No message, log or error prints another line of `.npmrc`.
+- [x] bake holds no exemption: none is written, read or forwarded, and no package name is special.
+- [x] A one-off exemption survives the next `bake update` and `bake lint`, neither undone nor rejected, with a test per tool: mise by its flag, uv and npm by the entry of "One-off exemptions" in the spec.
+- [x] The docs give that one-off route per tool, and say that uv undoes a flag used alone.
+- [x] When `mise lock --check` fails after a lock or an upgrade, the `bake setup-dev` or `bake update` step fails and names the lock CI cannot install. This holds with the setting unset too.
 
 ## Tests
 
@@ -56,3 +56,5 @@ For the docs, from 2026-12-23:
 
 - A bakebook that itself sits in a workspace member still gets a line with no effect, because the root lookup stops at the bakebook's folder. Not fixed.
 - The line in `mise.toml` can be the repo's first `[settings]`, and mise then asks for `mise trust` on each machine.
+
+Resolved on 2026-12-23, on the evidence of `test_release_age.py` (unit and integration), `test_untrusted_mise_config.py`, the unit tests of `spaces` and `utils`, `test_templates.py` (Renovate), a search of `src/` that finds no exemption key, a drive of the built wheel (lint for real, `setup-dev` and `update` as dry runs), and ed3fca43 for the docs. That an npm entry survives an update rests on unit tests with a recorded `npm update`, not on a real one. The run on zerv by hand, before the release, is still to do.

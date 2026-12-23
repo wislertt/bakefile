@@ -111,3 +111,11 @@ Checked on 2026-12-23 with uv 0.14.0, npm 11.21.3, bun 1.5.0, cargo 1.100.1 and 
 ## After release
 
 Set `release_age_days = 1` in the maintainer's repos. No package gets a standing exemption.
+
+## Further Notes
+
+Where the code departs from the decisions above:
+
+- With a `uv.toml` beside `pyproject.toml`, uv's line goes to the top level of `uv.toml`, and a one-off entry belongs there too. With a `.cargo/config`, cargo's line goes there instead of `.cargo/config.toml`. Each tool ignores the other file.
+- `mise lock --check` is skipped when mise's `lockfile` setting is `false`, since it always fails there.
+- bake runs mise without `mise trust` on a config whose only setting is the delay and whose tools are plain versions.
