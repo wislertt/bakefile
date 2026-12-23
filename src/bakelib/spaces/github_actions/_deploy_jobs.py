@@ -310,15 +310,17 @@ def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsCon
     )
 
 
-def _job_needs(deploy: DeployJob, registry_job: RegistryJob) -> list[str]:
+def _job_needs(deploy: DeployJob, registry_job: RegistryJob, *, versioned_cd: bool) -> list[str]:
     needs = [BUILD_JOB] if registry_job.dist else []
-    needs += [VERSIONING_JOB] if _job_version(deploy, registry_job) else []
+    # cd skips versioning with nothing to release, so a deploy that reads nothing needs it too
+    if _job_version(deploy, registry_job) or (versioned_cd and not needs):
+        needs.append(VERSIONING_JOB)
     needs += [PRE_RELEASE_JOB] if deploy.when else []
     return needs + [_job_names(registry)[0] for registry in deploy.after]
 
 
-def _gates(deploy: DeployJob, registry_job: RegistryJob) -> str:
-    needs = _job_needs(deploy, registry_job)
+def _gates(deploy: DeployJob, registry_job: RegistryJob, *, versioned_cd: bool) -> str:
+    needs = _job_needs(deploy, registry_job, versioned_cd=versioned_cd)
     gates = _needs(needs) if needs else ""
     conditions = [NOT_A_MANUAL_RUN] if deploy.workflow == "ci" and not deploy.dry_run else []
     conditions += [WHEN_CONDITIONS[deploy.when]] if deploy.when else []
@@ -341,12 +343,14 @@ def _permissions(deploy: DeployJob, registry_job: RegistryJob, event_unit: str |
     return permissions_key(grants) or "permissions:\n    contents: read\n"
 
 
-def _head(deploy: DeployJob, registry_job: RegistryJob, event_unit: str | None) -> str:
+def _head(
+    deploy: DeployJob, registry_job: RegistryJob, event_unit: str | None, *, versioned_cd: bool
+) -> str:
     version = _job_version(deploy, registry_job)
     env = {"REGISTRY": deploy.registry} | ({"VERSION": version} if version else {})
     return DEPLOY_HEAD.format(
         registry=deploy.registry,
-        gates=_gates(deploy, registry_job),
+        gates=_gates(deploy, registry_job, versioned_cd=versioned_cd),
         block=_job_names(deploy.registry)[1],
         timeout=registry_job.timeout_minutes,
         permissions=_permissions(deploy, registry_job, event_unit),
@@ -354,11 +358,14 @@ def _head(deploy: DeployJob, registry_job: RegistryJob, event_unit: str | None) 
     )
 
 
-def _caller(deploy: DeployJob, registry_job: RegistryJob, event_unit: str | None) -> str:
+def _caller(
+    deploy: DeployJob, registry_job: RegistryJob, event_unit: str | None, *, versioned_cd: bool
+) -> str:
     version = _job_version(deploy, registry_job)
     return (
         f"name: {_job_names(deploy.registry)[0]}\n"
-        f"{_gates(deploy, registry_job)}{_permissions(deploy, registry_job, event_unit)}"
+        f"{_gates(deploy, registry_job, versioned_cd=versioned_cd)}"
+        f"{_permissions(deploy, registry_job, event_unit)}"
         f"uses: $/{workflow_path(deploy.registry)}\n"
         + ("with:\n" if version or deploy.dry_run else "")
         + (f"    version: {version}\n" if version else "")
@@ -483,12 +490,14 @@ def deploy_jobs(
     jobs = [(BUILD_JOB, _build_job(gating))] if build_always or downloading else []
     install = install_step(install_commands)
     steps = _with_steps(registry_jobs, deploys, install, event_unit)
+    versioned_cd = workflow == "cd" and VERSIONING_JOB in declared
     for deploy in deploys:
         registry_job = registry_jobs[deploy.registry]
         text = (
-            _caller(deploy, registry_job, event_unit)
+            _caller(deploy, registry_job, event_unit, versioned_cd=versioned_cd)
             if registry_job.reusable
-            else _head(deploy, registry_job, event_unit) + steps[deploy.registry]
+            else _head(deploy, registry_job, event_unit, versioned_cd=versioned_cd)
+            + steps[deploy.registry]
         )
         jobs.append((_job_names(deploy.registry)[0], text))
     return jobs

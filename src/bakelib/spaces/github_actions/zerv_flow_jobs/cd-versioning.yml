@@ -13,7 +13,7 @@ semantic-release:
 zerv-versioning:
     name: zerv-versioning
     needs: semantic-release
-    if: ${{ needs.semantic-release.outputs.is_valid_semantic_release == 'true' }}
+    if: ${{ needs.semantic-release.outputs.new_release_version != '' }}
     uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@9b5d87e20e7d71cee917ad574b7d01bf0cfee6b1 # v1.0.2
 
 create-version-prefix-tags:

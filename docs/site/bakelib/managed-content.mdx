@@ -243,6 +243,8 @@ Each section is a ruler banner with its title, its declared jobs as fixed text i
 
 **Triggers.** `on:` with its triggers sits in the `workflow_keys` block of ci and of cd, so you change when a workflow runs without detaching the file. ci defaults to `pull_request` with the types `opened`, `synchronize` and `reopened`, plus `workflow_dispatch` (below), and cd to `push` on the release branch plus `workflow_dispatch`. Edit the block in the file and sync keeps your triggers. `permissions:` (`contents: read`) and `concurrency:` are in the same block; a job that needs more declares its own `permissions:`, and a repo whose runs must not be cancelled mid-flight sets `cancel-in-progress: false` under ci's `concurrency:`.
 
+**Every merge runs cd.** cd's `concurrency:` has `queue: max`, so the runs of merges that land close together wait in line (up to 100) instead of GitHub cancelling one. `zerv-versioning` runs only when the commit has a release: semantic-release published one, or the commit already has a `v*` tag, as on a rerun. A merge with nothing to release, and a run a later merge overtook, run the checks and skip versioning, the build, the tags and the deploys; the later merge's run releases the overtaken commits. Every generated cd deploy job `needs` `zerv-versioning` directly or through `build`. Give a cd job you write yourself that `needs` too if it should skip with them.
+
 **A manual ci run.** `gh workflow run ci.yml --ref <branch>` runs ci on a branch before its pull request, on every OS of the test matrix. GitHub accepts it once the trigger is in `ci.yml` on the default branch. A manual run checks the branch and publishes nothing:
 
 - The label checks (`check-pre-release`, `check-deploy-label`, `check-deploy-env-labels`) read no labels, as there is no pull request, so every job gated on a label is skipped.
@@ -298,6 +300,7 @@ permissions:
 concurrency:
     group: cd-caller-${{ github.ref }}
     cancel-in-progress: false
+    queue: max
 """
 
 
@@ -695,6 +698,8 @@ Lines another tool appends to a managed `.gitignore` later land in its trailing 
 A file bake wrote that no Space produces any more is deleted with its lock entry, as long as it still matches the hash in `bake.lock`. If you changed it since bake last wrote or locked it, sync keeps it as it is with a one-line note and drops its lock entry, so it becomes a hand file; `--force` does not change this, and `--dry-run` lists only the files it would delete. A file you later recreate at that path is not in the lock, so bake leaves it alone.
 
 ## Upgrade note
+
+**Every merge gets its cd checks.** The next sync adds `queue: max` to cd's `concurrency:` and runs `zerv-versioning` only for a released commit ([Every merge runs cd](#the-zerv-flow)). Releases come later when merges land close together, since each run waits for the ones before it. A merge with nothing to release no longer attempts a deploy, a job you wrote that `needs` `zerv-versioning` included. A repo that edited its `workflow_keys` block keeps its own keys, so add `queue: max` under cd's `concurrency:` there by hand. `queue: max` needs `cancel-in-progress: false`.
 
 **ci builds whenever cd builds.** The next sync gives ci a `build` job that runs on every pull request when cd has one, as with `ZERV_FLOW_PYTHON_LIB` and its `pypi` deploy. A `build` job that ran only under a deploy job's `when` loses that condition; the deploy jobs keep theirs. Delete a `build` job you wrote in ci yourself, since a job name appears once per workflow, or keep it with `ci_build = "with-deploys"` where the error offers that. Set `ci_build = "with-deploys"` to keep the old behaviour. An unknown `ci_build` value now fails sync.
 

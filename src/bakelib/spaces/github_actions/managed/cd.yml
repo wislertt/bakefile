@@ -13,6 +13,7 @@ permissions:
 concurrency:
     group: cd-caller-${{ github.ref }}
     cancel-in-progress: false
+    queue: max # every merge's run waits its turn, so none drops its checks
 {% endeditable %}
 
 jobs:

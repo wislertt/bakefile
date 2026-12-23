@@ -331,6 +331,19 @@ class TestCiCdParity:
 
         assert {"test", "lint", "build", "demo"} <= seen
 
+    # cd skips versioning on a merge with nothing to release, and every job that needs it
+    def test_no_cd_check_but_the_build_needs_the_version(self) -> None:
+        workflows = shipped_workflows()
+
+        needing = [
+            f"{key}: {name}"
+            for key in _keys(workflows, "cd.yml")
+            for name, job in _checks(workflows[key]).items()
+            if name != "build" and "zerv-versioning" in job["needs"]
+        ]
+
+        assert needing == []
+
     @pytest.mark.parametrize("mutation", MUTATIONS)
     def test_a_difference_or_a_limit_fails_naming_it(self, mutation: str) -> None:
         mutate, expected = MUTATIONS[mutation]

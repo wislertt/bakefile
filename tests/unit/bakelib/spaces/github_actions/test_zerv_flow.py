@@ -2230,6 +2230,11 @@ class DeploysCheckedWithoutVersioning(BringsChecked, BringsPlainRegistry, Deploy
         return [DeployJob("cd", "plain"), DeployJob("cd", "checked")]
 
 
+class DeploysPlainWithVersioning(BringsPlainRegistry, PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "plain"), DeployJob("ci", "plain")]
+
+
 class NpmVersion:
     needs_version: ClassVar[bool] = True
     version_format: ClassVar[Literal["semver"]] = "semver"
@@ -3210,6 +3215,32 @@ def _step(job: dict, name: str) -> dict:
     return step
 
 
+class TestMergeWithNothingToRelease:
+    def test_cd_queues_the_run_of_every_merge(self, tmp_path: Path) -> None:
+        cd = yaml.safe_load(_sync(FlowOnly, tmp_path)[CD])
+
+        assert cd["concurrency"] == {
+            "group": "cd-caller-${{ github.ref }}",
+            "cancel-in-progress": False,
+            "queue": "max",
+        }
+
+    def test_cd_computes_a_version_only_for_a_released_commit(self, tmp_path: Path) -> None:
+        cd = yaml.safe_load(_sync(FlowOnly, tmp_path)[CD])
+
+        assert cd["jobs"]["zerv-versioning"]["if"] == (
+            "${{ needs.semantic-release.outputs.new_release_version != '' }}"
+        )
+
+    def test_a_cd_deploy_with_no_build_and_no_version_skips_with_versioning(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(DeploysPlainWithVersioning, tmp_path)
+
+        assert yaml.safe_load(files[CD])["jobs"]["deploy-plain"]["needs"] == "zerv-versioning"
+        assert "needs" not in yaml.safe_load(files[CI])["jobs"]["deploy-plain"]
+
+
 class TestDeployEvents:
     @pytest.mark.parametrize("path", [CI, CD])
     def test_each_deploy_job_may_push_its_events_and_uploads_none(
@@ -3641,6 +3672,7 @@ CD_CONCURRENCY = """\
 concurrency:
     group: cd-caller-${{ github.ref }}
     cancel-in-progress: false
+    queue: max # every merge's run waits its turn, so none drops its checks
 """
 REPO_CONCURRENCY = """\
 concurrency:
