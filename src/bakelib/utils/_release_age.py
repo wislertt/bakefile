@@ -80,7 +80,7 @@ class WritableReleaseAgeFile(ReleaseAgeFile):
 
     def _restore(self, links: dict[Path, Path], before: dict[Path, bytes]) -> None:
         for link, target in links.items():
-            if not link.is_symlink():
+            if not link.is_symlink() or link.readlink() != target:
                 link.unlink(missing_ok=True)
                 link.symlink_to(target)
         after = self._contents()

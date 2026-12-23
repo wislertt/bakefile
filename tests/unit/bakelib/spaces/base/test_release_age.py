@@ -327,6 +327,28 @@ def test_a_failed_relock_keeps_symlinks_and_puts_their_targets_back(
     assert files() == before
 
 
+@pytest.mark.parametrize("target_existed", [True, False], ids=["live", "dangling"])
+def test_a_failed_relock_points_a_moved_symlink_back_and_leaves_the_other_file_alone(
+    target_existed: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = Path("package-lock.json")
+    lock.symlink_to("shared-lock")
+    if target_existed:
+        write("shared-lock", "old\n")
+    write("other-lock", "other\n")
+    before = files()
+
+    def run(_self: Context, _cmd: str, **_kwargs: object) -> None:
+        lock.unlink()
+        lock.symlink_to("other-lock")
+        raise typer.Exit(1)
+
+    monkeypatch.setattr(Context, "run", run)
+    assert exit_code(lambda: setup_dev(NpmSpace)) == 1
+    assert lock.readlink() == Path("shared-lock")
+    assert files() == before
+
+
 def test_a_failed_relock_puts_a_script_and_its_lock_back(monkeypatch: pytest.MonkeyPatch) -> None:
     Path("pyproject.toml").unlink()
     script = write("bakefile.py", SCRIPT)
