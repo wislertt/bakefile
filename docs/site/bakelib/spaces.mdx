@@ -967,6 +967,15 @@ bake has no exemption option. Use the tool itself:
 - **A bakebook inside a workspace member**: bake looks for the workspace root no higher than the bakebook's folder, so the line goes into the member, where the tool ignores it when it runs at the root (npm and bun ignore it from the member too). `bake lint` still passes. Set `release_age_days` in the bakebook at the workspace root.
 - **Old tools**: cargo 1.99.1, npm 10 and bun 1.2.0 accept the line and apply no delay; only cargo warns. cargo 1.100.1, npm 11.21.3 and bun 1.5.0 apply it.
 
+### Trusting the mise config
+
+mise runs a config that has only `[tools]`, but refuses one with `[settings]`, which the delay adds, until it is trusted on that machine.
+
+- **bake's own mise commands**: bake trusts the project's mise config, for the length of each mise command it runs, only when its top-level tables are nothing but `tools` and `settings`, and `settings` holds only `minimum_release_age`. For such a config this wins over `mise trust --ignore` and mise's paranoid mode.
+- **Any other config**, such as one with `[env]` or a second setting, needs your own `mise trust`, for bake too. Read the file first.
+- **mise by hand**: run `mise trust` once, whatever the config holds beside the delay. `bake setup-dev` says so when it adds the file's first setting.
+- **Tools behind a mise shim**: `uv`, `npm` or `bun` started through a shim is refused until the config is trusted, also when bake starts it. For a config bake trusts, a full `bake setup-dev` is not affected, since its `mise install` records the trust first. A run without the tools tier, such as `bake setup-dev -ff` or the `release-age` step alone, needs `mise trust` before it.
+
 ## Version
 
 `bake version` works in any git repo. A Space with no version file reads the version from git through [zerv](https://github.com/wislertt/zerv), using its `_version_schema` (default `standard-base-prerelease-post-dev`). Before any tag is reachable in a new repo, the version counts from `0.0.0` (for example `0.0.1-alpha.14467.post.3`). A shallow clone with no visible tag fails with zerv's shallow clone error (`ShallowRepository`) instead of guessing a version, so check out with `fetch-depth: 0` in CI. Outside a git repo, `bake version` fails and says so.
