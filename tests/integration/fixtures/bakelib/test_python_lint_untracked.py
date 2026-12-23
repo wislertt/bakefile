@@ -7,6 +7,7 @@ import pytest
 from bake import context
 from bake.utils.settings import bake_settings
 from bakelib.spaces.python.space import PythonSpace
+from scripts.complexipy_excludes import exclude_args
 from tests.utils.misc import write_pyproject
 
 
@@ -108,3 +109,27 @@ def test_ruff_skips_untracked_files_and_keeps_the_pyproject_excludes(
     assert result.returncode == 1, result.stdout + result.stderr
     fixed = {name for name in files if (tmp_path / name).read_text(encoding="utf-8") != bad}
     assert fixed == set(checked)
+
+
+def test_complexipy_skips_untracked_files_and_keeps_the_pyproject_excludes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nested = "".join(f"{'    ' * depth}if a > {depth}:\n" for depth in range(1, 8))
+    too_complex = f"def f(a):\n{nested}{'    ' * 8}return 1\n"
+    drafts = ["new.py", "src/draft.py", "src/new dir/a.py", "src/pkg/[new].py", "src/w{z}.py"]
+    checked = ["src/new.py", "src/pkg/new.py"]
+    skipped = ["src/generated/a.py"]
+    files = dict.fromkeys([*drafts, *checked, *skipped], too_complex)
+    _project(tmp_path, monkeypatch, files, tracked=[*checked, *skipped])
+    pyproject = tmp_path / "pyproject.toml"
+    with pyproject.open("a", encoding="utf-8") as file:
+        file.write('[tool.complexipy]\nexclude = ["src/generated/**"]\n')
+
+    with context(chdir=tmp_path):
+        untracked = PythonSpace()._untracked_paths()
+    args = exclude_args(untracked, pyproject.read_text(encoding="utf-8"))
+    result = _run_tool(tmp_path, "complexipy", ["src", "--failed", "--plain", *args])
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    reported = {line.split(".py:")[0] + ".py" for line in result.stdout.splitlines() if line}
+    assert {name.replace("\\", "/") for name in reported} == set(checked)

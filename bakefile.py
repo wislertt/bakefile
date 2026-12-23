@@ -49,6 +49,7 @@ from bakelib.factories import (
 from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB
 from scripts.bench_startup.scenarios import scenario_help
 from scripts.cli_diff import cli_diff as run_cli_diff
+from scripts.complexipy_excludes import exclude_args
 from scripts.demo import DemoBakebook
 from scripts.locked_pins import (
     PYPROJECT_PATH,
@@ -222,12 +223,16 @@ class MyBakebook(
                 {
                     "locked-pins": LintStep(self._guard_locked_pins, at="check", parallel=True),
                     # SonarCloud's cognitive complexity limit (python:S3776), caught before the PR
-                    "complexipy": self._command_lint_step(
-                        "uv run complexipy src --failed", at="check", tier="fast", parallel=True
+                    "complexipy": LintStep(
+                        self._run_complexipy, at="check", tier="fast", parallel=True
                     ),
                 }
             )
         )
+
+    def _run_complexipy(self) -> None:
+        exclude = exclude_args(self._untracked_paths(), PYPROJECT_PATH.read_text(encoding="utf-8"))
+        self.ctx.run(["uv", "run", "complexipy", "src", "--failed", *exclude])
 
     def _guard_locked_pins(self) -> None:
         lock_map = parse_lock_versions(UV_LOCK_PATH.read_text())
