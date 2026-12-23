@@ -819,7 +819,7 @@ class MySpace(PythonSpace):
 | `bake setup-dev`    | mise                                     | the tools and project tiers           |
 | `bake setup-dev -f` | the tools already installed              | the project tier                      |
 
-Plain `bake setup-dev` runs no brew step, so it upgrades none of the machine's other software. [Set up a fresh clone](/getting-started/installation#set-up-a-fresh-clone) has the commands from only mise installed.
+Plain `bake setup-dev` runs no brew step, so it leaves the machine's Homebrew packages alone. [Set up a fresh clone](/getting-started/installation#set-up-a-fresh-clone) has the commands from only mise installed.
 
 | Flag                             | Effect                                                                                                                  |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -890,7 +890,7 @@ A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally
 - `actions-up` runs in `post`, after `managed-content-refresh`, and then relocks the managed files when managed content is on. A managed workflow it changed before the refresh would no longer match `bake.lock`, so the refresh would have to read it with the upgraded template, and fail wherever that template changed a fixed line.
 - The parallel steps are the two uv steps of the tools tier and every project step except `action-pin-sources`. Every other step runs alone, so a step a project adds at `project` without `parallel=True` starts once the batch before it has ended.
 - The three brew steps hold the machine lock `brew`, and `brew-upgrade` is an interactive step. `mise-upgrade`, `rustup` and `apply-migrations` hold `mise`, since mise installs Rust through rustup and a Migration may install a mise tool.
-- `rustup` is a tools step, so `bake update -f` leaves the Rust toolchain alone and makes no machine-wide change.
+- `rustup` is a tools step, so `bake update -f` does not run `rustup update`. A project-only run can still install a tool on the machine: `apply-migrations` is a project step, in `bake setup-dev -f` too, and a pending Migration may run `mise use` or `mise install`. In `bake update`, a `RustSpace` whose `rust_project_dir` is a subfolder also runs `mise install rust` there.
 
 ```python
 from bakelib import PythonSpace, UpdateStep, UpdateSteps
