@@ -1,0 +1,3 @@
+- **Navigation**: the summary that `BatchDisplay.summary` in `src/bake/ui/run/display.py` prints is described in `src/bake/ui/README.md`, `docs/site/bakelib/meta-bakebook.mdx` and `.agents/skills/verify-bakefile/features/monorepo.md`, so a change to its lines edits all three.
+- **Tool economy**: `docs/site/bakelib/meta-bakebook.mdx` has about 400 lines with long paragraphs, so a `grep` over it for a flag prints whole paragraphs.
+- **Read**: `docs/agents/debrief.md`, `CODING_STANDARDS.md`, `tests/README.md`, `src/bake/ui/README.md`, `.agents/skills/verify-bakefile/features/monorepo.md`, `docs/agents/pstack/comment-sicko.md`
