@@ -1,7 +1,12 @@
+from pathlib import Path
+from typing import ClassVar
+
 from bakelib.managed_content import ManagedFile
+from bakelib.spaces.base import LintStep, LintSteps
 
 from .core import REFERENCE_FOLDER, FactoryPart
 from .steering import Load, SteeringRow
+from .steering_check import CharLimit, check_design_principles
 
 DESIGN_PRINCIPLES_MD = f"{REFERENCE_FOLDER}/design-principles.md"
 RULES_BLOCK = "rules"
@@ -26,6 +31,8 @@ RETRO_PRUNE_STEP = (
 
 
 class DesignPrinciplesFactory(FactoryPart):
+    principles_char_limit: ClassVar[int] = 6000
+
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {
             **super()._get_managed_files(),
@@ -45,3 +52,19 @@ class DesignPrinciplesFactory(FactoryPart):
 
     def _get_retro_prune_steps(self) -> dict[str, str]:
         return {**super()._get_retro_prune_steps(), "design-principles": RETRO_PRUNE_STEP}
+
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        check = LintStep(
+            self._check_design_principles,
+            tier="fast",
+            at="pre-format",
+            parallel=True,
+            help="Check the design principles' budget and the pointers to each area's",
+        )
+        return (
+            super()._get_lint_steps(**options).add(self._if_managed({"design-principles": check}))
+        )
+
+    def _check_design_principles(self) -> None:
+        limit = CharLimit("principles_char_limit", self.principles_char_limit)
+        check_design_principles(Path.cwd(), DESIGN_PRINCIPLES_MD, limit)

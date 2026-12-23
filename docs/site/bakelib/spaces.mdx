@@ -38,6 +38,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `TrivySpace` - local trivy scan with `bake scan`, kept out of `lint` ([TrivySpace](#trivyspace))
 - `FnoxSpace` - installs `age`, `fnox` and `bws`, makes the age key, swaps in the fnox-backed secret cache and reads seed secrets from `fnox_seed_secrets` ([Secrets](/bakelib/secrets))
 - `BaseFactory` with `LocalMarkdownTrackerFactory` - the agent steering files (`AGENTS.md` with its Agent skills section, `docs/agents/*.md`, the `.claude/CLAUDE.md` link) of a Factory; files-only, root bakebook only ([Factories](/bakelib/factories))
+- `DesignPrinciplesFactory` - an optional Factory part: `docs/reference/design-principles.md`, the pointers to it and a check ([Factories](/bakelib/factories#designprinciplesfactory))
 
 ### General and opinionated Spaces
 
@@ -511,7 +512,7 @@ These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import
 
 | Phase        | Steps                                                                                                                                           |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pre-format` | `expired-migrations`, `pending-migrations`, `managed-content-drift`, `claude-md-link`, `steering`, `tracker-layout`                             |
+| `pre-format` | `expired-migrations`, `pending-migrations`, `managed-content-drift`, `claude-md-link`, `steering`, `tracker-layout`, `design-principles`        |
 | `format`     | `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`, `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `cargo-sort`, `cargo-fmt`, `lint-script` |
 | `check`      | `ty`, `deptry`, `clippy`, `typecheck-script`, `stray-lockfiles`, `arbitre`, `arbitre-online`, `docs-check`, `dvc-check`                         |
 
@@ -526,6 +527,7 @@ These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import
 | `BaseNodeSpace`                 | `stray-lockfiles`, `lint-script`, `typecheck-script`                                            |                  |
 | `MintlifySpace`                 |                                                                                                 | `docs-check`     |
 | `BaseFactory`                   | `claude-md-link`, `steering`                                                                    |                  |
+| `DesignPrinciplesFactory`       | `design-principles`                                                                             |                  |
 | `LocalMarkdownTrackerFactory`   | `tracker-layout`                                                                                |                  |
 
 \* Planned only for a `bakefile.py` with PEP 723 metadata.

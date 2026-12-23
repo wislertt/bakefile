@@ -1,13 +1,18 @@
+import subprocess
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
+from bake.ui.logger import strip_ansi
 from bakelib import BaseFactory, DesignPrinciplesFactory, LocalMarkdownTrackerFactory
 from tests.unit.bakelib.factories.utils import (
     HEADER,
     STEERING,
+    MyBakebook,
     _bake,
     _editable,
+    _lint,
     _write,
 )
 
@@ -110,3 +115,114 @@ class TestSync:
         assert result.exit_code == 0, result.output
         assert _read(project, DOC).endswith(f"\n## Rules\n\n{OWN_RULE}")
         assert _editable(project, DOC) == {"rules": OWN_RULE}
+
+
+def _git(project: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=project, check=True, capture_output=True)
+
+
+@pytest.fixture
+def synced(project: Path, capsys: pytest.CaptureFixture) -> Path:
+    _bake(project, "mc", "sync", bakebook=First)
+    _git(project, "init", "-q")
+    capsys.readouterr()
+    return project
+
+
+def _lint_error(
+    project: Path, capsys: pytest.CaptureFixture, bakebook: type[BaseFactory] = First
+) -> str:
+    code = _lint(project, bakebook)
+    err = strip_ansi(capsys.readouterr().err)
+    assert (code != 0) == ("exit 2" in err), err
+    return err if code else ""
+
+
+class TestLint:
+    def test_a_tracked_readme_with_principles_and_no_pointer_fails(
+        self, synced: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _write(synced, AREA_README, AREA_PRINCIPLES)
+        _git(synced, "add", AREA_README)
+
+        err = _lint_error(synced, capsys)
+
+        assert UNREACHED in " ".join(err.split())
+        assert "design-principles" in err
+
+    def test_a_readme_agents_md_points_to_passes(
+        self, synced: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _write(synced, AREA_README, AREA_PRINCIPLES)
+        _git(synced, "add", AREA_README)
+        agents = synced / "AGENTS.md"
+        agents.write_text(
+            agents.read_text(encoding="utf-8").replace(
+                POINTER, f"{POINTER}- Read `{AREA_README}` before changing a job.\n"
+            ),
+            encoding="utf-8",
+        )
+
+        assert UNREACHED not in " ".join(_lint_error(synced, capsys).split())
+
+    @pytest.mark.parametrize(
+        "text", ["# Jobs\n\n```markdown\n## Principles\n```\n", "# Jobs\n\n### Principles\n"]
+    )
+    def test_a_readme_without_the_heading_passes(
+        self, synced: Path, capsys: pytest.CaptureFixture, text: str
+    ) -> None:
+        _write(synced, AREA_README, text)
+        _git(synced, "add", AREA_README)
+
+        assert _lint_error(synced, capsys) == ""
+
+    def test_an_untracked_readme_passes(self, synced: Path, capsys: pytest.CaptureFixture) -> None:
+        _write(synced, AREA_README, AREA_PRINCIPLES)
+
+        assert _lint_error(synced, capsys) == ""
+
+    def test_a_tracked_readme_deleted_from_disk_passes(
+        self, synced: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _write(synced, AREA_README, AREA_PRINCIPLES)
+        _git(synced, "add", AREA_README)
+        (synced / AREA_README).unlink()
+
+        assert _lint_error(synced, capsys) == ""
+
+    def test_a_folder_with_no_git_repo_passes(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bake(project, "mc", "sync", bakebook=First)
+        _write(project, AREA_README, AREA_PRINCIPLES)
+        capsys.readouterr()
+
+        assert _lint_error(project, capsys) == ""
+
+    def test_without_the_class_no_readme_is_checked(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bake(project, "mc", "sync")
+        _git(project, "init", "-q")
+        _write(project, AREA_README, AREA_PRINCIPLES)
+        _git(project, "add", AREA_README)
+        capsys.readouterr()
+
+        assert _lint_error(project, capsys, MyBakebook) == ""
+
+    def test_a_doc_over_the_budget_fails_until_the_setting_is_raised(
+        self, synced: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        class Raised(First):
+            principles_char_limit: ClassVar[int] = 7000
+
+        doc = synced / DOC
+        text = doc.read_text(encoding="utf-8").replace(RULES_STUB, "")
+        doc.write_text(text + "x" * (6000 - len(text)) + "\n", encoding="utf-8")
+
+        err = " ".join(_lint_error(synced, capsys).split())
+        assert (
+            f"{DOC}: 6,001 characters, over the limit of 6,000; cut text or move it to a pointed "
+            "doc, or raise principles_char_limit in bakefile.py"
+        ) in err
+        assert _lint_error(synced, capsys, Raised) == ""
