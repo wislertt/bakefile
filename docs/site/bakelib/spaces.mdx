@@ -1037,7 +1037,9 @@ A **Migration** is a one-off step a Space ships to move projects off something i
 Write one as a subclass of `Migration` and return it from `_get_migrations()`, extending the parent's dict through `super()`:
 
 ```python
+import tomllib
 from datetime import date
+from pathlib import Path
 
 from bake import Context
 from bakelib import Migration, PythonSpace
@@ -1048,18 +1050,12 @@ class RemoveOldToolMigration(Migration):
     description = "Remove old-tool from mise.toml, replaced by new-tool"
 
     def check(self, ctx: Context) -> bool:
-        result = ctx.run(
-            "mise list --local --current --json",
-            stream=False,
-            echo=False,
-            capture_output=True,
-            dry_run=False,  # check is read-only, so it runs even under --dry-run
-            check=False,
-        )
-        return bool(result and "old-tool" in result.stdout)
+        config = Path("mise.toml")
+        return config.is_file() and "old-tool" in tomllib.loads(config.read_text()).get("tools", {})
 
     def apply(self, ctx: Context) -> None:
-        ctx.run("mise unuse old-tool")
+        # without --path, mise may edit a parent folder's config
+        ctx.run("mise unuse --path mise.toml old-tool")
 
 
 class MySpace(PythonSpace):
