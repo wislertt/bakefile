@@ -36,10 +36,10 @@ SMALL = {
     "left": 8,
     "tip": 60,
     "half": 26 * 52 / 47.5,
-    "gap": 4.16,
-    "radius": 1.75,
-    "layers": 1,
-    "red_layers": 2.32,
+    "gap": 3.4,
+    "radius": 1.3,
+    "layers": 2,
+    "red_layers": 2.6,
 }
 
 WORD = "bakefile"

@@ -67,7 +67,7 @@ All lengths are units of the 64 by 64 box of `bakefile-mark.svg`. `brand.py` hol
 ### Small drawing
 
 - `bakefile-mark-small.svg` is for sizes under 32 px. The 16 px favicon and the 16 and 24 px icons in `favicon.ico` use it.
-- It has one amber layer, 13.8 thick, a gap of 4.16 and corner radius 1.75. The gap is 1 px wide at 16 px.
+- It has two amber layers, each 9.4 thick, and a red piece 24.4 thick. Each gap is 3.4 wide and every corner has radius 1.3. A gap is 0.85 px wide at 16 px.
 - Its triangle is the full triangle scaled by 52/47.5, with the left edge at 8 and the tip at 60. The left edge sits on a whole pixel at 16 and 24 px.
 
 ### Wordmark and lockup
