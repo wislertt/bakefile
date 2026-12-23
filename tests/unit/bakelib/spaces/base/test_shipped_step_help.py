@@ -108,7 +108,7 @@ def test_the_unsupported_platform_context_shows_its_help_on_its_open_row(
     command: str, mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "linux"):
-        getattr(BaseSpace(), command)(plan=True)
+        getattr(BaseSpace(), command)(plan=True, all_tiers=True)
 
     [row] = [line for line in capsys.readouterr().out.splitlines() if "open " in line]
     assert row.split("unsupported-platform", 1)[1].strip() == "Run the platform phase as a dry run"

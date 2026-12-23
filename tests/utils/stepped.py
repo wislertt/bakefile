@@ -164,7 +164,7 @@ def plan_table(out: str) -> list[dict[str, str]]:
     header = lines[start]
     columns = [
         name
-        for name in ("PHASE", "STEP", "TIER", "WAITS FOR", "LOCK", "SELECTED")
+        for name in ("PHASE", "STEP", "TIER", "WAITS FOR", "LOCK", "SELECTED", "HELP")
         if name in header
     ]
     edges = [header.index(name) for name in columns]

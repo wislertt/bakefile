@@ -118,9 +118,9 @@ class OptIn:
 PLATFORM_PHASE = "platform"
 PROJECT_PHASE = "project"
 SETUP_DEV_PHASES = ("pre", PLATFORM_PHASE, "tools", PROJECT_PHASE, "post")
-# cheapest first: -f drops platform, -ff drops tools too
+# cheapest first: each -s adds the next tier, each -f drops one
 SETUP_DEV_TIERS: tuple[SetupDevTier, ...] = get_args(SetupDevTier)
-SETUP_DEV_DEFAULT_TIER = PLATFORM_TIER
+SETUP_DEV_DEFAULT_TIER = TOOLS_TIER
 
 
 @dataclass(frozen=True)
@@ -131,7 +131,7 @@ class UpdateStep(Step):
 
 UPDATE_PHASES = SETUP_DEV_PHASES
 UPDATE_TIERS = SETUP_DEV_TIERS
-UPDATE_DEFAULT_TIER = SETUP_DEV_DEFAULT_TIER
+UPDATE_DEFAULT_TIER = PLATFORM_TIER
 # the process boundary: its steps run in `post-update`, on the upgraded code
 UPDATE_POST_PHASE = "post"
 
