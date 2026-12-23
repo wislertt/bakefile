@@ -815,7 +815,7 @@ The section's first lines name the github/gitignore commit and the templates, an
 
 `git worktree add` checks out tracked files only. **Local files** are your own gitignored files that a new worktree needs too, such as `.env`. `BaseSpace` lists them once, in `_get_local_files()`. `bake clean` keeps them, and bake writes the list to a managed `.worktreeinclude` at the repo root. The default list is `.env`, `.env.local`, `*.local.toml`, `*.local.md`, `fnox.local.toml` and `.claude/settings.local.json`. It includes secrets, so every new worktree holds a copy of them. If the new worktree's branch has no ignore rule for a copied secret, `git add` there can stage it.
 
-After the list, `.worktreeinclude` leaves out everything in `.scratch/` and `.claude/worktrees/`, whose files belong to one worktree. To copy a file from there, name it in the `repo` block, which comes last and wins.
+After the list, `.worktreeinclude` leaves out everything in `.scratch/`, `.worktrees/` and `.claude/worktrees/`, whose files belong to one worktree. To copy a file from there, name it in the `repo` block, which comes last and wins.
 
 Bake copies nothing itself. The tool that creates the worktree reads the file:
 

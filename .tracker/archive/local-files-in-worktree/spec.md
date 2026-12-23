@@ -127,6 +127,10 @@ Earlier facts:
 
 The trial by hand that had to come before any code is done (see Facts).
 
+## Further Notes
+
+- **Folders left out, added beyond this spec (2026-12-23).** The template also has `!.scratch/**`, `!.worktrees/**` and `!.claude/worktrees/**` between the list and the `repo` block. A pattern such as `.env` matches at any depth, so without these lines the include lists the `.env` of a task's notes or of another worktree. Those files belong to one worktree. An entry in the `repo` block still wins.
+
 ## Out of Scope
 
 - A git hook, or a bake command that copies the files.
