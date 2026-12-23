@@ -1,0 +1,4 @@
+- **Stale steering**: `docs/site/img/preview/demo-app/bakefile.tape`, `bat-png.tape` and `help-png.tape` still record the terminal preview in the navy theme of the old brand, and `.sd-preview` in `docs/site/custom.css` keeps a blue border to match. Recording them again needs `vhs`.
+- **Automated checks**: `pyproject.toml` excludes `scripts` from ruff and ty, so `bake lint` checks no Python in `scripts/branding/`.
+- **Repeated work**: `scripts/branding/build.py` prints the contrast ratios, and `scripts/branding/BRAND.md` repeats them by hand.
+- **Read**: `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `docs/agents/pstack/unslop.md`

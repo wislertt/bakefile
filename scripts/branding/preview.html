@@ -1,90 +1,102 @@
-<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<style>
-  body { margin: 0; font-family: -apple-system, sans-serif; }
-  .row { display: flex; align-items: center; gap: 36px; padding: 44px 48px; }
-  .bg-white  { background: #ffffff; }
-  .bg-cream  { background: #f8efe0; }
-  .bg-gray   { background: #6e6e73; }
-  .bg-slate  { background: #1e2530; }
-  .bg-github { background: #0d1117; }
-  .bg-cream.cap { color: #a08a6a; }
-  .bg-gray .cap { color: #e8e8ea; }
-  .bg-slate .cap, .bg-github .cap { color: #aaa; }
-  img { display: block; }
-  .cap { color: #888; font-size: 11px; margin-top: 8px; text-align: center; }
-</style>
-</head>
-<body>
-  <div class="row bg-white">
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="256"><div class="cap">256</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="128"><div class="cap">128</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="64"><div class="cap">64</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="48"><div class="cap">48</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="32"><div class="cap">32</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="20"><div class="cap">20</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="16"><div class="cap">16</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="256"><div class="cap">256 again</div></div>
-  </div>
-  <div class="row bg-cream">
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="256"><div class="cap">256</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="128"><div class="cap">128</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="64"><div class="cap">64</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="48"><div class="cap">48</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="32"><div class="cap">32</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="20"><div class="cap">20</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="16"><div class="cap">16</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="256"><div class="cap">256 again</div></div>
-  </div>
-  <div class="row bg-gray">
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="256"><div class="cap">256</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="128"><div class="cap">128</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="64"><div class="cap">64</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="48"><div class="cap">48</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="32"><div class="cap">32</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="20"><div class="cap">20</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="16"><div class="cap">16</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="256"><div class="cap">256 again</div></div>
-  </div>
-  <div class="row bg-slate">
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="256"><div class="cap">256</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="128"><div class="cap">128</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="64"><div class="cap">64</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="48"><div class="cap">48</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="32"><div class="cap">32</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="20"><div class="cap">20</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="16"><div class="cap">16</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="256"><div class="cap">256 again</div></div>
-  </div>
-  <div class="row bg-github">
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="256"><div class="cap">256</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="128"><div class="cap">128</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="64"><div class="cap">64</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="48"><div class="cap">48</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="32"><div class="cap">32</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="20"><div class="cap">20</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="16"><div class="cap">16</div></div>
-    <div><img src=".cache/bakefile-mark-cookie.svg?v=5" width="256"><div class="cap">256 again</div></div>
-  </div>
-  <div class="row bg-white">
-    <div><img src=".cache/bakefile-lockup.svg?v=4" height="96"><div class="cap">lockup 96</div></div>
-    <div><img src=".cache/bakefile-lockup.svg?v=4" height="48"><div class="cap">48</div></div>
-    <div><img src=".cache/bakefile-lockup.svg?v=4" height="24"><div class="cap">24</div></div>
-    <div><img src=".cache/bakefile-wordmark.svg?v=1" height="64"><div class="cap">wordmark</div></div>
-  </div>
-  <div class="row bg-cream">
-    <div><img src=".cache/bakefile-lockup.svg?v=4" height="96"><div class="cap">lockup 96</div></div>
-  </div>
-  <div class="row bg-slate">
-    <div><img src=".cache/bakefile-lockup-dark.svg?v=4" height="96"><div class="cap">lockup 96</div></div>
-    <div><img src=".cache/bakefile-lockup-dark.svg?v=4" height="48"><div class="cap">48</div></div>
-    <div><img src=".cache/bakefile-lockup-dark.svg?v=4" height="24"><div class="cap">24</div></div>
-    <div><img src=".cache/bakefile-wordmark-dark.svg?v=1" height="64"><div class="cap">wordmark</div></div>
-  </div>
-  <div class="row bg-github">
-    <div><img src=".cache/bakefile-lockup-dark.svg?v=4" height="96"><div class="cap">lockup 96</div></div>
-  </div>
-</body>
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>bakefile brand preview</title>
+        <link rel="icon" href="../../docs/site/img/brand/favicon.ico" />
+        <style>
+            body {
+                margin: 0;
+                font: 13px/1.4 system-ui, sans-serif;
+                color: #6b574b;
+                background: #fff;
+            }
+            h2 {
+                margin: 24px 24px 8px;
+                font-size: 13px;
+                font-weight: 600;
+            }
+            .row {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 24px;
+                align-items: flex-end;
+                padding: 24px;
+            }
+            .light {
+                background: #faf7f2;
+                color: #6b574b;
+            }
+            .dark {
+                background: #16171c;
+                color: #b8ac9f;
+            }
+            .cap {
+                margin-top: 6px;
+                text-align: center;
+            }
+            .zoom {
+                image-rendering: pixelated;
+            }
+            .card {
+                width: 600px;
+                display: block;
+            }
+        </style>
+    </head>
+    <body>
+        <h2>Mark, full drawing from 32 px and small drawing below it</h2>
+        <div id="marks"></div>
+        <h2>Favicons at real size and enlarged 8 times</h2>
+        <div id="favicons"></div>
+        <h2>One-colour marks</h2>
+        <div class="row light">
+            <img src="../../docs/site/img/brand/bakefile-mark-mono-dark.svg" width="128" alt="" />
+        </div>
+        <div class="row dark">
+            <img src="../../docs/site/img/brand/bakefile-mark-mono-white.svg" width="128" alt="" />
+        </div>
+        <h2>Lockup and wordmark</h2>
+        <div class="row light">
+            <img src="../../docs/site/img/brand/bakefile-lockup.svg" height="110" alt="" />
+            <img src="../../docs/site/img/brand/bakefile-lockup.svg" height="28" alt="" />
+            <img src="../../docs/site/img/brand/bakefile-lockup.svg" height="20" alt="" />
+            <img src="../../docs/site/img/brand/bakefile-wordmark.svg" height="72" alt="" />
+        </div>
+        <div class="row dark">
+            <img src="../../docs/site/img/brand/bakefile-lockup-dark.svg" height="110" alt="" />
+            <img src="../../docs/site/img/brand/bakefile-lockup-dark.svg" height="28" alt="" />
+            <img src="../../docs/site/img/brand/bakefile-lockup-dark.svg" height="20" alt="" />
+            <img src="../../docs/site/img/brand/bakefile-wordmark-dark.svg" height="72" alt="" />
+        </div>
+        <h2>Apple touch icon and avatar PNGs</h2>
+        <div class="row light">
+            <img src="../../docs/site/img/brand/apple-touch-icon.png" width="180" style="border-radius: 40px" alt="" />
+            <img src="../../docs/site/img/brand/bakefile-mark-256.png" width="256" alt="" />
+            <img src="../../docs/site/img/brand/bakefile-mark-512.png" width="256" alt="" />
+        </div>
+        <h2>OG cards, 1200 by 630 shown at half size</h2>
+        <div class="row">
+            <img class="card" src="../../docs/site/img/brand/og-card-light.png" alt="" />
+            <img class="card" src="../../docs/site/img/brand/og-card-dark.png" alt="" />
+        </div>
+        <script>
+            const brand = "../../docs/site/img/brand/";
+            const cell = (src, size, label, zoom) =>
+                `<div><img src="${brand}${src}" width="${size}" height="${size}" alt=""${zoom ? ' class="zoom"' : ""} />` +
+                `<div class="cap">${label}</div></div>`;
+            const row = (mode, cells) => `<div class="row ${mode}">${cells.join("")}</div>`;
+            const marks = [256, 128, 64, 48, 32]
+                .map((s) => cell("bakefile-mark.svg", s, s))
+                .concat([24, 16].map((s) => cell("bakefile-mark-small.svg", s, `${s} small`)));
+            const favicons = [16, 32, 48].flatMap((s) => [
+                cell(`favicon-${s}.png`, s, s),
+                cell(`favicon-${s}.png`, s * 8, `${s} x 8`, true),
+            ]);
+            for (const mode of ["light", "dark"]) {
+                document.getElementById("marks").innerHTML += row(mode, marks);
+                document.getElementById("favicons").innerHTML += row(mode, favicons);
+            }
+        </script>
+    </body>
 </html>

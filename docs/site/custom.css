@@ -1,7 +1,6 @@
 :root {
-    --sd-ink: #2e1b0c;
-    --sd-cream: #ddb283;
-    --sd-chip: #7e5232;
+    --sd-ink: #2b1b12;
+    --sd-cream: #fff3e2;
 }
 
 body {
@@ -28,8 +27,7 @@ html:not(.dark) .sd-hero-dark {
     display: none;
 }
 
-/* terminal preview GIF: its navy background is close to the dark-mode page
-   background, so give it an edge in both themes */
+/* terminal preview GIF: it keeps its own navy theme, so the border matches the GIF, not the page */
 .sd-preview {
     border: 1px solid #3b6fa5;
     border-radius: 10px;

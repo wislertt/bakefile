@@ -12,8 +12,9 @@ Terminal preview GIF used in README and directory listings (Terminal Trove, etc)
 
 ## Theme
 
-The tape uses a custom theme built from the site palette: background `#152A40`
-(`--background-dark`), primary `#4F8CC8`, cream `#DDB283` (`--sd-cream`).
+The tape uses a custom navy theme from the site palette before the red and amber
+brand: background `#0E1C2C`, selection `#3B6FA5`, text `#DDB283`. The GIF and the still
+PNG have not been recorded again since the brand changed.
 
 ## Render
 
