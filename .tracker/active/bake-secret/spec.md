@@ -162,7 +162,8 @@ class MyBakebook(FnoxSpace):
 
 **Writing**
 
-- A write or delete that fails in the persistent backend raises, even when the in-memory layer took it.
+- Whether `set` works depends on the backends, never on whether the key has a source. A write succeeds when at least one persistent backend in the chain stored it, and raises when none did. The in-memory layer does not count: its copy is gone when the command ends.
+- A delete that fails in a persistent backend raises, even when the in-memory layer took it.
 - Deleting an entry that does not exist is not an error. Any other failure is. `fnox remove` reports a missing entry as `fnox::secret::not_found`, exit 1 (seen).
 
 **Profiles**: bake reads, writes and deletes only in the table of the active fnox profile: `[secrets]` with no `FNOX_PROFILE` or with `default`, else `[profiles.<name>.secrets]`, which is where fnox writes (seen). bake looks in that table itself before it calls `fnox get`, because fnox falls back to the default profile's entry and would return another profile's value (seen). A seed is therefore stored once per profile.

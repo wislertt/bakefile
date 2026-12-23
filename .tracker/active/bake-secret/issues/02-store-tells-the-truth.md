@@ -9,6 +9,7 @@
 Saving and deleting:
 
 - [ ] With no age key, a read-only file, broken TOML, or no `fnox` on PATH, `set` and `setup-fnox` show an error and exit 1, and print no success line.
+- [ ] `set` succeeds when at least one persistent backend in the chain stored the value, and shows an error and exits 1 when none did, as with no keyring. The in-memory layer does not count.
 - [ ] `setup-fnox` reads each seed back from the file before it reports success. A save that only the in-memory layer took makes it exit 1.
 - [ ] `del` on a store that refuses the write shows an error and exits 1. `del` of a tracked key with no entry exits 0.
 - [ ] With `FNOX_PROFILE=ci`, a value or seed saved by one process is read by the next. A value cached in one profile is never returned, listed or deleted in another. `FNOX_PROFILE` unset, empty and `default` all mean the default table.
