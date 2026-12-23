@@ -47,6 +47,7 @@ from tests.utils.stepped import (
     invoke,
     lint_steps,
     plain_text,
+    plan_table,
     setup_dev_steps,
     standalone_bakefile,
     step_rows,
@@ -274,6 +275,25 @@ def test_setup_dev_cli_takes_tier_more_than_once_with_plan(real_ctx: Context) ->
     selected = [line.split()[-4] for line in lines[3:] if line.endswith("yes")]
     assert selected == ["pre", "tools-anchor", "tools-a", "project-a", "project-b"]
     assert commands_ran(result.output) == []
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ([], {"project", "tools"}),
+        (["-s"], {"project", "tools", "platform"}),
+        (["-f"], {"project"}),
+    ],
+    ids=["default", "-s", "-f"],
+)
+def test_setup_dev_leaves_out_the_platform_tier_and_f_the_tools_tier_too(
+    args: list[str], expected: set[str], real_ctx: Context
+) -> None:
+    result = invoke(PythonSpace(), ["setup-dev", *args, "--plan"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    selected = {row["TIER"] for row in plan_table(result.output) if row["SELECTED"] == "yes"}
+    assert selected == expected
 
 
 class ProjectDefaultSpace(SteppedSpace):

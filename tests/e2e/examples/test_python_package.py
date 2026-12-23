@@ -58,10 +58,8 @@ def test_python_package(python_package_copy: Path, built_bakefile: BuiltBakefile
     env["UV_PYTHON_BIN_DIR"] = str(python_package_copy.parent / "uv-python-bin")
     isolate_node_to_project_mise(env, python_package_copy.parent)
     # -v: a passing step's output is shown only on request, and the asserts below read it
-    # -f: drops the platform tier, so a GitHub blip in a live `brew update` cannot fail the test
-
     result = run(
-        [bake, "setup-dev", "-f", "-v"],
+        [bake, "setup-dev", "-v"],
         cwd=python_package_copy,
         env=env,
         check=False,
@@ -89,6 +87,7 @@ def test_python_package(python_package_copy: Path, built_bakefile: BuiltBakefile
     assert match["version"] == BUILT_VERSION
     assert Path(match["path"]).resolve().is_relative_to((python_package_copy / ".venv").resolve())
 
+    # -f: drops the platform tier, so a GitHub blip in a live `brew update` cannot fail the test
     result = run(
         [bake, "update", "-f", "-v"],
         cwd=python_package_copy,

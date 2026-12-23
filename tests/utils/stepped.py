@@ -157,6 +157,27 @@ def rows_and_phase_lines(out: str) -> list[str]:
     return lines
 
 
+def plan_table(out: str) -> list[dict[str, str]]:
+    # read by the header's columns: a phase is named once, a bracket may lead the step
+    lines = out.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("PHASE"))
+    header = lines[start]
+    columns = [
+        name
+        for name in ("PHASE", "STEP", "TIER", "WAITS FOR", "LOCK", "SELECTED")
+        if name in header
+    ]
+    edges = [header.index(name) for name in columns]
+    rows: list[dict[str, str]] = []
+    for line in lines[start + 1 :]:
+        cells = [line[a:b].strip() for a, b in zip(edges, [*edges[1:], None], strict=True)]
+        row = dict(zip(columns, cells, strict=True))
+        row["STEP"] = row["STEP"].lstrip("┌│└ ")
+        row["PHASE"] = row["PHASE"] or rows[-1]["PHASE"]
+        rows.append(row)
+    return rows
+
+
 def setup_dev_steps(steps: dict[str, SetupDevStep]) -> SetupDevSteps:
     return Steps(
         steps,

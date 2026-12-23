@@ -13,6 +13,16 @@ from tests.utils.startup_e2e import BUILT_VERSION, BuiltBakefile
 DOCKERFILE = Path(__file__).with_name("clean_machine.Dockerfile")
 NOT_INSTALLED = ("bake", "brew", "bun", "cargo", "cc", "docker", "node", "python3", "uv")
 PLATFORM_STEPS = ("brew-update", "brew-upgrade", "brew-cleanup")
+# what a repo lists: mise installs bakefile with uv, and [settings] is what makes it ask for trust
+MISE_CONFIG = f"""\
+[settings]
+pipx.uvx = true
+
+[tools]
+"pipx:bakefile" = {{ version = "{BUILT_VERSION}", extras = "locked" }}
+uv = "latest"
+"""
+NO_SHIMS = "PATH=/root/.local/bin:/usr/bin:/bin"
 
 InContainer = Callable[[str], str]
 
@@ -52,6 +62,7 @@ def clean_machine(
     copy_python_package(
         examples_python_package_dir, work / "python-package", f"../dist/{wheel.name}"
     )
+    (work / "python-package" / ".mise.toml").write_text(MISE_CONFIG, encoding="utf-8")
     name = f"bakefile-clean-machine-{uuid4().hex}"
     try:
         _docker("build", "--tag", name, "--file", str(DOCKERFILE), str(work))
@@ -62,6 +73,9 @@ def clean_machine(
             name,
             "--env",
             "UV_FIND_LINKS=/work/dist",
+            # `mise lock` asks PyPI for each version, and PyPI has no built wheel's version
+            "--env",
+            "MISE_LOCKFILE=false",
             name,
             "sleep",
             "infinity",
@@ -76,8 +90,8 @@ def test_a_clean_machine_needs_only_mise_for_setup_dev(clean_machine: InContaine
     for tool in NOT_INSTALLED:
         clean_machine(f"! command -v {tool}")
 
-    # the bootstrap CONTRIBUTING.md gives, with the version of the built wheel
-    clean_machine(f"mise use -g uv 'pipx:bakefile[extras=locked]@{BUILT_VERSION}'")
+    clean_machine("mise trust")
+    clean_machine("mise install")
     assert f"bake {BUILT_VERSION} from " in clean_machine("bake --version")
 
     plain = clean_machine("bake setup-dev")
@@ -89,6 +103,9 @@ def test_a_clean_machine_needs_only_mise_for_setup_dev(clean_machine: InContaine
     fast = clean_machine("bake setup-dev -f")
     assert f"{MARKS.ok} install-dependencies" in fast
     assert "mise-tools" not in fast
+
+    without_shims = clean_machine(f"env {NO_SHIMS} mise exec -- bake setup-dev")
+    assert f"{MARKS.ok} mise-tools" in without_shims
 
     checked = clean_machine("bake check-setup-dev")
     assert f"{MARKS.ok} ruff-check" in checked

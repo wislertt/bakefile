@@ -50,6 +50,7 @@ from tests.utils.stepped import (
     mise_commands,
     padded_step_rows,
     plain_text,
+    plan_table,
     standalone_bakefile,
     step_rows,
 )
@@ -77,27 +78,6 @@ def _update_ran(
     with ctx, patch.object(bake_settings, "platform", "macos"):
         (space or SteppedSpace()).update(**kwargs)
     return commands_ran(capsys.readouterr().err)
-
-
-def _plan_table(out: str) -> list[dict[str, str]]:
-    # read by the header's columns: a phase is named once, a bracket may lead the step
-    lines = out.splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("PHASE"))
-    header = lines[start]
-    columns = [
-        name
-        for name in ("PHASE", "STEP", "TIER", "WAITS FOR", "LOCK", "SELECTED")
-        if name in header
-    ]
-    edges = [header.index(name) for name in columns]
-    rows: list[dict[str, str]] = []
-    for line in lines[start + 1 :]:
-        cells = [line[a:b].strip() for a, b in zip(edges, [*edges[1:], None], strict=True)]
-        row = dict(zip(columns, cells, strict=True))
-        row["STEP"] = row["STEP"].lstrip("┌│└ ")
-        row["PHASE"] = row["PHASE"] or rows[-1]["PHASE"]
-        rows.append(row)
-    return rows
 
 
 def _steps(**fields: Any) -> dict[str, Any]:
@@ -765,7 +745,7 @@ def test_update_cli_tier_and_plan(real_ctx: Context) -> None:
     result = invoke(HandoverSpace(), ["update", "--tier", "tools", "--plan"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    selected = {row["STEP"] for row in _plan_table(result.output) if row["SELECTED"] == "yes"}
+    selected = {row["STEP"] for row in plan_table(result.output) if row["SELECTED"] == "yes"}
     assert selected == {"tools-anchor", "tools-a", "post-tools"}
 
 
@@ -822,7 +802,7 @@ def test_update_cli_all_tiers_runs_every_tier_in_both_processes(real_ctx: Contex
     result = invoke(ProjectDefaultSpace(), ["update", "-a", "--plan"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert all(row["SELECTED"] == "yes" for row in _plan_table(result.output))
+    assert all(row["SELECTED"] == "yes" for row in plan_table(result.output))
 
 
 def test_post_update_cli_takes_all_tiers(real_ctx: Context) -> None:
@@ -922,7 +902,7 @@ def test_update_locks_managed_content_before_any_upgrade_and_refreshes_it_in_pos
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
         ManagedPythonSpace().update(plan=True)
 
-    names = [row["STEP"] for row in _plan_table(capsys.readouterr().out)]
+    names = [row["STEP"] for row in plan_table(capsys.readouterr().out)]
     assert names[0] == "managed-content-lock"
     assert names[-2:] == ["apply-migrations", "managed-content-refresh"]
 
@@ -1162,7 +1142,7 @@ def test_built_in_update_steps_run_in_the_audited_order(
     with mock_ctx, patch.object(bake_settings, "platform", platform):
         Everything().update(plan=True)
 
-    assert [row["STEP"] for row in _plan_table(capsys.readouterr().out)] == expected
+    assert [row["STEP"] for row in plan_table(capsys.readouterr().out)] == expected
 
 
 def test_update_stops_when_mise_upgrade_fails(real_ctx: Context) -> None:
