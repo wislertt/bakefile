@@ -1792,6 +1792,7 @@ def _rendered_deploy(registry: str, head: str = DEPLOY_HEAD, *, steps_key: str) 
 
 
 SHIPPED_BUILD_AND_DEPLOY = f"{SHIPPED_BUILD}\n{_rendered_deploy('pypi', steps_key='steps:')}"
+SHIPPED_CI_BUILD = f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n{MORE_JOBS}"
 SHIPPED_DEPLOY = f"\n{DEPLOY_BANNER}{SHIPPED_BUILD_AND_DEPLOY}\n{MORE_JOBS}"
 FLOW_WORKFLOWS = {CI, CD, SEMANTIC_PR_WORKFLOW}
 CALLED = "\non:\n    workflow_call:\n"
@@ -1850,7 +1851,7 @@ class TestShippedPythonKinds:
     ) -> None:
         files = _sync(PicksShippedPythonLib, tmp_path)
 
-        assert files[CI].endswith(SHIPPED_TEST_AND_LINT)
+        assert files[CI].endswith(SHIPPED_TEST_AND_LINT + SHIPPED_CI_BUILD)
         assert files[CD].endswith(SHIPPED_TEST_AND_LINT + SHIPPED_DEPLOY)
         assert _workflows(files) == FLOW_WORKFLOWS | {TEST_WORKFLOW, LINT_WORKFLOW, BUILD_WORKFLOW}
 
@@ -1897,7 +1898,7 @@ class TestShippedPythonKinds:
             "        with:\n"
             '            target_label: "deploy"\n'
             f"{NO_LABELS_BY_HAND}"
-            f"\n{MORE_JOBS}"
+            f"\n{SHIPPED_BUILD}\n{MORE_JOBS}"
         )
         assert files[CD].endswith(company_test + SHIPPED_DEPLOY)
         assert _workflows(files) == FLOW_WORKFLOWS | {BUILD_WORKFLOW}
@@ -1908,7 +1909,7 @@ class TestShippedPythonKinds:
         _sync(ChangesShippedPythonLib, tmp_path / "changed")
 
         assert _sync(PicksShippedPythonLib, tmp_path / "after") == before
-        assert _sync(PicksShippedPython, tmp_path / "python")[CI] == before[CI]
+        assert _sync(PicksShippedPython, tmp_path / "python")[CI] + SHIPPED_CI_BUILD == before[CI]
         assert set(ZERV_WORKFLOWS) == {TEST_WORKFLOW, LINT_WORKFLOW}
 
     def test_a_kind_built_from_the_shipped_workflows_changes_its_own_copy(self) -> None:
@@ -1923,7 +1924,9 @@ class TestShippedPythonKinds:
     ) -> None:
         files = _sync(PicksCompanyLib, tmp_path)
 
-        assert files[CI].endswith(f"\n{CHECKS_BANNER}{SHIPPED_LINT}\n{MORE_JOBS}")
+        assert files[CI].endswith(
+            f"\n{CHECKS_BANNER}{SHIPPED_LINT}\n{MORE_JOBS}" + SHIPPED_CI_BUILD
+        )
         assert files[CD].endswith(
             f"\n{CHECKS_BANNER}{SHIPPED_LINT}\n{SHIPPED_TEST}\n{MORE_JOBS}" + SHIPPED_DEPLOY
         )
@@ -2073,6 +2076,14 @@ class BuildsOnEveryCiRunWithDeploys(BakefileDeploys):
 
 
 class BuildsOnEveryCiRunWithoutVersioning(BuildsOnEveryCiRun):
+    zerv_flow = _without_ci_versioning()
+
+
+class BuildsWithCiDeploys(BakefileDeploys):
+    ci_build = "with-deploys"
+
+
+class BuildsInCdWithoutCiVersioning(PicksShippedPythonLib):
     zerv_flow = _without_ci_versioning()
 
 
@@ -2461,17 +2472,10 @@ class TestDeployJobs:
             f"{_rendered_deploy('test-pypi', CD_TEST_PYPI_HEAD, steps_key=ALIASED)}"
             f"\n{MORE_JOBS}"
         )
-        ci_build = (
-            "    build:\n"
-            "        needs: [zerv-versioning, check-pre-release]\n"
-            "        if: ${{ needs.check-pre-release.outputs.has_label == 'true' || "
-            "needs.check-pre-release.outputs.is_valid == 'true' }}\n"
-            "        uses: $/.github/workflows/build.yml\n"
-        )
         test_pypi_head = f"{WHEN_NEEDS}        if: {PRE_RELEASE_LABEL}\n{ALLOW_FAIL}"
         pypi_head = f"{WHEN_NEEDS}        if: {RELEASE_CANDIDATE}\n"
-        assert ci_build in files[CI]
         assert files[CI].endswith(
+            f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n"
             f"{_rendered_deploy('test-pypi', test_pypi_head, steps_key=ANCHORED)}\n"
             f"{_rendered_deploy('pypi', pypi_head, steps_key=ALIASED)}"
             f"\n{MORE_JOBS}"
@@ -2521,6 +2525,25 @@ class TestDeployJobs:
 
         assert files[CD].endswith(SHIPPED_TEST_AND_LINT)
         assert BUILD_WORKFLOW in files
+
+    def test_a_ci_build_set_to_with_deploys_runs_only_under_its_deploys_when(
+        self, tmp_path: Path
+    ) -> None:
+        text = _sync(BuildsWithCiDeploys, tmp_path)[CI]
+
+        assert (
+            "    build:\n"
+            "        needs: [zerv-versioning, check-pre-release]\n"
+            "        if: ${{ needs.check-pre-release.outputs.has_label == 'true' || "
+            "needs.check-pre-release.outputs.is_valid == 'true' }}\n"
+            "        uses: $/.github/workflows/build.yml\n"
+        ) in text
+
+    def test_ci_with_no_versioning_job_syncs_without_the_build_cd_has(self, tmp_path: Path) -> None:
+        files = _sync(BuildsInCdWithoutCiVersioning, tmp_path)
+
+        assert "\n    build:\n" in files[CD]
+        assert "\n    build:\n" not in files[CI]
 
     def test_an_always_on_ci_build_renders_with_no_deploy_job(self, tmp_path: Path) -> None:
         files = _sync(BuildsOnEveryCiRun, tmp_path)

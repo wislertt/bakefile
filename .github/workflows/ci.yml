@@ -72,8 +72,7 @@ jobs:
     # Deployment without environment
     # ====================================================
     build:
-        needs: [zerv-versioning, check-pre-release]
-        if: ${{ needs.check-pre-release.outputs.has_label == 'true' || needs.check-pre-release.outputs.is_valid == 'true' }}
+        needs: zerv-versioning
         uses: $/.github/workflows/build.yml
         with:
             version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}

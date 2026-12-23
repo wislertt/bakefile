@@ -28,7 +28,13 @@ from bakelib.spaces.github_settings._declarations import (
 from bakelib.utils import Fetch
 from bakelib.utils.deploy_units import deploy_unit_problem
 
-from ._deploy_jobs import by_workflow, deploy_jobs, deploy_workflow, workflow_path
+from ._deploy_jobs import (
+    VERSIONING_JOB,
+    by_workflow,
+    deploy_jobs,
+    deploy_workflow,
+    workflow_path,
+)
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
 from .shared_ci import (
     BUILD,
@@ -428,7 +434,7 @@ _FLOW_OF_SYNC: ContextVar[tuple[object, _Flow] | None] = ContextVar(
     "zerv_flow_of_sync", default=None
 )
 
-CiBuild = Literal["with-deploys", "always"]
+CiBuild = Literal["with-cd", "with-deploys", "always"]
 
 
 class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
@@ -436,7 +442,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
     repo_root_only: ClassVar[bool] = True
     zerv_flow: ClassVar[ZervFlowJobs] = ZERV_FLOW_BASE
     release_branch: ClassVar[str] = "main"
-    ci_build: ClassVar[CiBuild] = "with-deploys"
+    ci_build: ClassVar[CiBuild] = "with-cd"
 
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         # a copy, so no Space or bakebook changes the value another one picked
@@ -457,9 +463,18 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             )
         deploys = self._rendered_deploy_jobs(has_build_workflow=has_build_workflow)
         event_unit = self._deploy_job_unit()
-        for name, workflow_deploys in by_workflow(deploys).items():
+        deploys_of = by_workflow(deploys)
+        cd_builds = any(
+            deploy.registry in registry_jobs and registry_jobs[deploy.registry].dist
+            for deploy in deploys_of["cd"]
+        )
+        for name, workflow_deploys in deploys_of.items():
             workflow: ZervFlowWorkflow = getattr(jobs, name)
             declared = {job.name for section in _sections_of(workflow) for job in section.jobs}
+            # with-cd skips a ci that computes no version, where always fails sync
+            build_always = self.ci_build == "always" or (
+                self.ci_build == "with-cd" and cd_builds and VERSIONING_JOB in declared
+            )
             workflow.deploy_without_env.jobs += [
                 ZervFlowJob(job_name, text)
                 for job_name, text in deploy_jobs(
@@ -468,7 +483,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                     declared,
                     install_commands,
                     registry_jobs,
-                    build_always=name == "ci" and self.ci_build == "always",
+                    build_always=name == "ci" and build_always,
                     event_unit=event_unit,
                 )
             ]

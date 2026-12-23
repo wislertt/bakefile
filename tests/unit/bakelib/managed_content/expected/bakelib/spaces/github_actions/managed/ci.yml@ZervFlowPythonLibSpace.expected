@@ -65,3 +65,14 @@ jobs:
         uses: $/.github/workflows/lint.yml
 
     # additional jobs
+
+    # ====================================================
+    # Deployment without environment
+    # ====================================================
+    build:
+        needs: zerv-versioning
+        uses: $/.github/workflows/build.yml
+        with:
+            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
+
+    # additional jobs
