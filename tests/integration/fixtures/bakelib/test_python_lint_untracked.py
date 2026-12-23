@@ -83,3 +83,28 @@ def test_deptry_skips_an_untracked_file_but_not_a_tracked_file_it_prefixes(
     assert result.returncode == 1
     assert "'requests'" in output
     assert "'numpy'" not in output
+
+
+@pytest.mark.parametrize("subcommand", ["format", "check"])
+def test_ruff_skips_untracked_files_and_keeps_the_pyproject_excludes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subcommand: str
+) -> None:
+    bad = "import os\nx=1\n"
+    drafts = ["new.py", "new dir/a.py", "pkg/[new].py", "a,b.py", "w{z}.py", "!x.py", "-s.py"]
+    if sys.platform != "win32":
+        drafts += ["b\\sl.py", "s*.py"]
+    skipped = ["excluded/a.py", "extended/a.py"]
+    checked = ["pkg/new.py", "sxx.py"]
+    files = dict.fromkeys([*drafts, *skipped, *checked], bad)
+    _project(tmp_path, monkeypatch, files, tracked=[*skipped, *checked])
+    with (tmp_path / "pyproject.toml").open("a", encoding="utf-8") as file:
+        file.write('[tool.ruff]\nexclude = ["excluded"]\nextend-exclude = ["extended"]\n')
+
+    with context(chdir=tmp_path):
+        space = PythonSpace()
+        args = space._ruff_format_args() if subcommand == "format" else space._ruff_check_args()
+    result = _run_tool(tmp_path, "ruff", [subcommand, *args])
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    fixed = {name for name in files if (tmp_path / name).read_text(encoding="utf-8") != bad}
+    assert fixed == set(checked)

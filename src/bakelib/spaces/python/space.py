@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -195,12 +196,10 @@ class PythonSpace(BaseSpace):
         return ["uv", *tool_run_args(tool), subcommand, *args]
 
     def _python_tool_step(
-        self, tool: str, subcommand: str, args: list[str] | Callable[[], list[str]], **kwargs
+        self, tool: str, subcommand: str, args: Callable[[], list[str]], **kwargs
     ) -> LintStep:
         return LintStep(
-            lambda: self._python_run(
-                self._python_tool_cmd(tool, subcommand, args if isinstance(args, list) else args())
-            ),
+            lambda: self._python_run(self._python_tool_cmd(tool, subcommand, args())),
             **kwargs,
         )
 
@@ -241,11 +240,26 @@ class PythonSpace(BaseSpace):
         ]
         return [".", *(arg for p in patterns for arg in ("--extend-exclude", p))]
 
+    def _ruff_exclude_args(self) -> list[str]:
+        untracked = self._untracked_paths()
+        if not untracked:
+            return []
+        # "./" anchors a pattern: ruff matches a bare name in every folder
+        globs = [
+            "./" + re.sub(r"[*?\[\]{}\\]", lambda m: "?" if m[0] == "\\" else f"[{m[0]}]", path)
+            for path in untracked
+        ]
+        # ruff format has no --extend-exclude before 0.16; this adds to the pyproject.toml list
+        return ["--config", f"extend-exclude={json.dumps(globs, ensure_ascii=False)}"]
+
+    def _ruff_format_args(self) -> list[str]:
+        return ["--exit-non-zero-on-format", *self._ruff_exclude_args(), "."]
+
     def _ruff_check_args(self) -> list[str]:
         args = ["--fix", "--exit-non-zero-on-fix"]
         if self.ruff_extend_select:
             args += ["--extend-select", ",".join(self.ruff_extend_select)]
-        return [*args, "."]
+        return [*args, *self._ruff_exclude_args(), "."]
 
     def _get_lint_steps(self, **options: object) -> LintSteps:
         cwd = project_cwd(self.python_project_dir)
@@ -261,10 +275,8 @@ class PythonSpace(BaseSpace):
                         "uv run toml-sort --sort-inline-arrays --in-place "
                         "--sort-first=project,dependency-groups pyproject.toml"
                     ),
-                    "ruff-format": tool_formatter(
-                        "ruff", "format", ["--exit-non-zero-on-format", "."]
-                    ),
-                    "ruff-check": tool_formatter("ruff", "check", self._ruff_check_args()),
+                    "ruff-format": tool_formatter("ruff", "format", self._ruff_format_args),
+                    "ruff-check": tool_formatter("ruff", "check", self._ruff_check_args),
                     "ty": tool_check("ty", "check", self._ty_check_args),
                     "deptry": LintStep(
                         lambda: self._python_run(["uv", "run", "deptry", *self._deptry_args()]),

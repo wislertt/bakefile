@@ -124,6 +124,25 @@ class TestPythonSpace:
 
         assert run.call_args.args[0].startswith("git ls-files -z --others --exclude-standard")
 
+    def test_lint_under_pre_commit_keeps_ruff_off_untracked_files(self, mock_ctx: Context) -> None:
+        untracked = ["new dir/", "pkg/[new].py", "a,b.py", "b\\sl.py", "é.py"]
+
+        with mock_ctx, patch.object(PythonSpace, "_untracked_paths", return_value=untracked):
+            space = PythonSpace()
+            format_args, check_args = space._ruff_format_args(), space._ruff_check_args()
+
+        exclude = [
+            "--config",
+            'extend-exclude=["./new dir/", "./pkg/[[]new[]].py", "./a,b.py", "./b?sl.py", '
+            '"./é.py"]',
+        ]
+        assert format_args == ["--exit-non-zero-on-format", *exclude, "."]
+        assert check_args == [
+            *("--fix", "--exit-non-zero-on-fix", "--extend-select", "ERA001"),
+            *exclude,
+            ".",
+        ]
+
     def test_lint_by_hand_checks_untracked_files_too(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
@@ -133,6 +152,8 @@ class TestPythonSpace:
         err = strip_ansi(capsys.readouterr().err)
         assert "--error-on-warning --no-progress ." in err
         assert "uv run deptry .\n" in err
+        assert "format --exit-non-zero-on-format ." in err
+        assert "--extend-select ERA001 ." in err
 
     def test_lint_turns_on_the_commented_out_code_rule(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
