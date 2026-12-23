@@ -39,11 +39,12 @@ bake writes it into the config file of each tool the repo uses, in that tool's o
     | uv       | the PEP 723 block of `bakefile.py`                       | the same table, as comments                       |
     | npm      | `.npmrc` at the workspace root                           | `min-release-age=1` (days)                        |
     | bun      | `bunfig.toml` at the workspace root                      | `[install]` `minimumReleaseAge = 86400` (seconds) |
-    | cargo    | `.cargo/config.toml` in the Project folder               | `[registry]` `global-min-publish-age = "1 day"`   |
+    | cargo    | `.cargo/config.toml` at the workspace root               | `[registry]` `global-min-publish-age = "1 day"`   |
     | mise     | the repo's `mise.toml` or `.mise.toml`, whichever exists | `[settings]` `minimum_release_age = "1d"`         |
     | Renovate | `.github/renovate.json5`, through its managed template   | `minimumReleaseAge: "1 day"`                      |
 
 - npm and bun ignore their config file in a workspace member (checked on 2026-12-23), so its line goes to the workspace root, as for uv. Without a workspace, that is the Project folder.
+- cargo reads `.cargo/config.toml` from the folder it runs in and up, not from the crate. With cargo 1.100.1 a line in a member had no effect when cargo ran at the workspace root, and a line at the root held from both folders. So its line goes to the workspace root too.
 - Each Space writes only its own tool's file. Only the Space for the package manager in use writes a Node file.
 - The PEP 723 block is edited only when no `pyproject.toml` sits beside `bakefile.py`: uv reads that file's `[tool.uv]` for the script too.
 - A `bake setup-dev` step adds a missing line and creates a missing file. It edits TOML with tomlkit and keeps comments and other keys. It re-locks right after, so the lock matches.
@@ -83,6 +84,9 @@ Checked on 2026-12-23 with uv 0.14.0, npm 11.21.3, bun 1.5.0, cargo 1.100.1 and 
 - An exact pin (`==`) on a version that is too new makes `uv lock` fail, naming `exclude-newer-package` as the way out.
 - `mise lock --check` exits 0 on the locks of bakefile and agent-home, and 1 when there is no `mise.lock`. The lock without a graph was not reproduced here; that fact comes from the end-to-end test of 2026-12-20.
 
+- `mise lock --check` passes after a one-off `mise upgrade --minimum-release-age 0d` of a `pipx:` tool. Tried with `pipx:yamllint` under a 900-day delay: 1.35.1 went to 1.38.0, the flag also held for its dependencies, and mise wrote a new uv graph. A plain `mise upgrade` and `mise lock` then kept 1.38.0, and the check still passed. A locked install from that lock was not run.
+- mise refuses an untrusted config that has a `[settings]` table, and accepts one with only `[tools]`. So the added line makes `mise lock` fail with "not trusted" where nobody ran `mise trust`.
+
 ## Testing Decisions
 
 - Per tool: the line is added to a missing file, to a file with other content, and not at all when a value exists. A second run changes nothing.
@@ -96,7 +100,6 @@ Checked on 2026-12-23 with uv 0.14.0, npm 11.21.3, bun 1.5.0, cargo 1.100.1 and 
 ## Open for the implementer to check
 
 - What an older cargo, npm or bun does with a key it does not know.
-- Whether `mise lock --check` passes after a one-off `mise upgrade --minimum-release-age 0d` of a `pipx:` tool. The trial used a tool with no uv graph.
 - Whether `toml-sort-pyproject` keeps the result stable.
 
 ## Out of Scope

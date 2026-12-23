@@ -51,3 +51,8 @@ Two more items are built now in their own worktrees from this branch:
 - The two `.tracker/backlog/deploy-report-*.md` items: the deploy report section of `spaces.mdx` only.
 
 ## Comments
+
+For the docs, from 2026-12-23:
+
+- A bakebook that itself sits in a workspace member still gets a line with no effect, because the root lookup stops at the bakebook's folder. Not fixed.
+- The line in `mise.toml` can be the repo's first `[settings]`, and mise then asks for `mise trust` on each machine.
