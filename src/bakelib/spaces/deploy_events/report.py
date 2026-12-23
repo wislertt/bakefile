@@ -446,10 +446,6 @@ def _has_unknown_fixes(deploy: DeployEvent) -> bool:
     return unread and not is_from_pull_request(deploy)
 
 
-def _without_build(version: str) -> str:
-    return version.partition("+")[0]
-
-
 class _History:
     def __init__(
         self,
@@ -539,7 +535,7 @@ class _History:
 
     def absent_releases(self, start: datetime, end: datetime) -> AbsentReleases:
         fixes = sum(
-            all(_without_build(f"v{d.version}") != tag for d in self._same_pair(deploy))
+            all(f"v{d.version}" != tag for d in self._same_pair(deploy))
             for deploy in self.deploys
             if start <= deploy.time < end
             for tag in self._fixes(deploy)
@@ -801,7 +797,8 @@ def _absent_release_note(absent: AbsentReleases, where: str, effect: str) -> lis
     if not named_by:
         return []
     named = " and ".join(named_by)
-    return [_note(f"Release with no stored deploy: named by {named}{where}, so {effect}.")]
+    title = "Release with no deploy stored under its exact version"
+    return [_note(f"{title}: named by {named}{where}, so {effect}.")]
 
 
 def _missing_data_notes(metrics: DoraMetrics, *, production: bool) -> list[Note]:

@@ -101,7 +101,7 @@ def test_the_repo_total_lists_its_missing_data_notes(capsys: pytest.CaptureFixtu
     assert " ".join(total.split("  - ", 1)[1].split()) == (
         "Left out of lead time: 1 dirty deploy, from a tree with uncommitted changes. "
         "- Fixes unknown: 1 dirty deploy, so the change fail and rework rates may be too low. "
-        "- Release with no stored deploy: named by 1 check, "
+        "- Release with no deploy stored under its exact version: named by 1 check, "
         "so the change fail rate, recovery time and rework rate may be wrong."
     )
 
@@ -122,8 +122,8 @@ def test_absent_releases_outside_the_tables_are_noted(
 
     # joined again, as a long note wraps
     assert (
-        "- Release with no stored deploy: named by 1 check in default / prod, "
-        "so the report may be missing a deploy of the month there."
+        "- Release with no deploy stored under its exact version: named by 1 check "
+        "in default / prod, so the report may be missing a deploy of the month there."
     ) in " ".join(capsys.readouterr().out.split())
 
 

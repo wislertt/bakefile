@@ -1183,7 +1183,7 @@ def _notes_under(heading: str, events: list[DeployEvent]) -> list[str]:
 LEFT_OUT = "- Left out of lead time: "
 UNKNOWN_IN_MONTH = "so the change fail and rework rates may be too low."
 
-ABSENT = "- Release with no stored deploy: named by "
+ABSENT = "- Release with no deploy stored under its exact version: named by "
 MAY_BE_WRONG = "so the change fail rate, recovery time and rework rate may be wrong."
 MAY_BE_WRONG_AFTER = (
     "so the change fail rate and recovery time may be wrong if the release deployed in the month."
@@ -1311,10 +1311,10 @@ class TestMissingDataNotes:
             f"{ABSENT}1 check after the month, {MAY_BE_WRONG_AFTER}",
         ]
 
-    def test_a_fix_of_a_release_stored_with_build_metadata_is_not_noted(self) -> None:
+    def test_a_fix_of_a_release_stored_only_with_build_metadata_is_noted(self) -> None:
         events = [_deployed("1.0.0+b1", 2), _deployed("1.0.1", 3, run_id="2", fixes=("v1.0.0",))]
 
-        assert _notes_under("default / pypi", events) == []
+        assert _notes_under("default / pypi", events) == [f"{ABSENT}1 fix, {MAY_BE_WRONG}"]
 
     def test_a_fix_of_another_unit_or_before_the_month_is_not_noted(self) -> None:
         events = [
