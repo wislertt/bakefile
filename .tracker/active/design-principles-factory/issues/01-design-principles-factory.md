@@ -42,3 +42,5 @@ Merges second.
 - `.tracker/backlog/arbitre-skipped-lookups-pass.md`, built now in its own worktree: the lint steps in `spaces.mdx`.
 
 ## Comments
+
+2026-12-23, implement: the rename, the class with its doc and seams, and the lint step are built and tested. Left: list the class in `bakefile.py`, seed the rules, sync, add the Steering map row of `_docs/design-principles-factory.md`, and run the full checks.
