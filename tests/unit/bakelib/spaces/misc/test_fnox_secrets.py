@@ -1,7 +1,7 @@
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Generic, TypeVar
 
 import pytest
 from typer.testing import CliRunner
@@ -195,6 +195,35 @@ def test_a_class_that_sets_the_removed_registry_class_is_refused(
     assert "_cache_registry_cls" in message
     assert "mix in `FnoxSpace`" in message
     assert "PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring" in message
+
+
+Own = TypeVar("Own")
+
+
+@pytest.mark.parametrize("base", [SecretUtils, FnoxSpace])
+@pytest.mark.parametrize("parameter", [str, str | None, Own], ids=str)
+def test_the_removed_type_parameter_is_refused_with_the_fix(
+    base: type[SecretUtils], parameter: Any
+) -> None:
+    with pytest.raises(BakebookError) as raised:
+        base[parameter]
+    message = str(raised.value)
+    assert f"`{base.__name__}` no longer takes a type parameter" in message
+    assert f"`class MyBakebook({base.__name__})`" in message
+
+
+class GenericSecrets(SecretUtils, Generic[Own]):
+    pass
+
+
+class GenericFnox(FnoxSpace, Generic[Own]):
+    pass
+
+
+@pytest.mark.parametrize("base", [GenericSecrets[int], GenericFnox[int]])
+def test_a_subclass_with_its_own_type_parameter_still_takes_one(base: type[SecretUtils]) -> None:
+    book = type("Book", (base,), {"__module__": __name__})
+    assert not book().vault().list_cache_keys()
 
 
 @pytest.mark.parametrize("bases", [(FnoxSpace,), (OwnDvc, FnoxSpace)])

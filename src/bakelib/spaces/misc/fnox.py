@@ -12,6 +12,7 @@ from bake._params import fast_option
 from bake.ui import console
 from bake.utils.exceptions import BakebookError
 from bakelib.bakebooks.secret import SecretUtils
+from bakelib.bakebooks.secret.secret import removed_type_parameter_error
 from bakelib.refreshable_cache import utils as cache_utils
 from bakelib.refreshable_cache.cache import EntryStatus, MemoryCache
 from bakelib.refreshable_cache.fnox import (
@@ -71,6 +72,11 @@ class FnoxSpace(SecretUtils, BaseSpace):
 
     #: Credentials fnox's providers read only from the environment: variable name to prompt label.
     fnox_seed_secrets: ClassVar[Mapping[str, str]] = {}
+
+    def __class_getitem__(cls, typevar_values: Any) -> Any:
+        if cls is FnoxSpace:
+            raise removed_type_parameter_error(cls)
+        return super().__class_getitem__(typevar_values)
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:

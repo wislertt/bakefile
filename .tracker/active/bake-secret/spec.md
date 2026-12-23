@@ -133,7 +133,7 @@ class MyBakebook(FnoxSpace):
 
 ### Classes
 
-- `SecretUtils` and `FnoxSpace` lose their type parameter. A tracked secret's value is `str | None`.
+- `SecretUtils` and `FnoxSpace` lose their type parameter. One still written, as in `FnoxSpace[str]`, raises a `BakebookError` that says to remove it. A tracked secret's value is `str | None`.
 - `FnoxSpace` gains `fnox_secrets`, a tuple of fnox key names, next to `fnox_seed_secrets`. Both are plain class attributes, and a subclass's value replaces its parent's.
 - `get_secret_fetch_fns()` stays, for a bakebook whose secrets do not come from fnox. `get_secret_namespace()`, `get_secret()` and `vault()` stay.
 - `FnoxSpace` picks its cache backend through one private method that builds the registry. The class attribute for the registry class goes, and so do the two registry subclasses that existed only to fill it.
