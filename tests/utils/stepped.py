@@ -8,11 +8,13 @@ from unittest.mock import PropertyMock, patch
 
 import pytest
 import typer
+from filelock import FileLock, Timeout
 from rich.text import Text
 from typer.main import get_command_name
 from typer.testing import CliRunner, Result
 
 from bake import Bakebook, Context, Steps
+from bake.steps import machine_lock as machine_lock_module
 from bake.steps.steps import StepFunction
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
@@ -155,6 +157,27 @@ def rows_and_phase_lines(out: str) -> list[str]:
         else:
             lines += step_rows(line)
     return lines
+
+
+def plan_table(out: str) -> list[dict[str, str]]:
+    # read by the header's columns: a phase is named once, a bracket may lead the step
+    lines = out.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("PHASE"))
+    header = lines[start]
+    columns = [
+        name
+        for name in ("PHASE", "STEP", "TIER", "WAITS FOR", "LOCK", "SELECTED", "HELP")
+        if name in header
+    ]
+    edges = [header.index(name) for name in columns]
+    rows: list[dict[str, str]] = []
+    for line in lines[start + 1 :]:
+        cells = [line[a:b].strip() for a, b in zip(edges, [*edges[1:], None], strict=True)]
+        row = dict(zip(columns, cells, strict=True))
+        row["STEP"] = row["STEP"].lstrip("┌│└ ")
+        row["PHASE"] = row["PHASE"] or rows[-1]["PHASE"]
+        rows.append(row)
+    return rows
 
 
 def setup_dev_steps(steps: dict[str, SetupDevStep]) -> SetupDevSteps:
@@ -372,3 +395,17 @@ class ConfiguredDvcSpace(DvcSpace, PreCommitSpace):
     bake_manage_content = True
     dvc_remote_name = "origin"
     dvc_remote_url = "s3://test-bucket/path"
+
+
+def is_machine_lock_held(name: str) -> bool:
+    lock = FileLock(
+        machine_lock_module.machine_locks_dir() / f"{name}.lock",
+        preserve_lock_file=True,
+        fallback_to_soft=False,
+    )
+    try:
+        lock.acquire(timeout=0)
+    except Timeout:
+        return True
+    lock.release()
+    return False

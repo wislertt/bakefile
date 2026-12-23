@@ -33,7 +33,9 @@ cat >"$run/env.sh" <<ENV
 export HOME=$run_quoted/home
 export XDG_CONFIG_HOME=$run_quoted/home/.config XDG_DATA_HOME=$run_quoted/home/.local/share
 export XDG_CACHE_HOME=$run_quoted/home/.cache XDG_STATE_HOME=$run_quoted/home/.local/state
-for v in \$(env | sed -n 's/^\(_*MISE_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "\$v"; done
+# with these gone, each tool installs into its default folder under HOME, which is the run's
+for v in \$(env | sed -nE 's/^((_*MISE|CARGO|RUSTUP|UV|NPM|npm|BUN|NODE|COREPACK|PIP|PIPX|PRE_COMMIT|PREK|GIT_CONFIG)_[A-Za-z0-9_]*)=.*/\1/p'); do unset "\$v"; done
+unset XDG_BIN_HOME
 PATH=\$(printf '%s\n' "\$PATH" | tr ':' '\n' | grep -vF "$mise_data/" | paste -sd: -)
 export PATH=$run_quoted/built/built/bin:$run_quoted/home/.local/share/mise/shims:"\$PATH":$run_quoted/bin
 if [ -z "\${GITHUB_TOKEN:-}" ] && [ -n "\${GH_TOKEN:-}" ]; then export GITHUB_TOKEN="\$GH_TOKEN"; fi

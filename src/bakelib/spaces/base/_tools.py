@@ -42,7 +42,7 @@ from bakelib.utils._mise import (
     lock_mise_release_age,
     mise_config,
     mise_locks,
-    needs_trust_only_for_release_age,
+    needs_trust_only_for_bake_settings,
     setup_mise,
     upgrade_mise_tools,
 )
@@ -58,6 +58,7 @@ from ._lint import _LintSpace
 from .ci_context import NO_CI_CONTEXT, CiContext
 from .steps import (
     BREW_MACHINE_LOCK,
+    MISE_MACHINE_LOCK,
     PLATFORM_PHASE,
     PLATFORM_TIER,
     SETUP_DEV_DEFAULT_TIER,
@@ -270,7 +271,7 @@ class _ToolsSpace(_LintSpace):
                 continue
             file.add_line_and_relock()
             console.success(f"Added {line} to {path}", markup=False)
-            if file.path == mise_config() and needs_trust_only_for_release_age(file.path):
+            if file.path == mise_config() and needs_trust_only_for_bake_settings(file.path):
                 console.echo(
                     f"Run `mise trust` to use mise by hand here: it asks for trust now that "
                     f"{path} has [settings]",
@@ -335,13 +336,22 @@ class _ToolsSpace(_LintSpace):
         steps = SetupDevSteps(
             {
                 "apply-migrations": SetupDevStep(
-                    self._apply_pending_migrations, at="pre", help=APPLY_MIGRATIONS_HELP
+                    self._apply_pending_migrations,
+                    at="pre",
+                    # a Migration may install a mise tool
+                    machine_lock=MISE_MACHINE_LOCK,
+                    help=APPLY_MIGRATIONS_HELP,
                 ),
                 **self._brew_steps(platform),
                 # brew install fails on a concurrent brew run, so it takes brew's lock too
                 "mise": platform(lambda: setup_mise(self.ctx)),
                 # first at tools and alone: it provides uv and rustup for the tools steps after it
-                "mise-tools": SetupDevStep(self._install_mise_tools, tier=TOOLS_TIER, at="tools"),
+                "mise-tools": SetupDevStep(
+                    self._install_mise_tools,
+                    tier=TOOLS_TIER,
+                    at="tools",
+                    machine_lock=MISE_MACHINE_LOCK,
+                ),
                 # first at project and alone: it may remove the venv the project steps fill
                 "clean": SetupDevStep(
                     self._clean_for_setup_dev,
@@ -404,14 +414,22 @@ class _ToolsSpace(_LintSpace):
                     )
                 ),
                 # alone and first: it can replace uv itself, so the uv steps start after it
-                "mise-upgrade": UpdateStep(self._upgrade_mise_tools, tier=TOOLS_TIER, at="tools"),
+                "mise-upgrade": UpdateStep(
+                    self._upgrade_mise_tools,
+                    tier=TOOLS_TIER,
+                    at="tools",
+                    machine_lock=MISE_MACHINE_LOCK,
+                ),
                 "uv-python-upgrade": tools(lambda: self.ctx.run("uv python upgrade")),
                 "uv-tool-upgrade": tools(
                     lambda: self.ctx.run("uv tool upgrade --all", env=_global_keyring_env())
                 ),
                 **bakefile_level,
                 "apply-migrations": UpdateStep(
-                    self._apply_pending_migrations, at=UPDATE_POST_PHASE, help=APPLY_MIGRATIONS_HELP
+                    self._apply_pending_migrations,
+                    at=UPDATE_POST_PHASE,
+                    machine_lock=MISE_MACHINE_LOCK,
+                    help=APPLY_MIGRATIONS_HELP,
                 ),
             },
             phases=UPDATE_PHASES,

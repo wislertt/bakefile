@@ -47,6 +47,7 @@ from tests.utils.stepped import (
     invoke,
     lint_steps,
     plain_text,
+    plan_table,
     setup_dev_steps,
     standalone_bakefile,
     step_rows,
@@ -76,6 +77,7 @@ def _setup_dev_ran(
 
 
 ALL_IN_ORDER = ["pre", "platform-a", "tools-anchor", "tools-a", "project-a", "project-b"]
+WITHOUT_PLATFORM = [name for name in ALL_IN_ORDER if name != "platform-a"]
 
 
 def test_setup_dev_prints_a_row_per_step_in_phase_order_and_adds_a_passing_tally(
@@ -85,19 +87,21 @@ def test_setup_dev_prints_a_row_per_step_in_phase_order_and_adds_a_passing_tally
         SteppedSpace().setup_dev()
 
     err = capsys.readouterr().err
-    assert commands_ran(err) == ALL_IN_ORDER
-    assert step_rows(err) == [f"✓ {name}" for name in ALL_IN_ORDER]
+    assert commands_ran(err) == WITHOUT_PLATFORM
+    assert step_rows(err) == [f"✓ {name}" for name in WITHOUT_PLATFORM]
     assert "Setting up" not in err
     [entry] = real_ctx.summary.entries
     assert entry.severity == "success"
-    assert plain_text(entry).startswith("setup-dev  6 passed in ")
+    assert plain_text(entry).startswith("setup-dev  5 passed, 1 not run in ")
 
 
 @pytest.mark.parametrize(
     ("kwargs", "expected"),
     [
-        ({"fast": 1}, ["pre", "tools-anchor", "tools-a", "project-a", "project-b"]),
-        ({"fast": 2}, ["pre", "project-a", "project-b"]),
+        ({"fast": 1}, ["pre", "project-a", "project-b"]),
+        pytest.param(
+            {"fast": 2}, ["pre", "project-a", "project-b"], id="fast=2 stops at the lowest tier"
+        ),
         ({"tier": ["platform"]}, ["platform-a"]),
         ({"tier": ["tools"]}, ["tools-anchor", "tools-a"]),
         ({"tier": ["platform", "project"]}, ["pre", "platform-a", "project-a", "project-b"]),
@@ -160,7 +164,7 @@ def test_setup_dev_stops_at_the_first_failure_and_counts_the_rest_as_skipped(
         patch.object(bake_settings, "platform", "macos"),
         pytest.raises(typer.Exit) as exc_info,
     ):
-        FailingSpace().setup_dev()
+        FailingSpace().setup_dev(slow=1)
 
     assert exc_info.value.exit_code == 1
     err = capsys.readouterr().err
@@ -181,7 +185,7 @@ def test_setup_dev_no_fail_fast_keeps_going(
         patch.object(bake_settings, "platform", "macos"),
         pytest.raises(typer.Exit) as exc_info,
     ):
-        FailingSpace().setup_dev(fail_fast=False)
+        FailingSpace().setup_dev(slow=1, fail_fast=False)
 
     assert exc_info.value.exit_code == 1
     assert commands_ran(capsys.readouterr().err) == [
@@ -199,7 +203,7 @@ def test_setup_dev_plan_prints_every_step_by_phase_and_runs_nothing(
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx:
-        SteppedSpace().setup_dev(plan=True, fast=1, exclude=["project-b"])
+        SteppedSpace().setup_dev(plan=True, exclude=["project-b"])
 
     captured = capsys.readouterr()
     assert captured.out.splitlines() == [
@@ -228,7 +232,7 @@ def test_setup_dev_counts_the_steps_of_the_tiers_left_out_as_not_run(real_ctx: C
 def test_setup_dev_dry_run_prints_the_steps_and_adds_no_tally(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    assert _setup_dev_ran(capsys, mock_ctx) == ALL_IN_ORDER
+    assert _setup_dev_ran(capsys, mock_ctx) == WITHOUT_PLATFORM
     assert mock_ctx.summary.entries == ()
 
 
@@ -276,6 +280,25 @@ def test_setup_dev_cli_takes_tier_more_than_once_with_plan(real_ctx: Context) ->
     assert commands_ran(result.output) == []
 
 
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ([], {"project", "tools"}),
+        (["-s"], {"project", "tools", "platform"}),
+        (["-f"], {"project"}),
+    ],
+    ids=["default", "-s", "-f"],
+)
+def test_setup_dev_leaves_out_the_platform_tier_and_f_the_tools_tier_too(
+    args: list[str], expected: set[str], real_ctx: Context
+) -> None:
+    result = invoke(PythonSpace(), ["setup-dev", *args, "--plan"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    selected = {row["TIER"] for row in plan_table(result.output) if row["SELECTED"] == "yes"}
+    assert selected == expected
+
+
 class ProjectDefaultSpace(SteppedSpace):
     def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         return super()._get_setup_dev_steps(**options).set_default_tier("project")
@@ -288,9 +311,9 @@ class ProjectDefaultSpace(SteppedSpace):
         (ProjectDefaultSpace, ["-ss"], ALL_IN_ORDER),
         (ProjectDefaultSpace, ["-sss"], ALL_IN_ORDER),
         (SteppedSpace, ["-s"], ALL_IN_ORDER),
-        (SteppedSpace, ["-ff", "-s"], ["pre", "tools-anchor", "tools-a", "project-a", "project-b"]),
+        (SteppedSpace, ["-f", "-s"], ["pre", "tools-anchor", "tools-a", "project-a", "project-b"]),
     ],
-    ids=["one tier up", "two tiers up", "clamped", "default at the top", "with -ff"],
+    ids=["one tier up", "two tiers up", "clamped", "shipped default", "with -f"],
 )
 def test_setup_dev_cli_s_adds_one_tier_above_the_default(
     space: type[SteppedSpace], args: list[str], expected: list[str], real_ctx: Context
@@ -412,10 +435,10 @@ def test_a_sibling_space_places_setup_dev_steps_by_phase_whatever_the_base_order
     space: type[BaseSpace], mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
-        space().setup_dev(fast=1)
+        space().setup_dev()
 
     err = strip_ansi(capsys.readouterr().err)
-    assert err.index("mise install") < err.index("uv python upgrade") < err.index("clean -fdX")
+    assert err.index("mise install") < err.index("uv python install") < err.index("clean -fdX")
     order = [
         "echo at-pre",
         "mise install",
@@ -433,7 +456,7 @@ def test_setup_dev_syncs_managed_content_before_the_platform_and_tools_steps(
     project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
-        ManagedPythonSpace().setup_dev()
+        ManagedPythonSpace().setup_dev(slow=1)
 
     err = strip_ansi(capsys.readouterr().err)
     assert (
@@ -483,7 +506,7 @@ def test_setup_dev_runs_the_platform_then_the_tools_steps(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
-        BaseSpace().setup_dev()
+        BaseSpace().setup_dev(slow=1)
 
     err = strip_ansi(capsys.readouterr().err)
     order = ["brew update", "brew cleanup", "brew install mise", "mise install", "clean -fdX"]
@@ -516,7 +539,7 @@ def test_an_unsupported_platform_runs_the_platform_phase_dry_inside_open_and_clo
     platform_space: PlatformSpace, real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx, patch.object(bake_settings, "platform", "linux"):
-        platform_space.setup_dev()
+        platform_space.setup_dev(slow=1)
 
     # by phase, not by tier: at-platform is a project-tier step
     assert platform_space.seen == [
@@ -545,7 +568,7 @@ def test_a_supported_platform_prints_no_platform_rows_line_or_warning(
     capsys: pytest.CaptureFixture,
 ) -> None:
     with real_ctx, patch.object(bake_settings, "platform", "macos"):
-        platform_space.setup_dev(verbose=verbose)
+        platform_space.setup_dev(slow=1, verbose=verbose)
 
     assert ("platform-a", "macos", False) in platform_space.seen
     captured = capsys.readouterr()
@@ -564,7 +587,7 @@ def test_a_supported_platform_plans_no_platform_rows(
     platform_space: PlatformSpace, mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
-        platform_space.setup_dev(plan=True)
+        platform_space.setup_dev(plan=True, slow=1)
 
     assert "unsupported-platform" not in capsys.readouterr().out
 
@@ -573,7 +596,7 @@ def test_an_unsupported_platform_plans_its_open_and_close_rows(
     platform_space: PlatformSpace, mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "linux"):
-        platform_space.setup_dev(plan=True)
+        platform_space.setup_dev(plan=True, slow=1)
 
     out = strip_ansi(capsys.readouterr().out)
     order = [
@@ -596,7 +619,7 @@ def test_a_space_can_support_another_platform(
 
     PlatformSpace.seen = []
     with real_ctx, patch.object(bake_settings, "platform", "linux"):
-        LinuxSpace().setup_dev()
+        LinuxSpace().setup_dev(slow=1)
 
     assert ("platform-a", "linux", False) in PlatformSpace.seen
     assert "unsupported-platform" not in strip_ansi(capsys.readouterr().err)
@@ -625,7 +648,7 @@ def test_the_platform_phase_is_skipped_when_its_platform_handling_fails_to_open(
         patch.object(bake_settings, "platform", "linux"),
         pytest.raises(typer.Exit) as exc_info,
     ):
-        BrokenPlatformSpace().setup_dev(fail_fast=False)
+        BrokenPlatformSpace().setup_dev(slow=1, fail_fast=False)
 
     assert exc_info.value.exit_code == 1
     assert [name for name, *_ in PlatformSpace.seen] == ["pre", "tools-a"]
@@ -722,13 +745,14 @@ def test_check_setup_dev_lints_every_tier(real_ctx: Context, capsys: pytest.Capt
 ALONE = (False, False, None)
 PARALLEL = (True, False, None)
 BREW = (False, False, "brew")
+MISE = (False, False, "mise")
 BASE_STEPS = {
-    "apply-migrations": ("project", "pre", *ALONE),
+    "apply-migrations": ("project", "pre", *MISE),
     "brew-update": ("platform", "platform", *BREW),
     "brew-upgrade": ("platform", "platform", False, True, "brew"),
     "brew-cleanup": ("platform", "platform", *BREW),
     "mise": ("platform", "platform", *BREW),
-    "mise-tools": ("tools", "tools", *ALONE),
+    "mise-tools": ("tools", "tools", *MISE),
     "clean": ("project", "project", *ALONE),
     "install-dependencies": ("project", "project", *PARALLEL),
 }
@@ -740,8 +764,8 @@ MANAGED_STEPS = {**BASE_STEPS, "managed-content-sync": ("project", "pre", *ALONE
     [
         (BaseSpace, BASE_STEPS),
         (ManagedSpace, MANAGED_STEPS),
-        (PythonSpace, {**BASE_STEPS, "uv-python-upgrade": ("tools", "tools", *PARALLEL)}),
-        (RustSpace, {**BASE_STEPS, "rustup": ("tools", "tools", True, False, "rustup")}),
+        (PythonSpace, {**BASE_STEPS, "uv-python-install": ("tools", "tools", *PARALLEL)}),
+        (RustSpace, BASE_STEPS),
         (SubmodulesSpace, {**BASE_STEPS, "submodules-sync": ("tools", "tools", *PARALLEL)}),
         (NpmSpace, BASE_STEPS),
         (GitHubActionsSpace, BASE_STEPS),
@@ -783,15 +807,14 @@ def test_built_in_setup_dev_steps_match_the_audit(
 SETUP_DEV_PLAN = [
     "TIERS ● project ● tools ● platform",
     "PHASE STEP TIER WAITS FOR LOCK SELECTED HELP",
-    "pre apply-migrations project - - yes Apply the pending Migrations",
+    "pre apply-migrations project - mise yes Apply the pending Migrations",
     "managed-content-sync project - - yes Write the managed files from their templates",
     "platform brew-update platform - brew yes",
     "brew-upgrade platform - brew yes",
     "brew-cleanup platform - brew yes",
     "mise platform - brew yes",
-    "tools mise-tools tools - - yes",
-    "┌ uv-python-upgrade tools - - yes",
-    "│ rustup tools - rustup yes",
+    "tools mise-tools tools - mise yes",
+    "┌ uv-python-install tools - - yes",
     "└ submodules-sync tools - - yes Check out the git submodules at their pinned commits",
     "project clean project - - yes Remove gitignored files but the default excludes",
     "┌ install-dependencies project - - yes Install the project's dependencies",
@@ -826,7 +849,7 @@ def test_built_in_setup_dev_steps_run_in_the_audited_order(
         bake_manage_content = True
 
     with mock_ctx, patch.object(bake_settings, "platform", platform):
-        Everything().setup_dev(plan=True)
+        Everything().setup_dev(plan=True, slow=1)
 
     lines = strip_ansi(capsys.readouterr().out).splitlines()
     assert [" ".join(line.split()) for line in lines if line] == expected

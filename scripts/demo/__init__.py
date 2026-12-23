@@ -103,7 +103,7 @@ class DemoBakebook(SteppedDemoBakebook, MetaDemoBakebook):
     @scene("dry-run", help="A parallel batch under --dry-run")
     def demo_dry_run(self) -> None:
         show_scene(api="ParallelCliTaskRunner(tasks, dry_run=True).run()")
-        tasks = demo_tasks({"simple": "bake update -ff", "python_package": "bake update -ff"})
+        tasks = demo_tasks({"simple": "bake update -f", "python_package": "bake update -f"})
         ParallelCliTaskRunner(tasks, dry_run=True).run()
 
     @scene("helpers", help="Every console helper, colour on then off")

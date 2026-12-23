@@ -766,7 +766,7 @@ class TestPlatformToolsExtension:
         space = LinuxSpace()
 
         with patch.object(bake_settings, "platform", "linux"), mock_ctx:
-            space.setup_dev()
+            space.setup_dev(slow=1)
 
         err = strip_ansi(capsys.readouterr().err)
         assert "dry-run mode" not in err.lower()

@@ -30,8 +30,17 @@ def offline_gitignore_templates(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def no_local_mise_tools(monkeypatch: pytest.MonkeyPatch) -> None:
     # the real lookup reads this checkout's mise config and fails while mise does not trust it
-    for target in ("bakelib.utils._mise", "bakelib.spaces.github_actions.space"):
-        monkeypatch.setattr(f"{target}.local_mise_tools", lambda _ctx: set())
+    for target in (
+        "bakelib.utils._mise",
+        "bakelib.spaces.rust.space",
+    ):
+        monkeypatch.setattr(f"{target}.local_mise_tools", lambda _ctx, **_: set())
+    for target in (
+        "bakelib.spaces.github_actions.space",
+        "bakelib.spaces.rust._migrations",
+        "bakelib.spaces.rust.space",
+    ):
+        monkeypatch.setattr(f"{target}.mise_file_listing", lambda _ctx, _tool: None)
 
 
 @pytest.fixture(autouse=True)
@@ -102,7 +111,8 @@ def isolate_machine_locks(
 # what setup-dev and update run to change the machine or the project's dependencies
 _MACHINE_CHANGING_COMMANDS = re.compile(
     r"^\s*(?:"
-    r"brew\b|rustup\b|mise\s+(?:upgrade|install|use|unuse|lock)\b|uv\s+(?:tool|python)\s+upgrade\b"
+    r"brew\b|rustup\b|mise\s+(?:upgrade|install|use|unuse|lock)\b|uv\s+tool\s+upgrade\b"
+    r"|uv\s+python\s+(?:install|upgrade)\b"
     r"|uv\s+lock\s+--upgrade\b|uv\s+sync\b|cargo\s+update\b|(?:bun|npm)\s+update\b"
     r"|pre-commit\s+autoupdate\b|bakefile\s+(?:lock|sync)\b|actions-up\b"
     r"|git\s+submodule\s+update\b|bake\b.*\bpost-update\b"

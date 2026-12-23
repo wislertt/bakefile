@@ -1,0 +1,3 @@
+- **Stale steering**: the `CONTRIBUTING.md` gotcha in `.agents/skills/verify-bakefile/features/setup-dev.md` quoted `update add_contributing_intro in bakefile.py`, and `features/lint.md` repeated the same message. Both now quote `update CONTRIBUTING_SETUP in bakefile.py`, and the workaround removes the two calls too. Fixed in this change.
+- **Navigation**: no page said how `bake foreach update` relates to a SubBakebook's own mise config. `docs/site/bakelib/meta-bakebook.mdx` now does, under "Updating every SubBakebook".
+- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `docs/agents/pstack/unslop.md`

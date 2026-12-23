@@ -14,15 +14,26 @@ from bakelib.spaces.base import (
     BaseSpace,
     CiStep,
     LintSteps,
-    SetupDevStep,
-    SetupDevSteps,
+    Migration,
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.steps import RUSTUP_MACHINE_LOCK, CiWorkflow
+from bakelib.spaces.base.steps import MISE_MACHINE_LOCK, CiWorkflow
+from bakelib.utils._mise import (
+    RUST,
+    add_missing_mise_tools,
+    enable_mise_version_file,
+    local_mise_tools,
+    mise_file_listing,
+    mise_reads_version_file,
+    remove_mise_tool,
+    run_mise,
+)
 from bakelib.utils._release_age import ReleaseAgeFile, TomlReleaseAge, in_days
 from bakelib.utils.dry_run import echo_would_remove, echo_would_set_version
 from bakelib.utils.project_dir import find_up, folder_and_parents, in_project_dir, project_cwd
+
+from ._migrations import RemoveMiseRustup
 
 if TYPE_CHECKING:
     from tenacity import RetryCallState
@@ -30,6 +41,8 @@ if TYPE_CHECKING:
 _RUSTUP_ERROR_66 = "os error 66"
 CARGO_TOML = "Cargo.toml"
 CARGO_LOCK = "Cargo.lock"
+RUST_TOOLCHAIN = "rust-toolchain.toml"
+LEGACY_RUST_TOOLCHAIN = "rust-toolchain"
 TARGET = "target"
 BUILD_ONLY: frozenset[CiWorkflow] = frozenset({"build"})
 VERIFY_RUST_TOOLCHAIN = """\
@@ -43,6 +56,8 @@ VERIFY_RUST_TOOLCHAIN = """\
       fi
       cargo --version
 """
+
+INSTALL_STABLE = "rustup toolchain install stable --no-update --no-self-update"
 
 
 def check_rust_version_matches_stable(ctx: Context, *, cwd: str | None = None):
@@ -61,7 +76,11 @@ def check_rust_version_matches_stable(ctx: Context, *, cwd: str | None = None):
         stream=False,
         capture_output=True,
         clean_capture_output=False,
+        check=False,
     )
+    if stable_rust.returncode != 0:
+        console.warning("Rust stable is not installed, so the project's Rust was not compared")
+        return
     if current_rust.stdout == stable_rust.stdout:
         return
 
@@ -197,6 +216,22 @@ def run_rustup_update(
     raise typer.Exit(result.returncode)
 
 
+def _pinned_channel(pin: Path) -> str | None:
+    try:
+        tables = tomllib.loads(pin.read_text(encoding="utf-8"))
+    except (FileNotFoundError, tomllib.TOMLDecodeError):
+        return None
+    return tables.get("toolchain", {}).get("channel")
+
+
+def _listed_rust(config: Path) -> dict[str, object]:
+    # mise may also name rust-toolchain.toml itself, or a .tool-versions, which is not TOML
+    if config.suffix != ".toml":
+        return {}
+    tools = tomllib.loads(config.read_text(encoding="utf-8")).get("tools", {})
+    return {key: tools[key] for key in (RUST, f"core:{RUST}") if key in tools}
+
+
 class RustSpace(BaseSpace):
     rust_project_dir: ClassVar[str] = "."
 
@@ -220,14 +255,88 @@ class RustSpace(BaseSpace):
         # rust-analyzer's project file, which github/gitignore's Rust template leaves out
         return super()._get_gitignore_lines() | {"rust-project.json"}
 
+    def _get_migrations(self) -> dict[str, Migration]:
+        return {**super()._get_migrations(), "remove-mise-rustup": RemoveMiseRustup()}
+
     def _get_mise_tools(self) -> set[str]:
         return super()._get_mise_tools() | {
             "aqua:cargo-bins/cargo-binstall",
-            "aqua:rust-lang/rustup",
             "cargo:cargo-audit",
             "cargo:cargo-sort",
             "cargo:cargo-tarpaulin",
+            RUST,
         }
+
+    def _add_mise_tools(self) -> None:
+        tools = self._get_mise_tools()
+        pinned = mise_reads_version_file(self.ctx, RUST, cwd=project_cwd(self.rust_project_dir))
+        self._let_the_pin_choose_rust()
+        self._warn_about_a_legacy_pin()
+        enable_mise_version_file(self.ctx, RUST)
+        if pinned:
+            # mise use cargo:<tool> fails while the pinned rust is not installed
+            self._install_from_project_dir()
+            tools -= {RUST}
+        add_missing_mise_tools(self.ctx, tools)
+
+    def _let_the_pin_choose_rust(self) -> None:
+        # mise takes a rust its config lists over the one rust-toolchain.toml pins
+        pin = Path(find_up(self.rust_project_dir, RUST_TOOLCHAIN))
+        channel = _pinned_channel(pin)
+        if channel is None:
+            return
+        cleared: set[Path] = set()
+        # mise names one file at a time; a dry run keeps naming the first
+        while (config := mise_file_listing(self.ctx, RUST)) and config not in cleared:
+            listed = _listed_rust(config)
+            if not listed:
+                return
+            for key, version in listed.items():
+                # what setup-dev adds while there is no pin
+                if version == "latest":
+                    continue
+                console.error(
+                    f"{config} lists {key} = {version!r}, which mise uses over the {channel!r} "
+                    f"that {pin.as_posix()} pins: remove {key} from {config}, or remove the pin",
+                    markup=False,
+                )
+                raise typer.Exit(1)
+            remove_mise_tool(self.ctx, RUST, config)
+            cleared.add(config)
+
+    def _warn_about_a_legacy_pin(self) -> None:
+        pin = Path(find_up(self.rust_project_dir, RUST_TOOLCHAIN))
+        legacy = Path(find_up(self.rust_project_dir, LEGACY_RUST_TOOLCHAIN))
+        if pin.exists() or not legacy.is_file():
+            return
+        console.warning(
+            f"mise does not read {legacy.as_posix()}, so the Rust it installs may not be the one "
+            f"pinned there: rename the file to {RUST_TOOLCHAIN}, with the version as "
+            'channel = "..." under [toolchain]',
+            markup=False,
+        )
+
+    def _install_from_project_dir(self) -> None:
+        run_mise(self.ctx, "install", cwd=project_cwd(self.rust_project_dir))
+
+    def _install_mise_tools(self) -> None:
+        super()._install_mise_tools()
+        self._lock_subfolder_pin()
+
+    def _upgrade_mise_tools(self) -> None:
+        super()._upgrade_mise_tools()
+        self._lock_subfolder_pin()
+
+    def _migrate_after_update(self) -> None:
+        self._apply_pending_migrations()
+        self._lock_subfolder_pin()
+
+    def _lock_subfolder_pin(self) -> None:
+        cwd = project_cwd(self.rust_project_dir)
+        # mise run at the root drops a subfolder's rust from mise.lock
+        if cwd is not None and RUST in local_mise_tools(self.ctx, cwd=cwd):
+            # a plain mise install leaves the lock alone once rust is installed
+            run_mise(self.ctx, f"install {RUST}", cwd=cwd)
 
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         tools = super()._get_required_cli_tools()
@@ -254,20 +363,10 @@ class RustSpace(BaseSpace):
             ),
         ]
 
-    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
-        # rustup races on a concurrent run in another bake process
-        rustup = SetupDevStep(
-            self._setup_rustup,
-            tier="tools",
-            at="tools",
-            parallel=True,
-            machine_lock=RUSTUP_MACHINE_LOCK,
-        )
-        return super()._get_setup_dev_steps(**options).add({"rustup": rustup})
-
-    def _setup_rustup(self) -> None:
-        run_rustup_update(self.ctx.run, dry_run=self.ctx.dry_run)
-        self.ctx.run("rustup install stable")
+    def _update_rustup(self) -> None:
+        run_rustup_update(self._rust_run, dry_run=self.ctx.dry_run)
+        # rust-version-check compares with stable, which a pinned repo's setup-dev leaves out
+        self._rust_run(INSTALL_STABLE)
 
     def _get_ci_cache_paths(self) -> set[str]:
         return super()._get_ci_cache_paths() | self._cargo_cache_paths()
@@ -355,14 +454,16 @@ class RustSpace(BaseSpace):
         steps = (
             super()
             ._get_update_steps(**options)
+            .replace("apply-migrations", run=self._migrate_after_update)
             .add(
                 {
                     # in a phase before project, so rust-version-check reads the new toolchain
                     "rustup": UpdateStep(
-                        lambda: run_rustup_update(self.ctx.run, dry_run=self.ctx.dry_run),
+                        self._update_rustup,
                         tier="tools",
                         at="tools",
-                        machine_lock=RUSTUP_MACHINE_LOCK,
+                        # mise installs Rust through rustup, and rustup races on a concurrent run
+                        machine_lock=MISE_MACHINE_LOCK,
                     ),
                     "cargo-update": project(lambda: self._rust_run("cargo update")),
                     "rust-version-check": project(

@@ -4,6 +4,7 @@ from .core import FactoryPart
 
 CHECKS_SECTION = "checks"
 ZERV_VERSIONING_JOB = "zerv-versioning"
+TAG_PRE_RELEASE_JOB = "tag-pre-release"
 SEMANTIC_RELEASE_JOB = "semantic-release"
 
 
@@ -18,6 +19,11 @@ class ZervFlowFactory(ZervFlowGitHubActionsSpace, FactoryPart):
             lines.append(f"- CI runs these checks on a pull request: {checks}.")
         if ZERV_VERSIONING_JOB in ci:
             lines.append("- CI gives each pull request a version with zerv.")
+        if TAG_PRE_RELEASE_JOB in ci:
+            lines.append(
+                "- On a pull request from a fork, CI skips the generated jobs that deploy or "
+                f"write, such as `{TAG_PRE_RELEASE_JOB}`. A skipped job there is not a failure."
+            )
         if SEMANTIC_RELEASE_JOB in cd:
             lines.append(
                 f"- A push to `{branch}` runs CD: semantic-release cuts the next `vX.Y.Z` tag "

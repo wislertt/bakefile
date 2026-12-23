@@ -47,9 +47,11 @@ from tests.utils.stepped import (
     echo,
     failing,
     invoke,
+    is_machine_lock_held,
     mise_commands,
     padded_step_rows,
     plain_text,
+    plan_table,
     standalone_bakefile,
     step_rows,
 )
@@ -79,27 +81,6 @@ def _update_ran(
     return commands_ran(capsys.readouterr().err)
 
 
-def _plan_table(out: str) -> list[dict[str, str]]:
-    # read by the header's columns: a phase is named once, a bracket may lead the step
-    lines = out.splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("PHASE"))
-    header = lines[start]
-    columns = [
-        name
-        for name in ("PHASE", "STEP", "TIER", "WAITS FOR", "LOCK", "SELECTED")
-        if name in header
-    ]
-    edges = [header.index(name) for name in columns]
-    rows: list[dict[str, str]] = []
-    for line in lines[start + 1 :]:
-        cells = [line[a:b].strip() for a, b in zip(edges, [*edges[1:], None], strict=True)]
-        row = dict(zip(columns, cells, strict=True))
-        row["STEP"] = row["STEP"].lstrip("┌│└ ")
-        row["PHASE"] = row["PHASE"] or rows[-1]["PHASE"]
-        rows.append(row)
-    return rows
-
-
 def _steps(**fields: Any) -> dict[str, Any]:
     result = {
         "passed": [],
@@ -113,6 +94,7 @@ def _steps(**fields: Any) -> dict[str, Any]:
 
 
 ALL_IN_ORDER = ["pre", "platform-a", "tools-anchor", "tools-a", "project-a", "project-b"]
+WITHOUT_PLATFORM = [name for name in ALL_IN_ORDER if name != "platform-a"]
 
 
 def test_update_prints_a_row_per_step_in_stage_order_and_adds_a_passing_tally(
@@ -122,20 +104,23 @@ def test_update_prints_a_row_per_step_in_stage_order_and_adds_a_passing_tally(
         SteppedSpace().update()
 
     err = capsys.readouterr().err
-    assert commands_ran(err) == ALL_IN_ORDER
-    assert step_rows(err) == [f"✓ {name}" for name in ALL_IN_ORDER]
+    assert commands_ran(err) == WITHOUT_PLATFORM
+    assert step_rows(err) == [f"✓ {name}" for name in WITHOUT_PLATFORM]
     assert "Upgrading" not in err
     assert "post-update" not in err
     [entry] = real_ctx.summary.entries
     assert entry.severity == "success"
-    assert plain_text(entry).startswith("update  6 passed in ")
+    assert plain_text(entry).startswith("update  5 passed, 1 not run in ")
 
 
 @pytest.mark.parametrize(
     ("kwargs", "expected"),
     [
-        ({"fast": 1}, ["pre", "tools-anchor", "tools-a", "project-a", "project-b"]),
-        ({"fast": 2}, ["pre", "project-a", "project-b"]),
+        ({"slow": 1}, ALL_IN_ORDER),
+        ({"fast": 1}, ["pre", "project-a", "project-b"]),
+        pytest.param(
+            {"fast": 2}, ["pre", "project-a", "project-b"], id="fast=2 stops at the lowest tier"
+        ),
         ({"tier": ["platform"]}, ["platform-a"]),
         ({"tier": ["tools"]}, ["tools-anchor", "tools-a"]),
         ({"tier": ["tools", "platform"]}, ["platform-a", "tools-anchor", "tools-a"]),
@@ -207,12 +192,12 @@ def test_update_stops_at_the_first_failure_and_counts_the_rest_as_skipped(
 
     assert exc_info.value.exit_code == 1
     err = capsys.readouterr().err
-    assert commands_ran(err) == ["pre", "platform-a", "tools-anchor"]
+    assert commands_ran(err) == ["pre", "tools-anchor"]
     assert step_rows(err)[-1] == "✗ tools-a       exit 3"
     [entry] = real_ctx.summary.entries
     assert entry.severity == "error"
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("update  3 passed, 1 failed, 2 skipped in ")
+    assert first.startswith("update  2 passed, 1 failed, 2 skipped, 1 not run in ")
     assert rest == ["  ✗ tools-a (exit 3)"]
 
 
@@ -227,13 +212,12 @@ def test_update_no_fail_fast_keeps_going(real_ctx: Context, capsys: pytest.Captu
     assert exc_info.value.exit_code == 1
     assert commands_ran(capsys.readouterr().err) == [
         "pre",
-        "platform-a",
         "tools-anchor",
         "project-a",
         "project-b",
     ]
     [entry] = real_ctx.summary.entries
-    assert plain_text(entry).splitlines()[0].startswith("update  5 passed, 1 failed in ")
+    assert plain_text(entry).splitlines()[0].startswith("update  4 passed, 1 failed, 1 not run in ")
 
 
 class HandoverSpace(SteppedSpace):
@@ -254,7 +238,7 @@ def test_update_plan_prints_every_step_of_both_processes_in_run_order_and_runs_n
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx:
-        HandoverSpace().update(plan=True, fast=1, exclude=["project-b"])
+        HandoverSpace().update(plan=True, exclude=["project-b"])
 
     captured = capsys.readouterr()
     assert [line.split() for line in captured.out.splitlines()] == [
@@ -274,10 +258,29 @@ def test_update_plan_prints_every_step_of_both_processes_in_run_order_and_runs_n
     assert real_ctx.summary.entries == ()
 
 
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ([], {"project", "tools"}),
+        (["-s"], {"project", "tools", "platform"}),
+        (["-f"], {"project"}),
+    ],
+    ids=["default", "-s", "-f"],
+)
+def test_update_leaves_out_the_platform_tier_and_f_the_tools_tier_too(
+    args: list[str], expected: set[str], real_ctx: Context
+) -> None:
+    result = invoke(PythonSpace(), ["update", *args, "--plan"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    selected = {row["TIER"] for row in plan_table(result.output) if row["SELECTED"] == "yes"}
+    assert selected == expected
+
+
 def test_update_dry_run_prints_the_steps_and_adds_no_tally(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    assert _update_ran(capsys, mock_ctx) == ALL_IN_ORDER
+    assert _update_ran(capsys, mock_ctx) == WITHOUT_PLATFORM
     assert mock_ctx.summary.entries == ()
 
 
@@ -288,7 +291,7 @@ def test_update_runs_the_steps_below_post_then_starts_post_update(
         HandoverSpace().update()
 
     err = capsys.readouterr().err
-    assert commands_ran(err) == ALL_IN_ORDER
+    assert commands_ran(err) == WITHOUT_PLATFORM
     assert _handovers(err, mock_ctx) == [""]
     assert strip_ansi(err).index("echo project-b") < strip_ansi(err).index("post-update")
     assert mock_ctx.summary.entries == ()
@@ -450,7 +453,7 @@ def test_update_merges_the_steps_of_post_update_into_one_tally_after_both_sets_o
     assert held == SummaryEntry("warning", "[held] back\nby post-update", markup=False)
     assert refreshed == SummaryEntry("success", "[bold]refreshed[/bold]")
     assert tally.severity == "success"
-    assert plain_text(tally).startswith("update  8 passed in ")
+    assert plain_text(tally).startswith("update  7 passed, 1 not run in ")
 
 
 def test_a_step_failed_in_post_update_fails_the_one_tally(real_ctx: Context) -> None:
@@ -467,7 +470,7 @@ def test_a_step_failed_in_post_update_fails_the_one_tally(real_ctx: Context) -> 
     [entry] = real_ctx.summary.entries
     assert entry.severity == "error"
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("update  6 passed, 1 failed, 1 skipped in ")
+    assert first.startswith("update  5 passed, 1 failed, 1 skipped, 1 not run in ")
     assert rest == ["  ✗ post-a (exit 2)"]
 
 
@@ -491,7 +494,7 @@ def test_a_post_update_that_dies_without_writing_leaves_the_tally_of_update_and_
         f"post-update ended without reporting its steps (exit 137): {_post_update(real_ctx)}",
         markup=False,
     )
-    assert plain_text(tally).startswith("update  6 passed in ")
+    assert plain_text(tally).startswith("update  5 passed, 1 not run in ")
 
 
 def test_update_merges_the_steps_post_update_left_out_by_tier_into_the_not_run_count(
@@ -563,7 +566,7 @@ def test_a_post_update_that_fails_outside_its_steps_adds_an_error_entry(
     assert failed == SummaryEntry(
         "error", f"post-update failed (exit 1): {_post_update(real_ctx)}", markup=False
     )
-    assert plain_text(tally).startswith("update  8 passed in ")
+    assert plain_text(tally).startswith("update  7 passed, 1 not run in ")
 
 
 def test_an_interrupted_post_update_ends_the_one_tally_as_interrupted(real_ctx: Context) -> None:
@@ -586,7 +589,7 @@ def test_an_interrupted_post_update_ends_the_one_tally_as_interrupted(real_ctx: 
     [entry] = real_ctx.summary.entries
     assert entry.severity == "error"
     first = plain_text(entry).splitlines()[0]
-    assert first.startswith("update  6 passed, 1 failed, 1 skipped in ")
+    assert first.startswith("update  5 passed, 1 failed, 1 skipped, 1 not run in ")
     assert first.endswith(" (interrupted)")
 
 
@@ -618,7 +621,7 @@ def test_a_fail_fast_stop_counts_the_steps_of_post_update_as_skipped(real_ctx: C
     assert child.started == []
     [entry] = real_ctx.summary.entries
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("update  3 passed, 1 failed, 4 skipped in ")
+    assert first.startswith("update  2 passed, 1 failed, 4 skipped, 1 not run in ")
     assert rest == ["  ✗ tools-a (exit 3)"]
 
 
@@ -637,7 +640,7 @@ def test_update_no_fail_fast_merges_its_failure_with_the_steps_of_post_update(
     assert exc_info.value.exit_code == 1
     [entry] = real_ctx.summary.entries
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("update  7 passed, 1 failed in ")
+    assert first.startswith("update  6 passed, 1 failed, 1 not run in ")
     assert rest == ["  ✗ tools-a (exit 3)"]
 
 
@@ -685,7 +688,7 @@ def test_update_hands_a_step_at_a_phase_after_post_over_to_post_update(
         AfterPostSpace().update()
 
     err = capsys.readouterr().err
-    assert commands_ran(err) == ALL_IN_ORDER
+    assert commands_ran(err) == WITHOUT_PLATFORM
     assert _handovers(err, mock_ctx) == [""]
 
 
@@ -765,7 +768,7 @@ def test_update_cli_tier_and_plan(real_ctx: Context) -> None:
     result = invoke(HandoverSpace(), ["update", "--tier", "tools", "--plan"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    selected = {row["STEP"] for row in _plan_table(result.output) if row["SELECTED"] == "yes"}
+    selected = {row["STEP"] for row in plan_table(result.output) if row["SELECTED"] == "yes"}
     assert selected == {"tools-anchor", "tools-a", "post-tools"}
 
 
@@ -799,9 +802,9 @@ def test_post_update_cli_takes_verbose(real_ctx: Context) -> None:
     assert commands_ran(result.output) == ["post-a"]
 
 
-def test_update_cli_s_adds_back_a_tier_that_ff_dropped(real_ctx: Context) -> None:
+def test_update_cli_s_adds_back_a_tier_that_f_dropped(real_ctx: Context) -> None:
     with patch.object(bake_settings, "platform", "macos"):
-        result = invoke(SteppedSpace(), ["update", "-ff", "-s"], real_ctx)
+        result = invoke(SteppedSpace(), ["update", "-f", "-s"], real_ctx)
 
     assert result.exit_code == 0, result.output
     assert commands_ran(result.output) == [
@@ -822,7 +825,7 @@ def test_update_cli_all_tiers_runs_every_tier_in_both_processes(real_ctx: Contex
     result = invoke(ProjectDefaultSpace(), ["update", "-a", "--plan"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert all(row["SELECTED"] == "yes" for row in _plan_table(result.output))
+    assert all(row["SELECTED"] == "yes" for row in plan_table(result.output))
 
 
 def test_post_update_cli_takes_all_tiers(real_ctx: Context) -> None:
@@ -833,7 +836,7 @@ def test_post_update_cli_takes_all_tiers(real_ctx: Context) -> None:
 
 
 def test_post_update_cli_takes_s(real_ctx: Context) -> None:
-    result = invoke(HandoverSpace(), ["post-update", "-ff", "-s"], real_ctx)
+    result = invoke(HandoverSpace(), ["post-update", "-f", "-s"], real_ctx)
 
     assert result.exit_code == 0, result.output
     assert commands_ran(result.output) == ["post-a", "post-tools"]
@@ -885,7 +888,7 @@ def test_a_sibling_space_places_update_steps_by_phase_whatever_the_base_order(
     space: type[BaseSpace], mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
-        space().update(fast=1)
+        space().update()
 
     err = strip_ansi(capsys.readouterr().err)
     order = [
@@ -896,10 +899,10 @@ def test_a_sibling_space_places_update_steps_by_phase_whatever_the_base_order(
         "echo after-mise-upgrade",
         "uv lock --upgrade",
         "uv sync --all-extras --all-groups",
-        "post-update -f",
+        "post-update",
     ]
     assert [err.index(text) for text in order] == sorted(err.index(text) for text in order)
-    assert err.index("echo project") < err.index("post-update -f")
+    assert err.index("echo project") < err.index("post-update")
     assert "echo after-upgrade" not in err
 
 
@@ -908,7 +911,7 @@ def test_a_sibling_space_step_at_post_runs_in_post_update(
     space: type[BaseSpace], mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx:
-        space().post_update(fast=1)
+        space().post_update()
 
     err = strip_ansi(capsys.readouterr().err)
     assert "echo after-upgrade" in err
@@ -922,7 +925,7 @@ def test_update_locks_managed_content_before_any_upgrade_and_refreshes_it_in_pos
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
         ManagedPythonSpace().update(plan=True)
 
-    names = [row["STEP"] for row in _plan_table(capsys.readouterr().out)]
+    names = [row["STEP"] for row in plan_table(capsys.readouterr().out)]
     assert names[0] == "managed-content-lock"
     assert names[-2:] == ["apply-migrations", "managed-content-refresh"]
 
@@ -954,7 +957,7 @@ def test_update_runs_the_platform_then_the_tools_then_the_project_steps(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
-        BaseSpace().update()
+        BaseSpace().update(slow=1)
 
     err = strip_ansi(capsys.readouterr().err)
     order = [
@@ -969,22 +972,22 @@ def test_update_runs_the_platform_then_the_tools_then_the_project_steps(
     assert "brew install mise" not in err
 
 
-def test_update_ff_leaves_the_rust_toolchain_alone(
+def test_update_f_leaves_the_rust_toolchain_alone(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx:
-        RustSpace().update(fast=2)
+        RustSpace().update(fast=1)
 
     err = strip_ansi(capsys.readouterr().err)
     assert "cargo update" in err
     assert "rustup update" not in err
 
 
-def test_update_f_updates_the_rust_toolchain_before_the_uv_tools_batch(
+def test_update_updates_the_rust_toolchain_before_the_uv_tools_batch(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx:
-        RustSpace().update(fast=1)
+        RustSpace().update()
 
     err = strip_ansi(capsys.readouterr().err)
     assert (
@@ -999,7 +1002,7 @@ def test_an_unsupported_platform_runs_the_platform_phase_dry_inside_open_and_clo
     platform_space: PlatformSpace, real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx, patch.object(bake_settings, "platform", "linux"):
-        platform_space.update()
+        platform_space.update(slow=1)
 
     # by phase, not by tier: at-platform is a project-tier step
     assert platform_space.seen == [
@@ -1023,7 +1026,7 @@ def test_an_unsupported_platform_runs_the_platform_phase_dry_inside_open_and_clo
 
 @pytest.mark.parametrize(
     ("platform", "kwargs"),
-    [("macos", {"verbose": True}), ("linux", {"tier": ["tools"]})],
+    [("macos", {"slow": 1, "verbose": True}), ("linux", {"tier": ["tools"]})],
     ids=["supported", "no platform step selected"],
 )
 def test_no_platform_rows_print_on_a_supported_platform_or_without_a_platform_step(
@@ -1043,15 +1046,16 @@ def test_no_platform_rows_print_on_a_supported_platform_or_without_a_platform_st
 
 
 ALONE = ("alone", "-")
+MISE = ("alone", "mise")
 PARALLEL = ("parallel", "-")
 BASE_STEPS = {
     "brew-update": ("platform", "platform", "alone", "brew"),
     "brew-upgrade": ("platform", "platform", "interactive", "brew"),
     "brew-cleanup": ("platform", "platform", "alone", "brew"),
-    "mise-upgrade": ("tools", "tools", *ALONE),
+    "mise-upgrade": ("tools", "tools", *MISE),
     "uv-python-upgrade": ("tools", "tools", *PARALLEL),
     "uv-tool-upgrade": ("tools", "tools", *PARALLEL),
-    "apply-migrations": ("project", "post", *ALONE),
+    "apply-migrations": ("project", "post", *MISE),
 }
 MANAGED_STEPS = {
     **BASE_STEPS,
@@ -1070,7 +1074,7 @@ MANAGED_STEPS = {
             RustSpace,
             {
                 **BASE_STEPS,
-                "rustup": ("tools", "tools", "alone", "rustup"),
+                "rustup": ("tools", "tools", *MISE),
                 "cargo-update": ("project", "project", *PARALLEL),
                 "rust-version-check": ("project", "project", *PARALLEL),
             },
@@ -1113,6 +1117,33 @@ def test_built_in_update_steps_match_the_audit(
         )
         for name, step in steps.items()
     } == expected
+
+
+@pytest.mark.parametrize("space", [BaseSpace, RustSpace])
+def test_mise_upgrade_keeps_its_machine_lock_in_another_tier(
+    space: type[BaseSpace], mock_ctx: Context
+) -> None:
+    with mock_ctx:
+        steps = space()._get_update_steps().replace("mise-upgrade", tier="project")
+
+    assert steps["mise-upgrade"].tier == "project"
+    assert steps["mise-upgrade"].machine_lock == "mise"
+
+
+def test_update_holds_the_mise_lock_while_it_upgrades_and_frees_it_before_post_update(
+    real_ctx: Context,
+) -> None:
+    held: dict[str, bool] = {}
+
+    def record(cmd: str, **_: Any) -> None:
+        held["post-update" if "post-update" in cmd else cmd] = is_machine_lock_held("mise")
+
+    child = PostUpdateProcess(also=record)
+    with real_ctx, patch.object(real_ctx, "run", side_effect=child.run):
+        BaseSpace().update(no_tiers=True, include=["mise-upgrade", "apply-migrations"])
+
+    assert held["mise upgrade"]
+    assert not held["post-update"]
 
 
 UPDATE_PLAN = [
@@ -1160,9 +1191,9 @@ def test_built_in_update_steps_run_in_the_audited_order(
         bake_manage_content = True
 
     with mock_ctx, patch.object(bake_settings, "platform", platform):
-        Everything().update(plan=True)
+        Everything().update(plan=True, slow=1)
 
-    assert [row["STEP"] for row in _plan_table(capsys.readouterr().out)] == expected
+    assert [row["STEP"] for row in plan_table(capsys.readouterr().out)] == expected
 
 
 def test_update_stops_when_mise_upgrade_fails(real_ctx: Context) -> None:
@@ -1191,10 +1222,10 @@ def test_the_rows_of_update_and_post_update_share_one_name_width(
     width = len("a-step-with-a-long-name")
 
     with real_ctx:
-        LongNameSpace().post_update(fast=1)
+        LongNameSpace().post_update()
     after = padded_step_rows(capsys.readouterr().err)
     with real_ctx, patch.object(real_ctx, "run", side_effect=PostUpdateProcess().run):
-        LongNameSpace().update(fast=1, exclude=["a-step-with-a-long-name"])
+        LongNameSpace().update(exclude=["a-step-with-a-long-name"])
     own = padded_step_rows(capsys.readouterr().err)
 
     # post-update has no long name of its own: it pads to the longest name of the whole update
@@ -1218,7 +1249,7 @@ def test_update_tells_post_update_the_row_width_it_ended_with(real_ctx: Context)
     child = PostUpdateProcess(_steps(passed=["post-a", "post-tools"]))
 
     with real_ctx, patch.object(real_ctx, "run", side_effect=child.run):
-        WideningSpace().update(fast=1)
+        WideningSpace().update()
 
     [kwargs] = child.started
     assert kwargs["env"][ENV__BAKE_ROW_WIDTH] == "40"
@@ -1230,7 +1261,7 @@ def test_post_update_pads_its_rows_to_the_width_update_ended_with(
     monkeypatch.setenv(ENV__BAKE_ROW_WIDTH, "30")
 
     with real_ctx:
-        HandoverSpace().post_update(fast=1)
+        HandoverSpace().post_update()
 
     assert {len(row) for row in padded_step_rows(capsys.readouterr().err)} == {
         len(f"{MARKS.ok} ") + 30

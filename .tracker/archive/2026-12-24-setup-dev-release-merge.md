@@ -1,0 +1,2 @@
+- **Automated checks**: no test runs the example `RemoveOldToolMigration` in `docs/site/bakelib/spaces.mdx`, so it kept `mise unuse` without `--path` after the shipped Migrations in `src/bakelib/spaces/rust/_migrations.py` and `src/bakelib/spaces/github_actions/space.py` stopped using it.
+- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`

@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 from collections.abc import Callable
@@ -14,6 +15,7 @@ from bakelib.utils._mise import (
     add_missing_mise_tools,
     install_mise_tools,
     lock_mise_tools,
+    needs_trust_only_for_bake_settings,
     upgrade_mise_tools,
 )
 from tests.utils.runs import record_runs
@@ -59,9 +61,10 @@ class TestNodeForNpmTools:
         assert [call.args[0] for call in run_mock.call_args_list] == expected
 
 
-class TestTrustForReleaseAgeLine:
+class TestTrustForTheSettingsBakeAdds:
     TRUSTED = "MISE_TRUSTED_CONFIG_PATHS"
     LINE = '[settings]\nminimum_release_age = "1d"\n'
+    RUST = 'idiomatic_version_file_enable_tools = ["rust"]\n'
 
     @pytest.fixture(autouse=True)
     def repo(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -92,6 +95,19 @@ class TestTrustForReleaseAgeLine:
         assert all(run.env == {self.TRUSTED: str(Path.cwd() / config)} for run in runs)
         assert self.TRUSTED not in os.environ
 
+    @pytest.mark.parametrize(
+        "lines", [f"[settings]\n{RUST}", f"{LINE}{RUST}"], ids=["alone", "both"]
+    )
+    def test_the_rust_version_file_setting_is_trusted_as_the_release_age_is(
+        self, lines: str, repo: Path, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (repo / "mise.toml").write_text(f'{lines}[tools]\nuv = "1"\n')
+        runs = record_runs(monkeypatch)
+        upgrade_mise_tools(mock_ctx)
+
+        trusted = {self.TRUSTED: str(Path.cwd() / "mise.toml")}
+        assert [run.env for run in runs] == [trusted] * len(runs)
+
     def test_paths_the_user_already_trusts_stay_trusted(
         self, repo: Path, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -120,6 +136,15 @@ class TestTrustForReleaseAgeLine:
             f'{LINE}[tools]\njq = {{ version = "1", postinstall = "x" }}\n',
             f'{LINE}[tools]\n"jq[postinstall=x]" = "1"\n',
             "[settings]\nminimum_release_age = \"{{ exec(command='x') }}\"\n",
+            "[settings]\n",
+            '[settings]\nidiomatic_version_file_enable_tools = ["node"]\n',
+            '[settings]\nidiomatic_version_file_enable_tools = ["rust", "node"]\n',
+            '[settings]\nidiomatic_version_file_enable_tools = "rust"\n',
+            "[settings]\nidiomatic_version_file_enable_tools = []\n",
+            f"[settings]\n{RUST}jobs = 2\n",
+            f'[settings]\n{RUST}[env]\nFOO = "bar"\n',
+            f'[settings]\n{RUST}[hooks]\nenter = "x"\n',
+            f"[settings]\n{RUST}[tools]\njq = \"{{{{ exec(command='x') }}}}\"\n",
         ],
         ids=[
             "no-config",
@@ -136,9 +161,18 @@ class TestTrustForReleaseAgeLine:
             "line-and-tool-options",
             "line-and-tool-name-options",
             "template-in-the-line",
+            "empty-settings",
+            "version-files-of-another-tool",
+            "version-files-of-rust-and-another-tool",
+            "version-files-as-a-string",
+            "version-files-of-no-tool",
+            "rust-and-other-setting",
+            "rust-and-env",
+            "rust-and-hooks",
+            "rust-and-tool-template",
         ],
     )
-    def test_a_config_with_more_than_the_line_and_plain_tools_gets_no_trust(
+    def test_a_config_with_more_than_those_settings_and_plain_tools_gets_no_trust(
         self, text: str | None, repo: Path, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         if text is not None:
@@ -224,3 +258,159 @@ def test_a_rejected_lock_that_another_mise_lock_completes_passes(
     setup(mock_ctx)
 
     assert lock.read_text() == complete
+
+
+ACCEPTED_TOOLS: dict[str, list[object]] = {
+    "uv": ["latest", "1", "1.7", "1.7.1", ["1.7", "latest"]],
+    "bitwarden-secrets-manager": ["latest"],
+    "node": ["latest", "lts", "24", "24.1.0", ["lts", "22"]],
+    "aqua:cargo-bins/cargo-binstall": ["latest", "1.15.7"],
+    "aqua:kubernetes/kubernetes/kubectl": ["latest"],
+    "cargo:cargo-audit": ["latest", "0.22", "0.22.1"],
+    "npm:oxfmt": ["latest", "1", "1.2.3"],
+    "npm:@antfu/ni": ["latest", "1.2.3"],
+    "pipx:pre-commit": ["latest", "4.5.1", "4.6.0rc1"],
+    "pipx:bakefile": ["latest", "0.0.141", "0.0.141b6.post4", "0.0.141a1.dev2"],
+}
+REFUSED_VERSIONS: dict[str, list[object]] = {
+    "uv": [
+        "0a1b2c3d4e5f",
+        "1234567",
+        "1.2.3-0.20260101000000-0a1b2c3d4e5f",
+        "1.2.3-rc.1",
+        "v1.2.3",
+        "lts",
+        "stable",
+        "beta",
+        "nightly",
+        "main",
+        "system",
+        "path:./evil",
+        "path:/tmp/evil",
+        "PATH:./evil",
+        " path:./evil",
+        "1.2.3 path:./evil",
+        "ref:main",
+        "ref-main",
+        "rev:abc123",
+        "tag:v1",
+        "branch:main",
+        "prefix:1.2",
+        "sub-1:latest",
+        "file:evil",
+        "https://example.invalid/x",
+        "./evil",
+        "../evil",
+        "/tmp/evil",
+        "~/evil",
+        "1/../../evil",
+        "1\\evil",
+        "latest\n",
+        "-1",
+        "1.",
+        "\u0661.2",
+        "",
+        1,
+        True,
+        {"version": "latest"},
+        ["1.7", "path:./evil"],
+        [["1.7"]],
+    ],
+    "node": ["ref:main", "lts/jod", "nightly"],
+    "aqua:owner/tool": ["0a1b2c3d4e5f", "main", "1.2.3/../evil"],
+    "cargo:cargo-audit": ["0a1b2c3d4e5f", "rev:abc123", "branch:main", "HEAD"],
+    "npm:evil": ["1.tgz", "1.2.3-x.tgz", "1.tar", "1.tar.gz", "next", "owner/repo", "file:evil"],
+    "pipx:evil": ["1.zip", "1.0.whl", "1.0.tar.gz", "1.0+x.tgz", "1.0/x", "1.0 @ file:x"],
+}
+REFUSED_TOOLS = [
+    "go:github.com/owner/tool",
+    "go:evil.example/x/y",
+    "go:./evil",
+    "go:github.com/../evil",
+    "asdf:owner/plugin",
+    "asdf:https://example.invalid/x",
+    "vfox:owner/plugin",
+    "vfox:https://example.invalid/x",
+    "http:tool",
+    "s3:tool",
+    "spm:owner/tool",
+    "github:owner/tool",
+    "github:owner/..",
+    "gitlab:group/tool",
+    "forgejo:owner/tool",
+    "ubi:owner/tool",
+    "conda:graphviz",
+    "dotnet:csharpier",
+    "gem:rubocop",
+    "gem:./evil.gem",
+    "core:node",
+    "nosuch:tool",
+    "npm:./evil",
+    "npm:evil.tgz",
+    "npm:file:evil",
+    "npm:owner/repo",
+    "npm:@owner/..",
+    "npm:git+https://example.invalid/x",
+    "npm:https://example.invalid/x.tgz",
+    "pipx:./evil",
+    "pipx:evil.whl",
+    "pipx:owner/repo",
+    "pipx:git+https://example.invalid/x",
+    "cargo:https://example.invalid/x",
+    "cargo:owner/repo",
+    "aqua:owner",
+    "aqua:owner/..",
+    "uv[postinstall=evil]",
+    "./evil",
+    "../evil",
+    "/tmp/evil",
+    "-evil",
+    "uv\n",
+    "",
+]
+
+
+class TestOnlyPublishedReleasesAreTrusted:
+    SETTINGS = '[settings]\nminimum_release_age = "1d"\n'
+
+    def _trusts(self, tmp_path: Path, name: str, version: object) -> bool:
+        config = tmp_path / "mise.toml"
+        # a JSON string, list, number or boolean is also a TOML one
+        value = json.dumps(version).replace('": ', '" = ')
+        config.write_text(f"{self.SETTINGS}[tools]\n{json.dumps(name)} = {value}\n")
+        return needs_trust_only_for_bake_settings(config)
+
+    @pytest.mark.parametrize(
+        ("name", "version", "trusted"),
+        [
+            *((name, v, True) for name, versions in ACCEPTED_TOOLS.items() for v in versions),
+            *((name, v, False) for name, versions in REFUSED_VERSIONS.items() for v in versions),
+            *((name, "latest", False) for name in REFUSED_TOOLS),
+        ],
+        ids=repr,
+    )
+    def test_a_tool_is_trusted_only_as_a_published_release(
+        self, name: str, version: object, trusted: bool, tmp_path: Path
+    ) -> None:
+        assert self._trusts(tmp_path, name, version) is trusted
+
+    @pytest.mark.parametrize(
+        ("age", "trusted"),
+        [("1d", True), ("6 months", True), ("2026-12-01T00:00:00Z", True), ("", False)],
+    )
+    def test_the_release_age_is_a_duration_or_a_date(
+        self, age: str, trusted: bool, tmp_path: Path
+    ) -> None:
+        config = tmp_path / "mise.toml"
+        config.write_text(f'[settings]\nminimum_release_age = "{age}"\n')
+        assert needs_trust_only_for_bake_settings(config) is trusted
+
+    @pytest.mark.parametrize(
+        "text", ['settings = "x"\n', f'tools = "x"\n{SETTINGS}'], ids=["settings", "tools"]
+    )
+    def test_a_config_with_a_value_for_a_table_is_not_trusted(
+        self, text: str, tmp_path: Path
+    ) -> None:
+        config = tmp_path / "mise.toml"
+        config.write_text(text)
+        assert needs_trust_only_for_bake_settings(config) is False

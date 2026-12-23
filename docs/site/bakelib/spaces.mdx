@@ -20,7 +20,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `BaseSpace` - the shared tasks, plus managed content while the bakebook sets `bake_manage_content = True`: `oxfmt.config.ts`, `.gitignore` and `.worktreeinclude`, the `mc` commands, the drift check in lint and the sync in setup-dev and update ([Managed content](/bakelib/managed-content))
 - `PreCommitSpace` - the pre-commit hook tool: installs pre-commit, installs a hook script for every git stage the declared git hooks use, runs `pre-commit autoupdate` in update, and with managed content on manages `.pre-commit-config.yaml`. List it to get git hooks ([Git hooks](/bakelib/managed-content#git-hooks)); root bakebook only
 - `PythonSpace` - Python lint, test, and dev setup (ruff, ty, deptry, pytest)
-- `RustSpace` - Rust lint, tool setup, and update (cargo sort and fmt; clippy with `bake lint -s`; rustup, cargo)
+- `RustSpace` - Rust lint, tool setup, and update (cargo sort and fmt; clippy with `bake lint -s`; rustup, cargo). Its `remove-mise-rustup` Migration removes `aqua:rust-lang/rustup` from the project's mise config, since mise's own `rust` tool replaces it
 - `PythonLibSpace` - `PythonSpace` plus `build`, `deploy` and `bd` (PyPI / TestPyPI) ([Libraries](#libraries))
 - `RustLibSpace` - `RustSpace` plus `deploy` and `bd` (crates.io) ([Libraries](#libraries))
 - `NodeLibSpace` - `deploy` and `check-deploy` to npm, with a Rehearsal on a throwaway Verdaccio; combine it with `BunSpace` or `NpmSpace` ([npm Libraries](#npm-libraries))
@@ -502,8 +502,8 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 | ---------------- | ------------------------ | --------------- | -------------- | --------------------------------------------- | ---------------------------------- |
 | `bake lint`      | `_get_lint_steps()`      | `LintSteps`     | `LintStep`     | `pre-format`, `format`, `check`               | **`fast`**, `slow`                 |
 | `bake test`      | `_get_test_steps()`      | `TestSteps`     | `TestStep`     | `prepare`, `test`                             | **`unit`**, `integration`, `e2e`   |
-| `bake setup-dev` | `_get_setup_dev_steps()` | `SetupDevSteps` | `SetupDevStep` | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
-| `bake update`    | `_get_update_steps()`    | `UpdateSteps`   | `UpdateStep`   | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
+| `bake setup-dev` | `_get_setup_dev_steps()` | `SetupDevSteps` | `SetupDevStep` | `pre`, `platform`, `tools`, `project`, `post` | `project`, **`tools`**, `platform` |
+| `bake update`    | `_get_update_steps()`    | `UpdateSteps`   | `UpdateStep`   | `pre`, `platform`, `tools`, `project`, `post` | `project`, **`tools`**, `platform` |
 
 These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import from `bake`. Each Space extends its parent's collection with `super()`, and the hook is the way a project changes the steps. `lint()`, `test()` and `setup_dev()` are [decorated stepped commands](/concepts/stepped-commands#your-own-stepped-command), so a child overrides one only to add a parameter. `update()` and its hidden `post-update` stay hand-written on the runner's lower pieces, which stay internal: update plans before it runs and runs its `post` phase in a second bake process. A child never overrides `update()`; it changes `_get_update_steps()`.
 
@@ -635,10 +635,10 @@ self.lint(slow=1, exclude=["gen-*"], fail_fast=True, concurrency=1)
 
 ### Machine locks and interactive steps
 
-A step that changes state outside the project (a `brew` or `rustup` upgrade) names a **machine lock**: `LintStep(run, machine_lock="brew")`. The step holds that name while it runs, and a step asking for the same name waits, in any bake process of the current user on this machine. Two names do not block each other. A waiting step has no timeout (Ctrl-C is the way out) and says who holds the machine lock, again about every 30 seconds with the time waited:
+A step that changes state outside the project (a `brew` or `mise` upgrade) names a **machine lock**: `LintStep(run, machine_lock="brew")`. The step holds that name while it runs, and a step asking for the same name waits, in any bake process of the current user on this machine. Two names do not block each other. A waiting step has no timeout (Ctrl-C is the way out) and says who holds the machine lock, again about every 30 seconds with the time waited:
 
 ```
-waiting for machine lock "brew": held by pid 4312 (bake update in ~/repos/zerv), 2m30s
+waiting for machine lock "brew": held by pid 4312 (bake update -s in ~/repos/zerv), 2m30s
 ```
 
 - The lock is an OS file lock on `bake/locks/<name>.lock` under `XDG_CACHE_HOME` (or `~/.cache`). The file stays after release; the lock itself is free the moment its holder ends, also when it is killed. A holder that is alive but stuck (a forgotten password prompt) keeps it, which is what the waiting line is for.
@@ -708,7 +708,7 @@ Three shortcuts run `test` with a tier picked for you. Each takes only `--plan` 
 
 `bake setup-dev` is a stepped command like `bake lint`: it runs the named steps of `_get_setup_dev_steps()`, which returns a `SetupDevSteps` collection of name to `SetupDevStep`. Everything [lint steps](#lint-steps) says about the four verbs, placing a step, parallel steps, [machine locks and interactive steps](#machine-locks-and-interactive-steps), the rows and the tally holds here too. What differs is the tiers, the phases and two defaults.
 
-A step is in one of three tiers, which say whether it runs: `project` (the default), `tools` (the tools the project needs) or `platform` (work for the whole machine, such as `brew`). The default tier is `platform`, so plain `bake setup-dev` runs all three, `-f` leaves out the platform tier and `-ff` the tools tier too.
+A step is in one of three tiers, which say whether it runs: `project` (the default), `tools` (the tools the project needs) or `platform` (work for the whole machine, such as `brew`). The default tier is `tools`, so plain `bake setup-dev` runs the tools and project tiers, `-s` adds the platform tier and `-f` leaves out the tools tier. [Running setup-dev](#running-setup-dev) says what each needs first.
 
 A step's phase says when it runs: `pre`, `platform`, `tools`, `project` or `post`. `pre` means with the code and files as they are, before anything changes. `post` is empty in bakelib and free for a project. A step names its phase with `at=`; its tier does not set it, so a project step may run at `pre`.
 
@@ -721,8 +721,7 @@ A step's phase says when it runs: `pre`, `platform`, `tools`, `project` or `post
 | `brew-cleanup`         | `BaseSpace`                         | `platform` | platform | `brew cleanup`                                                                                                                                                                                                     |
 | `mise`                 | `BaseSpace`                         | `platform` | platform | `brew install mise`                                                                                                                                                                                                |
 | `mise-tools`           | `BaseSpace`                         | `tools`    | tools    | `mise use` for each missing tool, `mise lock` and `mise lock --check` when no `mise.lock` sits beside `.mise.toml` or `mise.toml`, then `mise install`, `mise doctor` and `mise list --local`; it upgrades nothing |
-| `uv-python-upgrade`    | `PythonSpace`                       | `tools`    | tools    | `uv python upgrade`                                                                                                                                                                                                |
-| `rustup`               | `RustSpace`                         | `tools`    | tools    | `rustup update`, `rustup install stable`                                                                                                                                                                           |
+| `uv-python-install`    | `PythonSpace`                       | `tools`    | tools    | `uv python install`: the Python that `.python-version` pins; it upgrades no installed Python                                                                                                                       |
 | `submodules-sync`      | `SubmodulesSpace`                   | `tools`    | tools    | `git submodule update --init --recursive`                                                                                                                                                                          |
 | `clean`                | `BaseSpace`                         | `project`  | project  | the clean                                                                                                                                                                                                          |
 | `release-age`          | `BaseSpace`, `release_age_days` set | `project`  | project  | adds the [release-age delay](#release-age-delay) to each tool's config file, and re-locks                                                                                                                          |
@@ -734,9 +733,10 @@ A step's phase says when it runs: `pre`, `platform`, `tools`, `project` or `post
 | `dvc-remote`           | `DvcSpace`                          | `project`  | project  | sets the DVC remote, then probes it                                                                                                                                                                                |
 | `github-settings`      | `GitHubSettingsSpace`               | `project`  | project  | `gh label list`, then warns when GitHub lacks a label the file lists or holds one the file would delete; skips when it cannot check                                                                                |
 
-- `mise-tools` and `clean` are first in their phase and run alone: `mise-tools` provides `uv` and `rustup` for the tools steps after it, and `clean` may remove a venv the project steps fill. It keeps the venv bake runs from, so setup-dev carries on after it. `release-age` follows `clean`, alone, so the installs read the locks it renewed. A step added at `tools` or `project` runs after them without naming them.
-- The parallel steps are the three tools steps after `mise-tools` and `pre-commit-install`, `pep723-bakefile-sync` and `install-dependencies`. Every other step runs alone, so a step added after the project batch (as `FnoxSpace` and `DvcSpace` do) starts once the install has ended.
-- The three brew steps and `mise` hold the machine lock `brew`, `rustup` holds `rustup` and `fnox-age-key` holds `fnox`. `brew-upgrade` is an interactive step: a cask upgrade may ask for the sudo password.
+- `mise-tools` and `clean` are first in their phase and run alone: `mise-tools` provides `uv` for the tools steps after it, and `clean` may remove a venv the project steps fill. It keeps the venv bake runs from, so setup-dev carries on after it. `release-age` follows `clean`, alone, so the installs read the locks it renewed. A step added at `tools` or `project` runs after them without naming them.
+- In a `RustSpace` project, `mise-tools` also installs Rust: with only mise on the machine, `bake setup-dev` installs the version pinned in `rust-toolchain.toml`, through mise's own `rust` tool. So that mise reads that file, it adds `rust` to `idiomatic_version_file_enable_tools` under `[settings]` in the mise config. With no pin, it adds `rust = "latest"` to the config's tools. When you add a pin later, the next `bake setup-dev` or `bake update` removes that entry, because mise uses a listed `rust` over the pin. Beside a pin, any other `rust` entry stops the run with an error: remove the entry or the pin. mise does not read the older `rust-toolchain` file, so `mise-tools` warns when that file holds the only pin. Keep `rust-toolchain.toml` at the repo root: with the pin in a subfolder, `bake setup-dev` can't install tools that mise builds with cargo, because `mise use cargo:...` at the root finds no Rust version. `cargo +nightly`, which lint uses, installs nightly on first use. A tool that mise builds with cargo because it has no prebuilt binary for your platform, such as `cargo-sort` on Linux arm64, also needs a C compiler. If you already have rustup, mise may update rustup itself, but it leaves your other toolchains and your default toolchain alone.
+- The parallel steps are the two tools steps after `mise-tools` and `pre-commit-install`, `pep723-bakefile-sync` and `install-dependencies`. Every other step runs alone, so a step added after the project batch (as `FnoxSpace` and `DvcSpace` do) starts once the install has ended.
+- The three brew steps and `mise` hold the machine lock `brew`, `mise-tools` and `apply-migrations` hold `mise`, and `fnox-age-key` holds `fnox`. `brew-upgrade` is an interactive step: a cask upgrade may ask for the sudo password.
 
 ```python
 from bakelib import PythonSpace, SetupDevStep, SetupDevSteps
@@ -813,10 +813,18 @@ class MySpace(PythonSpace):
 
 ### Running setup-dev
 
+| Command             | Needs first                              | Runs                                  |
+| ------------------- | ---------------------------------------- | ------------------------------------- |
+| `bake setup-dev -s` | a supported platform, macOS only for now | the platform, tools and project tiers |
+| `bake setup-dev`    | mise                                     | the tools and project tiers           |
+| `bake setup-dev -f` | the tools already installed              | the project tier                      |
+
+Plain `bake setup-dev` runs no brew step, so it leaves the machine's Homebrew packages alone. [Set up a fresh clone](/getting-started/installation#set-up-a-fresh-clone) has the commands from only mise installed.
+
 | Flag                             | Effect                                                                                                                  |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `-f`, `--fast`                   | Leave out the platform tier; `-ff` leaves out the tools tier too                                                        |
-| `-s`, `--slow`                   | Select one tier more; the default is already the top tier, so it only adds back what `-f` left out                      |
+| `-f`, `--fast`                   | Leave out the tools tier, so only the project tier runs                                                                 |
+| `-s`, `--slow`                   | Add the platform tier                                                                                                   |
 | `--tier NAME`                    | Run only that tier (`project`, `tools`, `platform` or one a project adds); repeat for more. Not with `-s`, `-f` or `-a` |
 | `-a`, `--all-tiers`              | Run every tier. Not with `-s`, `-f` or `--tier`                                                                         |
 | `-n`, `--no-tiers`               | Start from no steps: run only what `--include` names. Not with `-s`, `-f`, `--tier` or `-a`                             |
@@ -848,7 +856,7 @@ A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally
 
 ## Update steps
 
-`bake update` is a stepped command like setup-dev, with the same three tiers, the same default tier and the same five phases: `pre`, `platform`, `tools`, `project` and `post`. A Space returns its steps from `_get_update_steps()` as an `UpdateSteps` collection of `UpdateStep`, with the fields and the verbs of a [setup-dev step](#setup-dev-steps).
+`bake update` is a stepped command like setup-dev, with the same three tiers and the same five phases: `pre`, `platform`, `tools`, `project` and `post`. Its default tier is `tools` too, so plain `bake update` runs the tools and project tiers and no brew step ([Running update](#running-update)). A Space returns its steps from `_get_update_steps()` as an `UpdateSteps` collection of `UpdateStep`, with the fields and the verbs of a [setup-dev step](#setup-dev-steps).
 
 `pre` means with the code and files as they are, before anything is upgraded. `post` is a process boundary: `bake update` runs every selected step in the earlier phases, then starts a second bake process, the hidden `bake post-update` command, which builds the steps again from the code the upgrades just installed and runs the ones in `post` or in a phase added after it. So a step in `post` applies the new version's Migrations and templates, not the outgoing ones. No second process starts when no selected step sits there.
 
@@ -859,7 +867,7 @@ A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally
 | `brew-upgrade`              | `BaseSpace`                     | `platform` | platform | `brew upgrade --yes`                                                                                                                                   |
 | `brew-cleanup`              | `BaseSpace`                     | `platform` | platform | `brew cleanup`                                                                                                                                         |
 | `mise-upgrade`              | `BaseSpace`                     | `tools`    | tools    | `mise use` for each missing tool, `mise lock` when no `mise.lock` sits beside `.mise.toml` or `mise.toml`, then `mise upgrade` and `mise lock --check` |
-| `rustup`                    | `RustSpace`                     | `tools`    | tools    | `rustup update`                                                                                                                                        |
+| `rustup`                    | `RustSpace`                     | `tools`    | tools    | `rustup update`, then installs `stable` when it is missing                                                                                             |
 | `uv-python-upgrade`         | `BaseSpace`                     | `tools`    | tools    | `uv python upgrade`                                                                                                                                    |
 | `uv-tool-upgrade`           | `BaseSpace`                     | `tools`    | tools    | `uv tool upgrade --all`                                                                                                                                |
 | `action-pin-sources`        | `GitHubActionsSpace`            | `project`  | project  | bumps the action pins in `_get_action_pin_sources()`                                                                                                   |
@@ -877,12 +885,12 @@ A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally
 - `mise-upgrade` is first at `tools` and runs alone: it can replace `uv` itself, so the uv steps start after it.
 - Commit `mise.lock` and the `.mise/locks/` folder beside it: `bake setup-dev` installs the versions they lock, and only `bake update` moves them, with `mise upgrade`.
 - When `mise lock --check` rejects the lock, bake runs `mise lock` once more and checks again: a new lock can lack platforms for some tools, such as the `-baseline` ones that `bun` adds. A second rejection fails `mise-tools` or `mise-upgrade`, since CI could not install the lock. `mise lock` and `mise upgrade` only warn when they cannot lock a tool in full, which happens to a tool published within mise's minimum release age (24 hours unless set). Lock an older version, or try again once the release is old enough.
-- `RustSpace` makes `uv-python-upgrade` and `uv-tool-upgrade` wait for `rustup` with `extend`, so `rustup` runs right after `mise-upgrade`. `rust-version-check` reads the toolchain `rustup` installs, and `project` comes after `tools`.
+- `RustSpace` makes `uv-python-upgrade` and `uv-tool-upgrade` wait for `rustup` with `extend`, so `rustup` runs right after `mise-upgrade`. `rust-version-check` compares the project's Rust with the `stable` toolchain that `rustup` updates, and `project` comes after `tools`.
 - `GitHubActionsSpace` makes the project steps of its bases wait for `action-pin-sources` with `extend`, so the action pins are bumped in their sources before any project upgrade, and before `actions-up` rewrites the workflows.
 - `actions-up` runs in `post`, after `managed-content-refresh`, and then relocks the managed files when managed content is on. A managed workflow it changed before the refresh would no longer match `bake.lock`, so the refresh would have to read it with the upgraded template, and fail wherever that template changed a fixed line.
 - The parallel steps are the two uv steps of the tools tier and every project step except `action-pin-sources`. Every other step runs alone, so a step a project adds at `project` without `parallel=True` starts once the batch before it has ended.
-- The three brew steps hold the machine lock `brew`, and `brew-upgrade` is an interactive step; `rustup` holds `rustup`.
-- `rustup` is a tools step, so `bake update -ff` leaves the Rust toolchain alone and makes no machine-wide change.
+- The three brew steps hold the machine lock `brew`, and `brew-upgrade` is an interactive step. `mise-upgrade`, `rustup` and `apply-migrations` hold `mise`, since mise installs Rust through rustup and a Migration may install a mise tool.
+- `rustup` is a tools step, so `bake update -f` does not run `rustup update`. A project-only run can still install a tool on the machine: `apply-migrations` is a project step, in `bake setup-dev -f` too, and a pending Migration may run `mise use` or `mise install`. In `bake update`, a `RustSpace` whose `rust_project_dir` is a subfolder also runs `mise install rust` there.
 
 ```python
 from bakelib import PythonSpace, UpdateStep, UpdateSteps
@@ -907,12 +915,32 @@ class MySpace(PythonSpace):
 
 ### Running update
 
-`bake update` takes the flags of [setup-dev](#running-setup-dev), with the same meanings and the same default of stopping at the first failure. The tier flags, `--no-tiers`, `--include`, `--exclude`, `--fail-fast`, `--concurrency` and `-v` are passed on to `bake post-update`, so a selection covers the steps of both processes, and `--plan` lists them all.
+| Command          | Upgrades                                                 | Runs                                  |
+| ---------------- | -------------------------------------------------------- | ------------------------------------- |
+| `bake update -s` | the machine's Homebrew packages too (macOS only for now) | the platform, tools and project tiers |
+| `bake update`    | the tools and the project's dependencies                 | the tools and project tiers           |
+| `bake update -f` | the project's dependencies                               | the project tier                      |
+
+To keep Homebrew in a repo's plain `bake update`, make `platform` the default tier of its update steps. `-f` then leaves out only the platform tier, and `-ff` the tools tier too:
+
+```python
+from bakelib import PythonSpace, UpdateSteps
+
+
+class MySpace(PythonSpace):
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        return super()._get_update_steps(**options).set_default_tier("platform")
+```
+
+`bake update` takes the flags of [setup-dev](#running-setup-dev) and stops at the first failure by default too. The tier flags, `--no-tiers`, `--include`, `--exclude`, `--fail-fast`, `--concurrency` and `-v` are passed on to `bake post-update`, so a selection covers the steps of both processes, and `--plan` lists them all.
 
 - After a fail-fast stop, `post-update` does not start. With `--no-fail-fast` it starts whatever failed before it, and `bake update` still exits 1.
 - The two processes end with one run summary and one tally (`update  14 passed in 41s`), printed by `bake update`, and `post-update` has no row of its own: the entries of `post-update` come after its own, and a step failed, or skipped after a fail-fast stop, counts in that tally whichever process it belongs to.
 - If `post-update` ends without reporting its steps, the tally counts only the steps before `post` and an error entry says so and names the command that was started.
 - `bake --dry-run update` prints the `bake post-update` command and does not start it.
+- In older versions of bakefile, plain `bake update` ran the platform tier too, and `-f` the tools tier. In the one run where such a version upgrades itself, the new `post-update` already selects by the table above. bakelib has no `post` step in those tiers, but a repo's own can be skipped:
+    - After `bake update -f`, `post-update` skips the `post` steps in the tools tier. The next plain `bake update` runs them.
+    - After plain `bake update`, `post-update` skips the `post` steps in the platform tier, and so does every later plain run. Run `bake update -s`, or keep them in the plain command with `set_default_tier("platform")`.
 
 ## Release-age delay
 
@@ -973,12 +1001,14 @@ bake has no exemption option. Use the tool itself:
 
 ### Trusting the mise config
 
-mise refuses a config with `[settings]`, which the delay adds, until it is trusted on that machine.
+mise refuses a config with `[settings]`, which the delay and `RustSpace` add, until it is trusted on that machine.
 
-- **bake's own mise commands** run without `mise trust` on a config whose only setting is the delay and whose tools are plain versions, such as `uv = "latest"` or a list of them. bake trusts that config for the length of each command. This wins over `mise trust --ignore` and mise's paranoid mode.
-- **Any other config** needs `mise trust`, for bake too: one with another setting, another table such as `[env]` or `[tasks]`, a tool with options, or a template. Read the file, then run `mise trust` once in the folder.
-- **mise by hand**: run `mise trust` once, whatever the config holds beside the delay. `bake setup-dev` says so when the delay it adds is the only thing in the file that needs trust.
-- **Tools behind a mise shim**: `uv`, `npm` or `bun` started through a shim is refused until the config is trusted, also when bake starts it. For a config bake trusts, a full `bake setup-dev` is not affected, since its `mise install` records the trust first. A run without the tools tier, such as `bake setup-dev -ff` or the `release-age` step alone, needs `mise trust` before it.
+- **bake's own mise commands** run without `mise trust` on a config whose only settings are the delay and `RustSpace`'s `idiomatic_version_file_enable_tools = ["rust"]`, and whose tools are all published releases. Each version is `latest`, a version number such as `1.7.1`, Node's `lts`, or a list of these. Each tool is a name from mise's registry, such as `uv`, or an `aqua:`, `cargo:`, `npm:` or `pipx:` package. Only an `aqua:` name may contain a dot. bake passes that trust to each mise command it runs. This wins over `mise trust --ignore` and mise's paranoid mode.
+- **Any other config** needs `mise trust`, for bake too: one with another setting, another table such as `[env]` or `[tasks]`, a tool with options, a tool from another source such as `github:`, a name with a dot outside `aqua:` such as `llama.cpp` or `npm:socket.io`, another version such as a branch or `nightly`, or a template. Read the file, then run `mise trust` once in the folder.
+- **What the trust covers**: the folder's `mise.lock` too, which bake does not check. `mise install`, which a full `bake setup-dev` runs, records the trust permanently, so mise also trusts later edits to the config.
+- **Not a sandbox**: every bake command runs the repo's `bakefile.py`. Read a repo you do not trust before you run bake in it.
+- **mise by hand**: run `mise trust` once, whatever the config holds beside these settings. When `bake setup-dev` adds the delay and nothing but these settings needs trust, it says so.
+- **Tools behind a mise shim**: `uv`, `npm` or `bun` started through a shim is refused until the config is trusted, also when bake starts it. For a config bake trusts, a full `bake setup-dev` is not affected, since its `mise install` records the trust first. A run without the tools tier, such as `bake setup-dev -f` or the `release-age` step alone, needs `mise trust` before it.
 
 ## Version
 
@@ -1027,7 +1057,9 @@ A **Migration** is a one-off step a Space ships to move projects off something i
 Write one as a subclass of `Migration` and return it from `_get_migrations()`, extending the parent's dict through `super()`:
 
 ```python
+import tomllib
 from datetime import date
+from pathlib import Path
 
 from bake import Context
 from bakelib import Migration, PythonSpace
@@ -1038,18 +1070,12 @@ class RemoveOldToolMigration(Migration):
     description = "Remove old-tool from mise.toml, replaced by new-tool"
 
     def check(self, ctx: Context) -> bool:
-        result = ctx.run(
-            "mise list --local --current --json",
-            stream=False,
-            echo=False,
-            capture_output=True,
-            dry_run=False,  # check is read-only, so it runs even under --dry-run
-            check=False,
-        )
-        return bool(result and "old-tool" in result.stdout)
+        config = Path("mise.toml")
+        return config.is_file() and "old-tool" in tomllib.loads(config.read_text()).get("tools", {})
 
     def apply(self, ctx: Context) -> None:
-        ctx.run("mise unuse old-tool")
+        # without --path, mise may edit a parent folder's config
+        ctx.run("mise unuse --path mise.toml old-tool")
 
 
 class MySpace(PythonSpace):
@@ -1063,6 +1089,7 @@ The contract:
 - `apply(ctx)` makes every side effect through `ctx.run`, so `--dry-run` prints the commands without running them. A direct file edit checks `ctx.dry_run` itself and skips the edit when it is set.
 - `apply(ctx)` leaves files `bake.lock` lists to the refresh: an edit breaks their lock hash, so `bake update` refuses them.
 - `apply(ctx)` never renames or moves a file onto a target that exists or that an earlier rename in the same `apply` claimed: it skips the move and says so.
+- `apply(ctx)` starts no bake command that takes the machine lock `mise`, such as `bake setup-dev`: the `apply-migrations` step already holds it, so the inner bake would wait forever.
 - An error raised by `apply` fails the `apply-migrations` step with exit 2, and the command exits 1 as for any failed step. The next run continues with the Migrations whose `check` is still true.
 - Keys are stable kebab-case ids. Migrations run in dict order, parents first, and do not depend on each other.
 - `expires` is the date after which the Space author removes the Migration, usually 90 days after the release that adds it.

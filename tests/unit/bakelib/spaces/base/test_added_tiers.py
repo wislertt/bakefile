@@ -104,7 +104,7 @@ def test_lint_plan_shows_an_added_tier_in_the_tier_line_and_the_table(real_ctx: 
     ("kwargs", "expected"),
     [
         ({"fast": 3}, ["cheap-a"]),
-        ({"fast": 2}, ["cheap-a", "pre", "project-a", "project-b"]),
+        ({"fast": 1}, ["cheap-a", "pre", "project-a", "project-b"]),
         ({"tier": ["cheap"]}, ["cheap-a"]),
     ],
 )

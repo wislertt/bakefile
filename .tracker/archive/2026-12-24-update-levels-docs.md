@@ -1,0 +1,2 @@
+- **Repeated work**: what `-s` and `-f` do on `bake update` is stated in `docs/site/bakelib/spaces.mdx`, `docs/site/concepts/stepped-commands.mdx`, `.agents/skills/verify-bakefile/SKILL.md` and its `features/update.md`, and used as an example in 7 more files, so one default-tier change edited 11 files.
+- **Read**: `docs/agents/debrief.md`, `docs/agents/steering.md`, `docs/adr/0013-stepped-commands-order-by-phases.md`, `src/bake/ui/README.md`, `tests/README.md`, `.agents/skills/verify-bakefile/SKILL.md`, `.agents/skills/verify-bakefile/features/README.md`
