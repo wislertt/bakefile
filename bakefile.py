@@ -49,7 +49,6 @@ from bakelib.factories import (
 from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB
 from scripts.bench_startup.scenarios import scenario_help
 from scripts.cli_diff import cli_diff as run_cli_diff
-from scripts.complexipy_excludes import exclude_args
 from scripts.demo import DemoBakebook
 from scripts.locked_pins import (
     PYPROJECT_PATH,
@@ -231,8 +230,23 @@ class MyBakebook(
         )
 
     def _run_complexipy(self) -> None:
-        exclude = exclude_args(self._untracked_paths(), PYPROJECT_PATH.read_text(encoding="utf-8"))
-        self.ctx.run(["uv", "run", "complexipy", "src", "--failed", *exclude])
+        self.ctx.run(["uv", "run", "complexipy", *self._complexipy_args()])
+
+    def _complexipy_args(self) -> list[str]:
+        if not self._untracked_paths():
+            return ["src", "--failed"]
+        listed = self.ctx.run(
+            ["git", "ls-files", "-z", "--", "src/*.py"],
+            stream=False,
+            dry_run=False,
+            echo=False,
+            capture_output=True,
+            clean_capture_output=False,
+        )
+        # git still lists a tracked file deleted from disk
+        tracked = [path for path in listed.stdout.split("\0") if Path(path).is_file()]
+        # complexipy applies the pyproject.toml excludes to a named file only with --force-exclude
+        return ["--failed", "--force-exclude", *tracked]
 
     def _guard_locked_pins(self) -> None:
         lock_map = parse_lock_versions(UV_LOCK_PATH.read_text())
