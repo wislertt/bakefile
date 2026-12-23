@@ -7,6 +7,7 @@ import pytest
 import typer
 
 from bake import Context, context
+from bake.ui.logger import strip_ansi
 from bakelib.spaces.rust import RustSpace
 from bakelib.utils._mise import local_mise_tools
 from tests.utils.runs import Run
@@ -137,6 +138,73 @@ def test_the_version_file_setting_is_added_unless_it_lists_rust(
     _setup_dev(repo, RustSpace())
 
     assert (ENABLE in [run.cmd for run in mise.runs]) is enables
+
+
+PIN = '[toolchain]\nchannel = "1.89.0"\n'
+UNUSE = "mise unuse --path mise.toml rust"
+
+
+@pytest.mark.parametrize("folder", [".", "rust"])
+def test_a_rust_latest_that_would_beat_the_pin_is_removed_first(
+    folder: str, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / "mise.toml").write_text('[tools]\nrust = "latest"\n')
+    (repo / folder / "rust-toolchain.toml").write_text(PIN)
+    mise = _use(monkeypatch, FakeMise(pin_folder=folder))
+
+    _setup_dev(repo, RustSpace() if folder == "." else SubfolderSpace())
+
+    ran = [run.cmd for run in mise.runs]
+    assert ran[:3] == [LISTING, UNUSE, ENABLE]
+    assert ran.count(UNUSE) == 1
+    assert "mise use 'rust'" not in ran
+
+
+@pytest.mark.parametrize(
+    ("entry", "shown"),
+    [
+        ('"1.88.0"', "'1.88.0'"),
+        ('["latest", "1.88.0"]', "['latest', '1.88.0']"),
+        ('{ version = "latest", profile = "minimal" }', "'version': 'latest'"),
+    ],
+    ids=["version", "list", "options"],
+)
+def test_another_rust_beside_the_pin_stops_before_any_change(
+    entry: str,
+    shown: str,
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (repo / "mise.toml").write_text(f"[tools]\nrust = {entry}\n")
+    (repo / "rust" / "rust-toolchain.toml").write_text(PIN)
+    mise = _use(monkeypatch, FakeMise(pin_folder="rust"))
+
+    with pytest.raises(typer.Exit):
+        _setup_dev(repo, SubfolderSpace())
+
+    assert [run.cmd for run in mise.runs] == [LISTING]
+    err = " ".join(strip_ansi(capsys.readouterr().err).split())
+    for part in ("mise.toml", shown, "rust/rust-toolchain.toml", "1.89.0"):
+        assert part in err
+
+
+@pytest.mark.parametrize(
+    "pin",
+    [None, '[toolchain]\ncomponents = ["clippy"]\n', "", "not toml"],
+    ids=["no-file", "no-channel", "empty", "broken"],
+)
+def test_without_a_pinned_channel_the_listed_rust_stays(
+    pin: str | None, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / "mise.toml").write_text('[tools]\nrust = "latest"\n')
+    if pin is not None:
+        (repo / "rust-toolchain.toml").write_text(pin)
+    mise = _use(monkeypatch, FakeMise(pin_folder="."))
+
+    _setup_dev(repo, RustSpace())
+
+    assert UNUSE not in [run.cmd for run in mise.runs]
 
 
 def test_a_config_mise_refuses_stops_setup_dev_before_it_changes_anything(

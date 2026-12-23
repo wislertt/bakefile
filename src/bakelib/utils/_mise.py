@@ -240,9 +240,13 @@ def mise_reads_version_file(ctx: Context, tool: str, *, cwd: str | None = None) 
     return tool in local_mise_tools(ctx, cwd=cwd, env=env)
 
 
-def enable_mise_version_file(ctx: Context, tool: str) -> None:
+def read_mise_config() -> dict[str, Any]:
     config = mise_config()
-    tables = tomllib.loads(config.read_text(encoding="utf-8")) if config is not None else {}
+    return tomllib.loads(config.read_text(encoding="utf-8")) if config is not None else {}
+
+
+def enable_mise_version_file(ctx: Context, tool: str) -> None:
+    tables = read_mise_config()
     if tool not in tables.get("settings", {}).get(MISE_VERSION_FILE_TOOLS, []):
         run_mise(ctx, f"settings add --local {MISE_VERSION_FILE_TOOLS} {tool}")
 
