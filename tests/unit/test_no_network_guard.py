@@ -13,7 +13,6 @@ def test_a_connection_beyond_loopback_is_refused_and_recorded(no_network: list[s
     with socket.socket() as sock, pytest.raises(AssertionError, match=OUTSIDE):
         sock.connect_ex((OUTSIDE, 443))
 
-    # the guard fails the test at teardown while the record holds an address
     assert no_network == [OUTSIDE, OUTSIDE]
     no_network.clear()
 

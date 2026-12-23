@@ -17,6 +17,7 @@ from bakelib.managed_content import ManagedContentError
 from bakelib.spaces.base import BaseSpace, CiStep, TokenPermission
 from bakelib.spaces.github_actions import (
     PRE_RELEASE_LABEL,
+    SEMANTIC_RELEASE_LABEL,
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
     ZERV_CHECK_DEPLOY_LABEL,
@@ -129,19 +130,17 @@ class KeepsItsOwnReleased(FlowWithSettings):
 
 class DeclaresSemanticRelease(FlowWithSettings):
     def _get_github_labels(self) -> list[GitHubLabel]:
-        description = "Added by semantic-release to its failed release issue"
         return [
             *super()._get_github_labels(),
-            GitHubLabel("semantic-release", "ededed", description),
+            GitHubLabel("semantic-release", "ededed", SEMANTIC_RELEASE_LABEL.description),
         ]
 
 
 class RecoloursSemanticRelease(FlowWithSettings):
     def _get_github_labels(self) -> list[GitHubLabel]:
-        description = "Added by semantic-release to its failed release issue"
         return [
             *super()._get_github_labels(),
-            GitHubLabel("semantic-release", "d73a4a", description),
+            GitHubLabel("semantic-release", "d73a4a", SEMANTIC_RELEASE_LABEL.description),
         ]
 
 
