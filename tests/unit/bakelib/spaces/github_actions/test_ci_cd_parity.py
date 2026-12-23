@@ -1,7 +1,7 @@
 import copy
 import re
 from collections.abc import Callable, Iterator
-from pathlib import Path
+from pathlib import PurePosixPath
 
 import pytest
 
@@ -149,7 +149,7 @@ def _pair_problems(ci_key: str, ci: dict, cd_key: str, cd: dict) -> Iterator[str
 
 def _called_problems(workflows: dict[str, dict], callers: set[str]) -> Iterator[str]:
     todo = {
-        (str(Path(key).parent), called)
+        (str(PurePosixPath(key).parent), called)
         for key in callers
         for job in _checks(workflows[key]).values()
         if (called := _called(job))
@@ -161,7 +161,7 @@ def _called_problems(workflows: dict[str, dict], callers: set[str]) -> Iterator[
         copies = {
             key: workflow
             for key, workflow in workflows.items()
-            if str(Path(key).parent) == folder and workflow_name(key) == name
+            if str(PurePosixPath(key).parent) == folder and workflow_name(key) == name
         }
         if not copies:
             yield f"{folder}: has no {name}, which a check calls"
