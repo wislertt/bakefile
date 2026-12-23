@@ -30,7 +30,6 @@ class ReleaseAgeFile(ABC):
     path: Path
     wanted: str | int
 
-    # latin-1 reads any .npmrc back byte for byte, so no decode error can quote it
     encoding: ClassVar[str] = "utf-8"
 
     @property
@@ -63,6 +62,19 @@ class WritableReleaseAgeFile(ReleaseAgeFile):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_bytes(written.replace("\n", newline).encode(self.encoding))
 
+    def add_line_and_relock(self) -> None:
+        before = self.path.read_bytes() if self.path.is_file() else None
+        self.add_line()
+        try:
+            self.relock()
+        except BaseException:
+            # a kept line would look done to the next run, which would then never re-lock
+            if before is None:
+                self.path.unlink()
+            else:
+                self.path.write_bytes(before)
+            raise
+
 
 @dataclass(frozen=True)
 class TomlReleaseAge(WritableReleaseAgeFile):
@@ -71,7 +83,7 @@ class TomlReleaseAge(WritableReleaseAgeFile):
 
     @property
     def key(self) -> str:
-        return f"[{'.'.join(self.table)}] {self.name}"
+        return f"[{'.'.join(self.table)}] {self.name}" if self.table else self.name
 
     def _value_in(self, text: str) -> object | None:
         table: Any = tomllib.loads(text)
@@ -122,6 +134,7 @@ class ScriptReleaseAge(TomlReleaseAge):
 
 @dataclass(frozen=True)
 class NpmrcReleaseAge(WritableReleaseAgeFile):
+    # latin-1 reads any .npmrc back byte for byte, so no decode error can quote it
     encoding: ClassVar[str] = "latin-1"
 
     @property

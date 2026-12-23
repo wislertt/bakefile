@@ -14,7 +14,7 @@ from bakelib.spaces.python import PythonSpace
 from bakelib.spaces.rust import RustSpace
 from bakelib.utils._release_age import ScriptReleaseAge
 from tests.utils.cli import exit_code
-from tests.utils.runs import Run
+from tests.utils.runs import Run, record_runs
 
 PROJECT = '# keep\n[project]\nname = "t"\nversion = "0"\n'
 SCRIPT = '# /// script\n# dependencies = ["bakefile[lib]"]\n# ///\nimport bake\n'
@@ -71,10 +71,19 @@ TOOLS = {
         '# keep\n[tools]\nuv = "latest"\n',
         '# keep\n[tools]\nuv = "latest"\n\n[settings]\nminimum_release_age = "1d"\n',
         '[settings]\nminimum_release_age = "9d"\n',
-        ("mise lock", "mise lock --check"),
+        ("mise lock", "mise settings get lockfile", "mise lock --check"),
     ),
 }
 TOOLS["dot-mise"] = replace(TOOLS["mise"], path=".mise.toml")
+TOOLS["legacy-cargo"] = replace(TOOLS["cargo"], path=".cargo/config")
+TOOLS["uv-toml"] = Tool(
+    PythonSpace,
+    "uv.toml",
+    "# keep\npackage = false # why\n\n[pip]\nstrict = true\n",
+    '# keep\npackage = false # why\nexclude-newer = "1 day"\n\n[pip]\nstrict = true\n',
+    'exclude-newer = "9 days"\n',
+    ("uv lock",),
+)
 
 
 @pytest.fixture(params=list(TOOLS.values()), ids=list(TOOLS))
@@ -201,6 +210,55 @@ def test_setup_dev_creates_a_missing_file(name: str, text: str, runs: list[Run])
     _ = runs
     setup_dev(TOOLS[name].space)
     assert Path(TOOLS[name].path).read_text() == text
+
+
+@pytest.mark.parametrize(
+    ("name", "ignored", "text"),
+    [
+        ("legacy-cargo", ".cargo/config.toml", '[registry]\nglobal-min-publish-age = "1 day"\n'),
+        ("uv-toml", "pyproject.toml", f'{PROJECT}\n[tool.uv]\nexclude-newer = "1 day"\n'),
+    ],
+)
+def test_a_line_in_a_file_the_tool_ignores_does_not_count(
+    name: str, ignored: str, text: str, runs: list[Run]
+) -> None:
+    _ = runs
+    tool = TOOLS[name]
+    file = write(tool.path, tool.before)
+    write(ignored, text)
+    assert lint(tool.space) == 1
+
+    setup_dev(tool.space)
+    assert file.read_text() == tool.after
+    assert Path(ignored).read_text() == text
+    assert not lint(tool.space)
+
+
+@pytest.mark.parametrize("existed", [True, False], ids=["file-existed", "file-created"])
+def test_a_failed_relock_puts_the_file_back_so_the_next_run_locks_again(
+    existed: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    tool = TOOLS["bun"]
+    before = tool.before.replace("\n", "\r\n").encode()
+    file = Path(tool.path)
+    if existed:
+        file.write_bytes(before)
+
+    def fail(_self: Context, cmd: str, **_kwargs: object) -> None:
+        raise subprocess.CalledProcessError(1, cmd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Context, "run", fail)
+        assert exit_code(lambda: setup_dev(tool.space)) == 1
+    assert (file.read_bytes() if file.exists() else None) == (before if existed else None)
+    assert "Added" not in "".join(capsys.readouterr())
+
+    runs = record_runs(monkeypatch)
+    setup_dev(tool.space)
+    assert [run.cmd for run in runs] == list(tool.relock)
+    assert not lint(tool.space)
 
 
 @pytest.mark.parametrize(

@@ -46,19 +46,42 @@ def mise_settings(config: Path) -> dict[str, Any]:
         return {}
 
 
+def _needs_trust_only_for_release_age(config: Path) -> bool:
+    try:
+        tables = tomllib.loads(config.read_text(encoding="utf-8"))
+    except ValueError:
+        return False
+    settings = tables.get("settings", {})
+    if not tables.keys() <= {"tools", "settings"} or settings.keys() != {MISE_RELEASE_AGE}:
+        return False
+    # mise itself asks for trust for a tool with options or a template, which can run a command
+    texts = [settings[MISE_RELEASE_AGE]]
+    for name, versions in tables.get("tools", {}).items():
+        texts += [name, *(versions if isinstance(versions, list) else [versions])]
+    return all(isinstance(text, str) and not {"{", "["} & set(text) for text in texts)
+
+
 def run_mise(
     ctx: Context, command: str, *, capture_output: bool = False, **kwargs: Unpack[RunKwargs]
 ) -> StrOrNoneCompletedProcess:
     config = mise_config()
     # mise refuses a config with the line bake adds; trusted here for this command only
-    if config is not None and MISE_RELEASE_AGE in mise_settings(config):
+    if config is not None and _needs_trust_only_for_release_age(config):
         trusted = [os.environ.get(_TRUSTED_PATHS), str(config.absolute())]
         kwargs["env"] = {_TRUSTED_PATHS: os.pathsep.join(filter(None, trusted))}
     return ctx.run(f"mise {command}", capture_output=capture_output, **kwargs)
 
 
+def _mise_lockfiles_off(ctx: Context) -> bool:
+    # mise exits 1 when no config sets it, and lockfiles are then on
+    result = run_mise(
+        ctx, "settings get lockfile", check=False, stream=False, echo=False, capture_output=True
+    )
+    return result is not None and (result.stdout or "").strip() == "false"
+
+
 def check_mise_lock(ctx: Context) -> None:
-    if mise_config() is None:
+    if mise_config() is None or _mise_lockfiles_off(ctx):
         return
     # mise lock and mise upgrade only warn about a tool they could not lock in full
     result = run_mise(ctx, "lock --check", check=False)
