@@ -175,8 +175,9 @@ When the root is [also a Space](#with-a-root-space), the usual command is `bake 
 
 - `-f` steps down from each SubBakebook's own default tier. When those defaults or the bakefile versions differ, declare `args=["--tier", "project"]`, which selects exactly that tier.
 - mise reads the config of the current folder and its parents, never of subfolders. The root's `bake update` therefore misses a SubBakebook's own mise config, and so does a project-only foreach: those tools fall behind with no warning.
+- Set up the root before you run `bake foreach setup-dev`. bake adds a mise tool only when no mise config in the current folder or its parents lists it, so every SubBakebook under the root shares the tools in the root's config.
 
-Keep tool versions in the root's mise config, where the root's `bake update` upgrades them. A SubBakebook that needs a mise config of its own moves `mise-upgrade` to the project tier in its own `bakefile.py`:
+Keep tool versions in the root's mise config, where the root's `bake update` upgrades them. A repo moved in as a SubBakebook still has its own mise config: delete it, with its `mise.lock`, so the root's applies, or keep it and use the override below. A SubBakebook that needs a mise config of its own moves `mise-upgrade` to the project tier in its own `bakefile.py`:
 
 ```python
 from bakelib import PythonSpace, UpdateSteps
