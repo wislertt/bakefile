@@ -118,7 +118,7 @@ class OptIn:
 PLATFORM_PHASE = "platform"
 PROJECT_PHASE = "project"
 SETUP_DEV_PHASES = ("pre", PLATFORM_PHASE, "tools", PROJECT_PHASE, "post")
-# cheapest first: each -s adds the next tier, each -f drops one
+# cheapest first
 SETUP_DEV_TIERS: tuple[SetupDevTier, ...] = get_args(SetupDevTier)
 SETUP_DEV_DEFAULT_TIER = TOOLS_TIER
 
