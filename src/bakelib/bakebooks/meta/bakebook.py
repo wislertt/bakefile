@@ -76,6 +76,12 @@ class ForeachCommand:
     def default_args(self) -> list[str]:
         return self.command_args()
 
+    def args_or_default(self, typed: Sequence[str]) -> list[str]:
+        # --plan alone asks what the default run would do
+        if all(arg == "--plan" for arg in typed):
+            return [*self.default_args(), *typed]
+        return list(typed)
+
 
 FOREACH_GROUP = "foreach"
 _FOREACH_OPTIONS = "bakelib.foreach_options"
@@ -196,7 +202,8 @@ def _epilog(foreach_command: ForeachCommand) -> str:
     return "\n\n".join(
         [
             "\n".join(lines),
-            "Arguments typed after the command replace its default arguments whole. "
+            "Arguments typed after the command replace its default arguments whole; "
+            "--plan alone keeps them. "
             "Put -- before --help to pass it to each SubBakebook.",
         ]
     )
@@ -322,11 +329,12 @@ class MetaBakebook(Bakebook, SubDeployUnitsHook):
                 list[str] | None,
                 typer.Argument(
                     metavar="ARGS",
-                    help="Arguments for each SubBakebook, replacing the default ones",
+                    help="Arguments for each SubBakebook, replacing the default ones "
+                    "(--plan alone keeps them)",
                 ),
             ] = None,
         ) -> None:
-            self._run_foreach_command(name, args or foreach_command.default_args())
+            self._run_foreach_command(name, foreach_command.args_or_default(args or []))
 
         return with_args
 
@@ -466,7 +474,7 @@ class MetaBakebook(Bakebook, SubDeployUnitsHook):
             verbose=False,
         )
         # the user's arguments replace the defaults whole, so count flags never add up
-        self._run_foreach(name, command_args or self.foreach_commands[name].default_args(), options)
+        self._run_foreach(name, self.foreach_commands[name].args_or_default(command_args), options)
 
     def _before_foreach(self, name: str, tasks: Sequence[CliTask]) -> None:
         # a hook: foreach itself prepares nothing, and a subclass may

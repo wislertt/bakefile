@@ -819,6 +819,30 @@ class TestForeachCommands:
         (runner,) = runners["parallel"]
         assert commands(runner) == [["bake", "-C", "infra", "update", "-f"]]
 
+    @pytest.mark.parametrize(
+        ("typed", "expected"),
+        [(["--plan"], ["-ff", "--plan"]), (["-f", "--plan"], ["-f", "--plan"])],
+    )
+    def test_plan_shows_the_arguments_the_run_without_it_would_use(
+        self, runners: dict[str, list[FakeRunner]], typed: list[str], expected: list[str]
+    ) -> None:
+        class RootBakebook(MetaBakebook):
+            @command()
+            def update_all(self) -> None:
+                self._foreach(["update", *typed])
+
+        bakebook = RootBakebook(
+            sub_bakebooks=["infra"], foreach_commands={"update": ForeachCommand(args=["-ff"])}
+        )
+
+        for args in (["foreach", "update", *typed], ["update-all"]):
+            result = invoke(bakebook, args)
+            assert result.exit_code == 0, result.output
+
+        assert [commands(runner) for runner in runners["parallel"]] == [
+            [["bake", "-C", "infra", "update", *expected]]
+        ] * 2
+
     def test_command_in_the_table_gets_its_default_concurrency(
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
@@ -1197,6 +1221,7 @@ class TestForeachCommandHelp:
         assert "SubBakebooks: apps/web" in text
         assert "Verbose: yes" in text
         assert "Arguments typed after the command replace its default arguments whole" in text
+        assert "--plan alone keeps them" in text
         assert runners == {"parallel": [], "sequential": []}
 
     def test_plain_command_shows_its_defaults_and_no_concurrency(self) -> None:

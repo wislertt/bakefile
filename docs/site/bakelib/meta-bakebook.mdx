@@ -156,6 +156,7 @@ bakebook = MetaBakebook(
 ```bash
 bake foreach update            # bake update -f in every SubBakebook
 bake foreach update -s         # bake update -s: your arguments replace the defaults whole
+bake foreach update --plan     # bake update -f --plan: --plan alone keeps the defaults
 bake foreach -v update         # bake update -f -v, every SubBakebook's output shown
 bake foreach -v lint           # bake lint (lint is not verbose), every SubBakebook's output shown
 bake foreach lint              # one SubBakebook at a time
@@ -165,7 +166,7 @@ bake foreach update --help     # the help of the update foreach command
 bake foreach update -- --help  # bake update --help in every SubBakebook
 ```
 
-- The default arguments apply only when you pass none after the command. Any argument of yours replaces them all, so count flags such as `-f` never add up.
+- The default arguments apply only when you pass none after the command. Any argument of yours replaces them all, so count flags such as `-f` never add up. `--plan` alone is the exception: it keeps them, so the plan shows what `bake foreach update` would run.
 - A command whose entry sets no `concurrency` uses `foreach_concurrency`, an int that defaults to `0`. Set it to make a root run its SubBakebooks in order by default (Terraform layers, for example).
 - `verbose=True` (default `False`) says the command takes `-v`, as the [stepped commands](/concepts/stepped-commands) `lint`, `setup-dev` and `update` do. Under `bake foreach -v`, foreach appends `-v` after the command's arguments, defaults included, only for such a command.
 
@@ -285,7 +286,7 @@ bakebook = LayersBakebook(sub_bakebooks=["network", "cluster", "apps"])
 ╰────────────────────────────────────────────────────────────────────╯
 ```
 
-`bake foreach <command> --help` shows one command: its `help`, then its default arguments, its concurrency when set, its SubBakebooks and whether it is verbose, and the rule that arguments typed after the command replace its default arguments whole:
+`bake foreach <command> --help` shows one command: its `help`, then its default arguments, its concurrency when set, its SubBakebooks and whether it is verbose, and the rule that arguments typed after the command replace its default arguments whole, except `--plan` alone:
 
 ```text
  Usage: bake foreach update [OPTIONS] [ARGS]...
@@ -298,8 +299,8 @@ bakebook = LayersBakebook(sub_bakebooks=["network", "cluster", "apps"])
  SubBakebooks: all
  Verbose: yes, bake foreach -v also passes -v
 
- Arguments typed after the command replace its default arguments whole. Put --
- before --help to pass it to each SubBakebook.
+ Arguments typed after the command replace its default arguments whole; --plan
+ alone keeps them. Put -- before --help to pass it to each SubBakebook.
 ```
 
 - A command [with options](#foreach-commands-with-options) shows its options in its own help instead of default arguments and the replace rule, and its row in the group help reads `lint [OPTIONS]` in place of a default argument line.
