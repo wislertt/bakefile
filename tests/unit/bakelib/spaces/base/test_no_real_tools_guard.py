@@ -9,6 +9,7 @@ HARMLESS_BUT_GUARDED = [
     "mise upgrade --help",
     "mise install --help",
     "uv tool upgrade --help",
+    "uv python install --help",
     "uv python upgrade --help",
     "uv lock --upgrade --help",
     "uv sync --help",

@@ -126,7 +126,8 @@ def isolate_machine_locks(
 # what setup-dev and update run to change the machine or the project's dependencies
 _MACHINE_CHANGING_COMMANDS = re.compile(
     r"^\s*(?:"
-    r"brew\b|rustup\b|mise\s+(?:upgrade|install|use|unuse|lock)\b|uv\s+(?:tool|python)\s+upgrade\b"
+    r"brew\b|rustup\b|mise\s+(?:upgrade|install|use|unuse|lock)\b|uv\s+tool\s+upgrade\b"
+    r"|uv\s+python\s+(?:install|upgrade)\b"
     r"|uv\s+lock\s+--upgrade\b|uv\s+sync\b|cargo\s+update\b|(?:bun|npm)\s+update\b"
     r"|pre-commit\s+autoupdate\b|bakefile\s+(?:lock|sync)\b|actions-up\b"
     r"|git\s+submodule\s+update\b|bake\b.*\bpost-update\b"

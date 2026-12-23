@@ -153,6 +153,14 @@ class TestSubfolderProject:
             Run("uv sync --all-extras --all-groups --directory python"),
         ]
 
+    def test_setup_dev_installs_the_python_the_project_folder_pins(
+        self, project: Path, runs: list[Run]
+    ) -> None:
+        with context(chdir=project, dry_run=True):
+            SubfolderSpace().setup_dev(no_tiers=True, include=["uv-python-upgrade"])
+
+        assert runs == [Run("uv python install", "python")]
+
 
 class TestDefaultProjectFolder:
     def test_runs_everything_at_the_bakebook_root(
