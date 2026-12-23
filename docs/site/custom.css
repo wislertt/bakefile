@@ -19,6 +19,11 @@ th {
     color: inherit;
 }
 
+html:not(.dark) #content-area :is(h1, h2, h3, h4, h5, h6),
+html:not(.dark) #content-area a.link {
+    color: var(--sd-ink);
+}
+
 html.dark .sd-hero-light {
     display: none;
 }
