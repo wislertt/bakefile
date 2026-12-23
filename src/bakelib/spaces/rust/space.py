@@ -25,7 +25,10 @@ from bakelib.utils._mise import (
     add_missing_mise_tools,
     enable_mise_version_file,
     local_mise_tools,
+    mise_config,
     mise_reads_version_file,
+    read_mise_config,
+    remove_mise_tool,
     run_mise,
 )
 from bakelib.utils._release_age import ReleaseAgeFile, TomlReleaseAge, in_days
@@ -40,6 +43,7 @@ if TYPE_CHECKING:
 _RUSTUP_ERROR_66 = "os error 66"
 CARGO_TOML = "Cargo.toml"
 CARGO_LOCK = "Cargo.lock"
+RUST_TOOLCHAIN = "rust-toolchain.toml"
 TARGET = "target"
 BUILD_ONLY: frozenset[CiWorkflow] = frozenset({"build"})
 VERIFY_RUST_TOOLCHAIN = """\
@@ -213,6 +217,14 @@ def run_rustup_update(
     raise typer.Exit(result.returncode)
 
 
+def _pinned_channel(pin: Path) -> str | None:
+    try:
+        tables = tomllib.loads(pin.read_text(encoding="utf-8"))
+    except (FileNotFoundError, tomllib.TOMLDecodeError):
+        return None
+    return tables.get("toolchain", {}).get("channel")
+
+
 class RustSpace(BaseSpace):
     rust_project_dir: ClassVar[str] = "."
 
@@ -251,12 +263,32 @@ class RustSpace(BaseSpace):
     def _add_mise_tools(self) -> None:
         tools = self._get_mise_tools()
         pinned = mise_reads_version_file(self.ctx, RUST, cwd=project_cwd(self.rust_project_dir))
+        self._let_the_pin_choose_rust()
         enable_mise_version_file(self.ctx, RUST)
         if pinned:
             # mise use cargo:<tool> fails while the pinned rust is not installed
             self._install_from_project_dir()
             tools -= {RUST}
         add_missing_mise_tools(self.ctx, tools)
+
+    def _let_the_pin_choose_rust(self) -> None:
+        # mise takes a rust its config lists over the one rust-toolchain.toml pins
+        pin = Path(find_up(self.rust_project_dir, RUST_TOOLCHAIN))
+        channel = _pinned_channel(pin)
+        config = mise_config()
+        listed = read_mise_config().get("tools", {}).get(RUST)
+        if channel is None or config is None or listed is None:
+            return
+        # what setup-dev adds while there is no pin
+        if listed == "latest":
+            remove_mise_tool(self.ctx, RUST, config)
+            return
+        console.error(
+            f"{config} lists rust = {listed!r}, which mise uses over the {channel!r} that "
+            f"{pin.as_posix()} pins: remove rust from {config}, or remove the pin",
+            markup=False,
+        )
+        raise typer.Exit(1)
 
     def _install_from_project_dir(self) -> None:
         run_mise(self.ctx, "install", cwd=project_cwd(self.rust_project_dir))

@@ -1,8 +1,9 @@
 from datetime import date
+from pathlib import Path
 
 from bake import Context
 from bakelib.spaces.base import Migration
-from bakelib.utils._mise import local_mise_tools, run_mise
+from bakelib.utils._mise import mise_file_listing, remove_mise_tool
 
 MISE_RUSTUP = "aqua:rust-lang/rustup"
 
@@ -15,7 +16,11 @@ class RemoveMiseRustup(Migration):
     )
 
     def check(self, ctx: Context) -> bool:
-        return MISE_RUSTUP in local_mise_tools(ctx)
+        return mise_file_listing(ctx, MISE_RUSTUP) is not None
 
     def apply(self, ctx: Context) -> None:
-        run_mise(ctx, f"unuse {MISE_RUSTUP}")
+        edited: set[Path] = set()
+        # mise names one file at a time; a dry run keeps naming the first
+        while (config := mise_file_listing(ctx, MISE_RUSTUP)) and config not in edited:
+            remove_mise_tool(ctx, MISE_RUSTUP, config)
+            edited.add(config)

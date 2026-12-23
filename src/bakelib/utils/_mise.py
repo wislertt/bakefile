@@ -1,11 +1,13 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import tomllib
 from collections.abc import Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from pathlib import Path
+from typing import Any
 
 import typer
 from typing_extensions import Unpack
@@ -30,6 +32,16 @@ _MISE_TOOL_SPEC = re.compile(
     r"(?:\[(?P<options>[^\]]*)\])?"
     r"(?:@(?P<version>.*))?$"
 )
+
+_WORD = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
+_PLAIN_VERSION = re.compile(r"latest|lts|stable|beta|nightly(?:-[0-9-]+)?|v?[0-9][A-Za-z0-9_.+-]*")
+# asdf and vfox run a plugin's code; a path or git source may point into the repo
+_PLAIN_TOOL = re.compile(
+    rf"(?:(?:core|cargo|conda|dotnet|gem|npm|pipx):)?{_WORD}"
+    rf"|npm:@{_WORD}/{_WORD}"
+    rf"|(?:aqua|forgejo|github|gitlab|go|ubi):{_WORD}(?:/{_WORD})+"
+)
+_RELEASE_AGE = re.compile(r"[A-Za-z0-9 :.+-]+")
 
 
 def setup_mise(ctx: Context) -> None:
@@ -57,11 +69,20 @@ def needs_trust_only_for_bake_settings(config: Path) -> bool:
         return False
     if settings.get(MISE_VERSION_FILE_TOOLS, [RUST]) != [RUST]:
         return False
-    # mise itself asks for trust for a tool with options or a template, which can run a command
-    texts = [settings.get(MISE_RELEASE_AGE, "")]
-    for name, versions in tables.get("tools", {}).items():
-        texts += [name, *(versions if isinstance(versions, list) else [versions])]
-    return all(isinstance(text, str) and not {"{", "["} & set(text) for text in texts)
+    if not _matches(_RELEASE_AGE, settings.get(MISE_RELEASE_AGE, "1d")):
+        return False
+    return all(
+        _matches(_PLAIN_TOOL, name)
+        and all(
+            _matches(_PLAIN_VERSION, version)
+            for version in (versions if isinstance(versions, list) else [versions])
+        )
+        for name, versions in tables.get("tools", {}).items()
+    )
+
+
+def _matches(shape: re.Pattern[str], value: object) -> bool:
+    return isinstance(value, str) and shape.fullmatch(value) is not None
 
 
 def run_mise(
@@ -169,12 +190,12 @@ def _strip_mise_options(tool: str) -> str:
     return match["name"] if match is not None else tool
 
 
-def local_mise_tools(
+def _list_local_mise_tools(
     ctx: Context, *, cwd: str | None = None, env: Mapping[str, str | None] | None = None
-) -> set[str]:
+) -> dict[str, list[dict[str, Any]]]:
     # setup-dev checks Migrations before it installs mise
     if shutil.which("mise") is None:
-        return set()
+        return {}
     # read-only: run even in dry-run so a preview sees the real tools
     result = run_mise(
         ctx,
@@ -188,8 +209,29 @@ def local_mise_tools(
         env=env,
     )
     if not result or not result.stdout:
-        return set()
-    return {_strip_mise_options(tool) for tool in json.loads(result.stdout)}
+        return {}
+    return {_strip_mise_options(tool): found for tool, found in json.loads(result.stdout).items()}
+
+
+def local_mise_tools(
+    ctx: Context, *, cwd: str | None = None, env: Mapping[str, str | None] | None = None
+) -> set[str]:
+    return set(_list_local_mise_tools(ctx, cwd=cwd, env=env))
+
+
+def mise_file_listing(ctx: Context, tool: str) -> Path | None:
+    # --local also reads the configs of parent folders, which are not the repo's to edit
+    repo = Path.cwd().resolve()
+    for request in _list_local_mise_tools(ctx).get(tool, []):
+        config = Path(request["source"]["path"]).resolve()
+        if config.is_relative_to(repo):
+            return config.relative_to(repo)
+    return None
+
+
+def remove_mise_tool(ctx: Context, tool: str, config: Path) -> None:
+    # without --path, mise edits the first config that lists the tool, a parent folder's too
+    run_mise(ctx, f"unuse --path {shlex.quote(config.as_posix())} {tool}")
 
 
 def mise_reads_version_file(ctx: Context, tool: str, *, cwd: str | None = None) -> bool:
@@ -198,9 +240,13 @@ def mise_reads_version_file(ctx: Context, tool: str, *, cwd: str | None = None) 
     return tool in local_mise_tools(ctx, cwd=cwd, env=env)
 
 
-def enable_mise_version_file(ctx: Context, tool: str) -> None:
+def read_mise_config() -> dict[str, Any]:
     config = mise_config()
-    tables = tomllib.loads(config.read_text(encoding="utf-8")) if config is not None else {}
+    return tomllib.loads(config.read_text(encoding="utf-8")) if config is not None else {}
+
+
+def enable_mise_version_file(ctx: Context, tool: str) -> None:
+    tables = read_mise_config()
     if tool not in tables.get("settings", {}).get(MISE_VERSION_FILE_TOOLS, []):
         run_mise(ctx, f"settings add --local {MISE_VERSION_FILE_TOOLS} {tool}")
 
