@@ -206,6 +206,13 @@ class RustSpace(BaseSpace):
     def _cargo_toml(self) -> Path:
         return Path(in_project_dir(self.rust_project_dir, CARGO_TOML))
 
+    def _cargo_root(self) -> Path:
+        # cargo run at the workspace root does not read a member's .cargo/config.toml
+        folders = folder_and_parents(self.rust_project_dir)
+        return next(
+            (root for root in folders if _declares_cargo_workspace(root / CARGO_TOML)), folders[0]
+        )
+
     def _get_gitignore_templates(self) -> set[str]:
         return super()._get_gitignore_templates() | {"Rust"}
 
@@ -236,7 +243,7 @@ class RustSpace(BaseSpace):
         return [
             *super()._get_release_age_files(days),
             TomlReleaseAge(
-                Path(in_project_dir(self.rust_project_dir, ".cargo/config.toml")),
+                self._cargo_root() / ".cargo/config.toml",
                 in_days(days),
                 relock=lambda: self._rust_run("cargo update --workspace"),
                 table=("registry",),
@@ -386,9 +393,7 @@ class RustSpace(BaseSpace):
         crate_dir = self._cargo_toml().resolve().parent
         for directory in folder_and_parents(crate_dir):
             manifest = directory / CARGO_TOML
-            if manifest.exists() and "workspace" in tomllib.loads(
-                manifest.read_text(encoding="utf-8")
-            ):
+            if _declares_cargo_workspace(manifest):
                 return _relative_to_cwd(manifest)
         raise ValueError(
             f"{self._cargo_toml().as_posix()} inherits its version, but no Cargo.toml at or "
@@ -463,6 +468,10 @@ def _set_version_in_section(manifest: Path, section: str, version: str) -> str:
     if count == 0:
         raise ValueError(f'{manifest.as_posix()} has no version = "..." line in [{section}]')
     return content[:start] + body + content[end:]
+
+
+def _declares_cargo_workspace(manifest: Path) -> bool:
+    return manifest.exists() and "workspace" in tomllib.loads(manifest.read_text(encoding="utf-8"))
 
 
 def _relative_to_cwd(path: Path) -> Path:

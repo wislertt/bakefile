@@ -109,3 +109,42 @@ class TestDefaultProjectFolder:
         assert {run.cwd for run in runs} == {None}
         assert "target" in paths
         assert "Cargo.lock" in key_files
+
+
+class TestReleaseAgeFolder:
+    # cargo reads .cargo/config.toml from its own folder up, so a run at the root misses a member's
+    @pytest.mark.parametrize(
+        ("bakebook_folder", "root_manifest", "folder"),
+        [
+            (".", '[workspace]\nmembers = ["rust"]\n', "."),
+            (".", '[package]\nname = "other"\nversion = "1.0.0"\n', "rust"),
+            (".", None, "rust"),
+            ("rust", '[workspace]\nmembers = ["rust"]\n', "rust"),
+        ],
+        ids=["workspace", "no-workspace", "no-manifest-above", "workspace-above-the-bakebook"],
+    )
+    def test_the_line_goes_to_the_workspace_root_within_the_bakebook_folder(
+        self,
+        bakebook_folder: str,
+        root_manifest: str | None,
+        folder: str,
+        project: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        runs: list[Run],
+    ) -> None:
+        if root_manifest is not None:
+            (project / "Cargo.toml").write_text(root_manifest)
+        monkeypatch.chdir(project / bakebook_folder)
+        project_dir = "rust" if bakebook_folder == "." else "."
+        attrs = {"rust_project_dir": project_dir, "release_age_days": 1}
+        space = type("ReleaseAgeSpace", (RustSpace,), attrs)()
+
+        with context(chdir=project / bakebook_folder):
+            space.setup_dev(no_tiers=True, include=["release-age"])
+            space.lint(no_tiers=True, include=["release-age"])
+
+        written = list(project.rglob(".cargo/config.toml"))
+        assert written == [project / folder / ".cargo" / "config.toml"]
+        assert runs == [
+            Run("cargo update --workspace", None if project_dir == "." else project_dir)
+        ]
