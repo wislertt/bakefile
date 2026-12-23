@@ -635,7 +635,7 @@ self.lint(slow=1, exclude=["gen-*"], fail_fast=True, concurrency=1)
 
 ### Machine locks and interactive steps
 
-A step that changes state outside the project (a `brew` or `rustup` upgrade) names a **machine lock**: `LintStep(run, machine_lock="brew")`. The step holds that name while it runs, and a step asking for the same name waits, in any bake process of the current user on this machine. Two names do not block each other. A waiting step has no timeout (Ctrl-C is the way out) and says who holds the machine lock, again about every 30 seconds with the time waited:
+A step that changes state outside the project (a `brew` or `mise` upgrade) names a **machine lock**: `LintStep(run, machine_lock="brew")`. The step holds that name while it runs, and a step asking for the same name waits, in any bake process of the current user on this machine. Two names do not block each other. A waiting step has no timeout (Ctrl-C is the way out) and says who holds the machine lock, again about every 30 seconds with the time waited:
 
 ```
 waiting for machine lock "brew": held by pid 4312 (bake update -s in ~/repos/zerv), 2m30s
@@ -736,7 +736,7 @@ A step's phase says when it runs: `pre`, `platform`, `tools`, `project` or `post
 - `mise-tools` and `clean` are first in their phase and run alone: `mise-tools` provides `uv` for the tools steps after it, and `clean` may remove a venv the project steps fill. It keeps the venv bake runs from, so setup-dev carries on after it. `release-age` follows `clean`, alone, so the installs read the locks it renewed. A step added at `tools` or `project` runs after them without naming them.
 - In a `RustSpace` project, `mise-tools` also installs Rust: with only mise on the machine, `bake setup-dev` installs the version pinned in `rust-toolchain.toml`, through mise's own `rust` tool. So that mise reads that file, it adds `rust` to `idiomatic_version_file_enable_tools` under `[settings]` in the mise config. With no pin, it adds `rust = "latest"` to the config's tools. When you add a pin later, the next `bake setup-dev` or `bake update` removes that entry, because mise uses a listed `rust` over the pin. Beside a pin, any other `rust` entry stops the run with an error: remove the entry or the pin. mise does not read the older `rust-toolchain` file, so `mise-tools` warns when that file holds the only pin. Keep `rust-toolchain.toml` at the repo root: with the pin in a subfolder, `bake setup-dev` can't install tools that mise builds with cargo, because `mise use cargo:...` at the root finds no Rust version. `cargo +nightly`, which lint uses, installs nightly on first use. A tool that mise builds with cargo because it has no prebuilt binary for your platform, such as `cargo-sort` on Linux arm64, also needs a C compiler. If you already have rustup, mise may update rustup itself, but it leaves your other toolchains and your default toolchain alone.
 - The parallel steps are the two tools steps after `mise-tools` and `pre-commit-install`, `pep723-bakefile-sync` and `install-dependencies`. Every other step runs alone, so a step added after the project batch (as `FnoxSpace` and `DvcSpace` do) starts once the install has ended.
-- The three brew steps and `mise` hold the machine lock `brew`, `mise-tools` holds `rustup` in a `RustSpace` project, and `fnox-age-key` holds `fnox`. `brew-upgrade` is an interactive step: a cask upgrade may ask for the sudo password.
+- The three brew steps and `mise` hold the machine lock `brew`, `mise-tools` and `apply-migrations` hold `mise`, and `fnox-age-key` holds `fnox`. `brew-upgrade` is an interactive step: a cask upgrade may ask for the sudo password.
 
 ```python
 from bakelib import PythonSpace, SetupDevStep, SetupDevSteps
@@ -889,7 +889,7 @@ A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally
 - `GitHubActionsSpace` makes the project steps of its bases wait for `action-pin-sources` with `extend`, so the action pins are bumped in their sources before any project upgrade, and before `actions-up` rewrites the workflows.
 - `actions-up` runs in `post`, after `managed-content-refresh`, and then relocks the managed files when managed content is on. A managed workflow it changed before the refresh would no longer match `bake.lock`, so the refresh would have to read it with the upgraded template, and fail wherever that template changed a fixed line.
 - The parallel steps are the two uv steps of the tools tier and every project step except `action-pin-sources`. Every other step runs alone, so a step a project adds at `project` without `parallel=True` starts once the batch before it has ended.
-- The three brew steps hold the machine lock `brew`, and `brew-upgrade` is an interactive step. `rustup` holds `rustup`, and so does `mise-upgrade` in a `RustSpace` project.
+- The three brew steps hold the machine lock `brew`, and `brew-upgrade` is an interactive step. `mise-upgrade`, `rustup` and `apply-migrations` hold `mise`, since mise installs Rust through rustup and a Migration may install a mise tool.
 - `rustup` is a tools step, so `bake update -f` leaves the Rust toolchain alone and makes no machine-wide change.
 
 ```python
@@ -1089,6 +1089,7 @@ The contract:
 - `apply(ctx)` makes every side effect through `ctx.run`, so `--dry-run` prints the commands without running them. A direct file edit checks `ctx.dry_run` itself and skips the edit when it is set.
 - `apply(ctx)` leaves files `bake.lock` lists to the refresh: an edit breaks their lock hash, so `bake update` refuses them.
 - `apply(ctx)` never renames or moves a file onto a target that exists or that an earlier rename in the same `apply` claimed: it skips the move and says so.
+- `apply(ctx)` starts no bake command that takes the machine lock `mise`, such as `bake setup-dev`: the `apply-migrations` step already holds it, so the inner bake would wait forever.
 - An error raised by `apply` fails the `apply-migrations` step with exit 2, and the command exits 1 as for any failed step. The next run continues with the Migrations whose `check` is still true.
 - Keys are stable kebab-case ids. Migrations run in dict order, parents first, and do not depend on each other.
 - `expires` is the date after which the Space author removes the Migration, usually 90 days after the release that adds it.

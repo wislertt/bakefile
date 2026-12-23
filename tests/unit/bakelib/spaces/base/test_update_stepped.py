@@ -47,6 +47,7 @@ from tests.utils.stepped import (
     echo,
     failing,
     invoke,
+    is_machine_lock_held,
     mise_commands,
     padded_step_rows,
     plain_text,
@@ -1045,15 +1046,16 @@ def test_no_platform_rows_print_on_a_supported_platform_or_without_a_platform_st
 
 
 ALONE = ("alone", "-")
+MISE = ("alone", "mise")
 PARALLEL = ("parallel", "-")
 BASE_STEPS = {
     "brew-update": ("platform", "platform", "alone", "brew"),
     "brew-upgrade": ("platform", "platform", "interactive", "brew"),
     "brew-cleanup": ("platform", "platform", "alone", "brew"),
-    "mise-upgrade": ("tools", "tools", *ALONE),
+    "mise-upgrade": ("tools", "tools", *MISE),
     "uv-python-upgrade": ("tools", "tools", *PARALLEL),
     "uv-tool-upgrade": ("tools", "tools", *PARALLEL),
-    "apply-migrations": ("project", "post", *ALONE),
+    "apply-migrations": ("project", "post", *MISE),
 }
 MANAGED_STEPS = {
     **BASE_STEPS,
@@ -1072,8 +1074,7 @@ MANAGED_STEPS = {
             RustSpace,
             {
                 **BASE_STEPS,
-                "mise-upgrade": ("tools", "tools", "alone", "rustup"),
-                "rustup": ("tools", "tools", "alone", "rustup"),
+                "rustup": ("tools", "tools", *MISE),
                 "cargo-update": ("project", "project", *PARALLEL),
                 "rust-version-check": ("project", "project", *PARALLEL),
             },
@@ -1116,6 +1117,33 @@ def test_built_in_update_steps_match_the_audit(
         )
         for name, step in steps.items()
     } == expected
+
+
+@pytest.mark.parametrize("space", [BaseSpace, RustSpace])
+def test_mise_upgrade_keeps_its_machine_lock_in_another_tier(
+    space: type[BaseSpace], mock_ctx: Context
+) -> None:
+    with mock_ctx:
+        steps = space()._get_update_steps().replace("mise-upgrade", tier="project")
+
+    assert steps["mise-upgrade"].tier == "project"
+    assert steps["mise-upgrade"].machine_lock == "mise"
+
+
+def test_update_holds_the_mise_lock_while_it_upgrades_and_frees_it_before_post_update(
+    real_ctx: Context,
+) -> None:
+    held: dict[str, bool] = {}
+
+    def record(cmd: str, **_: Any) -> None:
+        held["post-update" if "post-update" in cmd else cmd] = is_machine_lock_held("mise")
+
+    child = PostUpdateProcess(also=record)
+    with real_ctx, patch.object(real_ctx, "run", side_effect=child.run):
+        BaseSpace().update(no_tiers=True, include=["mise-upgrade", "apply-migrations"])
+
+    assert held["mise upgrade"]
+    assert not held["post-update"]
 
 
 UPDATE_PLAN = [
