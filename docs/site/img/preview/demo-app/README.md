@@ -12,9 +12,10 @@ Terminal preview GIF used in README and directory listings (Terminal Trove, etc)
 
 ## Theme
 
-The tape uses a custom navy theme from the site palette before the red and amber
-brand: background `#0E1C2C`, selection `#3B6FA5`, text `#DDB283`. The GIF and the still
-PNG have not been recorded again since the brand changed.
+The three tapes share one theme, built from the dark colours in
+[`BRAND.md`](../../../../../scripts/branding/BRAND.md): background `#16171C`, text
+`#FFF3E2`, red `#EE5A36` and yellow `#F6A21E`. vhs reads one key per terminal colour
+(`red`, `brightRed`) and ignores a `palette` list.
 
 ## Render
 

@@ -3,7 +3,7 @@ Set Shell "zsh"
 Set FontSize 18
 Set Width 960
 Set Height 640
-Set Theme {"background":"#0E1C2C","foreground":"#DDB283","cursor":"#DDB283","cursor_text":"#0E1C2C","selection_background":"#3B6FA5","selection_foreground":"#F0DEC2","palette":["#1E3A55","#C25B4E","#5CB87A","#D2A06B","#4F8CC8","#B08CC0","#64A8D8","#DDB283","#48678A","#D97E6A","#7BD49A","#E8C08A","#7AB0DE","#C9A6D9","#8CC8E8","#F0DEC2"]}
+Set Theme {"background":"#16171C","foreground":"#FFF3E2","cursor":"#FFF3E2","selection":"#3A3B45","black":"#2A2B33","red":"#EE5A36","green":"#8CC07A","yellow":"#F6A21E","blue":"#7FA6D6","magenta":"#D08FB5","cyan":"#7DBFB8","white":"#FFF3E2","brightBlack":"#8F867C","brightRed":"#F47C5E","brightGreen":"#A6D496","brightYellow":"#FFC05C","brightBlue":"#A0C0E6","brightMagenta":"#E0ABC8","brightCyan":"#9AD4CD","brightWhite":"#FFFFFF"}
 Set Padding 42
 Set CursorBlink false
 
