@@ -289,32 +289,6 @@ class MemoryCache(RefreshableCache[CachedT]):
         )
 
 
-class NullCache(RefreshableCache[CachedT]):
-    """Cache that doesn't cache anything (Null Object pattern).
-
-    Useful as a final fallback when you want to explicitly disable caching.
-    Reads always return None (triggering fetch), writes/deletes do nothing.
-    """
-
-    def _get_entry(self) -> CacheEntry[CachedT] | None:
-        logger.debug(
-            f"NullCache: cache miss (no-op) for namespace='{self._namespace}', key='{self._key}'"
-        )
-        return None
-
-    def set(self, value: CachedT) -> None:
-        _ = value  # Unused by design (Null Object pattern)
-        logger.debug(
-            f"NullCache: skipping set (no-op) for namespace='{self._namespace}', key='{self._key}'"
-        )
-
-    def delete(self) -> None:
-        logger.debug(
-            f"NullCache: skipping delete (no-op) for namespace='"
-            f"{self._namespace}', key='{self._key}'"
-        )
-
-
 class ChainedCache(RefreshableCache[CachedT]):
     """Tries multiple backends in order.
 

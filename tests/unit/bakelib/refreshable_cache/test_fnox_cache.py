@@ -6,10 +6,8 @@ import sys
 from pathlib import Path
 
 import pytest
-import typer
 
-from bake.ui.logger import strip_ansi
-from bakelib.refreshable_cache import FnoxCache
+from bakelib.refreshable_cache import FnoxCache, SecretError
 from bakelib.refreshable_cache.fnox import (
     DEFAULT_AGE_KEY_FILE,
     _age_pubkey,
@@ -264,24 +262,22 @@ class TestBootstrap:
         # cache_file fixture pins a nonexistent tmp path so bootstrap
         # actually runs (default path could hit a real project file)
         monkeypatch.setattr(FnoxCache, "age_key_file", tmp_path / "nope.txt")
-        with pytest.raises(RuntimeError, match="bake setup-fnox"):
+        with pytest.raises(SecretError, match="bake setup-fnox"):
             _cache().set("v")
 
 
 class TestFnoxCheckFailure:
-    def test_check_true_raises_on_plain_failure(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-    ) -> None:
+    def test_check_true_raises_on_plain_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def fake_run_fnox(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Error: no such secret")
 
         monkeypatch.setattr("bakelib.refreshable_cache.fnox.run_fnox", fake_run_fnox)
-        with pytest.raises(typer.Exit):
+        with pytest.raises(SecretError) as caught:
             _cache()._fnox(["get", "ns__MY_KEY"], check=True)
-        assert "fnox get failed" in strip_ansi(capsys.readouterr().err)
+        assert "fnox get failed" in caught.value.message
 
     def test_check_true_raises_with_auth_hint_on_auth_failure(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         def fake_run_fnox(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess(
@@ -289,9 +285,9 @@ class TestFnoxCheckFailure:
             )
 
         monkeypatch.setattr("bakelib.refreshable_cache.fnox.run_fnox", fake_run_fnox)
-        with pytest.raises(typer.Exit):
+        with pytest.raises(SecretError) as caught:
             _cache()._fnox(["get", "ns__MY_KEY"], check=True)
-        err = strip_ansi(capsys.readouterr().err)
+        err = caught.value.message
         assert "fnox get failed" in err
         assert "seed secret is missing" in err
 
@@ -299,7 +295,7 @@ class TestFnoxCheckFailure:
 class TestAgePubkey:
     def test_missing_age_keygen_binary_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("bakelib.refreshable_cache.fnox.shutil.which", lambda _name: None)
-        with pytest.raises(RuntimeError, match="age-keygen not found"):
+        with pytest.raises(SecretError, match="age-keygen not found"):
             _age_pubkey(Path("/tmp/k.txt"))
 
     def test_age_keygen_failure_raises_with_stderr(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -310,7 +306,7 @@ class TestAgePubkey:
             "bakelib.refreshable_cache.fnox.subprocess.run",
             lambda *_a, **_k: subprocess.CompletedProcess([], 1, stdout="", stderr="bad key file"),
         )
-        with pytest.raises(RuntimeError, match="bad key file"):
+        with pytest.raises(SecretError, match="bad key file"):
             _age_pubkey(Path("/tmp/k.txt"))
 
 
@@ -367,5 +363,5 @@ def test_real_missing_binary_raises(
     cache_file.parent.mkdir(parents=True)
     cache_file.write_text('[providers.age]\ntype = "age"\n')
     monkeypatch.delenv("PATH", raising=False)
-    with pytest.raises(RuntimeError, match="fnox not found"):
+    with pytest.raises(SecretError, match="fnox not found"):
         _cache().set("v")

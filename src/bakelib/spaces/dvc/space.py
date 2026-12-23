@@ -26,6 +26,7 @@ import typer
 from bake import GroupKwargs, command, console, style
 from bake._params import fast_option
 from bakelib.bakebooks.secret import SecretUtils
+from bakelib.refreshable_cache import SecretError
 from bakelib.spaces.base import (
     BaseSpace,
     GitHook,
@@ -88,7 +89,7 @@ def _gc_args(days: int, depth: int, today: date, *, cloud: bool, dry: bool) -> l
     return args
 
 
-class DvcSpace(SecretUtils[str | None], BaseSpace):
+class DvcSpace(SecretUtils, BaseSpace):
     """Space adding the ``bake dvc`` command group over a DVC remote.
 
     setup-dev converges `.dvc/config` to the remote attrs and probes the
@@ -202,10 +203,11 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
         if fast < 2:
             self._assert_dvc_remote()
 
-    def model_post_init(self, __context: Any, /) -> None:
-        # presets never instantiate, so this fires once per subclass —
-        # missing remote attrs die at import, not at the first dvc verb
-        super().model_post_init(__context)
+    def _run_init_steps(self) -> None:
+        self._check_remote_attrs()
+        super()._run_init_steps()
+
+    def _check_remote_attrs(self) -> None:
         missing = [
             f"dvc_remote_{kind}"
             for kind, value in (
@@ -240,19 +242,38 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
             else:
                 missing.append(key)
         if missing:
-            console.error(
-                "Missing DVC remote credentials. Set them with:\n"
-                + "\n".join(f"  bake secret set {key} <value>" for key in missing)
+            msg = "Missing DVC remote credentials. Set them with:\n" + "\n".join(
+                f"  bake secret set {key} <value>" for key in missing
             )
-            raise typer.Exit(1)
+            raise SecretError(msg)
         return env
 
     def _remote_env(self) -> dict[str, str] | None:
-        """Like ``_dvc_env`` but soft: None instead of exiting when creds
-        are missing — check degrades to local-only with a note."""
+        """Build the child env with the remote creds, or give up softly.
+
+        Returns
+        -------
+        dict[str, str] | None
+            The env, or None at the first secret that is missing or cannot be
+            fetched, so the check goes on local-only.
+
+        Raises
+        ------
+        SecretError
+            If a name in ``dvc_secret_keys`` is not tracked.
+        typer.Abort
+            If the user aborts a secret prompt.
+        """
+        for key in self.dvc_secret_keys:
+            self._require_tracked_key(key)
         env = dict(os.environ)
         for key in self.dvc_secret_keys:
-            value = self.get_secret(key)
+            try:
+                value = self.get_secret(key)
+            except typer.Abort:
+                raise
+            except Exception:
+                return None
             if not value:
                 return None
             env[key] = value

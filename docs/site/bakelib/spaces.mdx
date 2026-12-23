@@ -36,7 +36,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `BaseDeployableSpace`, `BaseVersionedDeployableSpace` - `build`, `deploy`, `bd` and `check-deploy` as stepped commands, without or with one version ([Deployables](#deployables))
 - `SubmodulesSpace` - sync git submodules; works in a non-root bakebook too
 - `TrivySpace` - local trivy scan with `bake scan`, kept out of `lint` ([TrivySpace](#trivyspace))
-- `FnoxSpace` - installs `age`, `fnox` and `bws`, makes the age key, swaps in the fnox-backed secret cache and reads seed secrets from `fnox_seed_secrets` ([Secrets](/bakelib/secrets))
+- `FnoxSpace` - tracks the fnox secrets listed in `fnox_secrets` and the seed secrets in `fnox_seed_secrets`, caches them age-encrypted, installs `age`, `fnox` and `bws`, and makes the age key ([Secrets](/bakelib/secrets))
 - `BaseFactory` with `LocalMarkdownTrackerFactory` - the agent steering files (`AGENTS.md` with its Agent skills section, `docs/agents/*.md`, the `.claude/CLAUDE.md` link) of a Factory; files-only, root bakebook only ([Factories](/bakelib/factories))
 - `DesignPrinciplesFactory` - an optional Factory part: `docs/reference/design-principles.md`, the pointers to it and a check ([Factories](/bakelib/factories#designprinciplesfactory))
 

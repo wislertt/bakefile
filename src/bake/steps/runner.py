@@ -16,6 +16,7 @@ from rich.markup import escape
 from rich.text import Text
 from typing_extensions import TypedDict
 
+from bake._typer_compat import ClickException
 from bake.cli.common.context import Context
 from bake.steps.machine_lock import machine_lock
 from bake.steps.steps import ContextSpan, Skip, Step, Steps, StepsError, StepT, Warn, name_hint
@@ -447,13 +448,14 @@ def describe_phase_plan(
     return Text("\n\n").join([table, Text("\n").join(unopened)]) if unopened else table
 
 
-def _show_traceback(exc: Exception) -> None:
-    # a step that raises is a failed step, so its traceback is printed here or never
-    lines = "".join(traceback.format_exception(exc)).rstrip().splitlines()
+def _show_error(exc: Exception) -> None:
+    if isinstance(exc, ClickException):
+        lines = f"Error: {exc.format_message()}".splitlines()
+    else:
+        lines = "".join(traceback.format_exception(exc)).rstrip().splitlines()
     step = current_step()
     for line in lines:
         if step is not None and step.window is not None:
-            # inside the window, so the traceback shows under the failed row's gutter
             step.window.wrote(line)
         else:
             console.err.print(line, **console.VERBATIM)
@@ -526,7 +528,7 @@ def _exit_fails_the_step() -> Generator[None]:
         raise typer.Exit(exit_code_of(exc)) from exc
 
 
-def _run_step_showing_its_traceback(
+def _run_step_showing_its_error(
     ctx: Context, step: Step, stop: threading.Event | None = None
 ) -> None:
     try:
@@ -535,7 +537,7 @@ def _run_step_showing_its_traceback(
     except typer.Exit:
         raise
     except Exception as exc:
-        _show_traceback(exc)
+        _show_error(exc)
         raise
 
 
@@ -552,7 +554,7 @@ def _run_alone(
     try:
         with ctx.step(name, collapse=collapse, name_width=width.value):
             row = current_step()
-            _run_step_showing_its_traceback(ctx, step)
+            _run_step_showing_its_error(ctx, step)
             status = _row_status()
     except Exception as exc:
         # the same reading as the step's own row
@@ -609,7 +611,7 @@ class _Together:
         try:
             with display.step(item.name, fold=item.step.fold):
                 try:
-                    _run_step_showing_its_traceback(self.ctx, item.step, self.stop)
+                    _run_step_showing_its_error(self.ctx, item.step, self.stop)
                     self.statuses[item.name] = _row_status()
                 except BaseException as exc:
                     # set before the row ends, so no worker starts a step after this failure shows

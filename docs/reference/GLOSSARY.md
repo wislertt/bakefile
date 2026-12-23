@@ -276,7 +276,7 @@ A callable that obtains one secret's value from its origin, such as a remote vau
 _Avoid_: provider, loader
 
 **Refreshable cache**:
-A disposable local layer over fetch functions that stores secret values with a TTL.
+A disposable local layer over fetch functions that stores secret values with an optional TTL.
 _Avoid_: secret store, vault
 
 ## Factories

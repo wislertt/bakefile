@@ -25,9 +25,8 @@ class BaseSpace(_GitHooksSpace):
         super().__pydantic_init_subclass__(**kwargs)
         check_one_hook_tool(cls)
 
-    def __init__(self, **kwargs: Any) -> None:
-        # not model_post_init: pydantic gives SecretUtils one that never calls super()
-        super().__init__(**kwargs)
+    def _run_init_steps(self) -> None:
+        super()._run_init_steps()
         self._check_bakebook()
 
     def _check_bakebook(self) -> None:

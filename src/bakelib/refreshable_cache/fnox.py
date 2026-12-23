@@ -4,16 +4,16 @@ import re
 import shutil
 import stat
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
-import typer
+from rich.text import Text
 
-from bake.ui import console
 from bake.ui.run import run
 from bakelib.refreshable_cache.cache import CachedT, CacheEntry, RefreshableCache
-from bakelib.refreshable_cache.utils import FetchFn, UserInputFetchFn
+from bakelib.refreshable_cache.utils import FetchFn, SecretError, UserInputFetchFn
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ def run_fnox(cmd: list[str] | tuple[str, ...]) -> subprocess.CompletedProcess[st
         )
     except FileNotFoundError as e:
         msg = _fnox_missing_error()
-        raise RuntimeError(msg) from e
+        raise SecretError(msg) from e
 
 
 @dataclass(frozen=True)
@@ -100,31 +100,40 @@ def _missing_seed_secrets_hint(names: list[str]) -> str:
     )
 
 
+def _failure_message(command: str, stderr: str | None, hint: str | None = None) -> str:
+    summary = next(iter((stderr or "").strip().splitlines()), "unknown error")
+    message = f"{command} failed: {Text.from_ansi(summary).plain}"
+    return f"{message}\n{hint}" if hint else message
+
+
+def fetch_from_fnox(key: str, seed_secrets: Iterable[str] = ()) -> str:
+    # bypass a user-enabled fnox daemon so our TTL stays the only invalidation layer
+    result = run_fnox(["--no-daemon", "get", key])
+    if result.returncode != 0:
+        hint = _auth_failed_hint(result.stderr or "")
+        missing = [name for name in seed_secrets if not seed_secret_in_env(name)]
+        if hint and missing:
+            hint = _missing_seed_secrets_hint(missing)
+        msg = _failure_message(f"fnox get {key}", result.stderr, hint)
+        raise SecretError(msg)
+    return (result.stdout or "").strip()
+
+
 @dataclass(frozen=True)
 class FnoxFetchFn(FetchFn[str]):
     """FetchFn that shells out to ``fnox get`` (see ``run_fnox`` for the
     leak-safety constraints)."""
 
-    profile: str | None = None
-    seed_secrets: tuple[str, ...] = ()
+    def __call__(self) -> str:
+        return fetch_from_fnox(self.key)
+
+
+@dataclass(frozen=True)
+class DeclaredFnoxFetchFn(FetchFn[str]):
+    seed_secrets: tuple[str, ...]
 
     def __call__(self) -> str:
-        # bypass a user-enabled fnox daemon so our TTL stays the only invalidation layer
-        cmd = ["--no-daemon"]
-        if self.profile is not None:
-            cmd += ["--profile", self.profile]
-        cmd += ["get", self.key]
-        result = run_fnox(cmd)
-        if result.returncode != 0:
-            stderr = (result.stderr or "").strip()
-            # first stderr line only: fnox's own summary, not a stack dump
-            summary = stderr.splitlines()[0] if stderr else "unknown error"
-            console.error(f"fnox get {self.key} failed: {summary}")
-            if hint := _auth_failed_hint(stderr):
-                missing = [name for name in self.seed_secrets if not seed_secret_in_env(name)]
-                console.error(_missing_seed_secrets_hint(missing) if missing else hint)
-            raise typer.Exit(1)
-        return (result.stdout or "").strip()
+        return fetch_from_fnox(self.key, self.seed_secrets)
 
 
 class FnoxCache(RefreshableCache[CachedT]):
@@ -197,12 +206,9 @@ class FnoxCache(RefreshableCache[CachedT]):
         result = run_fnox(cmd)
         if check and result.returncode != 0:
             # stderr only: argv/stdout may carry the secret value
-            stderr = (result.stderr or "").strip()
-            summary = stderr.splitlines()[0] if stderr else "unknown error"
-            console.error(f"fnox {args[0]} failed: {summary}")
-            if hint := _auth_failed_hint(stderr):
-                console.error(hint)
-            raise typer.Exit(1)
+            hint = _auth_failed_hint(result.stderr or "")
+            msg = _failure_message(f"fnox {args[0]}", result.stderr, hint)
+            raise SecretError(msg)
         return result
 
     def _ensure_cache_file(self) -> None:
@@ -214,7 +220,7 @@ class FnoxCache(RefreshableCache[CachedT]):
         key_file = self._age_key_file()
         if not key_file.exists():
             msg = f"age key not found: {key_file} — run `bake setup-fnox`"
-            raise RuntimeError(msg)
+            raise SecretError(msg)
         pubkey = _age_pubkey(key_file)
         logger.debug(f"FnoxCache: bootstrapping cache file '{cache_file}'")
         cache_file.write_text(
@@ -253,13 +259,13 @@ def _age_pubkey(key_file: Path) -> str:
     age_keygen = shutil.which("age-keygen")
     if age_keygen is None:
         msg = "age-keygen not found. Install it (`mise install age`) or run `bake setup-dev`."
-        raise RuntimeError(msg)
+        raise SecretError(msg)
     result = subprocess.run(
         [age_keygen, "-y", str(key_file)], capture_output=True, text=True, check=False
     )
     if result.returncode != 0:
-        msg = f"age-keygen -y {key_file} failed: {(result.stderr or '').strip()}"
-        raise RuntimeError(msg)
+        msg = _failure_message(f"age-keygen -y {key_file}", result.stderr)
+        raise SecretError(msg)
     return result.stdout.strip()
 
 

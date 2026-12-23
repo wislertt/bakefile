@@ -7,22 +7,30 @@ from typing import Generic, TypeVar, cast
 
 import typer
 
+from bake._typer_compat import ClickException
 from bake.ui import console
 
-T = TypeVar("T")
+T_co = TypeVar("T_co", covariant=True)
 
 
 class RefreshNeededError(Exception):
     """Raised when a cached value needs to be refreshed."""
 
 
-# raised by a fetch fn whose source gave no new value; refresh keeps the cached one
-class FetchDeclinedError(Exception):
+class SecretError(ClickException):
     pass
 
 
+# raised by a fetch fn whose source gave no new value; refresh keeps the cached one
+class FetchDeclinedError(SecretError):
+    def __init__(self, key: str | None = None) -> None:
+        subject = "Secret" if key is None else f"Secret '{key}'"
+        super().__init__(f"{subject} not set: no value given and none stored.")
+        self.key = key
+
+
 @dataclass(frozen=True)
-class FetchFn(ABC, Generic[T]):
+class FetchFn(ABC, Generic[T_co]):
     """Abstract base for structured fetch functions.
 
     Carries the cache ``key`` it fetches for (mirrors ``RefreshableCache.key``).
@@ -41,34 +49,34 @@ class FetchFn(ABC, Generic[T]):
     key: str
 
     @abstractmethod
-    def __call__(self) -> T: ...
+    def __call__(self) -> T_co: ...
 
 
 @dataclass(frozen=True)
-class NullFetchFn(FetchFn[T]):
+class NullFetchFn(FetchFn[T_co]):
     """FetchFn that always returns None. Use as a no-op fetch placeholder.
 
-    Generic over T: subscript to declare the cached value type so the cache
+    Generic over T_co: subscript to declare the cached value type so the cache
     can infer it, e.g. ``NullFetchFn[str | None](key)``. The value is always
     None at runtime.
     """
 
-    def __call__(self) -> T:
-        return cast(T, None)
+    def __call__(self) -> T_co:
+        return cast(T_co, None)
 
 
 @dataclass(frozen=True)
-class CallableFetchFn(FetchFn[T]):
+class CallableFetchFn(FetchFn[T_co]):
     """FetchFn that delegates to an arbitrary callable.
 
-    Generic over T: subscript to declare the cached value type, e.g.
+    Generic over T_co: subscript to declare the cached value type, e.g.
     ``CallableFetchFn[str | None](key, fetch=some_callable)``. The callable is
     invoked (no args) on every cache fill.
     """
 
-    fetch: Callable[[], T]
+    fetch: Callable[[], T_co]
 
-    def __call__(self) -> T:
+    def __call__(self) -> T_co:
         return self.fetch()
 
 

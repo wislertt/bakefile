@@ -6,11 +6,9 @@ from bakelib.refreshable_cache.cache import (
     CacheKwargs,
     ChainedCache,
     ChainedCacheKwargs,
-    KeyringCache,
     MemoryCache,
     RefreshableCache,
 )
-from bakelib.refreshable_cache.fnox import FnoxCache
 from bakelib.refreshable_cache.utils import FetchFn, NullFetchFn
 
 if TYPE_CHECKING:
@@ -96,23 +94,6 @@ class RefreshableCacheRegistry(Generic[T]):
             **_drop_none(fetch_fn=fetch_fn, ttl=ttl, stop=stop, wait=wait, cached_type=cached_type),
         )
 
-    def upsert_cache(
-        self,
-        key: str,
-        *,
-        fetch_fn: Callable[[], T] | FetchFn[T] | None = None,
-        ttl: float | None = None,
-        stop: "StopBaseT | None" = None,
-        wait: "WaitBaseT | None" = None,
-        cached_type: Any = None,
-    ) -> RefreshableCache[T]:
-        if key in self._caches:
-            self.remove_cache(key)
-        return self.insert_cache(
-            key,
-            **_drop_none(fetch_fn=fetch_fn, ttl=ttl, stop=stop, wait=wait, cached_type=cached_type),
-        )
-
     def remove_cache(self, key: str) -> None:
         try:
             cache = self._caches.pop(key)
@@ -186,13 +167,3 @@ class RefreshableCacheRegistry(Generic[T]):
             return self.backends[0](**kwargs)
         chained_kwargs: ChainedCacheKwargs = {**kwargs, "backends": self.backends}
         return ChainedCache(**chained_kwargs)
-
-
-class SecretUtilsKeyringCacheRegistry(RefreshableCacheRegistry[T]):
-    _backends: ClassVar[list[type[RefreshableCache[Any]]]] = [MemoryCache, KeyringCache]
-    namespace: str = "bakebook"
-
-
-class SecretUtilsFnoxCacheRegistry(RefreshableCacheRegistry[T]):
-    _backends: ClassVar[list[type[RefreshableCache[Any]]]] = [MemoryCache, FnoxCache]
-    namespace: str = "bakebook"

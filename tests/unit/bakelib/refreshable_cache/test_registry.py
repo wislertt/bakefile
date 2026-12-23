@@ -15,8 +15,6 @@ from bakelib.refreshable_cache import (
     MemoryCache,
     RefreshableCache,
     RefreshableCacheRegistry,
-    SecretUtilsFnoxCacheRegistry,
-    SecretUtilsKeyringCacheRegistry,
 )
 
 
@@ -59,6 +57,12 @@ class TestRegistryBuild:
         cache = registry.insert_cache("k")
         assert isinstance(cache, ChainedCache)
         assert [type(b) for b in cache._backends] == [MemoryCache, KeyringCache]
+
+    def test_fnox_backends_build_chained_cache(self):
+        registry = make_registry("reg-build-fnox", backends=[MemoryCache, FnoxCache])
+        cache = registry.insert_cache("k")
+        assert isinstance(cache, ChainedCache)
+        assert [type(b) for b in cache._backends] == [MemoryCache, FnoxCache]
 
     def test_default_backends_is_memory(self):
         registry = RefreshableCacheRegistry(namespace="reg-build-default", cached_type=str)
@@ -145,57 +149,6 @@ class TestRegistryGetOrRegister:
         )
 
 
-class TestRegistryUpsert:
-    def test_registers_when_absent(self):
-        registry = make_registry("reg-upsert-absent")
-        cache = registry.upsert_cache("k", fetch_fn=lambda: "v-k")
-        assert "k" in registry
-        assert registry.get("k") == "v-k"
-        assert registry.get_cache("k") is cache
-
-    def test_replaces_when_present(self):
-        registry = make_registry("reg-upsert-replace")
-        first = registry.insert_cache("k", fetch_fn=lambda: "first")
-        registry.get("k")
-        replaced = registry.upsert_cache("k", fetch_fn=lambda: "second")
-        assert replaced is not first
-        assert registry.get_cache("k") is replaced
-        assert registry.get("k") == "second"
-
-    def test_old_cache_value_cleared_after_replace(self):
-        registry = make_registry("reg-upsert-cleanup")
-        old = registry.insert_cache("k", fetch_fn=lambda: "first")
-        registry.get("k")
-        assert old.has_value() is True
-        registry.upsert_cache("k", fetch_fn=lambda: "second")
-        assert old.has_value() is False
-
-    def test_preserves_subclass_fetch_fn_default(self):
-        registry = make_registry("reg-upsert-subclass")
-        registry.upsert_cache("k")
-        assert registry.get("k") == "val-k"
-
-    def test_replaces_then_registers_clean(self):
-        registry = make_registry("reg-upsert-repeat")
-        registry.upsert_cache("k", fetch_fn=lambda: "v1")
-        registry.upsert_cache("k", fetch_fn=lambda: "v2")
-        assert registry.get("k") == "v2"
-        assert set(registry.list_cache_keys()) == {"k"}
-
-    def test_signature_matches_insert_cache(self):
-        assert inspect.signature(RefreshableCacheRegistry.upsert_cache) == inspect.signature(
-            RefreshableCacheRegistry.insert_cache
-        )
-
-
-class TestRegistrySignatureParity:
-    def test_handle_methods_share_signature(self):
-        sig = inspect.signature
-        insert = sig(RefreshableCacheRegistry.insert_cache)
-        assert sig(RefreshableCacheRegistry.ensure_cache) == insert
-        assert sig(RefreshableCacheRegistry.upsert_cache) == insert
-
-
 class TestCacheKwargs:
     """CacheKwargs/ChainedCacheKwargs should stay in sync with cache __init__ signatures."""
 
@@ -226,24 +179,6 @@ class TestCacheKwargs:
         assert not missing, (
             f"ChainedCache.__init__ has params missing from ChainedCacheKwargs: {sorted(missing)}"
         )
-
-
-class TestSecretUtilsRegistries:
-    def test_keyring_registry_shape(self):
-        registry = SecretUtilsKeyringCacheRegistry(cached_type=str)
-        assert registry.backends == [MemoryCache, KeyringCache]
-        assert registry.namespace == "bakebook"
-
-    def test_fnox_registry_shape(self):
-        registry = SecretUtilsFnoxCacheRegistry(cached_type=str)
-        assert registry.backends == [MemoryCache, FnoxCache]
-        assert registry.namespace == "bakebook"
-
-    def test_fnox_registry_builds_chained_cache(self):
-        registry = SecretUtilsFnoxCacheRegistry(cached_type=str)
-        cache = registry.insert_cache("k", fetch_fn=lambda: "v")
-        assert isinstance(cache, ChainedCache)
-        assert [type(b) for b in cache._backends] == [MemoryCache, FnoxCache]
 
 
 class TestRegistryListEntries:
