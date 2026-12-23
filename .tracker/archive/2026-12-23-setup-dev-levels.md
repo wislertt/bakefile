@@ -1,0 +1,6 @@
+- **Information access**: `mise lock` asks PyPI for each `pipx:` version, so the built wheel's `0.0.0+checkout` gets a 404 and `mise lock --check` then fails in `setup-dev`. `tests/e2e/examples/test_clean_machine.py` sets `MISE_LOCKFILE=false` for that; the published 0.0.135 locked fine.
+- **Information access**: on Debian slim, mise's `node` needs `libatomic1`, which mise does not supply (`tests/e2e/examples/clean_machine.Dockerfile`).
+- **Automated checks**: `tests/e2e/examples/test_clean_machine.py` skips wherever Docker cannot run Linux containers, so in CI only the Ubuntu `test-e2e` jobs can run it, and a skip there would pass unnoticed.
+- **Automated checks**: no CI job runs the platform tier of `setup-dev` for real, on macOS or elsewhere.
+- **Automated checks**: the clean-machine container has no GitHub token. In one run, `mise trust`, `mise install` and `bake setup-dev` left the anonymous GitHub API count unchanged, so the rate limit was not in play with the tools of `examples/python-package/`.
+- **Read**: `CONTRIBUTING.md`, `tests/README.md`, `docs/agents/debrief.md`
