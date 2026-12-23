@@ -20,6 +20,6 @@ develop ──PR, pre-release label──▶ main        beta:              0.0.
 
 Release notes come from the commit messages (`.releaserc.mjs`, angular preset). A breaking change lists under "BREAKING CHANGES" from a `!` header, such as `feat(scope)!:`, or a `BREAKING CHANGE:` footer, which also carries its own text; a release stays a patch. Only `#` and a number links as an issue.
 
-**Announcing a breaking change:** mark the title with `!`, name each rename in the commit message, and give a warning period only for commands.
+To announce a breaking change, mark the title with `!`, name each rename in the commit message, and give a warning period only for commands.
 
 The version is zerv's as it comes: the next patch, then `b1` on `develop`, `b` plus the branch number on `beta/N` or `rc` plus the branch number on `release/N`, then `post` plus the commit distance, for example `0.0.95b1.post3` or `0.0.95rc1.post3`. PEP 440 orders them beta, release candidate, final. Published versions have gaps. A beta or release candidate gets its git tag and no GitHub release.
