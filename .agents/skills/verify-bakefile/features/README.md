@@ -51,6 +51,7 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 |                                         | `setup-release-age`  | drive                                                                    |
 | [Update a repo](./update.md)            | `update-example`     | e2e (`examples/test_python_package.py`)                                  |
 |                                         | `update-downstream`  | drive                                                                    |
+|                                         | `update-tiers`       | drive                                                                    |
 |                                         | `update-release-age` | drive                                                                    |
 | [Lint](./lint.md)                       | `lint-example`       | e2e (`examples/test_python_package.py`, by `check-setup-dev`)            |
 |                                         | `lint-downstream`    | drive                                                                    |
@@ -72,6 +73,7 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 |                                         | `de-units`           | drive                                                                    |
 | [Monorepo](./monorepo.md)               | `mono-foreach`       | drive                                                                    |
 |                                         | `mono-failure`       | drive                                                                    |
+|                                         | `mono-update`        | drive                                                                    |
 |                                         | `mono-discovery`     | drive                                                                    |
 |                                         | `mono-mc`            | drive                                                                    |
 |                                         | `mono-units`         | drive                                                                    |
