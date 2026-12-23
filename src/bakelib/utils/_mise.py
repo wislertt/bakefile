@@ -1,11 +1,13 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import tomllib
 from collections.abc import Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from pathlib import Path
+from typing import Any
 
 import typer
 from typing_extensions import Unpack
@@ -188,12 +190,12 @@ def _strip_mise_options(tool: str) -> str:
     return match["name"] if match is not None else tool
 
 
-def local_mise_tools(
+def _list_local_mise_tools(
     ctx: Context, *, cwd: str | None = None, env: Mapping[str, str | None] | None = None
-) -> set[str]:
+) -> dict[str, list[dict[str, Any]]]:
     # setup-dev checks Migrations before it installs mise
     if shutil.which("mise") is None:
-        return set()
+        return {}
     # read-only: run even in dry-run so a preview sees the real tools
     result = run_mise(
         ctx,
@@ -207,8 +209,29 @@ def local_mise_tools(
         env=env,
     )
     if not result or not result.stdout:
-        return set()
-    return {_strip_mise_options(tool) for tool in json.loads(result.stdout)}
+        return {}
+    return {_strip_mise_options(tool): found for tool, found in json.loads(result.stdout).items()}
+
+
+def local_mise_tools(
+    ctx: Context, *, cwd: str | None = None, env: Mapping[str, str | None] | None = None
+) -> set[str]:
+    return set(_list_local_mise_tools(ctx, cwd=cwd, env=env))
+
+
+def mise_file_listing(ctx: Context, tool: str) -> Path | None:
+    # --local also reads the configs of parent folders, which are not the repo's to edit
+    repo = Path.cwd().resolve()
+    for request in _list_local_mise_tools(ctx).get(tool, []):
+        config = Path(request["source"]["path"]).resolve()
+        if config.is_relative_to(repo):
+            return config.relative_to(repo)
+    return None
+
+
+def remove_mise_tool(ctx: Context, tool: str, config: Path) -> None:
+    # without --path, mise edits the first config that lists the tool, a parent folder's too
+    run_mise(ctx, f"unuse --path {shlex.quote(config.as_posix())} {tool}")
 
 
 def mise_reads_version_file(ctx: Context, tool: str, *, cwd: str | None = None) -> bool:

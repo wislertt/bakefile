@@ -57,9 +57,11 @@ def no_local_mise_tools(monkeypatch: pytest.MonkeyPatch) -> None:
     for target in (
         "bakelib.utils._mise",
         "bakelib.spaces.github_actions.space",
-        "bakelib.spaces.rust._migrations",
     ):
         monkeypatch.setattr(f"{target}.local_mise_tools", lambda _ctx, **_: set())
+    monkeypatch.setattr(
+        "bakelib.spaces.rust._migrations.mise_file_listing", lambda _ctx, _tool: None
+    )
 
 
 @pytest.fixture(autouse=True)
