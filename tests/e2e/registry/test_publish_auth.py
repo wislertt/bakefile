@@ -75,7 +75,7 @@ def _test_pypi_probe(sandbox: StartupSandbox) -> Path:
     assert built.returncode == 0, built.stdout + built.stderr
     packages = [*(project / "dist").glob("*.whl"), *(project / "dist").glob("*.tar.gz")]
     assert len(packages) == 2, packages
-    refuse_leaks(packages, private_values(sandbox.root, project))
+    refuse_leaks(packages, private_values(sandbox.root, project, sandbox.bakefile.wheel))
     return project
 
 
@@ -120,7 +120,7 @@ def _crates_probe(sandbox: StartupSandbox) -> Path:
     assert ".pyc" not in crate, crate
     sandbox.run(["cargo", "package", "--allow-dirty", "--no-verify"], cwd=project)
     packages = (project / "target" / "package").glob("*.crate")
-    refuse_leaks(packages, private_values(sandbox.root, project))
+    refuse_leaks(packages, private_values(sandbox.root, project, sandbox.bakefile.wheel))
     return project
 
 

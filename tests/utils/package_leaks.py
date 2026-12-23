@@ -8,9 +8,14 @@ import pytest
 
 
 def _path_forms(path: Path) -> set[str]:
-    forms = {str(path), str(path.resolve())}
-    # a Windows path is also written with / or, in JSON and TOML, with each \ doubled
-    return forms | {f.replace("\\", "/") for f in forms} | {f.replace("\\", "\\\\") for f in forms}
+    forms = set()
+    for spelling in (path, path.resolve()):
+        posix = spelling.as_posix()
+        # JSON and TOML double each \ of a Windows path
+        forms |= {str(spelling), posix, str(spelling).replace("\\", "\\\\")}
+        # a member name drops the drive, and macOS also writes /private/var/... as /var/...
+        forms.add(posix.removeprefix(spelling.drive).removeprefix("/private"))
+    return forms
 
 
 def _git_value(key: str, folder: Path) -> set[str]:
@@ -25,9 +30,10 @@ def _git_value(key: str, folder: Path) -> set[str]:
     return {result.stdout.strip()} - {""}
 
 
-def private_values(sandbox: Path, project: Path) -> dict[str, set[str]]:
+def private_values(sandbox: Path, project: Path, wheel: Path) -> dict[str, set[str]]:
     return {
         "sandbox path": _path_forms(sandbox),
+        "wheel folder": _path_forms(wheel.parent),
         "home folder": _path_forms(Path.home()),
         "git name": _git_value("user.name", project),
         "git email": _git_value("user.email", project),
@@ -35,22 +41,23 @@ def private_values(sandbox: Path, project: Path) -> dict[str, set[str]]:
 
 
 def _members(archive: Path) -> Iterator[tuple[str, bytes]]:
+    # an archive drops the leading / of an absolute path, so each name gets one back
     if zipfile.is_zipfile(archive):
         with zipfile.ZipFile(archive) as wheel:
             for name in wheel.namelist():
-                yield name, wheel.read(name)
+                yield f"/{name}", wheel.read(name)
         return
     with tarfile.open(archive) as tar:
         for member in tar:
             file = tar.extractfile(member) if member.isfile() else None
-            yield member.name, file.read() if file else member.linkname.encode()
+            yield f"/{member.name}", file.read() if file else member.linkname.encode()
 
 
 def _without_values(name: str, private: Mapping[str, set[str]]) -> str:
-    for kind, values in private.items():
-        for value in values:
-            name = name.replace(value, f"<{kind}>")
-    return name
+    masks = [(value, kind) for kind, values in private.items() for value in values]
+    for value, kind in sorted(masks, key=lambda mask: len(mask[0]), reverse=True):
+        name = name.replace(value, f"<{kind}>")
+    return name.removeprefix("/")
 
 
 def refuse_leaks(archives: Iterable[Path], private: Mapping[str, set[str]]) -> None:
