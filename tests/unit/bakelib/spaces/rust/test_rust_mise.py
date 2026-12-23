@@ -214,6 +214,36 @@ def test_without_a_pinned_channel_the_listed_rust_stays(
     assert UNUSE not in [run.cmd for run in mise.runs]
 
 
+@pytest.mark.parametrize(
+    ("folder", "files", "warns"),
+    [
+        (".", ["rust-toolchain"], True),
+        ("rust", ["rust/rust-toolchain"], True),
+        ("rust", ["rust-toolchain"], True),
+        (".", ["rust-toolchain", "rust-toolchain.toml"], False),
+        (".", [], False),
+    ],
+    ids=["root", "subfolder", "above-the-subfolder", "beside-the-toml", "no-pin"],
+)
+def test_a_pin_only_in_the_legacy_file_warns_that_mise_does_not_read_it(
+    folder: str,
+    files: list[str],
+    warns: bool,
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for file in files:
+        (repo / file).write_text(PIN)
+    _use(monkeypatch, FakeMise())
+
+    _setup_dev(repo, RustSpace() if folder == "." else SubfolderSpace())
+
+    err = " ".join(strip_ansi(capsys.readouterr().err).split())
+    assert (f"mise does not read {files[0] if files else ''}," in err) is warns
+    assert ("rename the file to rust-toolchain.toml" in err) is warns
+
+
 def test_a_config_mise_refuses_stops_setup_dev_before_it_changes_anything(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -44,6 +44,7 @@ _RUSTUP_ERROR_66 = "os error 66"
 CARGO_TOML = "Cargo.toml"
 CARGO_LOCK = "Cargo.lock"
 RUST_TOOLCHAIN = "rust-toolchain.toml"
+LEGACY_RUST_TOOLCHAIN = "rust-toolchain"
 TARGET = "target"
 BUILD_ONLY: frozenset[CiWorkflow] = frozenset({"build"})
 VERIFY_RUST_TOOLCHAIN = """\
@@ -264,6 +265,7 @@ class RustSpace(BaseSpace):
         tools = self._get_mise_tools()
         pinned = mise_reads_version_file(self.ctx, RUST, cwd=project_cwd(self.rust_project_dir))
         self._let_the_pin_choose_rust()
+        self._warn_about_a_legacy_pin()
         enable_mise_version_file(self.ctx, RUST)
         if pinned:
             # mise use cargo:<tool> fails while the pinned rust is not installed
@@ -289,6 +291,18 @@ class RustSpace(BaseSpace):
             markup=False,
         )
         raise typer.Exit(1)
+
+    def _warn_about_a_legacy_pin(self) -> None:
+        pin = Path(find_up(self.rust_project_dir, RUST_TOOLCHAIN))
+        legacy = Path(find_up(self.rust_project_dir, LEGACY_RUST_TOOLCHAIN))
+        if pin.exists() or not legacy.is_file():
+            return
+        console.warning(
+            f"mise does not read {legacy.as_posix()}, so the Rust it installs may not be the one "
+            f"pinned there: rename the file to {RUST_TOOLCHAIN}, with the version as "
+            'channel = "..." under [toolchain]',
+            markup=False,
+        )
 
     def _install_from_project_dir(self) -> None:
         run_mise(self.ctx, "install", cwd=project_cwd(self.rust_project_dir))
