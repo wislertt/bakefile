@@ -95,7 +95,7 @@ class MyBakebook(
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
     foreach_commands: Mapping[str, ForeachCommand] = {
-        "update": ForeachCommand(args=["-ff"], verbose=True),
+        "update": ForeachCommand(args=["-f"], verbose=True),
         "hello": ForeachCommand(args=hello_args),
         "foo": ForeachCommand(sub_bakebooks=["examples/simple"]),
         "warm": ForeachCommand(verbose=True),

@@ -85,9 +85,8 @@ def test_python_package(python_package_copy: Path, built_bakefile: BuiltBakefile
     assert match["version"] == BUILT_VERSION
     assert Path(match["path"]).resolve().is_relative_to((python_package_copy / ".venv").resolve())
 
-    # -f: drops the platform tier, so a GitHub blip in a live `brew update` cannot fail the test
     result = run(
-        [bake, "update", "-f", "-v"],
+        [bake, "update", "-v"],
         cwd=python_package_copy,
         env=env,
         capture_output=True,

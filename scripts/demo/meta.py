@@ -58,9 +58,9 @@ class MetaDemoBakebook(MetaBakebook):
     def demo_foreach_verbose(self) -> None:
         self._bake_foreach("bake foreach -v hello")
 
-    @scene("foreach-defaults", help="foreach of update under dry run, its default -ff added")
+    @scene("foreach-defaults", help="foreach of update under dry run, its default -f added")
     def demo_foreach_defaults(self) -> None:
-        # one by one, so each SubBakebook's line shows the -ff its args gained
+        # one by one, so each SubBakebook's line shows the -f its args gained
         self._bake_foreach("bake -n foreach -c 1 update")
 
     @scene("foreach-subset", help="foreach of foo, which only examples/simple declares")

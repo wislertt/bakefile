@@ -117,7 +117,9 @@ def clean_machine(
         _docker("rmi", "--force", name, check=False)
 
 
-def test_a_clean_machine_needs_only_mise_for_setup_dev(clean_machine: InContainer) -> None:
+def test_a_clean_machine_needs_only_mise_for_setup_dev_and_update(
+    clean_machine: InContainer,
+) -> None:
     for tool in NOT_INSTALLED:
         clean_machine(f"! command -v {tool}")
 
@@ -142,3 +144,8 @@ def test_a_clean_machine_needs_only_mise_for_setup_dev(clean_machine: InContaine
     checked = clean_machine("bake check-setup-dev")
     assert f"{MARKS.ok} ruff-check" in checked
     assert f"{MARKS.ok} pytest-unit" in checked
+
+    updated = retry_network(clean_machine)(f"timeout {NETWORK_TIMEOUT_SECONDS} bake update")
+    for step in ("mise-upgrade", "uv-python-upgrade", "uv-tool-upgrade", "uv-upgrade"):
+        assert f"{MARKS.ok} {step}" in updated
+    assert not [step for step in PLATFORM_STEPS if step in updated]

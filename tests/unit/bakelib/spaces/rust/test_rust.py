@@ -100,7 +100,7 @@ class TestRustSpace:
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         with mock_ctx:
-            RustSpace().update(fast=1)
+            RustSpace().update()
 
         err = capsys.readouterr().err
         assert err.index("rustup update") < err.index(INSTALL_STABLE)

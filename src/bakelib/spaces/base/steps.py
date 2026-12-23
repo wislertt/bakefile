@@ -131,7 +131,7 @@ class UpdateStep(Step):
 
 UPDATE_PHASES = SETUP_DEV_PHASES
 UPDATE_TIERS = SETUP_DEV_TIERS
-UPDATE_DEFAULT_TIER = PLATFORM_TIER
+UPDATE_DEFAULT_TIER = SETUP_DEV_DEFAULT_TIER
 # the process boundary: its steps run in `post-update`, on the upgraded code
 UPDATE_POST_PHASE = "post"
 
