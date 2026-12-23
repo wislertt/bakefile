@@ -212,6 +212,8 @@ def _in(name: str, change: Callable[[dict], object]) -> Callable[[dict[str, dict
 
 ON_PULL_REQUESTS = "${{ github.event_name == 'pull_request' }}"
 ON_LABEL = "${{ needs.check-pre-release.outputs.has_label == 'true' }}"
+ON_INDEXED_EVENT = "${{ github['event_name'] == 'pull_request' }}"
+TO_JSON = "${{ toJSON(github) }}"
 RUN_KIND_PROBLEM = "depends on the event, the ref or the calling workflow"
 UNSEEN_PROBLEM = "may fail unseen (continue-on-error)"
 
@@ -267,6 +269,44 @@ MUTATIONS = {
     "a called check is missing": (
         lambda workflows: workflows.pop(f"{OWN}/demo.yml"),
         [f"{OWN}: has no demo.yml, which a check calls"],
+    ),
+    "cd drops a check": (
+        _in("cd.yml", lambda w: w["jobs"].pop("demo")),
+        [f"{OWN}/cd.yml: has no check demo, which ci runs"],
+    ),
+    "a called check lets a step fail": (
+        _in(
+            "test.yml", lambda w: w["jobs"]["test"]["steps"][0].update({"continue-on-error": True})
+        ),
+        [f"{OWN}/test.yml.jobs.test.steps[0]: {UNSEEN_PROBLEM}"],
+    ),
+    "a called check reads the event by index": (
+        _in("demo.yml", lambda w: w["jobs"]["demo"].update({"if": ON_INDEXED_EVENT})),
+        [f"{OWN}/demo.yml.jobs.demo.if: {RUN_KIND_PROBLEM}"],
+    ),
+    "a called script reads the ref": (
+        _in("demo.yml", lambda w: w["jobs"]["demo"]["steps"][0].update(run='echo "$GITHUB_REF"')),
+        [f"{OWN}/demo.yml.jobs.demo.steps[0].run: {RUN_KIND_PROBLEM}"],
+    ),
+    "a called step reads the whole github context": (
+        _in("demo.yml", lambda w: w["jobs"]["demo"]["steps"][0].update(env={"ALL": TO_JSON})),
+        [f"{OWN}/demo.yml.jobs.demo.steps[0].env.ALL: {RUN_KIND_PROBLEM}"],
+    ),
+    "cd stops running on pushes": (
+        _in("cd.yml", lambda w: w[True].pop("push")),
+        [f"{OWN}/cd.yml: does not run on push"],
+    ),
+    "ci skips other target branches": (
+        _in("ci.yml", lambda w: w[True]["pull_request"].update(branches=["main"])),
+        [f"{OWN}/ci.yml: pull_request is limited by branches"],
+    ),
+    "cd computes a version only by event": (
+        _in("cd.yml", lambda w: w["jobs"]["zerv-versioning"].update({"if": ON_PULL_REQUESTS})),
+        [f"{OWN}/cd.yml: a check needs zerv-versioning, which has a condition"],
+    ),
+    "a called check calls a missing one": (
+        _in("test.yml", lambda w: w["jobs"].update(nested={"uses": f"$/{OWN}/nested.yml"})),
+        [f"{OWN}: has no nested.yml, which a check calls"],
     ),
 }
 

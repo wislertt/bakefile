@@ -696,7 +696,7 @@ A file bake wrote that no Space produces any more is deleted with its lock entry
 
 ## Upgrade note
 
-**ci builds whenever cd builds.** The next sync gives ci a `build` job that runs on every pull request when cd has one, as with `ZERV_FLOW_PYTHON_LIB` and its `pypi` deploy. A `build` job that ran only under a deploy job's `when` loses that condition; the deploy jobs keep theirs. Delete a `build` job you wrote in ci yourself, since a job name appears once per workflow. Set `ci_build = "with-deploys"` to keep the old behaviour.
+**ci builds whenever cd builds.** The next sync gives ci a `build` job that runs on every pull request when cd has one, as with `ZERV_FLOW_PYTHON_LIB` and its `pypi` deploy. A `build` job that ran only under a deploy job's `when` loses that condition; the deploy jobs keep theirs. Delete a `build` job you wrote in ci yourself, since a job name appears once per workflow, or keep it with `ci_build = "with-deploys"` where the error offers that. Set `ci_build = "with-deploys"` to keep the old behaviour. An unknown `ci_build` value now fails sync.
 
 **`BaseSpace` manages `.worktreeinclude`.** The next sync writes it at the repo root, and Orca and Claude Code then copy the [local files](#local-files-in-new-worktrees) it lists, secrets such as `.env` included, into each new worktree. A `.worktreeinclude` you wrote by hand stops sync like any [file without the header](#files-without-the-header). Commit or copy it first, since `--force` drops its entries. Then run `bake mc sync --force` once and move the entries you still need into its `repo` block, or detach the file.
 
