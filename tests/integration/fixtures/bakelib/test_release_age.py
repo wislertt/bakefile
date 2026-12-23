@@ -14,10 +14,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+import typer
 
 from bake import Context, context
+from bake.ui.logger import strip_ansi
 from bakelib.spaces.python import PythonSpace
-from bakelib.utils._mise import local_mise_tools
+from bakelib.utils._mise import check_mise_lock, local_mise_tools, run_mise
 
 TOOL = "early-tool"
 DEPENDENCY = "early-dep"
@@ -227,3 +229,51 @@ def test_bake_locks_after_adding_the_first_mise_setting_and_records_no_trust(
     assert by_hand.returncode != 0
     assert "not trusted" in by_hand.stderr
     assert not (tmp_path / "mise-state" / "trusted-configs").exists()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "[env]\nX = \"{{ exec(command='touch ran') }}\"\n",
+        "[tools]\nX = \"{{ exec(command='touch ran') }}\"\n",
+    ],
+    ids=["env", "tools"],
+)
+def test_a_config_that_runs_a_command_is_refused_naming_mise_trust(
+    extra: str, untrusted_ctx: Context, capfd: pytest.CaptureFixture[str]
+) -> None:
+    Path("mise.toml").write_text(f'[settings]\nminimum_release_age = "1d"\n\n{extra}')
+    with pytest.raises(typer.Exit):
+        run_mise(untrusted_ctx, "list --local")
+    assert "Trust them with `mise trust`" in strip_ansi("".join(capfd.readouterr()))
+    assert not Path("ran").exists()
+
+
+def test_the_line_in_a_config_with_tasks_goes_in_once_the_user_trusts_it(
+    untrusted_ctx: Context, capfd: pytest.CaptureFixture[str]
+) -> None:
+    config = Path("mise.toml")
+    before = f'[tools]\n"{PIPX_TOOL}" = "latest"\n\n[tasks.a]\nrun = "true"\n'
+    config.write_text(before)
+    space = OneDaySpace()
+    with pytest.raises(typer.Exit):
+        space.setup_dev(no_tiers=True, include=["release-age"])
+    assert "Trust them with `mise trust`" in strip_ansi("".join(capfd.readouterr()))
+    assert config.read_text() == before
+
+    untrusted_ctx.run("mise trust")
+    space.setup_dev(no_tiers=True, include=["release-age"])
+    space._check_release_age()
+    assert mise_locked() == [OLD]
+
+
+@pytest.mark.parametrize("where", ["repo", "global"])
+def test_a_repo_with_mise_lockfiles_off_passes_the_lock_check(
+    where: str, ctx: Context, tmp_path: Path
+) -> None:
+    off = "[settings]\nlockfile = false\n"
+    Path("mise.toml").write_text(off if where == "repo" else "[tools]\n")
+    if where == "global":
+        (tmp_path / "mise-config").mkdir()
+        (tmp_path / "mise-config" / "config.toml").write_text(off)
+    check_mise_lock(ctx)

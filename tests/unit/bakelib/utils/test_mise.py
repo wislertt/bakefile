@@ -70,7 +70,7 @@ class TestTrustForReleaseAgeLine:
     def test_every_mise_command_trusts_only_the_config_with_the_line(
         self, config: str, repo: Path, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        (repo / config).write_text(self.LINE)
+        (repo / config).write_text(f'{self.LINE}[tools]\nuv = "1"\njq = ["1.7", "1.6"]\n')
         runs = record_runs(monkeypatch)
         install_mise_tools(mock_ctx)
         upgrade_mise_tools(mock_ctx)
@@ -78,6 +78,7 @@ class TestTrustForReleaseAgeLine:
 
         assert {run.cmd for run in runs} == {
             "mise lock",
+            "mise settings get lockfile",
             "mise lock --check",
             "mise install",
             "mise doctor",
@@ -101,10 +102,40 @@ class TestTrustForReleaseAgeLine:
 
     @pytest.mark.parametrize(
         "text",
-        [None, '[env]\nFOO = "bar"\n', "[settings]\njobs = 2\n", "not toml"],
-        ids=["no-config", "env", "other-setting", "broken"],
+        [
+            None,
+            '[env]\nFOO = "bar"\n',
+            "[settings]\njobs = 2\n",
+            "not toml",
+            f"{LINE}jobs = 2\n",
+            f'{LINE}[env]\nFOO = "bar"\n',
+            f'{LINE}[tasks.a]\nrun = "x"\n',
+            f'{LINE}[hooks]\nenter = "x"\n',
+            f"{LINE}[tools]\njq = \"{{{{ exec(command='x') }}}}\"\n",
+            f"{LINE}[tools]\njq = [\"{{{{ exec(command='x') }}}}\"]\n",
+            f'{LINE}[tools]\n"{{{{ exec(command=\'x\') }}}}" = "1"\n',
+            f'{LINE}[tools]\njq = {{ version = "1", postinstall = "x" }}\n',
+            f'{LINE}[tools]\n"jq[postinstall=x]" = "1"\n',
+            "[settings]\nminimum_release_age = \"{{ exec(command='x') }}\"\n",
+        ],
+        ids=[
+            "no-config",
+            "env",
+            "other-setting",
+            "broken",
+            "line-and-other-setting",
+            "line-and-env",
+            "line-and-tasks",
+            "line-and-hooks",
+            "line-and-tool-template",
+            "line-and-tool-list-template",
+            "line-and-tool-name-template",
+            "line-and-tool-options",
+            "line-and-tool-name-options",
+            "template-in-the-line",
+        ],
     )
-    def test_a_config_without_the_line_gets_no_trust(
+    def test_a_config_with_more_than_the_line_and_plain_tools_gets_no_trust(
         self, text: str | None, repo: Path, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         if text is not None:
@@ -114,3 +145,23 @@ class TestTrustForReleaseAgeLine:
 
         assert "mise upgrade" in [run.cmd for run in runs]
         assert [run.env for run in runs] == [None] * len(runs)
+
+
+@pytest.mark.parametrize(
+    ("lockfile", "checks"), [("false", 0), ("true", 1), ("", 1)], ids=["off", "on", "unset"]
+)
+def test_the_lock_is_checked_unless_mise_says_lockfiles_are_off(
+    lockfile: str,
+    checks: int,
+    tmp_path: Path,
+    mock_ctx: Context,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("mise.toml").write_text('[tools]\nuv = "1"\n')
+    Path("mise.lock").touch()
+    runs = record_runs(monkeypatch, stdout=lockfile)
+    upgrade_mise_tools(mock_ctx)
+
+    assert "mise upgrade" in [run.cmd for run in runs]
+    assert [run.cmd for run in runs].count("mise lock --check") == checks

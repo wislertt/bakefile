@@ -71,7 +71,7 @@ TOOLS = {
         '# keep\n[tools]\nuv = "latest"\n',
         '# keep\n[tools]\nuv = "latest"\n\n[settings]\nminimum_release_age = "1d"\n',
         '[settings]\nminimum_release_age = "9d"\n',
-        ("mise lock", "mise lock --check"),
+        ("mise lock", "mise settings get lockfile", "mise lock --check"),
     ),
 }
 TOOLS["dot-mise"] = replace(TOOLS["mise"], path=".mise.toml")
