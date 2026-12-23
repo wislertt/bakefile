@@ -1,0 +1,47 @@
+from bakelib.managed_content import ManagedFile
+
+from .core import REFERENCE_FOLDER, FactoryPart
+from .steering import Load, SteeringRow
+
+DESIGN_PRINCIPLES_MD = f"{REFERENCE_FOLDER}/design-principles.md"
+RULES_BLOCK = "rules"
+POINTER = (
+    f"- Read `{DESIGN_PRINCIPLES_MD}` before grilling, writing a spec, or choosing an approach "
+    "for a feature or bug fix."
+)
+STEERING_ROW = SteeringRow(
+    f"`{DESIGN_PRINCIPLES_MD}`", Load.POINTED, "Explore", "Human correction, Stale steering"
+)
+CONTENT_HOME = (
+    f"- A design rule that holds in two or more areas: `{DESIGN_PRINCIPLES_MD}`. "
+    "A rule for one area: the Principles section of its README."
+)
+RETRO_PRUNE_STEP = (
+    f"- **Prune the design principles**: read the whole `{DESIGN_PRINCIPLES_MD}` in every retro. "
+    "Propose cutting a rule that is stale, that a lint step or test now enforces, or that "
+    "`CODING_STANDARDS.md` or an ADR already says. Propose moving a rule back to its area's "
+    "README when only one area still uses it, and an area rule in when a second area needs it. "
+    "The maintainer approves each edit. Report the doc's size in characters before and after."
+)
+
+
+class DesignPrinciplesFactory(FactoryPart):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        return {
+            **super()._get_managed_files(),
+            DESIGN_PRINCIPLES_MD: ManagedFile(
+                __package__, "design-principles.md"
+            ).take_over_hand_file(into=RULES_BLOCK),
+        }
+
+    def _get_agents_pointers(self) -> dict[str, str]:
+        return {**super()._get_agents_pointers(), "design-principles": POINTER}
+
+    def _get_steering_rows(self) -> list[SteeringRow]:
+        return [*super()._get_steering_rows(), STEERING_ROW]
+
+    def _get_content_homes(self) -> dict[str, str]:
+        return {**super()._get_content_homes(), "design-principles": CONTENT_HOME}
+
+    def _get_retro_prune_steps(self) -> dict[str, str]:
+        return {**super()._get_retro_prune_steps(), "design-principles": RETRO_PRUNE_STEP}

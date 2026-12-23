@@ -80,6 +80,12 @@ class FactoryPart(BaseSpace):
     def _get_steering_rows(self) -> list[SteeringRow]:
         return []
 
+    def _get_content_homes(self) -> dict[str, str]:
+        return {}
+
+    def _get_retro_prune_steps(self) -> dict[str, str]:
+        return {}
+
     def _get_debrief_location(self) -> str | None:
         return None
 
@@ -142,6 +148,12 @@ class BaseFactory(FactoryPart):
         steering = ManagedFile(__package__, "steering.md").take_over_hand_file()
         # the read steps run on into the template's own steps, so no blank line
         steering = _insert_filled(steering, [("retro_read", "{}\n", self._get_retro_read_steps())])
+        for hook, lines in (
+            ("retro_prune", self._get_retro_prune_steps()),
+            ("homes", self._get_content_homes()),
+        ):
+            if lines:
+                steering = steering.insert(hook, _lines(lines))
         rows = [*BAKE_ROWS, *self._get_steering_rows()]
         return steering.insert("rows", render_rows(rows))
 

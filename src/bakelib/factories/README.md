@@ -25,7 +25,7 @@ Studies of agent instruction files found that they grow and rarely shrink, and t
 6. **Only `AGENTS.md` is pushed.** Every other Steering file is pointed, and each pointer names the case that should reach the file ("before writing tests: ..."). Facts go in the pushed file and procedures in pointed files.
 7. **A rule with no exceptions is a lint step, or a test when it is a fact about the code.** Prose is for judgement calls. Where a lint step already enforces a rule, the prose says only what an agent needs to pass the first time.
 8. **Bake's text is short.** A new managed line needs a reason why a repo's other docs do not already say it, and in `AGENTS.md` a reason why a pointer is not enough.
-9. **Files read often have a size budget.** The budget is in characters, because characters track tokens and line counts do not. Only `AGENTS.md` and `CODING_STANDARDS.md` have one. Each budget is a setting on the Factory class, so a repo's bakebook class can change it. An edit that takes a file over its budget fails `bake lint`, so it must cut text or move it to a pointed doc.
+9. **Files read often have a size budget.** The budget is in characters, because characters track tokens and line counts do not. Only `AGENTS.md`, `CODING_STANDARDS.md` and the doc of the optional `DesignPrinciplesFactory` have one. Each budget is a setting on the Factory class, so a repo's bakebook class can change it. An edit that takes a file over its budget fails `bake lint`, so it must cut text or move it to a pointed doc.
 10. **Cutting text is a step of the retro.** Debriefs record friction, so they add text reliably and remove it by luck. A line that is only unused gets in no run's way, so no run reports it: the retro has to look for it. The steps are in `src/bakelib/factories/_docs/retro.md`.
 11. **A file with no shared text is not managed.** A managed file that is one Editable block adds nothing. For such a file the Factory fixes only the path and the job, so that managed files can point to it and every kind of content has one home.
 
@@ -33,7 +33,7 @@ Studies of agent instruction files found that they grow and rarely shrink, and t
 
 A Factory slot is a part of the Factory that a variant class fills. `REQUIRED_SLOTS` in `core.py` lists them, and bakelib has one, the ticket tracker. A bakebook lists exactly one variant per slot in its bases, or it fails to start.
 
-`BaseFactory` and every variant inherit `FactoryPart`, which holds the seams with empty defaults, so a variant's override wins in any base order.
+`BaseFactory` and every variant inherit `FactoryPart`, which holds the seams with empty defaults, so a variant's override wins in any base order. A part no repo must have, such as `DesignPrinciplesFactory` or `ZervFlowFactory`, inherits `FactoryPart` too, sets no `factory_slot` and is left out of `REQUIRED_SLOTS`.
 
 | Slot           | Variant                       | Fills                                                                                                                                                                                                                                                          |
 | -------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -45,6 +45,7 @@ Each class has the files it manages, then the files and folders it leaves to the
 
 - Read `src/bakelib/factories/_docs/base-factory.md` before changing a file `BaseFactory` manages.
 - Read `src/bakelib/factories/_docs/tracker-factory.md` before changing a file the ticket tracker variant manages.
+- Read `src/bakelib/factories/_docs/design-principles-factory.md` before changing `DesignPrinciplesFactory` or the file it manages.
 - Read `src/bakelib/factories/_docs/retro.md` before changing the retro.
 
 Each managed file's entry has the same fields. In a parts table, Owner is who writes the part, Kind is fixed, patterned or editable, and Filled by names the Template hook and its seam, or the Editable block.

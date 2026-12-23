@@ -30,6 +30,7 @@ A Steering file directs an agent's work in this repo: `AGENTS.md`, which every c
 {% hook retro_read %}
 - **Route**: match each finding by its label to a row of the Steering map, or, when no row fits, to its home in "Which home for which content" below. Present the proposed edits for the maintainer's approval. Never add a second copy of a written rule: propose a lint step or a reworded line instead. A wrong managed line follows the fix order in the Maintenance rules. A rejected finding becomes an ADR only when it passes the three-part test.
 - **Prune**: read the whole `AGENTS.md`, every Steering file an approved edit touches, the docs of the code the spec changed (the module's README and the `docs/reference/` pages that name it), and the glossary entries and ADRs the spec touched. Propose cuts by the Maintenance rules. Check each glossary entry and ADR against the code and apply the `/domain-modeling` rules. A doubtful line needs no proof. A pointed file that no `Read` line names across a whole spec has a badly worded pointer or is not needed. The maintainer approves each cut.
+{% hook retro_prune %}
 - **Report**: apply the approved edits and cuts, then report beside the findings:
     - The size in characters of each file with a size budget (`AGENTS.md` and `CODING_STANDARDS.md`), before and after the edits.
     - Every managed file `bakefile.py` replaces with a staged copy (`ManagedFile.from_text`) or detaches (`.detach()`).
@@ -48,6 +49,7 @@ A Steering file directs an agent's work in this repo: `AGENTS.md`, which every c
 - A procedure only agents follow: `docs/agents/`.
 - What an agent must know on every run: `AGENTS.md`, as a fact or a pointer.
 - Work in progress (specs, tickets, research): the ticket tracker. It is temporary, so nothing outside it links into it: a doc that needs a finding from it states the finding itself.
+{% hook homes %}
 
 ## Steering map
 
