@@ -8,7 +8,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Annotated, Unpack, cast
+from typing import Annotated, ClassVar, Unpack, cast
 
 import typer
 
@@ -144,6 +144,8 @@ class _UpdateFlags:
 
 
 class _ToolsSpace(_LintSpace):
+    release_age_days: ClassVar[int | None] = None
+
     def _get_supported_platforms(self) -> set[PlatformType]:
         return {"macos"}
 

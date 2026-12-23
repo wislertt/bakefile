@@ -160,9 +160,12 @@ class GitHubActionsSpace(BaseSpace, CiVars):
         strict = bake_settings.ci and self.arbitre_online_strict
         self._arbitre("--online=strict" if strict else "--online")
 
+    def _action_min_age_days(self) -> int:
+        return ACTIONS_UP_MIN_AGE_DAYS if self.release_age_days is None else self.release_age_days
+
     def _actions_up(self):
         # Separate method for overriding - subclasses can customize the command
-        self.ctx.run(f"actions-up --yes --min-age {ACTIONS_UP_MIN_AGE_DAYS}")
+        self.ctx.run(f"actions-up --yes --min-age {self._action_min_age_days()}")
 
     def _get_action_pin_sources(self) -> list[Path]:
         return []
@@ -197,7 +200,7 @@ class GitHubActionsSpace(BaseSpace, CiVars):
         # through the context, so the step's row holds the output
         changed = bump_action_pins(
             sources,
-            min_age_days=ACTIONS_UP_MIN_AGE_DAYS,
+            min_age_days=self._action_min_age_days(),
             run=lambda command: self.ctx.run(shlex.join(command)),
         )
         for path in changed:

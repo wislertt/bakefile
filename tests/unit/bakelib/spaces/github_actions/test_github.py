@@ -193,9 +193,16 @@ class TestGitHubActionsSpace:
         assert "Would bump action pins in jobs, bakefile.py (dry run)" in err
         assert Path("bakefile.py").read_text() == OLD_JOB
 
+    @pytest.mark.parametrize(("release_age_days", "min_age"), [(None, 3), (0, 0), (1, 1), (7, 7)])
     def test_update_bumps_pin_sources_before_the_workflows(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        release_age_days: int | None,
+        min_age: int,
     ) -> None:
+        monkeypatch.setattr(RepoPinSources, "release_age_days", release_age_days)
         steps: list[str] = []
 
         def record(cmd: str, **_kwargs: object) -> None:
@@ -225,9 +232,9 @@ class TestGitHubActionsSpace:
             RepoPinSources().update(fast=2)
             RepoPinSources().post_update(fast=2)
 
-        assert steps[0] == "actions-up --min-age 3"
+        assert steps[0] == f"actions-up --min-age {min_age}"
         assert steps[1].endswith(" post-update -ff")
-        assert steps[2:] == ["actions-up --yes --min-age 3"]
+        assert steps[2:] == [f"actions-up --yes --min-age {min_age}"]
         assert Path("jobs/lint.yml").read_text() == NEW_JOB
         assert Path("bakefile.py").read_text() == f'JOB = """{NEW_JOB}"""\n'
         err = strip_ansi(capsys.readouterr().err)
