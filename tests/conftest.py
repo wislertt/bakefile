@@ -8,6 +8,7 @@ from tests.utils.cli import CaptureOutput, RunCli, run_cli
 from tests.utils.fixtures import (
     complex_vars_project,
     ctx_test_project,
+    default_sigint,
     disable_colors,
     disable_script_env_warning,
     empty_project_folder,
@@ -75,6 +76,7 @@ __all__ = [
     "auto_cleanup_keyring",
     "complex_vars_project",
     "ctx_test_project",
+    "default_sigint",
     "disable_colors",
     "disable_script_env_warning",
     "empty_project_folder",
