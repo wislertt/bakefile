@@ -99,7 +99,9 @@ def test_setup_dev_prints_a_row_per_step_in_phase_order_and_adds_a_passing_tally
     ("kwargs", "expected"),
     [
         ({"fast": 1}, ["pre", "project-a", "project-b"]),
-        ({"fast": 2}, ["pre", "project-a", "project-b"]),
+        pytest.param(
+            {"fast": 2}, ["pre", "project-a", "project-b"], id="fast=2 stops at the lowest tier"
+        ),
         ({"tier": ["platform"]}, ["platform-a"]),
         ({"tier": ["tools"]}, ["tools-anchor", "tools-a"]),
         ({"tier": ["platform", "project"]}, ["pre", "platform-a", "project-a", "project-b"]),
