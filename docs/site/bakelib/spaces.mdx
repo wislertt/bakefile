@@ -983,8 +983,10 @@ bake has no exemption option. Use the tool itself:
 
 mise refuses a config with `[settings]`, which the delay and `RustSpace` add, until it is trusted on that machine.
 
-- **bake's own mise commands** run without `mise trust` on a config whose only settings are the delay and `RustSpace`'s `idiomatic_version_file_enable_tools = ["rust"]`, and whose tools are plain versions, such as `uv = "latest"` or a list of them. bake trusts that config for the length of each command. This wins over `mise trust --ignore` and mise's paranoid mode.
-- **Any other config** needs `mise trust`, for bake too: one with another setting, another table such as `[env]` or `[tasks]`, a tool with options, or a template. Read the file, then run `mise trust` once in the folder.
+- **bake's own mise commands** run without `mise trust` on a config whose only settings are the delay and `RustSpace`'s `idiomatic_version_file_enable_tools = ["rust"]`, and whose tools are all published releases. Each version is `latest`, a version number such as `1.7.1`, Node's `lts`, or a list of these. Each tool is a name from mise's registry, such as `uv`, or an `aqua:`, `cargo:`, `npm:` or `pipx:` package. bake passes that trust to each mise command it runs. This wins over `mise trust --ignore` and mise's paranoid mode.
+- **Any other config** needs `mise trust`, for bake too: one with another setting, another table such as `[env]` or `[tasks]`, a tool with options, a tool from another source such as `github:`, another version such as a branch or `nightly`, or a template. Read the file, then run `mise trust` once in the folder.
+- **What the trust covers**: the folder's `mise.lock` too, which bake does not check. `mise install`, which a full `bake setup-dev` runs, records the trust permanently, so mise also trusts later edits to the config.
+- **Not a sandbox**: every bake command runs the repo's `bakefile.py`. Read a repo you do not trust before you run bake in it.
 - **mise by hand**: run `mise trust` once, whatever the config holds beside these settings. When `bake setup-dev` adds the delay and nothing but these settings needs trust, it says so.
 - **Tools behind a mise shim**: `uv`, `npm` or `bun` started through a shim is refused until the config is trusted, also when bake starts it. For a config bake trusts, a full `bake setup-dev` is not affected, since its `mise install` records the trust first. A run without the tools tier, such as `bake setup-dev -f` or the `release-age` step alone, needs `mise trust` before it.
 

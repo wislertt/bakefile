@@ -33,13 +33,22 @@ _MISE_TOOL_SPEC = re.compile(
     r"(?:@(?P<version>.*))?$"
 )
 
-_WORD = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
-_PLAIN_VERSION = re.compile(r"latest|lts|stable|beta|nightly(?:-[0-9-]+)?|v?[0-9][A-Za-z0-9_.+-]*")
-# asdf and vfox run a plugin's code; a path or git source may point into the repo
-_PLAIN_TOOL = re.compile(
-    rf"(?:(?:core|cargo|conda|dotnet|gem|npm|pipx):)?{_WORD}"
-    rf"|npm:@{_WORD}/{_WORD}"
-    rf"|(?:aqua|forgejo|github|gitlab|go|ubi):{_WORD}(?:/{_WORD})+"
+_PACKAGE = r"[A-Za-z0-9][A-Za-z0-9_-]*"
+_REPO = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
+# seven digits with no dot could be a commit, which a registry tool built by go accepts
+_NUMBER = r"[0-9]{1,6}(?:\.[0-9]+)*"
+_PYPI_NUMBER = rf"{_NUMBER}(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?"
+# the backend decides what a version means, so each has its own rule; any other is refused
+_PUBLISHED_RELEASES = tuple(
+    (re.compile(name), re.compile(version))
+    for name, version in (
+        (NODE, rf"latest|lts|{_NUMBER}"),
+        (_PACKAGE, rf"latest|{_NUMBER}"),
+        (rf"aqua:{_REPO}(?:/{_REPO})+", rf"latest|{_NUMBER}"),
+        (rf"cargo:{_PACKAGE}", rf"latest|{_NUMBER}"),
+        (rf"npm:(?:@{_PACKAGE}/)?{_PACKAGE}", rf"latest|{_NUMBER}"),
+        (rf"pipx:{_PACKAGE}", rf"latest|{_PYPI_NUMBER}"),
+    )
 )
 _RELEASE_AGE = re.compile(r"[A-Za-z0-9 :.+-]+")
 
@@ -63,7 +72,9 @@ def needs_trust_only_for_bake_settings(config: Path) -> bool:
         tables = tomllib.loads(config.read_text(encoding="utf-8"))
     except ValueError:
         return False
-    settings = tables.get("settings", {})
+    settings, tools = tables.get("settings", {}), tables.get("tools", {})
+    if not isinstance(settings, dict) or not isinstance(tools, dict):
+        return False
     allowed = {MISE_RELEASE_AGE, MISE_VERSION_FILE_TOOLS}
     if not tables.keys() <= {"tools", "settings"} or not settings or settings.keys() - allowed:
         return False
@@ -71,13 +82,14 @@ def needs_trust_only_for_bake_settings(config: Path) -> bool:
         return False
     if not _matches(_RELEASE_AGE, settings.get(MISE_RELEASE_AGE, "1d")):
         return False
-    return all(
-        _matches(_PLAIN_TOOL, name)
-        and all(
-            _matches(_PLAIN_VERSION, version)
-            for version in (versions if isinstance(versions, list) else [versions])
-        )
-        for name, versions in tables.get("tools", {}).items()
+    return all(_is_published_release(*tool) for tool in tools.items())
+
+
+def _is_published_release(name: str, versions: object) -> bool:
+    wanted = versions if isinstance(versions, list) else [versions]
+    return any(
+        _matches(tool, name) and all(_matches(release, version) for version in wanted)
+        for tool, release in _PUBLISHED_RELEASES
     )
 
 

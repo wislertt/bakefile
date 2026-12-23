@@ -1,5 +1,6 @@
 import json
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,7 @@ import typer
 from bake import Context, context
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.rust import RustSpace
-from bakelib.utils._mise import local_mise_tools
+from bakelib.utils._mise import local_mise_tools, mise_file_listing
 from tests.utils.runs import Run
 
 LISTING = "mise list --local --current --json"
@@ -20,6 +21,19 @@ CARGO_TOOLS = [
     "mise use 'cargo:cargo-sort'",
     "mise use 'cargo:cargo-tarpaulin'",
 ]
+# in the order mise prefers them
+CONFIGS = ("mise.local.toml", ".mise.toml", "mise.toml", ".config/mise.toml")
+RUST_KEYS = {"rust", "core:rust"}
+
+
+def _rust_config() -> Path | None:
+    for config in map(Path, CONFIGS):
+        if (
+            config.exists()
+            and RUST_KEYS & tomllib.loads(config.read_text()).get("tools", {}).keys()
+        ):
+            return config
+    return None
 
 
 class SubfolderSpace(RustSpace):
@@ -27,9 +41,12 @@ class SubfolderSpace(RustSpace):
 
 
 class FakeMise:
-    def __init__(self, pin_folder: str | None = None, *, refuses: bool = False) -> None:
+    def __init__(
+        self, pin_folder: str | None = None, *, refuses: bool = False, edits: bool = True
+    ) -> None:
         self.pin_folder = pin_folder
         self.refuses = refuses
+        self.edits = edits
         self.setting_on = False
         self.runs: list[Run] = []
 
@@ -37,6 +54,8 @@ class FakeMise:
         cwd = kwargs.get("cwd")
         self.runs.append(Run(cmd, cwd, env=kwargs.get("env")))
         self.setting_on |= cmd == ENABLE
+        if cmd.startswith("mise unuse --path ") and self.edits:
+            Path(cmd.split()[3]).write_text("")
         if cmd != LISTING:
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         if self.refuses:
@@ -45,9 +64,11 @@ class FakeMise:
             kwargs.get("env") or {}
         )
         pinned = reads_pins and self.pin_folder == (cwd or ".")
-        return subprocess.CompletedProcess(
-            cmd, 0, stdout=json.dumps({"rust": []} if pinned else {}), stderr=""
-        )
+        listed: dict[str, list[object]] = {"rust": []} if pinned else {}
+        # mise names only the file that wins, and calls core:rust rust
+        if (config := _rust_config()) is not None:
+            listed["rust"] = [{"source": {"type": "mise.toml", "path": str(config.absolute())}}]
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(listed), stderr="")
 
     @property
     def changes(self) -> list[Run]:
@@ -63,6 +84,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr("shutil.which", lambda name, *_, **__: f"/bin/{name}")
     for module in ("bakelib.utils._mise", "bakelib.spaces.rust.space"):
         monkeypatch.setattr(f"{module}.local_mise_tools", local_mise_tools)
+    monkeypatch.setattr("bakelib.spaces.rust.space.mise_file_listing", mise_file_listing)
     return tmp_path
 
 
@@ -160,39 +182,85 @@ def test_a_rust_latest_that_would_beat_the_pin_is_removed_first(
     _setup_dev(repo, RustSpace() if folder == "." else SubfolderSpace())
 
     ran = [run.cmd for run in mise.runs]
-    assert ran[:3] == [LISTING, UNUSE, ENABLE]
+    assert [cmd for cmd in ran if cmd != LISTING][:2] == [UNUSE, ENABLE]
     assert ran.count(UNUSE) == 1
     assert "mise use 'rust'" not in ran
     # a pin in a subfolder also goes back into mise.lock
     assert (mise.runs[-1] == Run("mise install rust", "rust")) is (folder == "rust")
 
 
+def test_a_rust_latest_is_removed_from_every_config_of_the_repo(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / ".config").mkdir()
+    for config in CONFIGS:
+        (repo / config).write_text('[tools]\n"core:rust" = "latest"\n')
+    (repo / "rust-toolchain.toml").write_text(PIN)
+    mise = _use(monkeypatch, FakeMise(pin_folder="."))
+
+    _setup_dev(repo, RustSpace())
+
+    assert [run.cmd for run in mise.runs if run.cmd.startswith("mise unuse")] == [
+        f"mise unuse --path {config} rust" for config in CONFIGS
+    ]
+
+
+@pytest.mark.parametrize("file", ["rust-toolchain.toml", ".tool-versions"])
+def test_a_rust_from_another_kind_of_file_stays(
+    file: str, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / ".tool-versions").write_text("rust latest\n")
+    (repo / "rust-toolchain.toml").write_text(PIN)
+    monkeypatch.setattr(
+        "bakelib.spaces.rust.space.mise_file_listing", lambda _ctx, _tool: Path(file)
+    )
+    mise = _use(monkeypatch, FakeMise(pin_folder="."))
+
+    _setup_dev(repo, RustSpace())
+
+    assert not [run.cmd for run in mise.runs if run.cmd.startswith("mise unuse")]
+
+
+def test_a_dry_run_shows_the_removal_once(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (repo / "mise.toml").write_text('[tools]\nrust = "latest"\n')
+    (repo / "rust-toolchain.toml").write_text(PIN)
+    mise = _use(monkeypatch, FakeMise(pin_folder=".", edits=False))
+
+    _setup_dev(repo, RustSpace())
+
+    assert [run.cmd for run in mise.runs].count(UNUSE) == 1
+
+
 @pytest.mark.parametrize(
-    ("entry", "shown"),
+    ("config", "entry", "shown"),
     [
-        ('"1.88.0"', "'1.88.0'"),
-        ('["latest", "1.88.0"]', "['latest', '1.88.0']"),
-        ('{ version = "latest", profile = "minimal" }', "'version': 'latest'"),
+        ("mise.toml", 'rust = "1.88.0"', "rust = '1.88.0'"),
+        ("mise.toml", 'rust = ["latest", "1.88.0"]', "rust = ['latest', '1.88.0']"),
+        ("mise.toml", 'rust = { version = "latest", profile = "minimal" }', "'version': 'latest'"),
+        ("mise.toml", '"core:rust" = "1.88.0"', "core:rust = '1.88.0'"),
+        ("mise.toml", 'rust = "latest"\n"core:rust" = "1.88.0"', "core:rust = '1.88.0'"),
+        ("mise.local.toml", 'rust = "1.88.0"', "rust = '1.88.0'"),
     ],
-    ids=["version", "list", "options"],
+    ids=["version", "list", "options", "core", "both-keys", "local-file"],
 )
 def test_another_rust_beside_the_pin_stops_before_any_change(
+    config: str,
     entry: str,
     shown: str,
     repo: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    (repo / "mise.toml").write_text(f"[tools]\nrust = {entry}\n")
+    (repo / config).write_text(f"[tools]\n{entry}\n")
     (repo / "rust" / "rust-toolchain.toml").write_text(PIN)
     mise = _use(monkeypatch, FakeMise(pin_folder="rust"))
 
     with pytest.raises(typer.Exit):
         _setup_dev(repo, SubfolderSpace())
 
-    assert [run.cmd for run in mise.runs] == [LISTING]
+    assert {run.cmd for run in mise.runs} == {LISTING}
     err = " ".join(strip_ansi(capsys.readouterr().err).split())
-    for part in ("mise.toml", shown, "rust/rust-toolchain.toml", "1.89.0"):
+    for part in (config, shown, "rust/rust-toolchain.toml", "1.89.0"):
         assert part in err
 
 
