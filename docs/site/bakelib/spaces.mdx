@@ -17,7 +17,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 
 ## Prebuilt spaces
 
-- `BaseSpace` - the shared tasks, plus managed content while the bakebook sets `bake_manage_content = True`: `oxfmt.config.ts` and `.gitignore`, the `mc` commands, the drift check in lint and the sync in setup-dev and update ([Managed content](/bakelib/managed-content))
+- `BaseSpace` - the shared tasks, plus managed content while the bakebook sets `bake_manage_content = True`: `oxfmt.config.ts`, `.gitignore` and `.worktreeinclude`, the `mc` commands, the drift check in lint and the sync in setup-dev and update ([Managed content](/bakelib/managed-content))
 - `PreCommitSpace` - the pre-commit hook tool: installs pre-commit, installs a hook script for every git stage the declared git hooks use, runs `pre-commit autoupdate` in update, and with managed content on manages `.pre-commit-config.yaml`. List it to get git hooks ([Git hooks](/bakelib/managed-content#git-hooks)); root bakebook only
 - `PythonSpace` - Python lint, test, and dev setup (ruff, ty, deptry, pytest)
 - `RustSpace` - Rust lint, tool setup, and update (cargo sort and fmt; clippy with `bake lint -s`; rustup, cargo)
@@ -97,7 +97,7 @@ Available commands:
 - `bake lint` - Run oxfmt, toml-sort, ruff format, ruff check, ty, deptry
 - `bake test` - Run pytest with coverage on `tests/unit/`; `-s` adds `tests/integration/`, `-a` adds `tests/e2e/` ([Test steps](#test-steps))
 - `bake test-integration`, `bake test-e2e`, `bake test-all` - Shortcuts for `bake test --tier integration`, `--tier e2e` and `-a` ([Test steps](#test-steps))
-- `bake clean` - Clean gitignored files, keeping git repositories and the default excludes (`.env`, `.scratch`, `.local`, `*.local`, `*.local.*`, `.worktrees`, `.claude/worktrees`). `bake clean -a` removes the default excludes too. Bake removes the venv it runs from last and exits right after, so on macOS and Linux a task that calls `clean()` stops there. Windows locks a running Python, so there a helper removes that venv once bake has exited and the task carries on.
+- `bake clean` - Clean gitignored files, keeping git repositories and the default excludes: the [local files](/bakelib/managed-content#local-files-in-new-worktrees) that new worktrees receive (`.env`, `.env.local`, `*.local.toml`, `*.local.md`, `fnox.local.toml`, `.claude/settings.local.json`), and `.scratch`, `.local`, `*.local`, `*.local.*`, `.worktrees` and `.claude/worktrees`. `bake clean -a` removes the default excludes too. Bake removes the venv it runs from last and exits right after, so on macOS and Linux a task that calls `clean()` stops there. Windows locks a running Python, so there a helper removes that venv once bake has exited and the task carries on.
 - `bake setup-dev` - Setup Python development environment
 - `bake tools` - List development tools
 - `bake update` - Upgrade dependencies (includes uv lock --upgrade)

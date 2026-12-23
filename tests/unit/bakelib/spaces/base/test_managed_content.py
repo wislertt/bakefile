@@ -891,6 +891,7 @@ class TestHookComposition:
         lock = tomllib.loads((project / "bake.lock").read_text())
         assert sorted(lock["managed-content"]) == [
             ".gitignore",
+            ".worktreeinclude",
             "left.ts",
             "oxfmt.config.ts",
             "right.ts",
@@ -911,6 +912,7 @@ class TestTemplates:
         [
             (".gitignore", "ignore", f"# {HEADER}"),
             (".dockerignore", "ignore", f"# {HEADER}"),
+            (".worktreeinclude", "ignore", f"# {HEADER}"),
             ("docs/adr/.gitkeep", "ignore", f"# {HEADER}"),
             ("config.yml", "fixed.yml", f"# {HEADER}"),
             ("config.ts", "v1.ts", f"// {HEADER}"),
@@ -2784,7 +2786,7 @@ class ManagedRenovateOnlySpace(RenovateSpace):
     bake_manage_content = True
 
 
-BASE_FILES = {".gitignore", "oxfmt.config.ts"}
+BASE_FILES = {".gitignore", ".worktreeinclude", "oxfmt.config.ts"}
 
 
 class TestGitHubActionsSplit:
@@ -3566,6 +3568,69 @@ class TestGitignoreLines:
         without_scratch = SPACE_LINES.replace(".scratch\n", "")
         text = (project / ".gitignore").read_text()
         assert text.endswith(f"{without_scratch}!.env.example\n\n{REPO_BLOCK}")
+
+
+class LocalFileSpace(ManagedSpace):
+    def _get_local_files(self) -> set[str]:
+        return super()._get_local_files() | {"sub/.env"}
+
+
+class TestWorktreeInclude:
+    def test_sync_writes_the_sorted_local_files_and_keeps_the_repo_block(
+        self, ctx: Context, project: Path
+    ) -> None:
+        include = project / ".worktreeinclude"
+        with ctx:
+            ManagedSpace().managed_content_sync()
+            written = include.read_text()
+            include.write_text(f"{written}certs/dev.pem\n")
+            ManagedSpace().managed_content_sync()
+
+        assert written == (
+            f"# {HEADER}\n\n"
+            "# Local files copied into new worktrees; to change them, override _get_local_files()\n"
+            "*.local.md\n*.local.toml\n.claude/settings.local.json\n.env\n.env.local\n"
+            "fnox.local.toml\n\n"
+            f"{REPO_BLOCK}"
+        )
+        assert include.read_text() == f"{written}certs/dev.pem\n"
+        assert _lock_entry(project, ".worktreeinclude")["editable"] == {"repo": "certs/dev.pem\n"}
+
+    def test_a_local_file_a_space_adds_is_kept_by_clean_and_copied(
+        self, ctx: Context, project: Path
+    ) -> None:
+        space = LocalFileSpace()
+        with ctx:
+            space.managed_content_sync()
+
+        assert "sub/.env" in space._get_default_exclude_patterns()
+        assert "sub/.env" in (project / ".worktreeinclude").read_text().splitlines()
+
+    def test_git_ignores_every_local_file_under_the_managed_gitignore(
+        self, ctx: Context, project: Path
+    ) -> None:
+        samples = {
+            ".env": ".env",
+            ".env.local": ".env.local",
+            "*.local.toml": "app.local.toml",
+            "*.local.md": "notes.local.md",
+            "fnox.local.toml": "fnox.local.toml",
+            ".claude/settings.local.json": ".claude/settings.local.json",
+        }
+        with ctx:
+            ManagedSpace().managed_content_sync()
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+
+        ignored = subprocess.run(
+            ["git", "-c", "core.excludesFile=", "check-ignore", "--no-index", *samples.values()],
+            cwd=project,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.splitlines()
+
+        assert samples.keys() == ManagedSpace()._get_local_files()
+        assert set(ignored) == set(samples.values())
 
 
 SHA_1 = "1" * 40

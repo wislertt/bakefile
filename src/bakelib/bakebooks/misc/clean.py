@@ -152,13 +152,23 @@ def list_git_clean_candidates(ctx: Context) -> str:
 
 
 class CleanUtils(Bakebook):
-    def _get_default_exclude_patterns(self) -> set[str]:
+    def _get_local_files(self) -> set[str]:
         return {
             ".env",
-            ".scratch",
+            ".env.local",
+            "*.local.toml",
+            "*.local.md",
+            # *.local.toml matches it too, but Orca copies only literal paths into a worktree
+            "fnox.local.toml",
+            ".claude/settings.local.json",
+        }
+
+    def _get_default_exclude_patterns(self) -> set[str]:
+        return self._get_local_files() | {
             ".local",
             "*.local",
             "*.local.*",
+            ".scratch",
             ".worktrees",
             ".claude/worktrees",
         }

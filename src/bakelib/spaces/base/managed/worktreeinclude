@@ -1,0 +1,7 @@
+
+# Local files copied into new worktrees; to change them, override _get_local_files()
+{{ bakefile.local_files_section }}
+
+# Your own entries go below
+{% editable repo %}
+{% endeditable %}

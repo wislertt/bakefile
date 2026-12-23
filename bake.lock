@@ -79,6 +79,10 @@ hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
 template = "bakelib.factories:gitkeep"
 hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
 
+[managed-content.".worktreeinclude"]
+template = "bakelib.spaces.base:worktreeinclude"
+hash = "sha256:7ca786d0842d479eb2e9c2a2d0bf24e268dc005b1a7db46ed2cc125d40649aa9"
+
 [managed-content."AGENTS.md"]
 template = "bakelib.factories:agents.md"
 hash = "sha256:8a4e17e3f464dc84b76321fe38f37aeff1effd21297cae695924d5f67dc67150"

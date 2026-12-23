@@ -1,6 +1,6 @@
 # Clean
 
-`bake clean` removes gitignored files, the `.venv` bake runs from included, except the default excludes (`.env`, `.scratch`, `.local`, `*.local`, `*.local.*` and the worktree folders); `bake clean --all` removes the default excludes too.
+`bake clean` removes gitignored files, the `.venv` bake runs from included, except the default excludes (the local files of `_get_local_files()`, such as `.env`, plus `.scratch`, `.local`, `*.local`, `*.local.*` and the worktree folders); `bake clean --all` removes the default excludes too.
 
 ## Sub-features
 

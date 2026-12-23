@@ -399,6 +399,20 @@ class TestListGitCleanCandidates:
 
 
 class TestCleanUtils:
+    def test_default_excludes_hold_the_clean_only_patterns_and_the_local_files(self) -> None:
+        excludes = CleanUtils()._get_default_exclude_patterns()
+
+        assert excludes >= {
+            ".env",
+            ".scratch",
+            ".local",
+            "*.local",
+            "*.local.*",
+            ".worktrees",
+            ".claude/worktrees",
+        }
+        assert excludes >= CleanUtils()._get_local_files()
+
     def test_clean_all_removes_every_candidate(self, mock_ctx: Context) -> None:
         with mock_ctx, patch.object(clean, "remove_git_clean_candidates") as remove:
             CleanUtils().clean(remove_all=True)
