@@ -21,7 +21,6 @@ def triggers_of(workflow: dict) -> set[str]:
     return {triggers} if isinstance(triggers, str) else set(triggers)
 
 
-# the depth before each character, outside string literals; None inside one
 def _depths(condition: str) -> list[int | None]:
     depths, depth, quoted = [], 0, False
     for char in condition:

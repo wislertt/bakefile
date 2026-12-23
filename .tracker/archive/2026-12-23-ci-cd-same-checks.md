@@ -2,3 +2,4 @@
 - **Navigation**: `tests/utils/shipped_workflows.py` loads every workflow snapshot and this repo's own workflows, for tests that check a rule across all of them.
 - **Automated checks**: the parity test skips `CACHE_KEY_PREFIX`, which holds `github.workflow` by the pattern in `docs/reference/ci-caching.md`, so ci and cd restore separate caches.
 - **Read**: `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `tests/README.md`, `docs/agents/steering.md`, `docs/agents/debrief.md`, `docs/reference/ci-caching.md`
+- **Information access**: `shared-semantic-release.yml` in zerv gives the same outputs (`new_release_published=false`, empty `new_release_version`, `is_valid_semantic_release=true`) for a run overtaken by a later merge and for a merge with nothing to release, so no `if:` on those outputs in `src/bakelib/spaces/github_actions/zerv_flow_jobs/cd-versioning.yml` can skip one and keep the other.

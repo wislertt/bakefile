@@ -183,6 +183,7 @@ The modules of `tests/utils/` whose use the name does not show:
 - `uv.py` - `synced` and `failed`: the result of a `uv sync` that names a script environment's Python, and of a uv command that fails, for a mocked `run_uv`
 - `startup_trace.py` - `run_traced`, `TracedRun` and `installed_command`: run an installed command with the startup trace on and read the trace
 - `startup_e2e.py` - The end-to-end startup harness: `sandbox`, `own_sandbox`, `run_cell`, `interrupt_cell`, the builders and environment-state helpers, `ubuntu_only`, the built wheel (`built_bakefile`, `build_bakefile`), the version pair helpers (`release_versions`, `last_release_wheel`, `wheel_version`, `build_release_wrappers`) and the wall time summary
+- `shipped_workflows.py` - `shipped_workflows`: every workflow snapshot and this repo's own workflows, parsed, for tests that check a rule across all of them. `top_level_split` and `unwrap` take an `if:` condition apart
 - `stepped.py` - What the stepped command tests share: the test Spaces (`SteppedSpace` with echo-only lint, setup-dev and update steps, `MarkerSpace` with `MarkerFirst`, `MarkerAfterStack` and the `BOTH_ORDERS` parametrisation for both base orders, `ManagedSpace` and `ManagedPythonSpace` (managed content on), `PlatformSpace`, `ConfiguredDvcSpace`), the readers of what a run printed (`commands_ran`, `step_rows`, `padded_step_rows`, `plain_text`), and `failing`, `invoke`, `standalone_bakefile` and `NoLive`
 
 ## Shared Fixtures

@@ -2083,6 +2083,10 @@ class BuildsWithCiDeploys(BakefileDeploys):
     ci_build = "with-deploys"
 
 
+class BuildsWithUnknownValue(PicksShippedPythonLib):
+    ci_build = "with_cd"  # ty: ignore[invalid-assignment]
+
+
 class BuildsInCdWithoutCiVersioning(PicksShippedPythonLib):
     zerv_flow = _without_ci_versioning()
 
@@ -2573,6 +2577,44 @@ class TestDeployJobs:
 
         assert "ci_build: 'always' renders the build job" in error
         assert "the picked zerv_flow has no .github/workflows/build.yml" in error
+
+    def test_an_unknown_ci_build_value_fails_naming_the_ones_allowed(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        error = sync_error(BuildsWithUnknownValue, tmp_path, capsys)
+
+        assert "ci_build is 'with_cd'; give one of ['with-cd', 'with-deploys', 'always']" in error
+
+    @pytest.mark.parametrize(
+        ("space_cls", "workflow", "way_out"),
+        [
+            (BakefileDeploys, CD, "(delete the written job)"),
+            (CiDeployOnEveryPr, CI, "(delete the written job)"),
+            (
+                BuildsOnEveryCiRun,
+                CI,
+                '(delete the written job, or set `ci_build = "with-deploys"`)',
+            ),
+        ],
+    )
+    def test_a_written_build_job_beside_the_generated_one_fails_with_the_way_out(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        space_cls: type[BaseSpace],
+        workflow: str,
+        way_out: str,
+    ) -> None:
+        _sync(space_cls, tmp_path)
+        path = tmp_path / workflow
+        path.write_text(path.read_text() + "    build:\n        uses: a.yml\n")
+
+        capsys.readouterr()
+
+        err = sync_error(space_cls, tmp_path, capsys, records_edits=True)
+
+        assert "job 'build' is written in the editable block" in err
+        assert way_out in err
 
     def test_a_kind_without_build_yml_skips_the_deploys_that_download_dist(
         self, tmp_path: Path

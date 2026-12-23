@@ -238,6 +238,13 @@ def by_workflow(deploys: list[DeployJob]) -> dict[DeployWorkflow, list[DeployJob
     return grouped
 
 
+def downloading_dist(
+    deploys: list[DeployJob], registry_jobs: Mapping[str, RegistryJob]
+) -> list[DeployJob]:
+    # an unknown Registry is left for deploy_jobs to reject
+    return [d for d in deploys if d.registry in registry_jobs and registry_jobs[d.registry].dist]
+
+
 def _build_job(gating: list[DeployJob]) -> str:
     whens = [deploy.when for deploy in gating]
     build_needs, build_if = [VERSIONING_JOB], ""
@@ -468,7 +475,7 @@ def deploy_jobs(
     event_unit: str | None = None,
 ) -> list[tuple[str, str]]:
     _reject_invalid_deploy_jobs(workflow, deploys, declared, registry_jobs)
-    downloading = [deploy for deploy in deploys if registry_jobs[deploy.registry].dist]
+    downloading = downloading_dist(deploys, registry_jobs)
     if VERSIONING_JOB not in declared:
         _reject_missing_versioning(workflow, deploys, registry_jobs, build_always=build_always)
     # an always-on build runs whether or not a deploy job does; else only for a job that needs it

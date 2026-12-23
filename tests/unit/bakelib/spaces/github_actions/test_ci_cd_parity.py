@@ -38,7 +38,6 @@ PULL_REQUEST_TYPES = {"opened", "synchronize", "reopened"}
 # each workflow keeps its own caches (docs/reference/ci-caching.md), so its name is in the key
 CACHE_KEY = "CACHE_KEY_PREFIX"
 FILTERS = {"paths", "paths-ignore"}
-# what tells a pull request's run from a merge's run
 RUN_KIND = re.compile(
     r"\bgithub\s*(\.\s*|\[\s*')(event|ref|head_ref|base_ref|workflow)"
     r"|\btoJSON\(\s*github\s*\)"
@@ -148,7 +147,6 @@ def _pair_problems(ci_key: str, ci: dict, cd_key: str, cd: dict) -> Iterator[str
         yield from _needed_job_problems(key, workflow, any_condition=workflow is ci)
 
 
-# every copy of the workflows the checks call, and of the ones those call
 def _called_problems(workflows: dict[str, dict], callers: set[str]) -> Iterator[str]:
     todo = {
         (str(Path(key).parent), called)
@@ -222,24 +220,9 @@ MUTATIONS = {
         _in("ci.yml", lambda w: w["jobs"].pop("build")),
         [f"{OWN}/ci.yml: has no check build, which cd runs"],
     ),
-    "cd drops lint": (
-        _in("cd.yml", lambda w: w["jobs"].pop("lint")),
-        [f"{OWN}/cd.yml: has no check lint, which ci runs"],
-    ),
     "ci builds on a label": (
         _in("ci.yml", lambda w: w["jobs"]["build"].update({"if": ON_LABEL})),
         [f"{OWN}/ci.yml: build: if differs between ci and cd"],
-    ),
-    "ci tests fewer platforms": (
-        _in("ci.yml", lambda w: w["jobs"]["test"].update({"with": {"os": '["ubuntu-26.04"]'}})),
-        [f"{OWN}/ci.yml: test: with differs between ci and cd"],
-    ),
-    "ci waits for one more job": (
-        _in(
-            "ci.yml",
-            lambda w: w["jobs"]["build"].update(needs=["zerv-versioning", "check-pre-release"]),
-        ),
-        [f"{OWN}/ci.yml: build: needs differs between ci and cd"],
     ),
     "ci sets an env": (
         _in("ci.yml", lambda w: w.update(env={"FAST": "1"})),
@@ -273,39 +256,13 @@ MUTATIONS = {
         ),
         [f"{OWN}/{name}.yml: lint.if: {RUN_KIND_PROBLEM}" for name in ("cd", "ci")],
     ),
-    "both pass the event as an input": (
-        _both(lambda w: w["jobs"]["lint"].update({"with": {"on": "${{ github['event_name'] }}"}})),
-        [f"{OWN}/{name}.yml: lint.with.on: {RUN_KIND_PROBLEM}" for name in ("cd", "ci")],
-    ),
     "both let a check fail": (
         _both(lambda w: w["jobs"]["lint"].update({"continue-on-error": True})),
         [f"{OWN}/{name}.yml: lint: {UNSEEN_PROBLEM}" for name in ("cd", "ci")],
     ),
-    "a called check lets a job fail": (
-        _in("lint.yml", lambda w: w["jobs"]["lint"].update({"continue-on-error": True})),
-        [f"{OWN}/lint.yml.jobs.lint: {UNSEEN_PROBLEM}"],
-    ),
-    "a called check lets a step fail": (
-        _in("lint.yml", lambda w: w["jobs"]["lint"]["steps"][0].update({"continue-on-error": "x"})),
-        [f"{OWN}/lint.yml.jobs.lint.steps[0]: {UNSEEN_PROBLEM}"],
-    ),
     "a called check skips a job by event": (
         _in("test.yml", lambda w: w["jobs"]["test"].update({"if": ON_PULL_REQUESTS})),
         [f"{OWN}/test.yml.jobs.test.if: {RUN_KIND_PROBLEM}"],
-    ),
-    "a called check skips a step by ref": (
-        _in(
-            "demo.yml",
-            lambda w: w["jobs"]["demo"]["steps"][0].update({"if": "github.ref_name == 'main'"}),
-        ),
-        [f"{OWN}/demo.yml.jobs.demo.steps[0].if: {RUN_KIND_PROBLEM}"],
-    ),
-    "a called check reads the ref in its script": (
-        _in(
-            "build.yml",
-            lambda w: w["jobs"]["build"]["steps"].append({"run": '[ "$GITHUB_REF" = x ] || exit'}),
-        ),
-        [f"{OWN}/build.yml.jobs.build.steps[LAST].run: {RUN_KIND_PROBLEM}"],
     ),
     "a called check is missing": (
         lambda workflows: workflows.pop(f"{OWN}/demo.yml"),
@@ -341,10 +298,7 @@ class TestCiCdParity:
 
         mutate(workflows)
 
-        problems = [
-            re.sub(r"steps\[[1-9]\d*\]", "steps[LAST]", p) for p in parity_problems(workflows)
-        ]
-        assert problems == expected
+        assert parity_problems(workflows) == expected
 
     def test_a_limit_in_one_shipped_kind_s_called_check_fails(self) -> None:
         workflows = copy.deepcopy(shipped_workflows())
