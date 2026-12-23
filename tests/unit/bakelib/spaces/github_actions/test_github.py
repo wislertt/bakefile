@@ -10,6 +10,7 @@ from bake import Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
+from bake.utils.settings import bake_settings
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.github_actions.space import GitHubActionsSpace
@@ -68,6 +69,10 @@ def _mise_tools_run(tools: list[str], calls: list[tuple[str, dict[str, object]]]
     return capture_run
 
 
+class OutageSpace(GitHubActionsSpace):
+    arbitre_online_strict = False
+
+
 class TestGitHubActionsSpace:
     def test_get_mise_tools_includes_github_tools(self) -> None:
         github_actions_space = GitHubActionsSpace()
@@ -95,14 +100,27 @@ class TestGitHubActionsSpace:
         assert "arbitre --profile pedantic\n" in captured.err
         assert "--online" not in captured.err
 
-    def test_lint_slow_runs_arbitre_online(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    @pytest.mark.parametrize(
+        ("space", "ci", "flag"),
+        [
+            pytest.param(GitHubActionsSpace, False, "--online", id="local"),
+            pytest.param(GitHubActionsSpace, True, "--online=strict", id="ci"),
+            pytest.param(OutageSpace, True, "--online", id="ci-strict-off"),
+        ],
+    )
+    def test_lint_slow_fails_on_skipped_lookups_only_in_ci(
+        self,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        space: type[GitHubActionsSpace],
+        ci: bool,
+        flag: str,
     ) -> None:
-        github_actions_space = GitHubActionsSpace()
+        monkeypatch.setattr(bake_settings, "ci", ci)
         with mock_ctx:
-            github_actions_space.lint(slow=1)
-        captured = capsys.readouterr()
-        assert "arbitre --profile pedantic --online" in captured.err
+            space().lint(slow=1)
+        assert f"arbitre --profile pedantic {flag}\n" in capsys.readouterr().err
 
     def test_lint_leaves_profile_to_config_when_unset(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
