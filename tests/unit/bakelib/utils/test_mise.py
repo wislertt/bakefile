@@ -260,137 +260,139 @@ def test_a_rejected_lock_that_another_mise_lock_completes_passes(
     assert lock.read_text() == complete
 
 
-class TestOnlyPlainToolsAreTrusted:
+ACCEPTED_TOOLS: dict[str, list[object]] = {
+    "uv": ["latest", "1", "1.7", "1.7.1", ["1.7", "latest"]],
+    "bitwarden-secrets-manager": ["latest"],
+    "node": ["latest", "lts", "24", "24.1.0", ["lts", "22"]],
+    "aqua:cargo-bins/cargo-binstall": ["latest", "1.15.7"],
+    "aqua:kubernetes/kubernetes/kubectl": ["latest"],
+    "cargo:cargo-audit": ["latest", "0.22", "0.22.1"],
+    "npm:oxfmt": ["latest", "1", "1.2.3"],
+    "npm:@antfu/ni": ["latest", "1.2.3"],
+    "pipx:pre-commit": ["latest", "4.5.1", "4.6.0rc1"],
+    "pipx:bakefile": ["latest", "0.0.141", "0.0.141b6.post4", "0.0.141a1.dev2"],
+}
+REFUSED_VERSIONS: dict[str, list[object]] = {
+    "uv": [
+        "0a1b2c3d4e5f",
+        "1234567",
+        "1.2.3-0.20260101000000-0a1b2c3d4e5f",
+        "1.2.3-rc.1",
+        "v1.2.3",
+        "lts",
+        "stable",
+        "beta",
+        "nightly",
+        "main",
+        "system",
+        "path:./evil",
+        "path:/tmp/evil",
+        "PATH:./evil",
+        " path:./evil",
+        "1.2.3 path:./evil",
+        "ref:main",
+        "ref-main",
+        "rev:abc123",
+        "tag:v1",
+        "branch:main",
+        "prefix:1.2",
+        "sub-1:latest",
+        "file:evil",
+        "https://example.invalid/x",
+        "./evil",
+        "../evil",
+        "/tmp/evil",
+        "~/evil",
+        "1/../../evil",
+        "1\\evil",
+        "latest\n",
+        "-1",
+        "1.",
+        "\u0661.2",
+        "",
+        1,
+        True,
+        {"version": "latest"},
+        ["1.7", "path:./evil"],
+        [["1.7"]],
+    ],
+    "node": ["ref:main", "lts/jod", "nightly"],
+    "aqua:owner/tool": ["0a1b2c3d4e5f", "main", "1.2.3/../evil"],
+    "cargo:cargo-audit": ["0a1b2c3d4e5f", "rev:abc123", "branch:main", "HEAD"],
+    "npm:evil": ["1.tgz", "1.2.3-x.tgz", "1.tar", "1.tar.gz", "next", "owner/repo", "file:evil"],
+    "pipx:evil": ["1.zip", "1.0.whl", "1.0.tar.gz", "1.0+x.tgz", "1.0/x", "1.0 @ file:x"],
+}
+REFUSED_TOOLS = [
+    "go:github.com/owner/tool",
+    "go:evil.example/x/y",
+    "go:./evil",
+    "go:github.com/../evil",
+    "asdf:owner/plugin",
+    "asdf:https://example.invalid/x",
+    "vfox:owner/plugin",
+    "vfox:https://example.invalid/x",
+    "http:tool",
+    "s3:tool",
+    "spm:owner/tool",
+    "github:owner/tool",
+    "github:owner/..",
+    "gitlab:group/tool",
+    "forgejo:owner/tool",
+    "ubi:owner/tool",
+    "conda:graphviz",
+    "dotnet:csharpier",
+    "gem:rubocop",
+    "gem:./evil.gem",
+    "core:node",
+    "nosuch:tool",
+    "npm:./evil",
+    "npm:evil.tgz",
+    "npm:file:evil",
+    "npm:owner/repo",
+    "npm:@owner/..",
+    "npm:git+https://example.invalid/x",
+    "npm:https://example.invalid/x.tgz",
+    "pipx:./evil",
+    "pipx:evil.whl",
+    "pipx:owner/repo",
+    "pipx:git+https://example.invalid/x",
+    "cargo:https://example.invalid/x",
+    "cargo:owner/repo",
+    "aqua:owner",
+    "aqua:owner/..",
+    "uv[postinstall=evil]",
+    "./evil",
+    "../evil",
+    "/tmp/evil",
+    "-evil",
+    "uv\n",
+    "",
+]
+
+
+class TestOnlyPublishedReleasesAreTrusted:
     SETTINGS = '[settings]\nminimum_release_age = "1d"\n'
 
     def _trusts(self, tmp_path: Path, name: str, version: object) -> bool:
         config = tmp_path / "mise.toml"
         # a JSON string, list, number or boolean is also a TOML one
-        tool = f"{json.dumps(name)} = {json.dumps(version)}"
-        config.write_text(f"{self.SETTINGS}[tools]\n{tool}\n", encoding="utf-8")
+        value = json.dumps(version).replace('": ', '" = ')
+        config.write_text(f"{self.SETTINGS}[tools]\n{json.dumps(name)} = {value}\n")
         return needs_trust_only_for_bake_settings(config)
 
     @pytest.mark.parametrize(
-        "version",
+        ("name", "version", "trusted"),
         [
-            "latest",
-            "lts",
-            "stable",
-            "beta",
-            "nightly",
-            "nightly-2026-12-01",
-            "1",
-            "1.7.1",
-            "v1.2.3",
-            "1.2.3-rc.1+build_5",
-            ["1.7", "latest"],
+            *((name, v, True) for name, versions in ACCEPTED_TOOLS.items() for v in versions),
+            *((name, v, False) for name, versions in REFUSED_VERSIONS.items() for v in versions),
+            *((name, "latest", False) for name in REFUSED_TOOLS),
         ],
         ids=repr,
     )
-    def test_a_plain_version_is_trusted(self, version: object, tmp_path: Path) -> None:
-        assert self._trusts(tmp_path, "uv", version)
-
-    @pytest.mark.parametrize(
-        "version",
-        [
-            "path:./evil",
-            "path:/tmp/evil",
-            "PATH:./evil",
-            " path:./evil",
-            "1.2.3 path:./evil",
-            "ref:main",
-            "rev:abc123",
-            "tag:v1",
-            "branch:main",
-            "prefix:1.2",
-            "sub-1:latest",
-            "file:evil",
-            "https://example.invalid/x",
-            "./evil",
-            "../evil",
-            "/tmp/evil",
-            "~/evil",
-            "1/../../evil",
-            "1\\evil",
-            "main",
-            "system",
-            "latest\n",
-            "-1",
-            "\u0661.2",
-            "",
-            1,
-            True,
-            ["1.7", "path:./evil"],
-            [["1.7"]],
-        ],
-        ids=repr,
-    )
-    def test_any_other_version_is_refused(self, version: object, tmp_path: Path) -> None:
-        assert not self._trusts(tmp_path, "uv", version)
-
-    @pytest.mark.parametrize(
-        "name",
-        [
-            "uv",
-            "bitwarden-secrets-manager",
-            "core:node",
-            "aqua:cargo-bins/cargo-binstall",
-            "aqua:kubernetes/kubernetes/kubectl",
-            "github:BurntSushi/ripgrep",
-            "gitlab:group/tool",
-            "forgejo:owner/tool",
-            "ubi:owner/tool",
-            "cargo:cargo-audit",
-            "conda:graphviz",
-            "dotnet:csharpier",
-            "gem:rubocop",
-            "npm:oxfmt",
-            "npm:@antfu/ni",
-            "pipx:pre-commit",
-            "go:github.com/owner/tool/cmd/tool",
-        ],
-    )
-    def test_a_tool_from_a_registry_or_a_release_is_trusted(
-        self, name: str, tmp_path: Path
+    def test_a_tool_is_trusted_only_as_a_published_release(
+        self, name: str, version: object, trusted: bool, tmp_path: Path
     ) -> None:
-        assert self._trusts(tmp_path, name, "latest")
-
-    @pytest.mark.parametrize(
-        "name",
-        [
-            "asdf:owner/plugin",
-            "asdf:https://example.invalid/x",
-            "vfox:owner/plugin",
-            "vfox:https://example.invalid/x",
-            "http:tool",
-            "s3:tool",
-            "spm:owner/tool",
-            "nosuch:tool",
-            "npm:./evil",
-            "npm:file:evil",
-            "npm:owner/repo",
-            "npm:git+https://example.invalid/x",
-            "pipx:./evil",
-            "pipx:owner/repo",
-            "pipx:git+https://example.invalid/x",
-            "cargo:https://example.invalid/x",
-            "cargo:owner/repo",
-            "gem:./evil.gem",
-            "go:./evil",
-            "go:github.com/../evil",
-            "github:owner/..",
-            "aqua:owner",
-            "./evil",
-            "../evil",
-            "/tmp/evil",
-            "-evil",
-            "uv\n",
-            "",
-        ],
-        ids=repr,
-    )
-    def test_any_other_tool_is_refused(self, name: str, tmp_path: Path) -> None:
-        assert not self._trusts(tmp_path, name, "latest")
+        assert self._trusts(tmp_path, name, version) is trusted
 
     @pytest.mark.parametrize(
         ("age", "trusted"),
