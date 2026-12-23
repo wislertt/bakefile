@@ -1,0 +1,3 @@
+- **Navigation**: `apply-migrations` installs mise tools too, through `MigratePrettierConfig` (`src/bakelib/spaces/base/_shipped_migrations.py`), `MoveToArbitre` (`src/bakelib/spaces/github_actions/space.py`) and `_lock_subfolder_pin` (`src/bakelib/spaces/rust/space.py`), so it holds the machine lock `mise` like `mise-tools` and `mise-upgrade`.
+- **Navigation**: `release-age` in `src/bakelib/spaces/base/_tools.py` runs `mise lock`, which writes `mise.lock` but installs nothing, and holds no machine lock.
+- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `src/bakelib/spaces/README.md`, `tests/README.md`

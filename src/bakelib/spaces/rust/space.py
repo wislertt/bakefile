@@ -15,11 +15,10 @@ from bakelib.spaces.base import (
     CiStep,
     LintSteps,
     Migration,
-    SetupDevSteps,
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.steps import RUSTUP_MACHINE_LOCK, CiWorkflow
+from bakelib.spaces.base.steps import MISE_MACHINE_LOCK, CiWorkflow
 from bakelib.utils._mise import (
     RUST,
     add_missing_mise_tools,
@@ -364,14 +363,6 @@ class RustSpace(BaseSpace):
             ),
         ]
 
-    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
-        # rustup races on a concurrent run in another bake process
-        return (
-            super()
-            ._get_setup_dev_steps(**options)
-            .replace("mise-tools", machine_lock=RUSTUP_MACHINE_LOCK)
-        )
-
     def _update_rustup(self) -> None:
         run_rustup_update(self._rust_run, dry_run=self.ctx.dry_run)
         # rust-version-check compares with stable, which a pinned repo's setup-dev leaves out
@@ -463,7 +454,6 @@ class RustSpace(BaseSpace):
         steps = (
             super()
             ._get_update_steps(**options)
-            .replace("mise-upgrade", machine_lock=RUSTUP_MACHINE_LOCK)
             .replace("apply-migrations", run=self._migrate_after_update)
             .add(
                 {
@@ -472,7 +462,8 @@ class RustSpace(BaseSpace):
                         self._update_rustup,
                         tier="tools",
                         at="tools",
-                        machine_lock=RUSTUP_MACHINE_LOCK,
+                        # mise installs Rust through rustup, and rustup races on a concurrent run
+                        machine_lock=MISE_MACHINE_LOCK,
                     ),
                     "cargo-update": project(lambda: self._rust_run("cargo update")),
                     "rust-version-check": project(

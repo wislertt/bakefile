@@ -745,13 +745,14 @@ def test_check_setup_dev_lints_every_tier(real_ctx: Context, capsys: pytest.Capt
 ALONE = (False, False, None)
 PARALLEL = (True, False, None)
 BREW = (False, False, "brew")
+MISE = (False, False, "mise")
 BASE_STEPS = {
-    "apply-migrations": ("project", "pre", *ALONE),
+    "apply-migrations": ("project", "pre", *MISE),
     "brew-update": ("platform", "platform", *BREW),
     "brew-upgrade": ("platform", "platform", False, True, "brew"),
     "brew-cleanup": ("platform", "platform", *BREW),
     "mise": ("platform", "platform", *BREW),
-    "mise-tools": ("tools", "tools", *ALONE),
+    "mise-tools": ("tools", "tools", *MISE),
     "clean": ("project", "project", *ALONE),
     "install-dependencies": ("project", "project", *PARALLEL),
 }
@@ -764,7 +765,7 @@ MANAGED_STEPS = {**BASE_STEPS, "managed-content-sync": ("project", "pre", *ALONE
         (BaseSpace, BASE_STEPS),
         (ManagedSpace, MANAGED_STEPS),
         (PythonSpace, {**BASE_STEPS, "uv-python-install": ("tools", "tools", *PARALLEL)}),
-        (RustSpace, {**BASE_STEPS, "mise-tools": ("tools", "tools", False, False, "rustup")}),
+        (RustSpace, BASE_STEPS),
         (SubmodulesSpace, {**BASE_STEPS, "submodules-sync": ("tools", "tools", *PARALLEL)}),
         (NpmSpace, BASE_STEPS),
         (GitHubActionsSpace, BASE_STEPS),
@@ -806,13 +807,13 @@ def test_built_in_setup_dev_steps_match_the_audit(
 SETUP_DEV_PLAN = [
     "TIERS ● project ● tools ● platform",
     "PHASE STEP TIER WAITS FOR LOCK SELECTED HELP",
-    "pre apply-migrations project - - yes Apply the pending Migrations",
+    "pre apply-migrations project - mise yes Apply the pending Migrations",
     "managed-content-sync project - - yes Write the managed files from their templates",
     "platform brew-update platform - brew yes",
     "brew-upgrade platform - brew yes",
     "brew-cleanup platform - brew yes",
     "mise platform - brew yes",
-    "tools mise-tools tools - rustup yes",
+    "tools mise-tools tools - mise yes",
     "┌ uv-python-install tools - - yes",
     "└ submodules-sync tools - - yes Check out the git submodules at their pinned commits",
     "project clean project - - yes Remove gitignored files but the default excludes",

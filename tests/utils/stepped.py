@@ -8,11 +8,13 @@ from unittest.mock import PropertyMock, patch
 
 import pytest
 import typer
+from filelock import FileLock, Timeout
 from rich.text import Text
 from typer.main import get_command_name
 from typer.testing import CliRunner, Result
 
 from bake import Bakebook, Context, Steps
+from bake.steps import machine_lock as machine_lock_module
 from bake.steps.steps import StepFunction
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
@@ -393,3 +395,17 @@ class ConfiguredDvcSpace(DvcSpace, PreCommitSpace):
     bake_manage_content = True
     dvc_remote_name = "origin"
     dvc_remote_url = "s3://test-bucket/path"
+
+
+def is_machine_lock_held(name: str) -> bool:
+    lock = FileLock(
+        machine_lock_module.machine_locks_dir() / f"{name}.lock",
+        preserve_lock_file=True,
+        fallback_to_soft=False,
+    )
+    try:
+        lock.acquire(timeout=0)
+    except Timeout:
+        return True
+    lock.release()
+    return False
