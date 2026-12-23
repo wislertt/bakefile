@@ -6,6 +6,7 @@ import pytest
 
 from bake import context
 from bake.utils.settings import bake_settings
+from bakefile import bakebook
 from bakelib.spaces.python.space import PythonSpace
 from tests.utils.misc import write_pyproject
 
@@ -83,3 +84,69 @@ def test_deptry_skips_an_untracked_file_but_not_a_tracked_file_it_prefixes(
     assert result.returncode == 1
     assert "'requests'" in output
     assert "'numpy'" not in output
+
+
+@pytest.mark.parametrize("subcommand", ["format", "check"])
+def test_ruff_skips_untracked_files_and_keeps_the_pyproject_excludes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subcommand: str
+) -> None:
+    bad = "import os\nx=1\n"
+    drafts = ["new.py", "new dir/a.py", "pkg/[new].py", "a,b.py", "w{z}.py", "!x.py", "-s.py"]
+    if sys.platform != "win32":
+        drafts += ["b\\sl.py", "s*.py"]
+    skipped = ["excluded/a.py", "extended/a.py"]
+    checked = ["pkg/new.py", "sxx.py"]
+    files = dict.fromkeys([*drafts, *skipped, *checked], bad)
+    _project(tmp_path, monkeypatch, files, tracked=[*skipped, *checked])
+    with (tmp_path / "pyproject.toml").open("a", encoding="utf-8") as file:
+        file.write('[tool.ruff]\nexclude = ["excluded"]\nextend-exclude = ["extended"]\n')
+
+    with context(chdir=tmp_path):
+        space = PythonSpace()
+        args = space._ruff_format_args() if subcommand == "format" else space._ruff_check_args()
+    result = _run_tool(tmp_path, "ruff", [subcommand, *args])
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    fixed = {name for name in files if (tmp_path / name).read_text(encoding="utf-8") != bad}
+    assert fixed == set(checked)
+
+
+def _complexipy_project(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    nested = "".join(f"{'    ' * depth}if a > {depth}:\n" for depth in range(1, 8))
+    too_complex = f"def f(a):\n{nested}{'    ' * 8}return 1\n"
+    drafts = ["new.py", "src/é.py", "src/my file.py", "src/new dir/a.py", "src/pkg/[n].py"]
+    tracked = ["src/a.py", "src/pkg/n.py", "src/my-file.py", "src/gone.py", "src/generated/a.py"]
+    _project(project, monkeypatch, dict.fromkeys([*drafts, *tracked], too_complex), tracked)
+    (project / "src/gone.py").unlink()
+    with (project / "pyproject.toml").open("a", encoding="utf-8") as file:
+        file.write('[tool.complexipy]\nexclude = ["src/generated/**"]\n')
+
+
+def test_complexipy_reads_every_tracked_file_and_keeps_the_pyproject_excludes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _complexipy_project(tmp_path, monkeypatch)
+
+    with context(chdir=tmp_path):
+        args = bakebook._complexipy_args()
+    result = _run_tool(tmp_path, "complexipy", ["--plain", *args])
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert "gone.py" not in output
+    reported = {line.split(".py:")[0] + ".py" for line in result.stdout.splitlines() if line}
+    assert {name.replace("\\", "/") for name in reported} == {
+        "src/a.py",
+        "src/pkg/n.py",
+        "src/my-file.py",
+    }
+
+
+def test_complexipy_reads_the_src_folder_outside_pre_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _complexipy_project(tmp_path, monkeypatch)
+    monkeypatch.setattr(bake_settings, "pre_commit", False)
+
+    with context(chdir=tmp_path):
+        assert bakebook._complexipy_args() == ["src", "--failed"]

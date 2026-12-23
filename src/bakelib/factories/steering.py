@@ -32,7 +32,8 @@ DEBRIEF_LABELS = {
     "Information access": "access to logs or a service",
     _STALE_STEERING: "fix the wrong or outdated line",
     "Human correction": (
-        "the label it reveals, from a maintainer's review comment or correction in chat"
+        "the label it reveals, from a maintainer's review comment or correction in chat. "
+        "A reviewer agent's finding takes the label of its fix instead"
     ),
     "Repeated work": (
         "a bake command, else a skill, else a doc behind a pointer. Report the steps the run "

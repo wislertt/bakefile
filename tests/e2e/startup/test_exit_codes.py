@@ -49,6 +49,7 @@ def test_a_failing_task_exit_code_passes_through_in_one_process(
     assert run.roles == {"first"}
 
 
+@pytest.mark.usefixtures("default_sigint")
 @posix_only
 def test_ctrl_c_exits_130_through_re_invocation(sandbox: StartupSandbox, project: Path) -> None:
     run = interrupt_cell(["bake", "sleepy"], cwd=project, sandbox=sandbox, ready="sleepy is ready")
@@ -59,6 +60,7 @@ def test_ctrl_c_exits_130_through_re_invocation(sandbox: StartupSandbox, project
     assert "Re-syncing" not in run.result.stderr
 
 
+@pytest.mark.usefixtures("default_sigint")
 @ubuntu_only
 @posix_only
 def test_ctrl_c_exits_130_in_one_process(sandbox: StartupSandbox, project: Path) -> None:

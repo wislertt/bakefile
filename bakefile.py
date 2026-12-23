@@ -222,12 +222,31 @@ class MyBakebook(
                 {
                     "locked-pins": LintStep(self._guard_locked_pins, at="check", parallel=True),
                     # SonarCloud's cognitive complexity limit (python:S3776), caught before the PR
-                    "complexipy": self._command_lint_step(
-                        "uv run complexipy src --failed", at="check", tier="fast", parallel=True
+                    "complexipy": LintStep(
+                        self._run_complexipy, at="check", tier="fast", parallel=True
                     ),
                 }
             )
         )
+
+    def _run_complexipy(self) -> None:
+        self.ctx.run(["uv", "run", "complexipy", *self._complexipy_args()])
+
+    def _complexipy_args(self) -> list[str]:
+        if not self._untracked_paths():
+            return ["src", "--failed"]
+        listed = self.ctx.run(
+            ["git", "ls-files", "-z", "--", "src/*.py"],
+            stream=False,
+            dry_run=False,
+            echo=False,
+            capture_output=True,
+            clean_capture_output=False,
+        )
+        # git still lists a tracked file deleted from disk
+        tracked = [path for path in listed.stdout.split("\0") if Path(path).is_file()]
+        # complexipy applies the pyproject.toml excludes to a named file only with --force-exclude
+        return ["--failed", "--force-exclude", *tracked]
 
     def _guard_locked_pins(self) -> None:
         lock_map = parse_lock_versions(UV_LOCK_PATH.read_text())

@@ -17,6 +17,7 @@ from bakelib.managed_content import ManagedContentError
 from bakelib.spaces.base import BaseSpace, CiStep, TokenPermission
 from bakelib.spaces.github_actions import (
     PRE_RELEASE_LABEL,
+    SEMANTIC_RELEASE_LABEL,
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
     ZERV_CHECK_DEPLOY_LABEL,
@@ -30,7 +31,7 @@ from bakelib.spaces.github_actions import (
     ZervFlowJobs,
     ZervFlowWorkflow,
 )
-from bakelib.spaces.github_actions.zerv_flow import _with_label
+from bakelib.spaces.github_actions.zerv_flow import _with_labels
 from tests.utils.sync import in_project, sync_error
 
 SETTINGS = ".github/settings.yml"
@@ -127,6 +128,22 @@ class KeepsItsOwnReleased(FlowWithSettings):
         return [label for label in super()._get_github_labels() if label.name != "released"]
 
 
+class DeclaresSemanticRelease(FlowWithSettings):
+    def _get_github_labels(self) -> list[GitHubLabel]:
+        return [
+            *super()._get_github_labels(),
+            GitHubLabel("semantic-release", "ededed", SEMANTIC_RELEASE_LABEL.description),
+        ]
+
+
+class RecoloursSemanticRelease(FlowWithSettings):
+    def _get_github_labels(self) -> list[GitHubLabel]:
+        return [
+            *super()._get_github_labels(),
+            GitHubLabel("semantic-release", "d73a4a", SEMANTIC_RELEASE_LABEL.description),
+        ]
+
+
 RELEASE_LABEL = GitHubLabel("release", "5319e7", "Run the deploy jobs gated on this label")
 
 
@@ -169,6 +186,11 @@ RELEASED = {
     "color": "ededed",
     "description": "Added by semantic-release to each issue and pull request in a release",
 }
+SEMANTIC_RELEASE = {
+    "name": "semantic-release",
+    "color": "ededed",
+    "description": "Added by semantic-release to its failed release issue",
+}
 
 
 def _write_own_released(project: Path) -> None:
@@ -178,17 +200,21 @@ def _write_own_released(project: Path) -> None:
     path.write_text(path.read_text().replace(marker, marker + ours))
 
 
-class TestWithLabel:
+class TestWithLabels:
     def test_a_job_name_not_in_the_set_fails_naming_the_job_and_the_set(self) -> None:
-        with pytest.raises(ManagedContentError, match=r"no job 'release'.*'semantic-release'"):
-            _with_label(ZERV_CD_VERSIONING, "release", NIGHTLY)
+        with pytest.raises(
+            ManagedContentError, match=r"no job 'release'.*'nightly'.*'semantic-release'"
+        ):
+            _with_labels(ZERV_CD_VERSIONING, "release", NIGHTLY)
 
 
 class TestFlowLabels:
-    def test_the_default_flow_writes_pre_release_and_released(self, tmp_path: Path) -> None:
+    def test_the_default_flow_writes_pre_release_and_both_semantic_release_labels(
+        self, tmp_path: Path
+    ) -> None:
         assert _settings(FlowWithSettings, tmp_path) == {
             "repository": {"delete_branch_on_merge": True},
-            "labels": [PRE_RELEASE, RELEASED],
+            "labels": [PRE_RELEASE, RELEASED, SEMANTIC_RELEASE],
             "rulesets": None,
         }
 
@@ -208,6 +234,7 @@ class TestFlowLabels:
                 },
                 PRE_RELEASE,
                 RELEASED,
+                SEMANTIC_RELEASE,
             ],
             "rulesets": None,
         }
@@ -215,20 +242,42 @@ class TestFlowLabels:
     def test_minimal_versioning_drops_pre_release(self, tmp_path: Path) -> None:
         names = [label["name"] for label in _settings(MinimalVersioning, tmp_path)["labels"]]
 
-        assert names == ["deploy", "deploy-staging", "released"]
+        assert names == ["deploy", "deploy-staging", "released", "semantic-release"]
 
-    def test_a_flow_without_the_semantic_release_job_drops_released(self, tmp_path: Path) -> None:
+    def test_a_flow_without_the_semantic_release_job_drops_both_its_labels(
+        self, tmp_path: Path
+    ) -> None:
         names = [label["name"] for label in _settings(NoSemanticReleaseJob, tmp_path)["labels"]]
 
         assert names == ["deploy", "deploy-staging", "pre-release"]
 
-    def test_a_new_job_in_place_of_semantic_release_drops_released(self, tmp_path: Path) -> None:
-        assert _settings(NewSemanticReleaseJob, tmp_path)["labels"] == [PRE_RELEASE]
-
-    def test_an_edited_copy_of_the_semantic_release_job_keeps_released(
+    def test_a_new_job_in_place_of_semantic_release_drops_both_its_labels(
         self, tmp_path: Path
     ) -> None:
-        assert _settings(EditedSemanticReleaseJob, tmp_path)["labels"] == [PRE_RELEASE, RELEASED]
+        assert _settings(NewSemanticReleaseJob, tmp_path)["labels"] == [PRE_RELEASE]
+
+    def test_an_edited_copy_of_the_semantic_release_job_keeps_both_its_labels(
+        self, tmp_path: Path
+    ) -> None:
+        labels = _settings(EditedSemanticReleaseJob, tmp_path)["labels"]
+
+        assert labels == [PRE_RELEASE, RELEASED, SEMANTIC_RELEASE]
+
+    def test_the_same_semantic_release_label_declared_by_hand_is_listed_once(
+        self, tmp_path: Path
+    ) -> None:
+        labels = _settings(DeclaresSemanticRelease, tmp_path)["labels"]
+
+        assert labels == [PRE_RELEASE, RELEASED, SEMANTIC_RELEASE]
+
+    def test_semantic_release_declared_by_hand_in_another_colour_fails(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = sync_error(RecoloursSemanticRelease, tmp_path, capsys)
+
+        assert "'semantic-release'" in err
+        assert "'ededed'" in err
+        assert "'d73a4a'" in err
 
     def test_released_written_by_hand_fails_naming_the_flow_space(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -250,13 +299,20 @@ class TestFlowLabels:
 
         assert _settings(KeepsItsOwnReleased, tmp_path)["labels"] == [
             PRE_RELEASE,
+            SEMANTIC_RELEASE,
             {"name": "released", "color": "000000", "description": "Ours"},
         ]
 
     def test_replacing_a_gate_at_its_index_replaces_its_label(self, tmp_path: Path) -> None:
         names = [label["name"] for label in _settings(ReplacesTheGate, tmp_path)["labels"]]
 
-        assert names == ["deploy-staging", "pre-release", "release", "released"]
+        assert names == [
+            "deploy-staging",
+            "pre-release",
+            "release",
+            "released",
+            "semantic-release",
+        ]
 
 
 NIGHTLY = GitHubLabel("nightly", "5319e7", "Run the slow tests too")
@@ -295,7 +351,7 @@ class TestLabelledCallers:
         names = [label["name"] for label in _settings(LabelledChecks, labelled)["labels"]]
 
         ci = (labelled / CI).read_text()
-        assert names == ["nightly", "pre-release", "released"]
+        assert names == ["nightly", "pre-release", "released", "semantic-release"]
         assert ci == (shipped / CI).read_text()
         for job in ("test", "lint"):
             rendered = yaml.safe_load(ci)["jobs"][job]
@@ -363,7 +419,9 @@ class TestExportedLabels:
                 jobs.cd.extra.jobs.append(job)
                 return jobs
 
-        assert _settings(ReadsPreRelease, tmp_path)["labels"] == [PRE_RELEASE, RELEASED]
+        labels = _settings(ReadsPreRelease, tmp_path)["labels"]
+
+        assert labels == [PRE_RELEASE, RELEASED, SEMANTIC_RELEASE]
 
 
 BLOCKED = GitHubLabel("blocked", "b60205", "Waiting on another change")
@@ -410,9 +468,12 @@ class TestBaseOrder:
 
         triage = TriageSpace in bases
         squash = ZervFlowGitHubSettingsSpace in bases
-        assert [label["name"] for label in settings["labels"]] == (
-            ["blocked", "pre-release", "released"] if triage else ["pre-release", "released"]
-        )
+        assert [label["name"] for label in settings["labels"]] == [
+            *(["blocked"] if triage else []),
+            "pre-release",
+            "released",
+            "semantic-release",
+        ]
         assert settings["repository"] == {
             "delete_branch_on_merge": True,
             **(SQUASH_SETTINGS if squash else {}),

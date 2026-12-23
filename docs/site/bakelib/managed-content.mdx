@@ -213,6 +213,8 @@ cargo-audit:
 | Deployment without environment | `deploy_without_env` | with jobs, or when `shown` |
 | Extra                          | `extra`              | with jobs, or when `shown` |
 
+`ci.yml` publishes betas and release candidates, and `cd.yml` publishes only final releases. A beta comes from a pull request's ci run, through a [deploy job](#what-each-space-manages) declared for ci, such as `DeployJob("ci", "pypi", when="release-candidate")`.
+
 Each section is a ruler banner with its title, its declared jobs as fixed text in list order, then the comment line `# additional jobs` and one editable block, empty by default, for the jobs only your repo needs. The comment line is the same in every section and workflow, and it is fixed text: your jobs go directly under it. A shown section with no declared jobs is the banner, the comment line and the block:
 
 ```yaml
@@ -510,7 +512,7 @@ from bakelib.spaces.github_actions import read_zerv_flow_jobs
 COMPANY_CI_VERSIONING = read_zerv_flow_jobs(Path(__file__).parent / "zerv_flow_jobs" / "ci-versioning.yml")
 ```
 
-**Hidden sections and `shown`.** A section with no jobs in a workflow is left out of that workflow's file, except Versioning, which is shown by default. Set `shown` on it, in a kind (`ZervFlowWorkflow(extra=ZervFlowSection(shown=True))`) or in the hook (`jobs.ci.extra.shown = True`), to get its banner and an empty block for your first job there; `ci` and `cd` are separate, so a section can show in one workflow only.
+**Hidden sections and `shown`.** A section with no jobs in a workflow is left out of that workflow's file, except Versioning, which is shown by default. Set `shown` on it, in a kind (`ZervFlowWorkflow(extra=ZervFlowSection(shown=True))`) or in the hook (`jobs.ci.extra.shown = True`), to get its banner and an empty block for your first job there; `ci` and `cd` are separate, so a section can show in one workflow only. A shown deployment section counts as a [Deploy unit](/bakelib/spaces#deploy-events) even with no declared job, so put jobs that do not deploy in `checks`.
 
 **One owner per job.** Every job in ci and cd has one owner:
 
@@ -915,7 +917,7 @@ The file has four parts. Under `repository:` come the declared repository settin
             return [*labels, GitHubLabel("blocked", "000000", "Blocked")]
     ```
 
-    **Labels a flow job reads or adds.** A `ZervFlowJob` carries the GitHub labels it reads or adds in `labels`, a tuple of `GitHubLabel`, empty by default, and `ZervFlowGitHubActionsSpace` declares the labels of every job in its ci and cd. `ZERV_CI_VERSIONING`'s `check-pre-release` job carries `pre-release` and the `ZERV_CHECK_DEPLOY_LABEL` gate carries `deploy`. `ZERV_CD_VERSIONING`'s `semantic-release` job carries `released`, which semantic-release adds to each issue and pull request in a release. The labels are exported from `bakelib.spaces.github_actions` as `PRE_RELEASE_LABEL`, `DEPLOY_LABEL` and `RELEASED_LABEL`, so your own job that reads or adds one declares the same value:
+    **Labels a flow job reads or adds.** A `ZervFlowJob` carries the GitHub labels it reads or adds in `labels`, a tuple of `GitHubLabel`, empty by default, and `ZervFlowGitHubActionsSpace` declares the labels of every job in its ci and cd. `ZERV_CI_VERSIONING`'s `check-pre-release` job carries `pre-release` and the `ZERV_CHECK_DEPLOY_LABEL` gate carries `deploy`. `ZERV_CD_VERSIONING`'s `semantic-release` job carries `released`, which semantic-release adds to each issue and pull request in a release, and `semantic-release`, which it adds to the issue it opens when a release fails. The labels are exported from `bakelib.spaces.github_actions` as `PRE_RELEASE_LABEL`, `DEPLOY_LABEL`, `RELEASED_LABEL` and `SEMANTIC_RELEASE_LABEL`, so your own job that reads or adds one declares the same value:
 
     ```python
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
@@ -924,9 +926,9 @@ The file has four parts. Under `repository:` come the declared repository settin
         return jobs
     ```
 
-    A label leaves the file when its job leaves the flow, so `ZERV_CI_VERSIONING_MINIMAL` drops `pre-release`, a cd without the `semantic-release` job drops `released`, and replacing a job at its `index()` replaces its labels too. Two jobs that declare one label (names compared regardless of case) with a different colour or description fail sync, naming the workflow and both jobs.
+    A label leaves the file when its job leaves the flow, so `ZERV_CI_VERSIONING_MINIMAL` drops `pre-release`, a cd without the `semantic-release` job drops `released` and `semantic-release`, and replacing a job at its `index()` replaces its labels too. Two jobs that declare one label (names compared regardless of case) with a different colour or description fail sync, naming the workflow and both jobs.
 
-    **A label you wrote that an upgrade declares.** If you wrote `released` in your `labels` block before the flow declared it, sync fails after the upgrade until only one of the two is left. To keep the written label, drop the declared label in your bakebook and sync. To keep the declared label, delete the written one from the `labels` block and sync, with or without `--force`. If sync still fails, undo every other edit made since the last sync, then sync again. Do not delete the whole file. Sync would write it again from `bake.lock`, which still holds the written label.
+    **A label you wrote that an upgrade declares.** If you wrote `released` or `semantic-release` in your `labels` block before the flow declared it, sync fails after the upgrade until only one of the two is left. To keep the written label, drop the declared label in your bakebook and sync. To keep the declared label, delete the written one from the `labels` block and sync, with or without `--force`. If sync still fails, undo every other edit made since the last sync, then sync again. Do not delete the whole file. Sync would write it again from `bake.lock`, which still holds the written label.
 
     Three more errors stop `bake mc sync`, and every command that syncs, before any managed file is written:
 
