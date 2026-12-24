@@ -1,0 +1,4 @@
+- **Automated checks**: no lint test ran with a stale `uv.lock`, which any `uv run` lint step updates and passes. `src/bakelib/spaces/base/_lint.py` now checks the lock first, and `tests/integration/fixtures/bakelib/test_lint_fixes.py` covers it.
+- **Navigation**: with `UV_FROZEN=1`, `uv lock --check` still checks the lock, but `uv lock` leaves a stale one unchanged and exits 0, so the `uv-lock` lint step fails until the variable is unset or the lock is updated.
+- **Automated checks**: the clean tests in `tests/integration/fixtures/bakelib/test_clean.py` typed the bakefile's name only as stored on disk, so none caught `-f Bakefile.py` on macOS.
+- **Read**: `CODING_STANDARDS.md`, `docs/reference/design-principles.md`, `src/bakelib/spaces/README.md`, `tests/README.md`, `docs/agents/debrief.md`, `.agents/skills/verify-bakefile/SKILL.md`

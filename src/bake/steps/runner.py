@@ -6,7 +6,7 @@ import traceback
 from collections.abc import Callable, Collection, Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from itertools import groupby
 from typing import Any, Generic, Unpack
@@ -25,7 +25,6 @@ from bake.ui.look import (
     RowName,
     RowStatus,
     format_duration,
-    rerun_message,
     supports_unicode,
 )
 from bake.ui.run.main import wait_interruptibly
@@ -816,38 +815,6 @@ class _Contexts:
             self.result.failed.append((label, code))
 
 
-def _keep_run(ctx: Context, result: StepsResult, ran: StepsResult, reported: RunSummary) -> None:
-    result.merge(ran)
-    ctx.summary.extend(reported)
-
-
-def _run_phase_again_on_failure(
-    ctx: Context,
-    batches: Sequence[Sequence[PlannedStep]],
-    result: StepsResult,
-    options: StepRunOptions,
-    width: RowWidth,
-    phase_line: _PhaseLine,
-) -> None:
-    if not (options.fail_fast and result.failed):
-        first, first_summary = StepsResult(), RunSummary()
-        every_step = replace(options, fail_fast=False)
-        try:
-            with ctx.with_summary(first_summary) as first_ctx:
-                for batch in batches:
-                    _run_batch(first_ctx, batch, first, every_step, width, phase_line)  # NOSONAR
-        except BaseException:
-            _keep_run(ctx, result, first, first_summary)
-            raise
-        if not first.failed:
-            _keep_run(ctx, result, first, first_summary)
-            return
-        failed = ", ".join(name for name, _ in first.failed)
-        _say_outside_the_row(rerun_message(failed, f"the {phase_line.phase} phase"))
-    for batch in batches:
-        _run_batch(ctx, batch, result, options, width, phase_line)
-
-
 def _count_interrupted(result: StepsResult, selected: Sequence[PlannedStep]) -> None:
     seen = result.step_names()
     result.skipped += [item.name for item in selected if item.name not in seen]
@@ -862,7 +829,6 @@ def run_steps(
     name_width: RowWidth | None = None,
     result: StepsResult | None = None,
     contexts: Sequence[ContextSpan] = (),
-    rerun_phases: Collection[str] = (),
 ) -> StepsResult:
     selected = [item for item in plan if item.selected]
     width = name_width if name_width is not None else RowWidth(row_name_width(plan))
@@ -875,16 +841,7 @@ def run_steps(
     try:
         for phase, phase_batches in groupby(_batches(selected), key=lambda batch: batch[0].step.at):
             phase_line.phase = phase
-            batches = list(phase_batches)
-            if phase in rerun_phases and not ctx.dry_run:
-                runnable = [opened.open_before(batch, options.fail_fast) for batch in batches]
-                _run_phase_again_on_failure(
-                    ctx, [batch for batch in runnable if batch], result, options, width, phase_line
-                )
-                for batch in batches:
-                    opened.close_after(batch, options.fail_fast)
-                continue
-            for batch in batches:
+            for batch in phase_batches:
                 if batch_to_run := opened.open_before(batch, options.fail_fast):
                     _run_batch(ctx, batch_to_run, result, options, width, phase_line)
                 opened.close_after(batch, options.fail_fast)
@@ -943,7 +900,6 @@ def run_stepped_command(
     name_width: RowWidth | None = None,
     verbose: bool = False,
     contexts: Sequence[ContextSpan] = (),
-    rerun_phases: Collection[str] = (),
 ) -> None:
     result = StepsResult()
     # left False when the runner itself fails: then there is nothing to count
@@ -959,7 +915,6 @@ def run_stepped_command(
                     name_width=name_width,
                     result=result,
                     contexts=contexts,
-                    rerun_phases=rerun_phases,
                 )
                 counted = True
             except KeyboardInterrupt:
@@ -1045,5 +1000,4 @@ def run_stepped(
         options,
         verbose=verbose,
         contexts=stepped.contexts,
-        rerun_phases=stepped.steps.rerun_phases,
     )

@@ -41,8 +41,9 @@ CONTRIBUTING_FIXED = (
     "machine's own packages (macOS only for now), and `-f` runs only the project steps, "
     "once the tools are installed.\n"
     "- Quick automated checks (before you commit): `bake lint`.\n"
-    "- Automated checks (before you open a pull request): `bake lint --all-tiers`, "
-    "then `bake test`.\n"
+    "- Automated checks (before you open a pull request): `bake test`. "
+    "Leave `bake lint --all-tiers` to the pull request's CI. Run it locally only "
+    "to reproduce a CI failure or when CI does not run it.\n"
     "- Update tools and dependencies: `bake update`.\n"
     "- Every other command: `bake --help`.\n\n"
 )
@@ -81,7 +82,7 @@ class TestContributing:
 
         assert result.exit_code == 0, result.output
         assert (
-            "`bake lint --all-tiers`, then `bake test`.\n"
+            "Run it locally only to reproduce a CI failure or when CI does not run it.\n"
             "- Checks of every leaf (before you open a pull request): `bake foreach test`.\n"
             "- End-to-end tests: `bake e2e`.\n"
             "- Update tools and dependencies: `bake update`.\n"

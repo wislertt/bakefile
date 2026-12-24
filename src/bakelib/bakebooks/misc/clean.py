@@ -197,14 +197,22 @@ def _exit_without_running_venv() -> None:
     os._exit(0)
 
 
+def _as_stored(path: Path) -> list[Path]:
+    if not os.path.lexists(path):
+        return [path]
+    # macOS and Windows open a file by another letter case of its name; hard links give several
+    found = path.lstat()
+    return [child for child in path.parent.iterdir() if os.path.samestat(child.lstat(), found)]
+
+
 def _is_ignored_bakefile(ctx: Context, bakefile: Path) -> bool:
     # git refuses a path that goes through a symlinked folder
-    path = bakefile.parent.resolve() / bakefile.name
+    paths = _as_stored(bakefile.parent.resolve() / bakefile.name)
     return bool(
         ctx.run(
             [
                 *("git", "--literal-pathspecs", "ls-files"),
-                *("--others", "--ignored", "--exclude-standard", "--", str(path)),
+                *("--others", "--ignored", "--exclude-standard", "--", *map(str, paths)),
             ],
             stream=False,
             echo=False,

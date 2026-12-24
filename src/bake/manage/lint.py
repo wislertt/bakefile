@@ -65,6 +65,7 @@ def run_ruff_check(
         args=[
             "--fix",
             "--exit-non-zero-on-fix",
+            "--show-fixes",
             "--extend-select",
             "ARG,B,C4,E,F,I,N,PGH,PIE,PYI,RUF,SIM,UP",
             "--line-length",

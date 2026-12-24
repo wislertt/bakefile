@@ -30,8 +30,8 @@ build-backend = "uv_build"
 [tool.deptry.package_module_name_map]
 bakefile = ["bake", "bakelib"]
 
-[tool.uv.sources]
-bakefile = { path = "../../", editable = true }
-
 [tool.ruff]
 line-length = 88
+
+[tool.uv.sources]
+bakefile = { path = "../../", editable = true }
