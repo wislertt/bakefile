@@ -19,15 +19,13 @@ from bake import Bakebook, GroupKwargs, command, console
 from bake._typer_compat import Abort, ClickContext, UsageError
 from bake.cli.common.context import BakeCommand
 from bake.ui.look import RowStatus, result_line, start_line
+from bake.ui.rows import echo_details, echo_line, echo_total
 from bake.ui.run.step import current_step
 from bake.ui.run.waiting import Call, call_together, waiting
 from bake.utils.exceptions import BakebookError
 from bakelib.bakebooks.secret._output import (
     echo_commands,
-    echo_details,
     echo_failure,
-    echo_line,
-    echo_total,
     echo_warning,
     error_details,
 )
