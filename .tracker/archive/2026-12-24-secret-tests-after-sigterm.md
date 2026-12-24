@@ -1,0 +1,3 @@
+- **Navigation**: `GET_APP` in `tests/unit/bakelib/bakebooks/secret/test_secret_get_spinner.py` is a script in a string that replaces `fetch_from_fnox`, so no type check covers the stub. It broke when `DeclaredFnoxFetchFn` in `src/bakelib/refreshable_cache/fnox.py` began to pass `saves=`.
+- **Navigation**: a change to `src/bake/utils/_sigterm.py` also changes what `tests/integration/fixtures/bakelib/test_fnox_secrets.py` sees: a save ended by SIGTERM now removes its copy of the store, and only SIGKILL leaves one.
+- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`
