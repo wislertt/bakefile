@@ -14,10 +14,38 @@ class SigtermInterrupt(KeyboardInterrupt):
     pass
 
 
+class InterruptOnce:
+    def __init__(self) -> None:
+        self._held = True
+        self._recorded: type[KeyboardInterrupt] | None = None
+
+    def interrupt(self, kind: type[KeyboardInterrupt]) -> None:
+        # a signal handler calls this: no lock and no wait
+        if self._held:
+            self._recorded = self._recorded or kind
+            return
+        self._held = True
+        raise kind
+
+    def hold(self) -> None:
+        self._held = True
+
+    def raise_recorded(self) -> None:
+        if self._recorded is not None:
+            raise self._recorded
+
+    def release(self) -> None:
+        # no call between the check and the release: a signal there would go unnoticed
+        if self._recorded is not None:
+            raise self._recorded
+        self._held = False
+
+
 class _SigtermHandler:
     def __init__(self, before: Callable[[int, types.FrameType | None], Any] | int) -> None:
         self.before = before
         self.seen = False
+        self.once: InterruptOnce | None = None
         self._pid = os.getpid()
 
     def __call__(self, signum: int, frame: types.FrameType | None) -> None:
@@ -30,12 +58,23 @@ class _SigtermHandler:
         # a group kill and the launcher's forwarding deliver two; the second must not cut cleanup
         if not self.seen:
             self.seen = True
+            if self.once is not None:
+                self.once.interrupt(SigtermInterrupt)
+                return
             raise SigtermInterrupt
+
+    def is_about_to_raise(self, frame: types.FrameType | None) -> bool:
+        return not self.seen and frame is not None and frame.f_code is type(self).__call__.__code__
+
+
+def current_sigterm_handler() -> _SigtermHandler | None:
+    handler = signal.getsignal(signal.SIGTERM)
+    return handler if isinstance(handler, _SigtermHandler) else None
 
 
 def _restore_in_forked_child() -> None:
-    handler = signal.getsignal(signal.SIGTERM)
-    if isinstance(handler, _SigtermHandler):
+    handler = current_sigterm_handler()
+    if handler is not None:
         signal.signal(signal.SIGTERM, handler.before)
 
 
