@@ -422,12 +422,11 @@ def test_ctrl_c_during_fnox_leaves_an_interrupted_row_and_no_total(
         "bakelib.refreshable_cache.fnox.fetch_from_fnox", _raises(KeyboardInterrupt())
     )
 
-    result = _refresh(_book(FnoxFetchFn("API_KEY"), FnoxFetchFn("DB_KEY")))
+    result = _refresh(_book(FnoxFetchFn("API_KEY")), "API_KEY")
 
     assert result.exit_code == 130
     left = strip_ansi(shown.getvalue().rpartition(ERASE_LINE)[2])
     assert f"{MARKS.fail} API_KEY  interrupted" in left
-    assert "DB_KEY" not in left
     assert "refresh" not in left
 
 

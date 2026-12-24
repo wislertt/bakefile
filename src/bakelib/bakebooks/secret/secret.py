@@ -3,7 +3,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import takewhile
 from typing import Annotated, Any, Literal
@@ -17,7 +17,7 @@ from bake import Bakebook, GroupKwargs, command, console
 from bake._typer_compat import Abort, ClickContext, UsageError
 from bake.cli.common.context import BakeCommand
 from bake.ui.look import RowStatus, result_line, start_line
-from bake.ui.run.waiting import waiting
+from bake.ui.run.waiting import Call, call_together, can_animate, waiting
 from bake.utils.exceptions import BakebookError
 from bakelib.bakebooks.secret._output import (
     echo_commands,
@@ -60,6 +60,8 @@ _DELETION_COUNTS: dict[_Deletion, str] = {
     "not saved": "{} not saved",
 }
 
+MAX_FETCHES_AT_ONCE = 4
+
 STORE_ALSO_FAILED = "The store also failed: "
 
 _RefreshOutcome = Literal["refreshed", "would refresh", "kept", "not refreshed", "failed"]
@@ -87,6 +89,13 @@ def _could_not(action: str, key: str) -> str:
 def _error_without_text(action: str, key: str, error: Exception) -> SecretError:
     # the text of a foreign error may hold a secret value
     return SecretError(f"{_could_not(action, key)}{type(error).__name__}")
+
+
+_Seeds = dict[Callable[[], Mapping[str, str | None]], Mapping[str, str | None]]
+
+
+def _echo_interrupted(call: Call[str | None], name_width: int) -> None:
+    echo_failure(call.name, "interrupted", seconds=call.seconds, name_width=name_width)
 
 
 @dataclass(slots=True)
@@ -685,15 +694,76 @@ class SecretUtils(Bakebook):
         if self.ctx.dry_run:
             self._check_refresh_of(keys, report)
         else:
+            calls, refused = self._fetch_together(keys, report) if len(keys) > 1 else ({}, {})
             for key in keys:
-                attempt = partial(self._refresh_error, key, self.vault().refresh)
-                error, seconds = self._wait_for_refresh(key, attempt, report.name_width)
+                if key in refused:
+                    error, seconds = refused[key], None
+                elif key in calls:
+                    error, seconds = self._save_fetched(calls[key], report.name_width)
+                else:
+                    attempt = partial(self._refresh_error, key, self.vault().refresh)
+                    error, seconds = self._wait_for_refresh(key, attempt, report.name_width)
                 if error is None:
                     report.echo_refreshed(key, seconds)
                 else:
                     report.echo_error(key, error, seconds)
         report.echo_end(time.monotonic() - started)
         report.raise_failures()
+
+    def _fetch_together(
+        self, keys: list[str], report: "_RefreshReport"
+    ) -> tuple[dict[str, Call[str | None]], dict[str, SecretError]]:
+        calls: dict[str, Call[str | None]] = {}
+        refused: dict[str, SecretError] = {}
+        seeds: _Seeds = {}
+        try:
+            for key in keys:
+                if (command := self._fnox_command(key)) is None:
+                    continue
+                calls[key] = call = Call(key, command)
+                with call.timed():
+                    error = self._refresh_error(key, partial(self._prepare_fetch, call, seeds))
+                if error is not None:
+                    refused[key] = error
+            if ready := [call for key, call in calls.items() if key not in refused]:
+                call_together(ready, max_workers=MAX_FETCHES_AT_ONCE, name_width=report.name_width)
+        except BaseException:
+            for key, call in calls.items():
+                if key in refused:
+                    report.echo_error(key, refused[key])
+                else:
+                    _echo_interrupted(call, report.name_width)
+            raise
+        return calls, refused
+
+    def _prepare_fetch(self, call: Call[str | None], seeds: _Seeds, key: str) -> None:
+        cache = self.vault().get_cache(key)
+        cache.check_refresh()
+        fetch_fn = self._fetch_fn_of(key)
+        assert fetch_fn is not None
+        if isinstance(fetch_fn, DeclaredFnoxFetchFn):
+            # a thread must not read a seed, since its store may ask for a password
+            read = fetch_fn.read_seeds
+            if read not in seeds:
+                seeds[read] = cache._only_fetch(read)
+            fetch_fn = replace(fetch_fn, read_seeds=partial(seeds.__getitem__, read))
+        call.run = partial(cache._only_fetch, fetch_fn)
+
+    def _save_fetched(
+        self, call: Call[str | None], name_width: int
+    ) -> tuple[SecretError | None, float]:
+        if not can_animate():
+            echo_line(start_line(call.name, call.command, name_width=name_width), stderr=True)
+        cache = self.vault().get_cache(call.name)
+        try:
+            with call.timed():
+                error = self._refresh_error(
+                    call.name, lambda _: cache._finish_refresh(call.future.result)
+                )
+        except BaseException:
+            _echo_interrupted(call, name_width)
+            raise
+        return error, call.seconds
 
     def _check_refresh_of(self, keys: list[str], report: "_RefreshReport") -> None:
         errors = {key: self._refresh_error(key, self.vault().check_refresh) for key in keys}

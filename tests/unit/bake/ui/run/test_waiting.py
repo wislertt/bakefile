@@ -1,5 +1,6 @@
 import io
 import re
+import sys
 import time
 
 import pytest
@@ -9,8 +10,9 @@ from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
 from bake.ui.run import run
-from bake.ui.run.waiting import waiting
+from bake.ui.run.waiting import Call, call_together, waiting
 from bake.utils.settings import bake_settings
+from tests.utils.interrupt import interrupt_once_waiting
 
 COMMAND = "fnox get DB_PASSWORD"
 ERASE_LINE, SHOW_CURSOR = "\x1b[2K", "\x1b[?25h"
@@ -207,3 +209,32 @@ def test_without_its_rows_a_wait_shows_nothing_in_a_log(log: io.StringIO) -> Non
         pass
 
     assert log.getvalue() == ""
+
+
+def test_ctrl_c_ends_the_running_children_and_one_that_starts_after_it(
+    monkeypatch: pytest.MonkeyPatch, terminal: io.StringIO
+) -> None:
+    interrupt = interrupt_once_waiting(monkeypatch)
+    codes: list[int] = []
+
+    def child() -> None:
+        sleep = [sys.executable, "-c", "import time; time.sleep(20)"]
+        codes.append(
+            run(sleep, stream=False, capture_output=True, check=False, echo=False).returncode
+        )
+
+    def two_children() -> None:
+        interrupt()
+        child()
+        child()
+
+    never_started = Call("NEXT", COMMAND, child)
+    interrupted = Call("DB_PASSWORD", COMMAND, two_children)
+    with pytest.raises(KeyboardInterrupt):
+        call_together([interrupted, never_started], max_workers=1)
+
+    assert interrupted.future.exception() is None
+    assert len(codes) == 2
+    assert 0 not in codes
+    assert never_started.future.cancelled()
+    assert terminal.getvalue().rindex(SHOW_CURSOR) > terminal.getvalue().rindex("\x1b[?25l")
