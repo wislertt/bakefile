@@ -4,7 +4,7 @@
 
 ## Sub-features
 
-- `clean` removes gitignored files and the `.venv` bake runs from, and keeps the default excludes.
+- `clean` removes gitignored files and the `.venv` bake runs from, and keeps the default excludes at any depth of an ignored folder; a `.venv`, `node_modules` or `target` folder goes whole.
 - `clean-all` removes the default excludes as well.
 
 ## How to get to it (user POV)

@@ -98,7 +98,7 @@ Available commands:
 - `bake lint` - Run oxfmt, toml-sort, ruff format, ruff check, ty, deptry
 - `bake test` - Run pytest with coverage on `tests/unit/`; `-s` adds `tests/integration/`, `-a` adds `tests/e2e/` ([Test steps](#test-steps))
 - `bake test-integration`, `bake test-e2e`, `bake test-all` - Shortcuts for `bake test --tier integration`, `--tier e2e` and `-a` ([Test steps](#test-steps))
-- `bake clean` - Clean gitignored files, keeping git repositories and the default excludes. The default excludes hold the [local files](/bakelib/managed-content#local-files-in-new-worktrees) that new worktrees receive (`.env`, `.env.local`, `*.local.toml`, `*.local.md`, `fnox.local.toml`, `.claude/settings.local.json`). They also hold `.scratch`, `.local`, `*.local`, `*.local.*`, `.worktrees` and `.claude/worktrees`. `bake clean -a` removes the default excludes too. Bake removes the venv it runs from last and exits right after, so on macOS and Linux a task that calls `clean()` stops there. Windows locks a running Python, so there a helper removes that venv once bake has exited and the task carries on.
+- `bake clean` - Clean gitignored files, keeping git repositories and the default excludes. The default excludes hold the [local files](/bakelib/managed-content#local-files-in-new-worktrees) that new worktrees receive (`.env`, `.env.local`, `*.local.toml`, `*.local.md`, `fnox.local.toml`, `.claude/settings.local.json`). They also hold `.scratch`, `.local`, `*.local`, `*.local.*`, `.worktrees` and `.claude/worktrees`. An excluded path stays at any depth of an ignored folder, except inside a `.venv`, `node_modules` or `target` folder, which goes whole. `bake clean -a` removes the default excludes too. Bake removes the venv it runs from last and exits right after, so on macOS and Linux a task that calls `clean()` stops there. Windows locks a running Python, so there a helper removes that venv once bake has exited and the task carries on.
 - `bake setup-dev` - Setup Python development environment
 - `bake tools` - List development tools
 - `bake update` - Upgrade dependencies (includes uv lock --upgrade)
@@ -764,6 +764,21 @@ class MySpace(PythonSpace):
 ```
 
 `replace("brew-upgrade", run=...)` keeps the step's tier, phase, machine lock and interactive flag. A step takes no arguments: it reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`. Change the steps in `_get_setup_dev_steps()`. `setup_dev()` is a [decorated stepped command](/concepts/stepped-commands#your-own-stepped-command), so override it only to add a parameter, and build on `super().setup_dev()` there. The base builder adds the [platform context](#running-setup-dev), so a Space that builds on `super()._get_setup_dev_steps(**options)` keeps it. Change what installs the project's dependencies in `_get_install_commands()`, which CI reads too.
+
+### Files setup-dev deletes
+
+`bake setup-dev` leaves the repo like a new clone: its `clean` step deletes every gitignored file, local data and state files such as `dev.sqlite3` or `terraform.tfstate` included. It keeps what [`bake clean`](#pythonspace) keeps, and the venv bake runs from. To keep another file, add it to the default excludes:
+
+```python
+from bakelib import PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _get_default_exclude_patterns(self) -> set[str]:
+        return super()._get_default_exclude_patterns() | {"data/dev.sqlite3"}
+```
+
+To skip the step once, run `bake setup-dev --exclude clean`.
 
 ### Opt-in steps
 

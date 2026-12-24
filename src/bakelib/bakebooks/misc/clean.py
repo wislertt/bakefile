@@ -3,13 +3,18 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
 from bake import Bakebook, Context, command, console
 
+if TYPE_CHECKING:
+    from pathspec import PathSpec
+
 RUNNING_FILES_ARE_LOCKED = sys.platform == "win32"
+# removed whole, so a file inside that matches a skip pattern goes too
+REBUILDABLE_FOLDERS = frozenset({".venv", "node_modules", "target"})
 _held_until_exit: list[int] = []
 
 # stdlib only, run by the base Python: the venv it deletes may hold the running bake
@@ -49,6 +54,36 @@ def _should_remove_path(path: Path, dry_run: bool) -> None:
         path.unlink(missing_ok=True)
 
 
+def _is_link(path: Path) -> bool:
+    # is_symlink() is False for a Windows junction, but one leading elsewhere has another parent
+    return path.is_symlink() or path.resolve().parent != path.parent.resolve()
+
+
+def _goes_or_stays_whole(path: Path) -> bool:
+    return (
+        not path.is_dir()
+        or _is_link(path)
+        or path.name in REBUILDABLE_FOLDERS
+        or (path / ".git").exists()
+        or path.resolve() == Path(sys.prefix).resolve()
+    )
+
+
+def _split_around_skipped(rel_path: str, spec: "PathSpec") -> list[str]:
+    folder = Path(rel_path)
+    if spec.match_file(rel_path) or _goes_or_stays_whole(folder):
+        return [rel_path]
+    parts = [
+        part
+        for child in sorted(folder.iterdir())
+        for part in _split_around_skipped(
+            f"{child.as_posix()}/" if child.is_dir() and not _is_link(child) else child.as_posix(),
+            spec,
+        )
+    ]
+    return parts if any(spec.match_file(part) for part in parts) else [rel_path]
+
+
 def remove_git_clean_candidates(
     git_clean_dry_run_output: str,
     exclude_patterns: set[str],
@@ -67,12 +102,13 @@ def remove_git_clean_candidates(
     running_venv = Path(sys.prefix).resolve()
     removes_running_venv: Path | None = None
 
-    for line in git_clean_dry_run_output.splitlines():
-        line = line.strip()
-        if not line.startswith("Would remove "):
-            continue
+    candidates = [
+        line.strip().removeprefix("Would remove ").strip()
+        for line in git_clean_dry_run_output.splitlines()
+        if line.strip().startswith("Would remove ")
+    ]
 
-        rel_path = line.removeprefix("Would remove ").strip()
+    for rel_path in (part for path in candidates for part in _split_around_skipped(path, spec)):
         path = Path(rel_path)
 
         if spec.match_file(rel_path):
