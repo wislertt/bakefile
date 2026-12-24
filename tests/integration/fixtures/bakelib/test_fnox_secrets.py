@@ -250,7 +250,7 @@ def _error(result: subprocess.CompletedProcess[str]) -> str:
     assert result.returncode == 1, output
     assert "fake-" not in output
     assert f"'{KEY}' set" not in output
-    assert f"{SEED}: tested, stored" not in output
+    assert "tested, stored" not in output
     # the console wraps long paths
     return "".join(output.split())
 
