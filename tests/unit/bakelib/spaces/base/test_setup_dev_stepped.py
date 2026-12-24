@@ -92,7 +92,7 @@ def test_setup_dev_prints_a_row_per_step_in_phase_order_and_adds_a_passing_tally
     assert "Setting up" not in err
     [entry] = real_ctx.summary.entries
     assert entry.severity == "success"
-    assert plain_text(entry).startswith("setup-dev  5 passed, 1 not run in ")
+    assert plain_text(entry).startswith("setup-dev  5 passed, 1 not run  ")
 
 
 @pytest.mark.parametrize(
@@ -173,7 +173,7 @@ def test_setup_dev_stops_at_the_first_failure_and_counts_the_rest_as_skipped(
     [entry] = real_ctx.summary.entries
     assert entry.severity == "error"
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("setup-dev  3 passed, 1 failed, 2 skipped in ")
+    assert first.startswith("setup-dev  3 passed, 1 failed, 2 skipped  ")
     assert rest == ["  ✗ tools-a (exit 3)"]
 
 
@@ -196,7 +196,7 @@ def test_setup_dev_no_fail_fast_keeps_going(
         "project-b",
     ]
     [entry] = real_ctx.summary.entries
-    assert plain_text(entry).splitlines()[0].startswith("setup-dev  5 passed, 1 failed in ")
+    assert plain_text(entry).splitlines()[0].startswith("setup-dev  5 passed, 1 failed  ")
 
 
 def test_setup_dev_plan_prints_every_step_by_phase_and_runs_nothing(
@@ -226,7 +226,7 @@ def test_setup_dev_counts_the_steps_of_the_tiers_left_out_as_not_run(real_ctx: C
         SteppedSpace().setup_dev(fast=2)
 
     [entry] = real_ctx.summary.entries
-    assert plain_text(entry).startswith("setup-dev  3 passed, 3 not run in ")
+    assert plain_text(entry).startswith("setup-dev  3 passed, 3 not run  ")
 
 
 def test_setup_dev_dry_run_prints_the_steps_and_adds_no_tally(
@@ -570,7 +570,7 @@ def test_an_unsupported_platform_runs_the_platform_phase_dry_inside_open_and_clo
     assert captured.out.count("Detected platform: linux") == 1
     warning, tally = real_ctx.summary.entries
     assert (warning.severity, plain_text(warning)) == ("warning", UNSUPPORTED_WARNING)
-    assert plain_text(tally).startswith("setup-dev  5 passed in ")
+    assert plain_text(tally).startswith("setup-dev  5 passed  ")
     assert real_ctx.dry_run is False
 
 
@@ -669,7 +669,7 @@ def test_the_platform_phase_is_skipped_when_its_platform_handling_fails_to_open(
     assert "RuntimeError: no platform today" in strip_ansi(capsys.readouterr().err)
     [tally] = real_ctx.summary.entries
     first, *rest = plain_text(tally).splitlines()
-    assert first.startswith("setup-dev  2 passed, 1 failed, 3 skipped in ")
+    assert first.startswith("setup-dev  2 passed, 1 failed, 3 skipped  ")
     assert rest == ["  ✗ open unsupported-platform (exit 1)"]
 
 

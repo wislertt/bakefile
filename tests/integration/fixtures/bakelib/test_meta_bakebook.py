@@ -162,7 +162,8 @@ def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) 
     oks = (UNICODE_MARKS.ok, ASCII_MARKS.ok)
     results = [i for i, line in enumerate(lines) if line.startswith(oks)]
     assert [lines[i].split(": ", 1)[1] for i in remarks] == ["remark from a", "remark from b"]
-    assert [lines[i].split(": ", 1)[0] for i in remarks] == ["a", "b"]
+    marks = UNICODE_MARKS if lines[results[-1]].startswith(UNICODE_MARKS.ok) else ASCII_MARKS
+    assert [lines[i].split(": ", 1)[0] for i in remarks] == [f"{marks.start} a", f"{marks.start} b"]
     assert results[-1] < remarks[0]
 
 
@@ -301,9 +302,9 @@ def test_foreach_skips_a_sub_bakebook_without_the_env_and_runs_the_others(
 def _root_summary(output: str) -> list[str]:
     # the root's run summary follows the batch's count line and one blank line
     lines = [line.rstrip() for line in output.splitlines()]
-    count = next(i for i, line in enumerate(lines) if re.match(r"\d+ passed", line))
+    count = next(i for i, line in enumerate(lines) if re.match(r"\S \d+ passed", line))
     start = lines.index("", count)
-    return [re.sub(r" in \d+\.\d+s$", " in 0.0s", line) for line in lines[start + 1 :]]
+    return [re.sub(r"  \d+\.\d+s$", "  0.0s", line) for line in lines[start + 1 :]]
 
 
 def test_foreach_gathers_each_sub_bakebook_summary_at_the_root(
@@ -314,11 +315,11 @@ def test_foreach_gathers_each_sub_bakebook_summary_at_the_root(
     (monorepo / "a" / "check-fails").touch()
     marks = UNICODE_MARKS if "\u2713" in bake_output(monorepo, "foreach", "stamp") else ASCII_MARKS
     expected = [
-        f"{marks.fail} a: check  1 passed, 1 warned, 1 failed in 0.0s",
+        f"{marks.fail} a: check  1 passed, 1 warned, 1 failed  0.0s",
         f"    {marks.fail} mypy (exit 2)",
         f"    {marks.warn} ty",
         f"  {marks.warn} a: ty: 2 issues",
-        f"{marks.warn} b: check  2 passed, 1 warned in 0.0s",
+        f"{marks.warn} b: check  2 passed, 1 warned  0.0s",
         f"    {marks.warn} ty",
         f"  {marks.warn} b: ty: 2 issues",
     ]
@@ -329,7 +330,7 @@ def test_foreach_gathers_each_sub_bakebook_summary_at_the_root(
 
         # the exit code and the count are the batch's own, as before the roll-up
         assert result.returncode == 1
-        assert re.search(r"^1 passed, 1 failed in ", output, re.MULTILINE)
+        assert re.search(rf"^{re.escape(marks.fail)} 1 passed, 1 failed  \d", output, re.MULTILINE)
         assert _root_summary(output) == expected
         # each SubBakebook's own summary is gone from its output: the root prints it once
         assert output.count("2 issues") == 2

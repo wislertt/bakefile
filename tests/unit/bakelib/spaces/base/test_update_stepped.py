@@ -110,7 +110,7 @@ def test_update_prints_a_row_per_step_in_stage_order_and_adds_a_passing_tally(
     assert "post-update" not in err
     [entry] = real_ctx.summary.entries
     assert entry.severity == "success"
-    assert plain_text(entry).startswith("update  5 passed, 1 not run in ")
+    assert plain_text(entry).startswith("update  5 passed, 1 not run  ")
 
 
 @pytest.mark.parametrize(
@@ -197,7 +197,7 @@ def test_update_stops_at_the_first_failure_and_counts_the_rest_as_skipped(
     [entry] = real_ctx.summary.entries
     assert entry.severity == "error"
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("update  2 passed, 1 failed, 2 skipped, 1 not run in ")
+    assert first.startswith("update  2 passed, 1 failed, 2 skipped, 1 not run  ")
     assert rest == ["  ✗ tools-a (exit 3)"]
 
 
@@ -217,7 +217,7 @@ def test_update_no_fail_fast_keeps_going(real_ctx: Context, capsys: pytest.Captu
         "project-b",
     ]
     [entry] = real_ctx.summary.entries
-    assert plain_text(entry).splitlines()[0].startswith("update  4 passed, 1 failed, 1 not run in ")
+    assert plain_text(entry).splitlines()[0].startswith("update  4 passed, 1 failed, 1 not run  ")
 
 
 class HandoverSpace(SteppedSpace):
@@ -453,7 +453,7 @@ def test_update_merges_the_steps_of_post_update_into_one_tally_after_both_sets_o
     assert held == SummaryEntry("warning", "[held] back\nby post-update", markup=False)
     assert refreshed == SummaryEntry("success", "[bold]refreshed[/bold]")
     assert tally.severity == "success"
-    assert plain_text(tally).startswith("update  7 passed, 1 not run in ")
+    assert plain_text(tally).startswith("update  7 passed, 1 not run  ")
 
 
 def test_a_step_failed_in_post_update_fails_the_one_tally(real_ctx: Context) -> None:
@@ -470,7 +470,7 @@ def test_a_step_failed_in_post_update_fails_the_one_tally(real_ctx: Context) -> 
     [entry] = real_ctx.summary.entries
     assert entry.severity == "error"
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("update  5 passed, 1 failed, 1 skipped, 1 not run in ")
+    assert first.startswith("update  5 passed, 1 failed, 1 skipped, 1 not run  ")
     assert rest == ["  ✗ post-a (exit 2)"]
 
 
@@ -494,7 +494,7 @@ def test_a_post_update_that_dies_without_writing_leaves_the_tally_of_update_and_
         f"post-update ended without reporting its steps (exit 137): {_post_update(real_ctx)}",
         markup=False,
     )
-    assert plain_text(tally).startswith("update  5 passed, 1 not run in ")
+    assert plain_text(tally).startswith("update  5 passed, 1 not run  ")
 
 
 def test_update_merges_the_steps_post_update_left_out_by_tier_into_the_not_run_count(
@@ -508,7 +508,7 @@ def test_update_merges_the_steps_post_update_left_out_by_tier_into_the_not_run_c
     assert len(child.started) == 1
     [tally] = real_ctx.summary.entries
     # pre, platform-a, project-a and project-b here, post-a in post-update
-    assert plain_text(tally).startswith("update  3 passed, 5 not run in ")
+    assert plain_text(tally).startswith("update  3 passed, 5 not run  ")
 
 
 def test_update_counts_the_steps_at_post_left_out_by_tier_when_post_update_never_starts(
@@ -521,7 +521,7 @@ def test_update_counts_the_steps_at_post_left_out_by_tier_when_post_update_never
 
     assert child.started == []
     [tally] = real_ctx.summary.entries
-    assert plain_text(tally).startswith("update  1 passed, 7 not run in ")
+    assert plain_text(tally).startswith("update  1 passed, 7 not run  ")
 
 
 def test_a_fail_fast_stop_counts_the_steps_at_post_left_out_by_tier_as_not_run(
@@ -545,7 +545,7 @@ def test_a_fail_fast_stop_counts_the_steps_at_post_left_out_by_tier_as_not_run(
     assert (
         plain_text(tally)
         .splitlines()[0]
-        .startswith("update  1 passed, 1 failed, 2 skipped, 4 not run in ")
+        .startswith("update  1 passed, 1 failed, 2 skipped, 4 not run  ")
     )
 
 
@@ -566,7 +566,7 @@ def test_a_post_update_that_fails_outside_its_steps_adds_an_error_entry(
     assert failed == SummaryEntry(
         "error", f"post-update failed (exit 1): {_post_update(real_ctx)}", markup=False
     )
-    assert plain_text(tally).startswith("update  7 passed, 1 not run in ")
+    assert plain_text(tally).startswith("update  7 passed, 1 not run  ")
 
 
 def test_an_interrupted_post_update_ends_the_one_tally_as_interrupted(real_ctx: Context) -> None:
@@ -589,7 +589,7 @@ def test_an_interrupted_post_update_ends_the_one_tally_as_interrupted(real_ctx: 
     [entry] = real_ctx.summary.entries
     assert entry.severity == "error"
     first = plain_text(entry).splitlines()[0]
-    assert first.startswith("update  5 passed, 1 failed, 1 skipped, 1 not run in ")
+    assert first.startswith("update  5 passed, 1 failed, 1 skipped, 1 not run  ")
     assert first.endswith(" (interrupted)")
 
 
@@ -621,7 +621,7 @@ def test_a_fail_fast_stop_counts_the_steps_of_post_update_as_skipped(real_ctx: C
     assert child.started == []
     [entry] = real_ctx.summary.entries
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("update  2 passed, 1 failed, 4 skipped, 1 not run in ")
+    assert first.startswith("update  2 passed, 1 failed, 4 skipped, 1 not run  ")
     assert rest == ["  ✗ tools-a (exit 3)"]
 
 
@@ -640,7 +640,7 @@ def test_update_no_fail_fast_merges_its_failure_with_the_steps_of_post_update(
     assert exc_info.value.exit_code == 1
     [entry] = real_ctx.summary.entries
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("update  6 passed, 1 failed, 1 not run in ")
+    assert first.startswith("update  6 passed, 1 failed, 1 not run  ")
     assert rest == ["  ✗ tools-a (exit 3)"]
 
 
@@ -668,7 +668,7 @@ def test_post_update_runs_only_the_steps_at_post_and_adds_its_own_tally(
     assert "post-update" not in err
     [entry] = real_ctx.summary.entries
     assert entry.severity == "success"
-    assert plain_text(entry).startswith("post-update  2 passed in ")
+    assert plain_text(entry).startswith("post-update  2 passed  ")
 
 
 class AfterPostSpace(HandoverSpace):
@@ -736,7 +736,7 @@ def test_post_update_exits_1_for_a_failed_step_and_skips_the_rest(
     assert commands_ran(capsys.readouterr().err) == []
     [entry] = real_ctx.summary.entries
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("post-update  0 passed, 1 failed, 1 skipped in ")
+    assert first.startswith("post-update  0 passed, 1 failed, 1 skipped  ")
     assert rest == ["  ✗ post-a (exit 2)"]
 
 
@@ -1020,7 +1020,7 @@ def test_an_unsupported_platform_runs_the_platform_phase_dry_inside_open_and_clo
     assert plain_text(warning) == (
         "Platform 'linux' is not officially supported, so the platform phase runs as a dry run."
     )
-    assert plain_text(tally).startswith("update  5 passed in ")
+    assert plain_text(tally).startswith("update  5 passed  ")
     assert real_ctx.dry_run is False
 
 

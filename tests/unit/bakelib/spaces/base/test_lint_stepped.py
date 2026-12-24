@@ -90,7 +90,7 @@ def test_lint_prints_a_row_per_step_in_phase_order_and_adds_a_passing_tally(
     assert padded_step_rows(err) == ["✓ format-a", "✓ check-a ", "✓ check-b "]
     [entry] = real_ctx.summary.entries
     assert entry.severity == "success"
-    assert plain_text(entry).startswith("lint  3 passed, 1 not run in ")
+    assert plain_text(entry).startswith("lint  3 passed, 1 not run  ")
 
 
 def test_lint_keeps_going_after_a_failure_and_exits_1_with_the_failed_steps_in_the_tally(
@@ -110,7 +110,7 @@ def test_lint_keeps_going_after_a_failure_and_exits_1_with_the_failed_steps_in_t
     [entry] = real_ctx.summary.entries
     assert entry.severity == "error"
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("lint  1 passed, 2 failed, 1 not run in ")
+    assert first.startswith("lint  1 passed, 2 failed, 1 not run  ")
     assert rest == ["  ✗ format-a (exit 3)", "  ✗ check-a (exit 1)"]
 
 
@@ -195,7 +195,7 @@ def test_lint_counts_no_skipped_step_when_it_keeps_going(real_ctx: Context) -> N
         FailingSpace().lint(exclude=["check-b"])
 
     [entry] = real_ctx.summary.entries
-    assert plain_text(entry).splitlines()[0].startswith("lint  0 passed, 2 failed, 1 not run in ")
+    assert plain_text(entry).splitlines()[0].startswith("lint  0 passed, 2 failed, 1 not run  ")
 
 
 def test_lint_fail_fast_stops_at_the_first_failure_and_counts_the_rest_as_skipped(
@@ -208,7 +208,7 @@ def test_lint_fail_fast_stops_at_the_first_failure_and_counts_the_rest_as_skippe
     assert padded_step_rows(capsys.readouterr().err) == [FORMAT_FAILED]
     [entry] = real_ctx.summary.entries
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("lint  0 passed, 1 failed, 2 skipped, 1 not run in ")
+    assert first.startswith("lint  0 passed, 1 failed, 2 skipped, 1 not run  ")
     assert rest == ["  ✗ format-a (exit 3)"]
 
 
@@ -262,7 +262,7 @@ def test_lint_adds_an_interrupted_tally_on_ctrl_c(real_ctx: Context) -> None:
     [entry] = real_ctx.summary.entries
     assert entry.severity == "error"
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("lint  1 passed, 1 failed, 1 skipped, 1 not run in ")
+    assert first.startswith("lint  1 passed, 1 failed, 1 skipped, 1 not run  ")
     assert first.endswith(" (interrupted)")
     assert rest == ["  ✗ check-a (exit 130)"]
 
