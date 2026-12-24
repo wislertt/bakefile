@@ -92,7 +92,7 @@ Preconditions:
     try 0 bake setup-fnox
     FNOX_BWS_ACCESS_TOKEN=$TOKEN try 0 bake setup-fnox
     same untested-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"
-    try 1 bake secret get DEFAULTED_KEY
+    WANT="the provider's command failed" try 1 bake secret get DEFAULTED_KEY
     rm "$RUN/secrets/stand-in/offline"
     FNOX_BWS_ACCESS_TOKEN=$BAD_TOKEN try 1 bake setup-fnox
     same exported-bad-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"

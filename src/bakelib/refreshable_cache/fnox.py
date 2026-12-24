@@ -76,6 +76,8 @@ SEED_SOURCE_ADVICE: dict[SeedSource, str] = {
 FNOX_ERROR_CODE = re.compile(r"^(?:Error|diagnostic code): (fnox(?:::\w+)+)", re.MULTILINE)
 FNOX_CONFIG_NOT_FOUND = "fnox::config::not_found"
 FNOX_SECRET_NOT_FOUND = "fnox::secret::not_found"
+PROVIDER_CLI_FAILED = "fnox::provider::cli_failed"
+PROVIDER_SECRET_NOT_FOUND = "fnox::provider::secret_not_found"
 # the codes fnox 1.54.0 has: text shaped like any other code may come from a config
 FNOX_ERROR_CODES = frozenset(
     {
@@ -126,14 +128,14 @@ FNOX_ERROR_CODES = frozenset(
         "fnox::profile::not_found",
         "fnox::provider::api_error",
         "fnox::provider::auth_failed",
-        "fnox::provider::cli_failed",
+        PROVIDER_CLI_FAILED,
         "fnox::provider::cli_not_found",
         "fnox::provider::config_cycle",
         "fnox::provider::config_resolution_failed",
         "fnox::provider::error",
         "fnox::provider::invalid_response",
         "fnox::provider::not_configured",
-        "fnox::provider::secret_not_found",
+        PROVIDER_SECRET_NOT_FOUND,
         "fnox::provider::timed_out",
         "fnox::reencrypt::decrypt_failed",
         "fnox::reencrypt::encryption_failed",
@@ -171,8 +173,22 @@ FNOX_REASONS = {
     "fnox::encryption::age::identity_not_found": "the age key is missing",
     "fnox::encryption::age::identity_read_failed": "the age key file is missing or cannot be read",
     "fnox::not_in_build": "this build of fnox leaves out a feature its config needs",
+    PROVIDER_CLI_FAILED: "the provider's command failed",
     "fnox::provider::cli_not_found": "the provider's command-line tool is not installed",
+    PROVIDER_SECRET_NOT_FOUND: (
+        "the provider's project has no secret with the name the fnox config gives this key"
+    ),
     FNOX_SECRET_NOT_FOUND: "the active fnox profile does not declare the key",
+}
+FNOX_NEXT_STEPS = {
+    PROVIDER_CLI_FAILED: (
+        "Check that this machine is online, that the provider's project ID is set and that its "
+        "command starts. After a rate limit, wait and try again."
+    ),
+    PROVIDER_SECRET_NOT_FOUND: (
+        "Check the key's `value` and the provider's project ID in `fnox.toml`, or add the secret "
+        "to the project."
+    ),
 }
 FNOX_ADVICE = (
     "Run `fnox --version` in a terminal to see why, or reinstall fnox (`mise install --force fnox`)"
@@ -324,15 +340,16 @@ def _is_missing_entry(stderr: str | None) -> bool:
 
 
 def _how_to_see_why(command: str, seeds: Mapping[str, str | None]) -> str:
-    export = "export its seed secrets and " if seeds else ""
+    stored = [name for name, value in seeds.items() if value and not seed_secret_in_env(name)]
+    assignments = "".join(f'{name}="$(bake secret get {name})" ' for name in stored)
     return (
-        f"To see why, {export}run `{command}` in a terminal. "
+        f"To see why, run `{assignments}{command}` in a terminal. "
         "bake leaves out fnox's message, since it can hold a secret."
     )
 
 
 def _is_rejection(code: str | None, stderr: str | None) -> bool:
-    if code == "fnox::provider::cli_failed":
+    if code == PROVIDER_CLI_FAILED:
         return re.search(BWS_REJECTION, stderr or "") is not None
     return code == "fnox::provider::auth_failed"
 
@@ -398,13 +415,16 @@ def _fetch_failure(
     see_why = _how_to_see_why(f"fnox {option}get {key}", seeds)
     if result.returncode != 0:
         code = _error_code(result.stderr)
-        message = f"{command} failed: {_failure_reason(result.stderr)}\n{see_why}"
+        rejected = _is_rejection(code, result.stderr)
+        next_step = None if rejected else FNOX_NEXT_STEPS.get(code or "")
+        reason = f"{command} failed: {_failure_reason(result.stderr)}"
+        message = "\n".join(line for line in (reason, next_step, see_why) if line)
         if may_have_a_default and code == "fnox::config::error":
             message += (
                 "\nbake ran fnox with `--if-missing error`, so an optional key with no value "
                 f"fails here though plain `{command}` works."
             )
-        return _FetchFailure(message, _is_rejection(code, result.stderr))
+        return _FetchFailure(message, rejected)
     stderr = Text.from_ansi(result.stderr or "").plain
     # fnox exits 0 when it prints a `default`, and only its warning tells, in words that may change
     if not may_have_a_default or not stderr.strip():

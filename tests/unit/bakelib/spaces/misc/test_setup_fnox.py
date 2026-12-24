@@ -426,7 +426,7 @@ def test_with_one_seed_missing_an_exported_one_never_replaces_a_stored_one(
 @pytest.mark.parametrize(
     ("book", "reason"),
     [
-        (Book, f"fnox get API_KEY failed: {UNREACHABLE}"),
+        (Book, f"fnox get API_KEY failed: the provider's command failed ({UNREACHABLE})"),
         (NothingToFetch, "`fnox_secrets` is empty"),
     ],
     ids=["provider-down", "nothing-to-fetch"],

@@ -1208,6 +1208,19 @@ def test_an_invalid_client_answer_is_a_rejected_seed(bws_project: FnoxProject) -
     assert bws_project.bake_ok("secret", "get", KEY, **env) == BWS_VALUE
 
 
+def test_the_command_to_see_why_runs_as_told(bws_project: FnoxProject) -> None:
+    bws_project.bake_ok("secret", "set", BWS_SEED, stdin=GOOD_SEED)
+    error = _error(bws_project.bake("secret", "get", KEY, BWS_FAILS_WITH="any words"))
+    command = f'{BWS_SEED}="$(bake secret get {BWS_SEED})" fnox get {KEY}'
+    assert "".join(f"run `{command}` in".split()) in error.replace("│", "")
+
+    path = os.pathsep.join([str(installed_command("bake").parent), bws_project.env["PATH"]])
+    seen = bws_project.run("sh", "-c", command, PATH=path)
+
+    assert (seen.returncode, seen.stdout.strip()) == (0, BWS_VALUE), seen.stderr
+    assert GOOD_SEED not in seen.stdout + seen.stderr
+
+
 SERVER_ERROR = "Error: 0: Received error message from server: "
 
 

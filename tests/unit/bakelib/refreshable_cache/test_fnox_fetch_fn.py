@@ -295,7 +295,7 @@ def test_a_default_that_hides_a_failed_provider_is_a_failed_fetch(
         fetch_from_fnox("MY_KEY", {"FNOX_A_TOKEN": "fake-seed"})
     assert "fnox get MY_KEY failed: fnox warned" in caught.value.message
     assert "cannot tell the value from a `default`" in caught.value.message
-    assert "run `fnox --if-missing error get MY_KEY`" in caught.value.message
+    assert "fnox --if-missing error get MY_KEY` in a terminal" in caught.value.message
     assert "fake-" not in caught.value.message
     # RUST_LOG=error in the shell, or `if_missing = "ignore"` on the key, would hide the warning
     assert envs == [
@@ -444,8 +444,10 @@ class TestMissingSeedSecretOutput:
             fetch_from_fnox("MY_KEY", {"FNOX_A_TOKEN": seed})
         err = caught.value.message
         assert "fnox get MY_KEY failed: fnox gave no error code" in err
+        told, _, see_why = err.partition("\nTo see why, ")
         assert "Seed secret" not in err
-        assert "FNOX_A_TOKEN" not in err
+        assert "FNOX_A_TOKEN" not in told
+        assert ("FNOX_A_TOKEN" in see_why) == (seed is not None)
 
 
 def _explained(cause: str, code: str = "", help_text: str = "", snippet: str = "") -> str:
@@ -470,7 +472,32 @@ def _failed_get(
     return caught.value
 
 
+PROVIDER_FAILURES = {
+    "fnox::provider::cli_failed": (
+        "the provider's command failed (fnox::provider::cli_failed)\n"
+        "Check that this machine is online, that the provider's project ID is set and that its "
+        "command starts. After a rate limit, wait and try again."
+    ),
+    "fnox::provider::secret_not_found": (
+        "the provider's project has no secret with the name the fnox config gives this key "
+        "(fnox::provider::secret_not_found)\n"
+        "Check the key's `value` and the provider's project ID in `fnox.toml`, or add the secret "
+        "to the project."
+    ),
+}
+
+
 class TestFailedFetchMessage:
+    def test_seeing_why_takes_only_a_stored_seed_from_the_store(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("FNOX_B_TOKEN", "fake-b")
+        seeds = {"FNOX_A_TOKEN": "fake-a", "FNOX_B_TOKEN": "fake-b", "FNOX_C_TOKEN": None}
+        message = _failed_get(monkeypatch, _explained("x"), seeds).message
+        command = 'FNOX_A_TOKEN="$(bake secret get FNOX_A_TOKEN)" fnox --if-missing error get'
+        assert f"To see why, run `{command} MY_KEY` in a terminal" in message
+        assert "fake-" not in message
+
     @pytest.mark.parametrize(
         ("code", "sentence"),
         [
@@ -530,7 +557,7 @@ class TestFailedFetchMessage:
     @pytest.mark.parametrize(
         "code",
         [
-            "fnox::provider::cli_failed",
+            *PROVIDER_FAILURES,
             "fnox::provider::auth_failed",
             "fnox::provider::api_error",
             "fnox::plugin::error",
@@ -540,7 +567,6 @@ class TestFailedFetchMessage:
             "fnox::profile::not_found",
             "fnox::provider::config_cycle",
             "fnox::provider::not_configured",
-            "fnox::provider::secret_not_found",
             "fnox::provider::timed_out",
         ],
     )
@@ -550,10 +576,10 @@ class TestFailedFetchMessage:
     ) -> None:
         stderr = _explained("bws: command failed: got fake-value", code, "Check fake-hint")
         message = _failed_get(monkeypatch, stderr, seeds).message
-        export = "export its seed secrets and " if seeds else ""
+        seed = 'FNOX_A_TOKEN="$(bake secret get FNOX_A_TOKEN)" ' if seeds else ""
         assert message.startswith(
-            f"fnox get MY_KEY failed: {code}\n"
-            f"To see why, {export}run `fnox --if-missing error get MY_KEY` in a terminal. "
+            f"fnox get MY_KEY failed: {PROVIDER_FAILURES.get(code, code)}\n"
+            f"To see why, run `{seed}fnox --if-missing error get MY_KEY` in a terminal. "
             "bake leaves out fnox's message, since it can hold a secret."
         )
         assert "fake-" not in message
@@ -660,3 +686,4 @@ class TestFailedFetchMessage:
         assert isinstance(error, ProviderRejectedError)
         assert "\nfnox's provider rejected its credential.\nFNOX_A_TOKEN" in error.message
         assert "Check your configuration" not in error.message
+        assert "is online" not in error.message
