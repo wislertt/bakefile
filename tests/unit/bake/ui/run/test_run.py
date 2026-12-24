@@ -38,6 +38,8 @@ from bake.ui.look import MARKS
 from bake.ui.run import main
 from bake.ui.run.main import RunKwargs, RunScriptKwargs, RunUvKwargs
 from bake.ui.run.step import step as run_step
+from bake.utils._sigterm import SigtermInterrupt
+from tests.utils.interrupt import sigterm_bake_while_it_runs
 from tests.utils.misc import flaky_on_macos_ci
 
 
@@ -2099,6 +2101,80 @@ class TestKeyboardInterrupt:
             # With passthrough guard, only proc.wait is called.
             mock_kill.assert_not_called()
             mock_proc.wait.assert_called_once()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+class TestSigterm:
+    @pytest.mark.parametrize(
+        "options",
+        ["capture_output=True", "echo=False", "stream=False, capture_output=True"],
+    )
+    def test_sigterm_kills_the_command_and_its_helpers(self, tmp_path: Path, options: str) -> None:
+        code, ended = sigterm_bake_while_it_runs(f"run(COMMAND, {options})", tmp_path)
+
+        assert (code, ended) == (143, [True, True])
+
+    def test_sigterm_during_a_collapsed_command_kills_it_and_its_helpers(
+        self, tmp_path: Path
+    ) -> None:
+        code, ended = sigterm_bake_while_it_runs("run(COMMAND, collapse=True)", tmp_path)
+
+        assert (code, ended) == (143, [True, True])
+
+    def test_sigterm_ends_an_interactive_command_alone(self, tmp_path: Path) -> None:
+        code, ended = sigterm_bake_while_it_runs("run(COMMAND, interactive=True)", tmp_path)
+
+        # the helper shares bake's process group, so only the command is signalled
+        assert (code, ended) == (143, [True, False])
+
+    def test_an_unsplit_command_is_killed_before_the_interrupt_goes_on(self) -> None:
+        mock_proc = mock.Mock(spec=subprocess.Popen, pid=12345, returncode=None)
+        mock_proc.communicate.side_effect = SigtermInterrupt()
+
+        with (
+            mock.patch.object(main.subprocess, "Popen", return_value=mock_proc),
+            mock.patch.object(main, "_kill_process_tree") as mock_kill,
+            pytest.raises(SigtermInterrupt),
+        ):
+            run(["echo", "test"], stream=False, capture_output=True, echo=False)
+
+        mock_kill.assert_called_once_with(mock_proc)
+
+    def test_an_interactive_command_that_ignores_sigterm_is_killed(self) -> None:
+        mock_proc = mock.Mock(spec=subprocess.Popen, pid=12345, returncode=None)
+        mock_proc.wait.side_effect = [
+            SigtermInterrupt(),
+            subprocess.TimeoutExpired("test", 5),
+            None,
+        ]
+
+        with (
+            mock.patch.object(main.subprocess, "Popen", return_value=mock_proc),
+            mock.patch("os.killpg") as mock_killpg,
+            pytest.raises(SigtermInterrupt),
+        ):
+            run(["echo", "test"], interactive=True, echo=False)
+
+        mock_proc.terminate.assert_called_once_with()
+        mock_proc.kill.assert_called_once_with()
+        mock_killpg.assert_not_called()
+
+    def test_sigterm_while_a_kill_waits_is_raised_after_the_sigkill(self) -> None:
+        mock_proc = mock.Mock(spec=subprocess.Popen, pid=12345)
+        mock_proc.poll.return_value = None
+        mock_proc.wait.side_effect = SigtermInterrupt()
+
+        with (
+            mock.patch("os.getpgid", return_value=12345),
+            mock.patch("os.killpg") as mock_killpg,
+            pytest.raises(SigtermInterrupt),
+        ):
+            main._kill_process_tree(mock_proc)
+
+        assert mock_killpg.call_args_list == [
+            mock.call(12345, signal.SIGTERM),
+            mock.call(12345, signal.SIGKILL),
+        ]
 
 
 class TestSigintGuard:
