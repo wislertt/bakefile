@@ -140,3 +140,23 @@ def test_clean_all_and_an_override_clean_the_sub_bakebooks_too(
 
     assert not clean(SpaceFirst(sub_bakebooks=["web"]), repo, ignored, monkeypatch, remove_all=True)
     assert not clean(CleansEverything(sub_bakebooks=["web"]), repo, ignored, monkeypatch)
+
+
+def test_taking_a_folder_out_of_the_default_excludes_cleans_it(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class CleansPackages(BaseSpace, MetaBakebook):
+        def _get_default_exclude_patterns(self) -> set[str]:
+            subs = {f"/{folder.as_posix()}" for folder in Path().glob("packages/*")}
+            return super()._get_default_exclude_patterns() - subs
+
+    write(repo, "packages/web [x]/bakefile.py", "infra/bakefile.py")
+
+    kept = clean(
+        CleansPackages(sub_bakebooks=["packages/*", "infra"]),
+        repo,
+        ["packages/web [x]/out.log", "packages/web [x]/.env", "infra/out.log"],
+        monkeypatch,
+    )
+
+    assert kept == {"packages/web [x]/.env", "infra/out.log"}

@@ -1,7 +1,6 @@
 import functools
 import glob
 import os
-import re
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -39,7 +38,7 @@ from bake.ui.summary import StepsResult
 from bake.utils._concurrency import auto_concurrency
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, ENV__BAKE_RUN_SUMMARY_FILE
-from bakelib.utils.clean_excludes import CleanExcludesHook
+from bakelib.utils.clean_excludes import CleanExcludesHook, ExcludedFolder
 from bakelib.utils.deploy_units import ENV__BAKE_DECLARED_DEPLOY_UNITS, SubDeployUnitsHook
 from bakelib.utils.repo_root import folder_in_repo
 
@@ -456,9 +455,8 @@ class MetaBakebook(Bakebook, CleanExcludesHook, SubDeployUnitsHook):
             for folder in folders
             if root in folder.parents
         }
-        # clean lists paths from the root, and an exclude is a gitignore pattern
         return super()._get_default_exclude_patterns() | {
-            "/" + re.sub(r"([\\*?\[\]])", r"\\\1", sub.as_posix()) for sub in subs
+            ExcludedFolder(f"/{sub.as_posix()}") for sub in subs
         }
 
     def _get_tasks(self, args: list[str]) -> list[CliTask]:

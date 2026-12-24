@@ -197,3 +197,56 @@ def test_a_folder_of_ignored_files_is_listed_once(
 
     assert _files(repo) == {"mixed/keep.py"}
     assert strip_ansi(capsys.readouterr().out).count("Removing") == 2
+
+
+def test_clean_in_an_untracked_folder_of_ignored_files_keeps_what_clean_keeps(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / ".gitignore").write_text("*.log\n.env\nd/\n", encoding="utf-8")
+    (repo / ".git/info/exclude").write_text("bakefile.py\n", encoding="utf-8")
+    _write(repo, "w/bakefile.py", "w/.env", "w/a.log", "w/d/junk", "w/d/rep/work.py")
+    subprocess.run(["git", "init", "--quiet"], cwd=repo / "w/d/rep", check=True)
+    monkeypatch.chdir(repo / "w")
+
+    _clean(repo / "w")
+
+    assert _files(repo) == {"w/.env", "w/d/rep/work.py"}
+
+
+OWN_ALLOW_LIST = "*\n!*.py\n!.gitignore\n"
+
+
+@pytest.mark.parametrize(
+    ("ignore_file", "patterns", "folder"),
+    [
+        (".gitignore", "*\n!*/\n!*.py\n!.gitignore\n", "."),
+        (".gitignore", "w/*\n!w/bakefile.py\n", "w"),
+        ("w/.gitignore", OWN_ALLOW_LIST, "w"),
+        ("web [x]/.gitignore", OWN_ALLOW_LIST, "web [x]"),
+    ],
+)
+def test_clean_works_where_an_allow_list_ignores_only_the_contents(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, ignore_file: str, patterns: str, folder: str
+) -> None:
+    _write(repo, f"{folder}/bakefile.py", f"{folder}/.env", f"{folder}/junk", ignore_file)
+    (repo / ignore_file).write_text(patterns, encoding="utf-8")
+    monkeypatch.chdir(repo / folder)
+
+    _clean(repo / folder)
+
+    left = {path.name for path in (repo / folder).iterdir()} - {".git", ".gitignore"}
+    assert left == {"bakefile.py", ".env"}
+
+
+def test_clean_works_at_the_root_of_a_repository_in_an_ignored_folder(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / ".gitignore").write_text("trees/\n", encoding="utf-8")
+    _write(repo, "trees/w/main.py", "trees/w/a.log", "trees/w/.gitignore")
+    (repo / "trees/w/.gitignore").write_text("*.log\n", encoding="utf-8")
+    subprocess.run(["git", "init", "--quiet"], cwd=repo / "trees/w", check=True)
+    monkeypatch.chdir(repo / "trees/w")
+
+    _clean(repo / "trees/w")
+
+    assert {path.name for path in (repo / "trees/w").iterdir()} == {".git", ".gitignore", "main.py"}
