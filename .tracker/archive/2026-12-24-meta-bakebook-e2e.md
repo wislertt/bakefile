@@ -1,0 +1,2 @@
+- **Navigation**: `tests/e2e/startup/test_project_states.py` spells out the import retry's `uv sync` command that `retry_load_module_with_uv_sync` in `src/bake/bakebook/get.py` runs, so a flag change there also needs that file and `tests/unit/bake/bakebook/test_get.py`. Its cells are `ubuntu_only`: on a Mac they run only with `STARTUP_E2E_FULL=1`.
+- **Read**: `docs/agents/debrief.md`, `CODING_STANDARDS.md`, `tests/README.md`

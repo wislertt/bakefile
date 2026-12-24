@@ -345,6 +345,93 @@ class TestFilters:
         assert "infra" in result.output
         assert runners["parallel"] == []
 
+    @pytest.mark.parametrize(
+        ("flag", "selected"), [("--include", ["apps/api"]), ("--exclude", ["apps/web", "infra"])]
+    )
+    def test_filter_takes_the_last_path_segment_as_a_short_name(
+        self, runners: dict[str, list[FakeRunner]], flag: str, selected: list[str]
+    ) -> None:
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["apps/*", "infra"])
+
+        result = invoke(bakebook, ["foreach", flag, "api", "lint"])
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["parallel"]
+        assert [task.name for task in runner.tasks] == selected
+
+    @pytest.mark.parametrize("flag", ["--include", "--exclude"])
+    def test_filter_short_name_of_several_sub_bakebooks_fails_and_lists_their_paths(
+        self, runners: dict[str, list[FakeRunner]], tmp_path: Path, flag: str
+    ) -> None:
+        folder = tmp_path / "libs" / "api"
+        folder.mkdir(parents=True)
+        (folder / "bakefile.py").write_text("")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["apps/*", "libs/*"])
+
+        result = invoke(bakebook, ["foreach", flag, "api", "lint"])
+
+        assert result.exit_code == 1
+        assert strip_ansi(" ".join(result.output.split())) == (
+            "✗ Filter 'api' matches several SubBakebooks: apps/api, libs/api. Use the full path"
+        )
+        assert runners["parallel"] == []
+
+    def test_filter_full_path_wins_over_a_short_name(
+        self, runners: dict[str, list[FakeRunner]], tmp_path: Path
+    ) -> None:
+        folder = tmp_path / "apps" / "infra"
+        folder.mkdir(parents=True)
+        (folder / "bakefile.py").write_text("")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["apps/*", "infra"])
+
+        result = invoke(bakebook, ["foreach", "--include", "infra", "lint"])
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["parallel"]
+        assert [task.name for task in runner.tasks] == ["infra"]
+
+    @pytest.mark.parametrize("flag", ["--include", "--exclude"])
+    def test_filter_short_name_also_matching_outside_the_commands_set_fails(
+        self, runners: dict[str, list[FakeRunner]], tmp_path: Path, flag: str
+    ) -> None:
+        folder = tmp_path / "apps" / "infra"
+        folder.mkdir(parents=True)
+        (folder / "bakefile.py").write_text("")
+        bakebook = MetaBakebook(
+            sub_bakebooks=["apps/*", "infra"],
+            foreach_commands={"lint": ForeachCommand(sub_bakebooks=["apps/*"])},
+        )
+
+        result = invoke(bakebook, ["foreach", flag, "infra", "lint"])
+
+        assert result.exit_code == 1
+        assert strip_ansi(" ".join(result.output.split())) == (
+            "✗ Filter 'infra' also matches a SubBakebook this command does not cover: infra. "
+            "Use the full path: apps/infra"
+        )
+        assert runners["parallel"] == []
+
+    @pytest.mark.parametrize(
+        ("flag", "selected"),
+        [("--include", ["apps/infra"]), ("--exclude", ["apps/api", "apps/web"])],
+    )
+    def test_filter_full_path_in_the_commands_set_works_beside_the_same_name_outside(
+        self, runners: dict[str, list[FakeRunner]], tmp_path: Path, flag: str, selected: list[str]
+    ) -> None:
+        folder = tmp_path / "apps" / "infra"
+        folder.mkdir(parents=True)
+        (folder / "bakefile.py").write_text("")
+        bakebook = MetaBakebook(
+            sub_bakebooks=["apps/*", "infra"],
+            foreach_commands={"lint": ForeachCommand(sub_bakebooks=["apps/*"])},
+        )
+
+        result = invoke(bakebook, ["foreach", flag, "apps/infra", "lint"])
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["parallel"]
+        assert [task.name for task in runner.tasks] == selected
+
 
 def started(runner: FakeRunner) -> list[str]:
     return [task.name for task in runner.tasks if not task.skip]
@@ -622,7 +709,7 @@ class TestDeployUnits:
 
 
 def test_sub_bakebook_takes_no_env_alias_of_env_vars() -> None:
-    with pytest.raises(TypeError, match="env"):
+    with pytest.raises(TypeError, match=r"^SubBakebook takes no 'env'\. Use 'env_vars'$"):
         SubBakebook("infra", env={"ENV": "dev"})  # ty: ignore[unknown-argument]
 
 
@@ -818,6 +905,30 @@ class TestForeachCommands:
 
         (runner,) = runners["parallel"]
         assert commands(runner) == [["bake", "-C", "infra", "update", "-f"]]
+
+    @pytest.mark.parametrize(
+        ("typed", "expected"),
+        [(["--plan"], ["-ff", "--plan"]), (["-f", "--plan"], ["-f", "--plan"])],
+    )
+    def test_plan_shows_the_arguments_the_run_without_it_would_use(
+        self, runners: dict[str, list[FakeRunner]], typed: list[str], expected: list[str]
+    ) -> None:
+        class RootBakebook(MetaBakebook):
+            @command()
+            def update_all(self) -> None:
+                self._foreach(["update", *typed])
+
+        bakebook = RootBakebook(
+            sub_bakebooks=["infra"], foreach_commands={"update": ForeachCommand(args=["-ff"])}
+        )
+
+        for args in (["foreach", "update", *typed], ["update-all"]):
+            result = invoke(bakebook, args)
+            assert result.exit_code == 0, result.output
+
+        assert [commands(runner) for runner in runners["parallel"]] == [
+            [["bake", "-C", "infra", "update", *expected]]
+        ] * 2
 
     def test_command_in_the_table_gets_its_default_concurrency(
         self, runners: dict[str, list[FakeRunner]]
@@ -1197,6 +1308,7 @@ class TestForeachCommandHelp:
         assert "SubBakebooks: apps/web" in text
         assert "Verbose: yes" in text
         assert "Arguments typed after the command replace its default arguments whole" in text
+        assert "--plan alone keeps them" in text
         assert runners == {"parallel": [], "sequential": []}
 
     def test_plain_command_shows_its_defaults_and_no_concurrency(self) -> None:

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from bake import CmdType, StrOrNoneCompletedProcess, console
 from bake.manage.tool_pins import tool_run_args
 from bake.ui.logger import strip_ansi
+from bake.ui.run.uv import run_uv
 from bake.utils.exceptions import BakebookError
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base import (
@@ -31,7 +32,7 @@ from bakelib.spaces.base import (
 )
 from bakelib.spaces.base.steps import OWN_REPO, CiWorkflow
 from bakelib.utils._release_age import ReleaseAgeFile, TomlReleaseAge, in_days
-from bakelib.utils.project_dir import folder_and_parents, in_project_dir, project_cwd
+from bakelib.utils.project_dir import in_project_dir, project_cwd
 
 if TYPE_CHECKING:
     import zerv
@@ -111,6 +112,16 @@ def _declares_uv_workspace(pyproject: Path) -> bool:
     )
 
 
+def _ask_uv_workspace_dir(project: Path) -> str:
+    cmd = ["workspace", "dir", "--directory", project.as_posix()]
+    result = run_uv(cmd, check=False, echo=False)
+    if result.returncode != 0:
+        raise BakebookError(f"`uv {' '.join(cmd)}` failed:\n{strip_ansi(result.stderr).strip()}")
+    root = Path(strip_ansi(result.stdout).strip()).resolve()
+    # relative, since a CI cache path must not name this machine's folders
+    return Path(os.path.relpath(root, Path.cwd().resolve())).as_posix()
+
+
 def _escape_glob_char(match: re.Match[str]) -> str:
     return "?" if match[0] == "\\" else f"\\{match[0]}"
 
@@ -144,11 +155,13 @@ class PythonSpace(BaseSpace):
         return path.read_text(encoding="utf-8").strip()
 
     def _uv_root(self) -> str:
-        # uv's own lookup: the nearest pyproject.toml at or above the project with a workspace
-        for directory in folder_and_parents(self.python_project_dir):
-            if _declares_uv_workspace(directory / PYPROJECT_TOML):
-                return directory.as_posix()
-        return Path(self.python_project_dir or ".").as_posix()
+        project = Path(self.python_project_dir or ".")
+        # uv is asked only below a workspace, so a single project starts no extra process
+        if not _declares_uv_workspace(project / PYPROJECT_TOML) and any(
+            _declares_uv_workspace(folder / PYPROJECT_TOML) for folder in project.resolve().parents
+        ):
+            return _ask_uv_workspace_dir(project)
+        return project.as_posix()
 
     def _is_uv_workspace_member(self) -> bool:
         return Path(self._uv_root()) != Path(self.python_project_dir or ".")
@@ -157,8 +170,8 @@ class PythonSpace(BaseSpace):
         cmd = f"{UV_SYNC} --frozen" if frozen else UV_SYNC
         if (directory := project_cwd(self._uv_root())) is not None:
             cmd += f" --directory {directory}"
-        # from a member, a plain sync uninstalls the root package and the other members
-        if self._is_uv_workspace_member():
+        # a plain sync of one package uninstalls the rest of the workspace
+        if _declares_uv_workspace(Path(in_project_dir(self._uv_root(), PYPROJECT_TOML))):
             cmd += " --all-packages"
         return cmd
 
@@ -167,7 +180,8 @@ class PythonSpace(BaseSpace):
 
     def _venv_bin(self) -> Path:
         # looked up per call, since `bake -C` changes directory after bakelib is imported
-        return Path.cwd() / self._venv() / ("Scripts" if sys.platform == "win32" else "bin")
+        venv = Path(os.path.abspath(self._venv()))
+        return venv / ("Scripts" if sys.platform == "win32" else "bin")
 
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         tools = super()._get_required_cli_tools()
@@ -373,6 +387,9 @@ class PythonSpace(BaseSpace):
 
     def _get_release_age_files(self, days: int) -> list[ReleaseAgeFile]:
         root = self._uv_root()
+        # parallel members would all edit the workspace root's file
+        if ".." in Path(root).parts:
+            root = self.python_project_dir
         # uv ignores [tool.uv] when a uv.toml sits beside the pyproject.toml
         uv_toml = Path(in_project_dir(root, UV_TOML))
         has_uv_toml = uv_toml.exists()

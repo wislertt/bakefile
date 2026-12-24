@@ -74,7 +74,7 @@ bakebook = MyBakebook()
 What follows the Project folder:
 
 - `PythonSpace`: the lint steps, the test steps, `uv version`, and the `.venv` that `bake tools` checks `python` against.
-- `PythonSpace` in a uv workspace: the uv root is the nearest folder at or above the Project folder whose `pyproject.toml` has `[tool.uv.workspace]`, else the Project folder itself. Install and update run `uv sync --directory <uv root>`, and `uv lock --upgrade` runs at the uv root. From a workspace member, `uv sync` adds `--all-packages` and `uv version <value>` adds `--no-sync`, so the root package and the other members stay in the shared `.venv`. `.venv` and `uv.lock` are the uv root's.
+- `PythonSpace` in a uv workspace: the uv root is the folder `uv workspace dir` prints, which follows the workspace's `members` and `exclude` and can lie above the bakebook's folder. bake asks uv only when a folder above the Project folder has `[tool.uv.workspace]` in its `pyproject.toml`; otherwise the uv root is the Project folder itself. Install and update run `uv sync --directory <uv root>`, and `uv lock --upgrade` runs at the uv root. In a workspace, from the root or a member, `uv sync` adds `--all-packages`, and from a member `uv version <value>` adds `--no-sync`, so the root package and the other members stay in the shared `.venv`, also when `bake foreach` sets up or updates each member. `.venv` and `uv.lock` are the uv root's.
 - `RustSpace`: the lint steps, `cargo update`, the Rust version check, and the `Cargo.toml` it reads and writes the version in.
 - `BunSpace` and `NpmSpace`: the `package.json` scripts, `bun update` or `npm update`, the install command (`bun install --cwd <folder>`, `npm ci --prefix <folder>`), and the stray lockfile check, which also looks in every folder above the Project folder up to the bakebook.
 - The CI cache of every stack Space: the paths and key files for `.venv`, `uv.lock`, `target`, `Cargo.lock`, `node_modules`, `bun.lock`, `package-lock.json` and `package.json`. `Cargo.lock`, `bun.lock` and `package-lock.json` are the nearest one at or above the Project folder, so a workspace lockfile at the repo root is the one hashed, and `target` and `node_modules` sit beside it.
@@ -98,7 +98,7 @@ Available commands:
 - `bake lint` - Run oxfmt, toml-sort, ruff format, ruff check, ty, deptry
 - `bake test` - Run pytest with coverage on `tests/unit/`; `-s` adds `tests/integration/`, `-a` adds `tests/e2e/` ([Test steps](#test-steps))
 - `bake test-integration`, `bake test-e2e`, `bake test-all` - Shortcuts for `bake test --tier integration`, `--tier e2e` and `-a` ([Test steps](#test-steps))
-- `bake clean` - Clean gitignored files, keeping git repositories and the default excludes. The default excludes hold the [local files](/bakelib/managed-content#local-files-in-new-worktrees) that new worktrees receive (`.env`, `.env.local`, `*.local.toml`, `*.local.md`, `fnox.local.toml`, `.claude/settings.local.json`). They also hold `.scratch`, `.local`, `*.local`, `*.local.*`, `.worktrees` and `.claude/worktrees`. `bake clean -a` removes the default excludes too. Bake removes the venv it runs from last and exits right after, so on macOS and Linux a task that calls `clean()` stops there. Windows locks a running Python, so there a helper removes that venv once bake has exited and the task carries on.
+- `bake clean` - Clean gitignored files, keeping git repositories and the default excludes. The default excludes hold the [local files](/bakelib/managed-content#local-files-in-new-worktrees) that new worktrees receive (`.env`, `.env.local`, `*.local.toml`, `*.local.md`, `fnox.local.toml`, `.claude/settings.local.json`). They also hold `.scratch`, `.local`, `*.local`, `*.local.*`, `.worktrees` and `.claude/worktrees`. In the root of a [MetaBakebook](/bakelib/meta-bakebook#cleaning-the-root), they also hold each SubBakebook's folder. An excluded path stays at any depth of an ignored folder, except inside a `.venv`, `node_modules` or `target` folder, which goes whole apart from git repositories in it. When git ignores the project's own bakefile and does not track it, or ignores the whole folder, `bake clean` deletes nothing and says so. An allow-list `.gitignore` (`*` plus `!` lines) that keeps the bakefile is cleaned as usual. `bake clean -a` removes the default excludes too, and with them the source of a SubBakebook whose folder is gitignored. Bake removes the venv it runs from last and exits right after, so on macOS and Linux a task that calls `clean()` stops there. Windows locks a running Python, so there a helper removes that venv once bake has exited and the task carries on.
 - `bake setup-dev` - Setup Python development environment
 - `bake tools` - List development tools
 - `bake update` - Upgrade dependencies (includes uv lock --upgrade)
@@ -733,10 +733,10 @@ A step's phase says when it runs: `pre`, `platform`, `tools`, `project` or `post
 | `dvc-remote`           | `DvcSpace`                          | `project`  | project  | sets the DVC remote, then probes it                                                                                                                                                                                |
 | `github-settings`      | `GitHubSettingsSpace`               | `project`  | project  | `gh label list`, then warns when GitHub lacks a label the file lists or holds one the file would delete; skips when it cannot check                                                                                |
 
-- `mise-tools` and `clean` are first in their phase and run alone: `mise-tools` provides `uv` for the tools steps after it, and `clean` may remove a venv the project steps fill. It keeps the venv bake runs from, so setup-dev carries on after it. `release-age` follows `clean`, alone, so the installs read the locks it renewed. A step added at `tools` or `project` runs after them without naming them.
+- `mise-tools` and `clean` are first in their phase and run alone: `mise-tools` provides `uv` for the tools steps after it, and `clean` may remove a venv the project steps fill. It keeps the venv bake runs from, so setup-dev carries on after it. In the root of a MetaBakebook it [leaves the SubBakebooks' folders alone](/bakelib/meta-bakebook#cleaning-the-root). `release-age` follows `clean`, alone, so the installs read the locks it renewed. A step added at `tools` or `project` runs after them without naming them.
 - In a `RustSpace` project, `mise-tools` also installs Rust: with only mise on the machine, `bake setup-dev` installs the version pinned in `rust-toolchain.toml`, through mise's own `rust` tool. So that mise reads that file, it adds `rust` to `idiomatic_version_file_enable_tools` under `[settings]` in the mise config. With no pin, it adds `rust = "latest"` to the config's tools. When you add a pin later, the next `bake setup-dev` or `bake update` removes that entry, because mise uses a listed `rust` over the pin. Beside a pin, any other `rust` entry stops the run with an error: remove the entry or the pin. mise does not read the older `rust-toolchain` file, so `mise-tools` warns when that file holds the only pin. Keep `rust-toolchain.toml` at the repo root: with the pin in a subfolder, `bake setup-dev` can't install tools that mise builds with cargo, because `mise use cargo:...` at the root finds no Rust version. `cargo +nightly`, which lint uses, installs nightly on first use. A tool that mise builds with cargo because it has no prebuilt binary for your platform, such as `cargo-sort` on Linux arm64, also needs a C compiler. If you already have rustup, mise may update rustup itself, but it leaves your other toolchains and your default toolchain alone.
 - The parallel steps are the two tools steps after `mise-tools` and `pre-commit-install`, `pep723-bakefile-sync` and `install-dependencies`. Every other step runs alone, so a step added after the project batch (as `FnoxSpace` and `DvcSpace` do) starts once the install has ended.
-- The three brew steps and `mise` hold the machine lock `brew`, `mise-tools` and `apply-migrations` hold `mise`, and `fnox-age-key` holds `fnox`. `brew-upgrade` is an interactive step: a cask upgrade may ask for the sudo password.
+- The three brew steps and `mise` hold the machine lock `brew`, `mise-tools`, `apply-migrations` and `release-age` hold `mise`, and `fnox-age-key` holds `fnox`. `brew-upgrade` is an interactive step: a cask upgrade may ask for the sudo password.
 
 ```python
 from bakelib import PythonSpace, SetupDevStep, SetupDevSteps
@@ -764,6 +764,25 @@ class MySpace(PythonSpace):
 ```
 
 `replace("brew-upgrade", run=...)` keeps the step's tier, phase, machine lock and interactive flag. A step takes no arguments: it reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`. Change the steps in `_get_setup_dev_steps()`. `setup_dev()` is a [decorated stepped command](/concepts/stepped-commands#your-own-stepped-command), so override it only to add a parameter, and build on `super().setup_dev()` there. The base builder adds the [platform context](#running-setup-dev), so a Space that builds on `super()._get_setup_dev_steps(**options)` keeps it. Change what installs the project's dependencies in `_get_install_commands()`, which CI reads too.
+
+### Files setup-dev deletes
+
+`bake setup-dev` leaves the repo like a new clone: its `clean` step deletes every gitignored file, then `install-dependencies` installs exactly what the lock files say (`uv sync --frozen`, `npm ci`, `bun install --frozen-lockfile`). Local data and state go too, such as `data/`, `.env.sit`, `dev.sqlite3` or `terraform.tfstate`. It keeps what [`bake clean`](#pythonspace) keeps, `.env` and `.env.local` among them, and the venv bake runs from. `bake setup-dev -f` cleans too; `bake update` does not.
+
+To keep another file, add it to the default excludes:
+
+```python
+from bakelib import PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _get_default_exclude_patterns(self) -> set[str]:
+        return super()._get_default_exclude_patterns() | {"data/dev.sqlite3"}
+```
+
+To keep something inside a `.venv`, `node_modules` or `target` folder, exclude the folder itself: otherwise it goes whole.
+
+To skip the step once, run `bake setup-dev --exclude clean`.
 
 ### Opt-in steps
 
@@ -820,6 +839,8 @@ class MySpace(PythonSpace):
 | `bake setup-dev -f` | the tools already installed              | the project tier                      |
 
 Plain `bake setup-dev` runs no brew step, so it leaves the machine's Homebrew packages alone. [Set up a fresh clone](/getting-started/installation#set-up-a-fresh-clone) has the commands from only mise installed.
+
+A repo changes its default tier with `set_default_tier`, in `_get_setup_dev_steps()` for setup-dev and in `_get_update_steps()` for update. With `set_default_tier("project")`, the plain command runs only the project tier, and `-s` adds the tools tier. [Running update](#running-update) has an example.
 
 | Flag                             | Effect                                                                                                                  |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -996,7 +1017,7 @@ bake has no exemption option. Use the tool itself:
 ### Limits of the delay
 
 - **Locked versions**: when the line is added, uv moves a locked version that is too new back at once. npm, bun and cargo keep it until `bake update`.
-- **A bakebook inside a workspace member**: bake looks for the workspace root no higher than the bakebook's folder, so the line goes into the member, where the tool ignores it when it runs at the root (npm and bun ignore it from the member too). `bake lint` still passes. Set `release_age_days` in the bakebook at the workspace root.
+- **A bakebook inside a workspace member**: bake writes the line no higher than the bakebook's folder, so it goes into the member. For npm, bun and cargo, bake does not look for a workspace root above that folder. For uv it finds the root but leaves the root's file alone, because members set up at the same time would all edit it. The tool ignores the member's line when it runs at the root (uv, npm and bun ignore it from the member too). `bake lint` still passes. Set `release_age_days` in the bakebook at the workspace root.
 - **Old tools**: cargo 1.99.1, npm 10 and bun 1.2.0 accept the line and apply no delay; only cargo warns. cargo 1.100.1, npm 11.21.3 and bun 1.5.0 apply it.
 
 ### Trusting the mise config

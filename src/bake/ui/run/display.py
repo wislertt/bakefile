@@ -150,7 +150,8 @@ class BatchDisplay:
         states = self._states
         failed = [s for s in states if s.exit_code not in (None, 0)]
         passed = sum(1 for s in states if s.exit_code == 0)
-        skipped += sum(1 for s in states if s.started_at is None)
+        not_started = [s for s in states if s.started_at is None]
+        skipped += len(not_started)
         line = Text()
         line.append(f"{passed} passed", style="green")
         if failed:
@@ -167,6 +168,12 @@ class BatchDisplay:
             row.append(" ")
             row.append(state.entry.name, style="bold")
             row.append(f" (exit {state.exit_code})", style="dim")
+            lines.append(row)
+        for state in not_started:
+            row = Text("  ")
+            row.append(self.marks.skip, style="dim")
+            row.append(f" {state.entry.name}")
+            row.append(" (not started)", style="dim")
             lines.append(row)
         return lines
 

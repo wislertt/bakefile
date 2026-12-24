@@ -1,0 +1,2 @@
+- **Coding standards**: "Shared hooks" in `CODING_STANDARDS.md` applied: with the documented order `class RootSpace(PythonSpace, MetaBakebook)`, an override in `MetaBakebook` alone is hidden by `CleanUtils._get_default_exclude_patterns` (`src/bakelib/bakebooks/misc/clean.py`), so both take it from `src/bakelib/utils/clean_excludes.py`.
+- **Read**: `docs/agents/debrief.md`, `tests/README.md`, `.agents/skills/verify-bakefile/features/clean.md`
