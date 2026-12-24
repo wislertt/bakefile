@@ -17,6 +17,10 @@ Add to the retro steps bakelib writes (`src/bakelib/factories/tracker/retro-read
 
 `docs/agents/debrief.md` says to write no file when nothing is left, but `bake lint` refuses a review-fix debrief in a folder with no review debrief. The specs `design-principles-factory`, `local-files-in-worktree` and `release-age-delay` all lack a review debrief. Settle which rule holds.
 
+## Debrief commit against "Do not commit automatically"
+
+`docs/agents/debrief.md` says a session commits its debrief with its work, while this repo's `AGENTS.md` rules say "Do not commit automatically". Settle what a run that may not commit does with its debrief.
+
 ## Related
 
 "Seams for the retro text" in agent-home's `wiki/00-gtd/02-someday-maybe/repos/bakefile.md` covers the same text.

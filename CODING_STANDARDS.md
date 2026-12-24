@@ -18,7 +18,7 @@ Mechanical rules live in the automated checks (`bake lint --all-tiers`). This fi
 
 ## Startup
 
-- Mark hand-written laziness for startup (an import moved into a function, a module `__getattr__`, a lazy export table) with `# pre-3.15-lazy`. PEP 810 lazy imports make it redundant on 3.15+, and a startup test lists every marked place once `requires-python` reaches 3.15.
+- Mark hand-written laziness for startup (an import moved into a function, a module `__getattr__`, a lazy export table) with `# pre-3.15-lazy`. PEP 810 lazy imports make it redundant on 3.15+.
 
 ## Naming
 
@@ -39,7 +39,7 @@ Mechanical rules live in the automated checks (`bake lint --all-tiers`). This fi
 
 ## Coverage
 
-- Unit tests cover every line by design, and only they run under coverage and upload to Codecov. A `codecov/patch` failure means a missing unit test: add one, and do not add coverage to integration or e2e tests.
+- A `codecov/patch` failure means a missing unit test: add one, and do not add coverage to integration or e2e tests.
 
 ## Comments
 
