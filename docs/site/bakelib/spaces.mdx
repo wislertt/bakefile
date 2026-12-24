@@ -1017,7 +1017,7 @@ bake has no exemption option. Use the tool itself:
 ### Limits of the delay
 
 - **Locked versions**: when the line is added, uv moves a locked version that is too new back at once. npm, bun and cargo keep it until `bake update`.
-- **A bakebook inside a workspace member**: bake looks for the workspace root no higher than the bakebook's folder, so the line goes into the member, where the tool ignores it when it runs at the root (npm and bun ignore it from the member too). `bake lint` still passes. Set `release_age_days` in the bakebook at the workspace root.
+- **A bakebook inside a workspace member**: bake writes the line no higher than the bakebook's folder, so it goes into the member. For npm, bun and cargo, bake does not look for a workspace root above that folder. For uv it finds the root but leaves the root's file alone, because members set up at the same time would all edit it. The tool ignores the member's line when it runs at the root (uv, npm and bun ignore it from the member too). `bake lint` still passes. Set `release_age_days` in the bakebook at the workspace root.
 - **Old tools**: cargo 1.99.1, npm 10 and bun 1.2.0 accept the line and apply no delay; only cargo warns. cargo 1.100.1, npm 11.21.3 and bun 1.5.0 apply it.
 
 ### Trusting the mise config

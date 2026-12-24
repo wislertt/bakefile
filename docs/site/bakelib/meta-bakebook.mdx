@@ -180,7 +180,7 @@ bakebook = MetaBakebook(
 ```bash
 bake foreach update            # bake update -f in every SubBakebook
 bake foreach update -s         # bake update -s: your arguments replace the defaults whole
-bake foreach update --plan     # bake update -f --plan: --plan alone keeps the defaults
+bake foreach -v update --plan  # bake update -f --plan -v: --plan alone keeps the defaults
 bake foreach -v update         # bake update -f -v, every SubBakebook's output shown
 bake foreach -v lint           # bake lint (lint is not verbose), every SubBakebook's output shown
 bake foreach lint              # one SubBakebook at a time
@@ -381,12 +381,18 @@ The root's `bake clean` and the `clean` step of its `bake setup-dev` delete noth
 - An entry that matches no `bakefile.py` protects nothing.
 - A SubBakebook inside a gitignored parent folder is kept too, and clean removes the rest of the parent. The exception is a parent named `.venv`, `node_modules` or `target`, which clean removes whole.
 
-`bake clean -a` cleans the SubBakebooks' folders too. To make `setup-dev` do the same, override `_get_default_exclude_patterns()` in the root and return your own list:
+`bake clean -a` cleans the SubBakebooks' folders too. To have plain `bake clean` and `setup-dev` clean them as well, take their folders out of the default excludes in the root, with the globs of your `sub_bakebooks`. The other default excludes, such as `.env`, still hold inside those folders:
 
 ```python
+from pathlib import Path
+
+from bakelib import MetaBakebook, PythonSpace
+
+
 class RootSpace(PythonSpace, MetaBakebook):
     def _get_default_exclude_patterns(self) -> set[str]:
-        return {*self._get_local_files(), ".scratch"}
+        subs = {f"/{folder.as_posix()}" for folder in Path().glob("packages/*")}
+        return super()._get_default_exclude_patterns() - subs
 ```
 
 ## Before the SubBakebooks start
