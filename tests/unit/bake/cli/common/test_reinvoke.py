@@ -1,11 +1,15 @@
 import importlib
+import signal
+from collections.abc import Generator, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
 from unittest.mock import patch
 
 import pytest
 
 from _bake_launcher.lazy_imports import EXIT_BAKEFILE_NOT_LOADED as NOT_LOADED
+from _bake_launcher.reinvoke import reinvoke, run_cli
 from bake.cli.common import reinvocation
 from bake.cli.common.reinvocation import _reinvoke_with_detected_python, detect_target_python
 from bake.ui.logger.capsys import strip_ansi
@@ -17,17 +21,33 @@ class SubprocessCall(NamedTuple):
     env: dict[str, str]
 
 
+class FakeChild:
+    def __init__(self, returncode: int, signals_while_running: Sequence[int] = ()) -> None:
+        self.returncode = returncode
+        self.signals_while_running = signals_while_running
+        self.terminate_calls = 0
+
+    def wait(self) -> int:
+        for signum in self.signals_while_running:
+            signal.raise_signal(signum)
+        return self.returncode
+
+    def terminate(self) -> None:
+        self.terminate_calls += 1
+
+
 @pytest.fixture
 def subprocess_mock(monkeypatch: pytest.MonkeyPatch):
-    """Mock subprocess.run to capture calls and prevent actual execution."""
+    """Mock subprocess.Popen to capture calls and prevent actual execution."""
     calls = []
 
-    def fake_run(args, env=None, cwd=None):
+    def fake_popen(args, env=None, cwd=None):
         _ = cwd
         calls.append(SubprocessCall(args=args, env=env or {}))
-        return type("CompletedProcess", (), {"returncode": 0})()
+        return FakeChild(0)
 
-    monkeypatch.setattr("_bake_launcher.reinvoke.subprocess.run", fake_run)
+    # only the launcher's name: script env teardown starts real processes through subprocess
+    monkeypatch.setattr("_bake_launcher.reinvoke.subprocess", SimpleNamespace(Popen=fake_popen))
     return calls
 
 
@@ -138,26 +158,87 @@ def test_an_inline_header_without_bakefile_stops_bake(
     assert "Run 'bakefile add-inline' to fix." in err
 
 
-def test_reinvoke_keyboard_interrupt_exits_cleanly(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Test that KeyboardInterrupt during subprocess.run exits with code 130 (SIGINT)."""
-    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
-    importlib.reload(settings)
-    importlib.reload(reinvocation)
+@pytest.fixture
+def default_sigterm() -> Generator[None]:
+    before = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    yield
+    signal.signal(signal.SIGTERM, before)
 
-    def fake_run_raises_keyboard_interrupt(args, env=None, cwd=None):
+
+def _reinvoke_exit_code(child: FakeChild, *, signal_before_start: int | None = None) -> object:
+    def fake_popen(args, env=None, cwd=None):
         _ = args, env, cwd
-        raise KeyboardInterrupt()
+        if signal_before_start is not None:
+            signal.raise_signal(signal_before_start)
+        return child
 
     with (
-        patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
-        patch("sys.executable", "/usr/bin/python3"),
-        patch("_bake_launcher.reinvoke.subprocess.run", fake_run_raises_keyboard_interrupt),
+        # after an interrupt nothing probes the environment, so nothing runs the command again
+        patch("_bake_launcher.target_python.can_import", side_effect=AssertionError("probed")),
+        patch("_bake_launcher.reinvoke.subprocess.Popen", side_effect=fake_popen) as popen,
+        pytest.raises(SystemExit) as exc_info,
     ):
-        with pytest.raises(SystemExit) as exc_info:
-            _reinvoke_with_detected_python(Path("bakefile.py"), cli_module="bake.cli.bake")
-        assert exc_info.value.code == 130  # Standard SIGINT exit code (128 + 2)
+        reinvoke(
+            Path("/venv/bin/python"),
+            "bake.cli.bake",
+            args=["build"],
+            bakefile_path=Path("bakefile.py"),
+            cwd=None,
+        )
+    popen.assert_called_once()
+    return exc_info.value.code
+
+
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize(
+    "child_code, exit_code",
+    [
+        pytest.param(130, 130, id="child cleaned up"),
+        pytest.param(3, 3, id="child's own code"),
+        pytest.param(-2, 130, id="child died from SIGINT"),
+        pytest.param(0xC000013A, 130, id="child died from Ctrl-C on Windows"),
+        pytest.param(NOT_LOADED, 1, id="bakefile not loaded"),
+    ],
+)
+def test_ctrl_c_exits_with_the_code_of_the_child(child_code: int, exit_code: int) -> None:
+    child = FakeChild(child_code, [signal.SIGINT, signal.SIGINT])
+
+    assert _reinvoke_exit_code(child) == exit_code
+    assert child.terminate_calls == 0
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+@pytest.mark.usefixtures("default_sigterm")
+def test_sigterm_is_forwarded_once_and_exits_143() -> None:
+    child = FakeChild(0, [signal.SIGTERM, signal.SIGTERM])
+
+    assert _reinvoke_exit_code(child) == 143
+    assert child.terminate_calls == 1
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+
+
+@pytest.mark.usefixtures("default_sigterm")
+def test_sigterm_before_the_child_started_is_forwarded_to_it() -> None:
+    child = FakeChild(-15)
+
+    assert _reinvoke_exit_code(child, signal_before_start=signal.SIGTERM) == 143
+    assert child.terminate_calls == 1
+
+
+@pytest.mark.usefixtures("default_sigint")
+def test_an_ignored_sigint_stays_ignored_for_the_child() -> None:
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    seen: list[object] = []
+
+    def fake_popen(args, env=None, cwd=None):
+        _ = args, env, cwd
+        seen.append(signal.getsignal(signal.SIGINT))
+        return FakeChild(0)
+
+    with patch("_bake_launcher.reinvoke.subprocess.Popen", fake_popen):
+        assert run_cli(Path("/venv/bin/python"), "bake.cli.bake", [], env={}, cwd=None) == 0
+
+    assert seen == [signal.SIG_IGN]
 
 
 def test_reinvoke_failed_child_with_broken_env_prints_hint(
@@ -169,15 +250,15 @@ def test_reinvoke_failed_child_with_broken_env_prints_hint(
     importlib.reload(settings)
     importlib.reload(reinvocation)
 
-    def fake_run_fails(args, env=None, cwd=None):
+    def fake_popen_fails(args, env=None, cwd=None):
         _ = args, env, cwd
-        return type("CompletedProcess", (), {"returncode": 1})()
+        return FakeChild(1)
 
     with (
         patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
         patch("_bake_launcher.target_python.can_import", return_value=False),
         patch("sys.executable", "/usr/bin/python3"),
-        patch("_bake_launcher.reinvoke.subprocess.run", fake_run_fails),
+        patch("_bake_launcher.reinvoke.subprocess.Popen", fake_popen_fails),
         pytest.raises(SystemExit) as exc_info,
     ):
         _reinvoke_with_detected_python(
@@ -200,15 +281,15 @@ def test_reinvoke_failed_child_with_healthy_env_no_hint(
     importlib.reload(settings)
     importlib.reload(reinvocation)
 
-    def fake_run_fails(args, env=None, cwd=None):
+    def fake_popen_fails(args, env=None, cwd=None):
         _ = args, env, cwd
-        return type("CompletedProcess", (), {"returncode": 1})()
+        return FakeChild(1)
 
     with (
         patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
         patch("_bake_launcher.target_python.can_import", return_value=True),
         patch("sys.executable", "/usr/bin/python3"),
-        patch("_bake_launcher.reinvoke.subprocess.run", fake_run_fails),
+        patch("_bake_launcher.reinvoke.subprocess.Popen", fake_popen_fails),
         pytest.raises(SystemExit) as exc_info,
     ):
         _reinvoke_with_detected_python(Path("bakefile.py"), cli_module="bake.cli.bake")
@@ -222,12 +303,12 @@ def _run_cli_returning(*codes: int) -> tuple[list[str], object]:
     pythons: list[str] = []
     remaining = list(codes)
 
-    def fake_run(args, env=None, cwd=None):
+    def fake_popen(args, env=None, cwd=None):
         _ = env, cwd
         pythons.append(args[0])
-        return type("CompletedProcess", (), {"returncode": remaining.pop(0)})()
+        return FakeChild(remaining.pop(0))
 
-    return pythons, fake_run
+    return pythons, fake_popen
 
 
 def test_reinvoke_resyncs_a_broken_env_and_runs_once_more(
@@ -237,7 +318,7 @@ def test_reinvoke_resyncs_a_broken_env_and_runs_once_more(
     monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
     importlib.reload(settings)
     importlib.reload(reinvocation)
-    pythons, fake_run = _run_cli_returning(NOT_LOADED, 0)
+    pythons, fake_popen = _run_cli_returning(NOT_LOADED, 0)
 
     with (
         patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
@@ -246,7 +327,7 @@ def test_reinvoke_resyncs_a_broken_env_and_runs_once_more(
             "bake.manage.find_python.resync_script_env", return_value=Path("/healed/bin/python")
         ) as resync,
         patch("sys.executable", "/usr/bin/python3"),
-        patch("_bake_launcher.reinvoke.subprocess.run", fake_run),
+        patch("_bake_launcher.reinvoke.subprocess.Popen", fake_popen),
         pytest.raises(SystemExit) as exc_info,
     ):
         _reinvoke_with_detected_python(Path("bakefile.py"), cli_module="bake.cli.bake")
@@ -264,14 +345,14 @@ def test_reinvoke_prints_the_hint_when_the_resync_fails(
     monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
     importlib.reload(settings)
     importlib.reload(reinvocation)
-    pythons, fake_run = _run_cli_returning(NOT_LOADED)
+    pythons, fake_popen = _run_cli_returning(NOT_LOADED)
 
     with (
         patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
         patch("_bake_launcher.target_python.can_import", return_value=False),
         patch("bake.manage.find_python.resync_script_env", return_value=None),
         patch("sys.executable", "/usr/bin/python3"),
-        patch("_bake_launcher.reinvoke.subprocess.run", fake_run),
+        patch("_bake_launcher.reinvoke.subprocess.Popen", fake_popen),
         pytest.raises(SystemExit) as exc_info,
     ):
         _reinvoke_with_detected_python(Path("bakefile.py"), cli_module="bake.cli.bake")
@@ -287,14 +368,14 @@ def test_reinvoke_never_reruns_a_failed_task_in_a_healthy_env(
     monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
     importlib.reload(settings)
     importlib.reload(reinvocation)
-    pythons, fake_run = _run_cli_returning(2)
+    pythons, fake_popen = _run_cli_returning(2)
 
     with (
         patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
         patch("_bake_launcher.target_python.can_import", return_value=True),
         patch("bake.manage.find_python.resync_script_env") as resync,
         patch("sys.executable", "/usr/bin/python3"),
-        patch("_bake_launcher.reinvoke.subprocess.run", fake_run),
+        patch("_bake_launcher.reinvoke.subprocess.Popen", fake_popen),
         pytest.raises(SystemExit) as exc_info,
     ):
         _reinvoke_with_detected_python(Path("bakefile.py"), cli_module="bake.cli.bake")
@@ -311,14 +392,14 @@ def test_reinvoke_never_reruns_a_task_that_failed_in_a_broken_env(
     monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
     importlib.reload(settings)
     importlib.reload(reinvocation)
-    pythons, fake_run = _run_cli_returning(1)
+    pythons, fake_popen = _run_cli_returning(1)
 
     with (
         patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
         patch("_bake_launcher.target_python.can_import", return_value=False),
         patch("bake.manage.find_python.resync_script_env") as resync,
         patch("sys.executable", "/usr/bin/python3"),
-        patch("_bake_launcher.reinvoke.subprocess.run", fake_run),
+        patch("_bake_launcher.reinvoke.subprocess.Popen", fake_popen),
         pytest.raises(SystemExit) as exc_info,
     ):
         _reinvoke_with_detected_python(Path("bakefile.py"), cli_module="bake.cli.bake")
@@ -335,14 +416,14 @@ def test_reinvoke_reports_a_cli_failure_in_a_healthy_env_as_exit_code_1(
     monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
     importlib.reload(settings)
     importlib.reload(reinvocation)
-    pythons, fake_run = _run_cli_returning(NOT_LOADED)
+    pythons, fake_popen = _run_cli_returning(NOT_LOADED)
 
     with (
         patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
         patch("_bake_launcher.target_python.can_import", return_value=True),
         patch("bake.manage.find_python.resync_script_env") as resync,
         patch("sys.executable", "/usr/bin/python3"),
-        patch("_bake_launcher.reinvoke.subprocess.run", fake_run),
+        patch("_bake_launcher.reinvoke.subprocess.Popen", fake_popen),
         pytest.raises(SystemExit) as exc_info,
     ):
         _reinvoke_with_detected_python(Path("bakefile.py"), cli_module="bake.cli.bake")
