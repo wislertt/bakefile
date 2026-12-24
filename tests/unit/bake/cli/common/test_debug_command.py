@@ -95,3 +95,10 @@ def test_without_a_panel_the_message_is_unchanged(monkeypatch: pytest.MonkeyPatc
     shown = _fail(_error(COMMAND), monkeypatch, markup_mode=None)
 
     assert shown == [*f"Error: {TOLD}".splitlines(), COMMAND]
+
+
+def test_an_error_already_shown_only_sets_the_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    error = _error(COMMAND)
+    error.already_shown = True
+
+    assert _fail(error, monkeypatch) == []

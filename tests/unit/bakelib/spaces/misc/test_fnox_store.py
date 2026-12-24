@@ -11,6 +11,7 @@ from typer.testing import CliRunner, Result
 
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib import FnoxSpace
 from bakelib.refreshable_cache import (
     FetchFn,
@@ -21,6 +22,7 @@ from bakelib.refreshable_cache import (
     SecretError,
 )
 from tests.utils.fake_fnox import LOST_KEY, FakeFnox
+from tests.utils.setup_fnox import run_setup_fnox
 
 SEED = "FNOX_X_TOKEN"
 UNREADABLE = [*LOST_KEY, "fnox::config::invalid_toml"]
@@ -64,7 +66,7 @@ def _invoke(space: FnoxSpace, *args: str, stdin: str = "") -> Result:
 
 def _invoke_setup_fnox(space: FnoxSpace, folder: Path) -> Result:
     with context(chdir=folder, dry_run=False) as ctx:
-        return CliRunner().invoke(space._app, ["setup-fnox"], obj=ctx.obj)
+        return run_setup_fnox(space, ctx)
 
 
 def _error(result: Result) -> str:
@@ -101,8 +103,10 @@ def test_setup_fnox_fails_when_the_file_did_not_take_the_seed(
     monkeypatch.setenv(SEED, "fake-seed")
     fnox.fails[verb] = code
     output = _error(_invoke_setup_fnox(space, tmp_path))
-    assert code in output
-    assert f"{SEED}: tested, stored" not in output
+    _before, failed, cause = output.partition(f"{MARKS.fail} {SEED} not saved")
+    assert failed
+    assert cause.count(code) == 1
+    assert "tested, stored" not in output
 
 
 @pytest.mark.usefixtures("fnox")
@@ -121,9 +125,8 @@ def test_setup_fnox_fails_when_only_memory_took_the_seed(
     monkeypatch.setenv(SEED, "fake-seed")
     memory_only = MemoryOnly(fnox_age_key_file=space.fnox_age_key_file)
     output = _error(_invoke_setup_fnox(memory_only, tmp_path))
-    # the error box wraps long paths
-    assert f"{SEED}wasnotsavedto{store}" in "".join(output.replace("│", "").split())
-    assert f"{SEED}: tested, stored" not in output
+    assert f"{MARKS.fail} {SEED} not saved {SEED} was not saved to {store}" in output
+    assert "tested, stored" not in output
 
 
 def test_setup_fnox_reports_a_seed_it_read_back(
@@ -136,7 +139,7 @@ def test_setup_fnox_reports_a_seed_it_read_back(
     monkeypatch.setenv(SEED, "fake-seed")
     result = _invoke_setup_fnox(space, tmp_path)
     assert result.exit_code == 0, result.output
-    assert f"{SEED}: tested, stored" in strip_ansi(result.output)
+    assert f"{MARKS.ok} {SEED}  tested, stored" in strip_ansi(result.output)
     assert json.loads(fnox.saved(store)[f"bakebook__{SEED}"])["value"] == "fake-seed"
 
 

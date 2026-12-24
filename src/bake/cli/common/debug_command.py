@@ -14,6 +14,7 @@ class DebugCommandError(ClickException):
     """An error whose message may hold commands to copy, each alone on a line."""
 
     debug_commands: tuple[str, ...] = ()
+    already_shown: bool = False
 
 
 class DebugCommandGroup(TyperGroup):
@@ -21,6 +22,8 @@ class DebugCommandGroup(TyperGroup):
         try:
             return super().invoke(ctx)
         except DebugCommandError as e:
+            if e.already_shown:
+                raise Exit(e.exit_code) from e
             if not e.debug_commands or not uses_rich_help(self.rich_markup_mode):
                 raise
             _show_commands_below_the_panel(e)

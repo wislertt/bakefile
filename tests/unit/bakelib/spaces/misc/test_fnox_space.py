@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 from bake import Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib.bakebooks.environ import BaseEnv, EnvBakebook
 from bakelib.bakebooks.secret.secret import SecretUtils
 from bakelib.refreshable_cache import (
@@ -92,7 +93,7 @@ class TestEnsureAgeKey:
         err = strip_ansi(capsys.readouterr().err)
         assert "age-keygen" in err
         assert str(key_file) in err
-        assert f"age key: {key_file}" not in err
+        assert "age key  " not in err
 
     def test_dry_run_does_not_create_key_dir(self, mock_ctx: Context, tmp_path: Path) -> None:
         key_file = tmp_path / "cfg" / "age.txt"
@@ -163,7 +164,7 @@ class TestSetupFnoxCommand:
         with mock_ctx:
             space.setup_fnox()
         err = strip_ansi(capsys.readouterr().err)
-        assert f"age key: {key_file}" in err
+        assert f"{MARKS.ok} age key  {key_file}" in err
 
 
 class TestEnsureAgeKeyRealRun:
@@ -350,7 +351,7 @@ class TestCheckSetupDevSeedSecrets:
         with mock_ctx:
             space.check_setup_dev(fast=2)
         lines = strip_ansi(capsys.readouterr().err).splitlines()
-        assert f"✓ age key: {tmp_path / 'age.txt'}" in lines
+        assert f"{MARKS.ok} age key  {tmp_path / 'age.txt'}" in lines
         assert line in lines
         assert not [line for line in lines if "FNOX_X_TOKEN" in line]
 
@@ -407,7 +408,7 @@ class TestSetupFnoxRunsTheSeedSecretStepsAction:
         with mock_ctx:
             Dropped(fnox_age_key_file=tmp_path / "age.txt").setup_fnox()
         err = strip_ansi(capsys.readouterr().err)
-        assert f"age key: {tmp_path / 'age.txt'}" in err
+        assert f"{MARKS.ok} age key  {tmp_path / 'age.txt'}" in err
         assert "FNOX_X_TOKEN" not in err
 
 
@@ -428,7 +429,7 @@ class TestSetupFnoxSeedSecrets:
         monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", _no_prompt)
         with context(chdir=tmp_path, dry_run=False):
             _demo_space(tmp_path / "age.txt").setup_fnox()
-        assert "FNOX_X_TOKEN: kept, not tested" in strip_ansi(capsys.readouterr().err)
+        assert f"{MARKS.warn} FNOX_X_TOKEN  kept, not tested" in strip_ansi(capsys.readouterr().err)
 
     def test_dry_run_reports_prompt_without_asking(
         self,
@@ -443,7 +444,7 @@ class TestSetupFnoxSeedSecrets:
         with mock_ctx:
             _demo_space(tmp_path / "age.txt").setup_fnox()
         err = strip_ansi(capsys.readouterr().err)
-        assert "Would prompt for FNOX_X_TOKEN" in err
+        assert f"{MARKS.start} FNOX_X_TOKEN  would ask for it (dry run)" in err
 
     def test_dry_run_reports_env_value_without_asking(
         self,
@@ -458,8 +459,9 @@ class TestSetupFnoxSeedSecrets:
         with mock_ctx:
             _demo_space(tmp_path / "age.txt").setup_fnox()
         err = strip_ansi(capsys.readouterr().err)
-        assert "Would test and store FNOX_X_TOKEN from env (dry run)" in err
-        assert "Would prompt" not in err
+        action = "would test and store it from the environment (dry run)"
+        assert f"{MARKS.start} FNOX_X_TOKEN  {action}" in err
+        assert "would ask" not in err
 
     def test_no_terminal_fails_for_a_missing_secret(
         self,
@@ -554,8 +556,8 @@ class TestSeedSecrets:
             space.setup_fnox()
         assert space.vault().has_value("FNOX_X_TOKEN")
         err = strip_ansi(capsys.readouterr().err)
-        assert "Tok will be stored age-encrypted as FNOX_X_TOKEN" in err
-        assert "FNOX_X_TOKEN: stored, not tested" in err
+        assert f"{MARKS.start} FNOX_X_TOKEN  Tok will be stored age-encrypted" in err
+        assert f"{MARKS.warn} FNOX_X_TOKEN  stored, not tested" in err
 
     def test_setup_fnox_does_not_export_a_freshly_stored_secret(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -596,7 +598,7 @@ class TestSeedSecrets:
         monkeypatch.setattr(MemoryCache, "_storage", {})
         assert space.vault().get("FNOX_X_TOKEN") == "from-env"
         err = strip_ansi(capsys.readouterr().err)
-        assert "FNOX_X_TOKEN: stored, not tested" in err
+        assert f"{MARKS.warn} FNOX_X_TOKEN  stored, not tested" in err
         assert "Skipped" not in err
         assert "will be stored" not in err
 

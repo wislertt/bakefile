@@ -1,18 +1,27 @@
 import os
-from collections.abc import Callable, Mapping
+import shlex
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, ClassVar
 
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
+from rich.text import Text
 
 from bake import command
 from bake._params import fast_option
 from bake.ui import console
+from bake.ui.look import GutterLine, result_line, start_line
+from bake.ui.run.waiting import waiting
 from bake.utils.exceptions import BakebookError
+from bake.utils.settings import bake_settings
 from bakelib._settings_sources import ExcludeFieldSource
 from bakelib.bakebooks.secret import SecretUtils
-from bakelib.bakebooks.secret.secret import removed_type_parameter_error
+from bakelib.bakebooks.secret.secret import (
+    _echo_details,
+    _echo_line,
+    removed_type_parameter_error,
+)
 from bakelib.refreshable_cache import utils as cache_utils
 from bakelib.refreshable_cache.cache import EntryStatus, MemoryCache
 from bakelib.refreshable_cache.fnox import (
@@ -51,6 +60,62 @@ AGE_KEY_FILE_FIELD = "fnox_age_key_file"
 class _Candidate:
     value: str
     source: SeedSource
+
+
+@dataclass(frozen=True)
+class _SeedTest:
+    error: SecretError | None = None
+    seconds: float | None = None
+
+    @property
+    def rejection(self) -> ProviderRejectedError | None:
+        return self.error if isinstance(self.error, ProviderRejectedError) else None
+
+
+@dataclass(frozen=True)
+class _KeptSeed:
+    name: str
+    state: str
+    advice: str = ""
+
+    def told(self) -> str:
+        told = f"{self.name}: {self.state}"
+        return f"{told}. {self.advice} Not tested" if self.advice else told
+
+
+def _cause(error: SecretError) -> str:
+    return error.message.splitlines()[0]
+
+
+def _echo_error(error: SecretError, *, leave_out: str = "") -> None:
+    lines = [line for line in error.message.splitlines() if line != leave_out]
+    _echo_details(line for line in lines if line not in error.debug_commands)
+    for line in error.debug_commands:
+        _echo_line(line, stderr=True)
+
+
+def _echo_warning(rows: Iterable[Text], told: str, error: SecretError) -> None:
+    if bake_settings.github_actions_workflow_commands():
+        cause = _cause(error)
+        console.warning(f"{told}: {cause}", **console.VERBATIM)
+        _echo_error(error, leave_out=cause)
+        return
+    for row in rows:
+        _echo_line(row, stderr=True)
+    _echo_error(error)
+
+
+def _echo_failure(
+    name: str, state: str, error: SecretError, *, seconds: float | None = None, leave_out: str = ""
+) -> SecretError:
+    _echo_line(result_line(name, 1, seconds, state=state), stderr=True)
+    _echo_error(error, leave_out=leave_out)
+    error.already_shown = True
+    return error
+
+
+def _echo_age_key(key_file: Path) -> None:
+    _echo_line(result_line("age key", note=str(key_file)), stderr=True)
 
 
 @dataclass(frozen=True)
@@ -242,7 +307,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
     def _ensure_age_key(self) -> None:
         key_file = self._age_key_file()
         if has_age_key(key_file):
-            console.success(f"age key: {key_file}")
+            _echo_age_key(key_file)
             return
         with self.ctx.step("Generating age key"):
             if not self.ctx.dry_run:
@@ -260,7 +325,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
                 )
                 raise SecretError(msg) from e
         if not self.ctx.dry_run:
-            console.success(f"age key: {key_file}")
+            _echo_age_key(key_file)
 
     def _assert_age_key(self) -> None:
         # read-only check, safe under dry-run
@@ -269,7 +334,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
         if not has_age_key(key_file):
             msg = f"age key not found: {key_file} — run `bake setup-fnox`"
             raise SecretError(msg)
-        console.success(f"age key: {key_file}")
+        _echo_age_key(key_file)
 
     def _ensure_seed_secrets(self) -> None:
         # callers run _ensure_age_key() first — the store's provider needs it
@@ -284,41 +349,60 @@ class FnoxSpace(SecretUtils, BaseSpace):
         if not found:
             return
         if missing:
-            untested = f"{', '.join(missing)} is not set"
+            test = _SeedTest(SecretError(f"{', '.join(missing)} is not set"))
         else:
-            seeds, untested = self._test_seed_secrets(seeds)
-        for name, seed in seeds.items():
-            self._keep_seed_secret(name, seed, untested)
+            seeds, test = self._test_seed_secrets(seeds)
+        self._keep_seed_secrets(seeds, test)
         if missing:
-            msg = f"Not set: {', '.join(missing)}. Run `bake setup-fnox` in a terminal to paste it."
-            raise SecretError(msg)
+            names = ", ".join(missing)
+            advice = "Run `bake setup-fnox` in a terminal to paste it."
+            _echo_warning(self._skipped_rows(missing), f"{names}: skipped", SecretError(advice))
+            error = SecretError(f"Not set: {names}. {advice}")
+            error.already_shown = True
+            raise error
+
+    def _seed_name_width(self) -> int:
+        return max(map(len, self.fnox_seed_secrets))
+
+    def _skipped_rows(self, names: Iterable[str]) -> list[Text]:
+        width = self._seed_name_width()
+        return [
+            result_line(name, status="skipped", state="skipped", name_width=width) for name in names
+        ]
 
     def _report_seed_secrets_dry_run(self) -> None:
         for name in self.fnox_seed_secrets:
             if exported_value(name):
-                action = f"test and store {name} from env"
+                action = "test and store it from the environment"
             elif self._file_cache(name).has_value():
-                action = f"test {name} from the store"
+                action = "test it from the store"
             else:
-                action = f"prompt for {name}"
-            console.info(f"Would {action} (dry run)")
+                action = "ask for it"
+            note = f"would {action} (dry run)"
+            row = start_line(name, None, name_width=self._seed_name_width(), note=note)
+            _echo_line(row, stderr=True)
 
     def _store_entries_again(self) -> None:
         # an entry saved without `--env false` is handed out by `fnox exec`
-        stored: list[FnoxCache[str | None]] = []
+        stored: dict[str, FnoxCache[str | None]] = {}
         unreadable: dict[str, list[str]] = {}
         for key in self.vault().list_cache_keys():
             cache = self._file_cache(key)
             try:
                 if cache.has_value():
-                    stored.append(cache)
+                    stored[key] = cache
             except SecretError as e:
                 if key not in self.fnox_seed_secrets:
                     unreadable.setdefault(e.message, []).append(key)
         for cause, keys in unreadable.items():
-            console.warning(f"{', '.join(keys)}: not stored again: {cause}", **console.VERBATIM)
-        for cache in stored:
-            cache.store_again()
+            names, state = ", ".join(keys), "not stored again"
+            row = result_line(names, status="warned", state=state)
+            _echo_warning([row], f"{names}: {state}", SecretError(cause))
+        for key, cache in stored.items():
+            try:
+                cache.store_again()
+            except SecretError as e:
+                raise _echo_failure(key, "not stored again", e) from None
 
     def _find_seed_secret(self, name: str) -> _Candidate | None:
         if exported := exported_value(name):
@@ -332,9 +416,11 @@ class FnoxSpace(SecretUtils, BaseSpace):
         return in_file.get() if in_file.has_value() else None
 
     def _ask_for_seed_secret(self, name: str) -> _Candidate | None:
+        if not cache_utils.can_prompt():
+            return None
         label = self.fnox_seed_secrets[name]
-        if cache_utils.can_prompt():
-            console.info(f"{label} will be stored age-encrypted as {name}")
+        note = f"{label} will be stored age-encrypted"
+        _echo_line(start_line(name, None, note=note), stderr=True)
         try:
             return _Candidate(self._report(UserInputFetchFn(name, label=label)()), "pasted")
         except FetchDeclinedError:
@@ -342,65 +428,101 @@ class FnoxSpace(SecretUtils, BaseSpace):
 
     def _test_seed_secrets(
         self, seeds: dict[str, _Candidate]
-    ) -> tuple[dict[str, _Candidate], str | None]:
-        try:
-            return seeds, self._why_untested(seeds)
-        except ProviderRejectedError as e:
-            stored = [name for name, seed in seeds.items() if seed.source == "stored"]
-            if not stored:
-                raise self._refused_seeds_error(seeds, e) from None
-            first = e
-            console.warning(
-                f"{' or '.join(seeds)}: {e.reason.splitlines()[0]}",
-                **console.VERBATIM,
-            )
+    ) -> tuple[dict[str, _Candidate], _SeedTest]:
+        test = self._test_fetch(seeds)
+        if not (rejection := test.rejection):
+            return seeds, test
+        names, cause = " or ".join(seeds), _cause(rejection)
+        stored = [name for name, seed in seeds.items() if seed.source == "stored"]
+        if not stored or not cache_utils.can_prompt():
+            refused = self._refused_seeds_error(seeds, rejection)
+            raise _echo_failure(names, "rejected", refused, seconds=test.seconds)
+        _echo_failure(names, "rejected", SecretError(cause), seconds=test.seconds)
         answers = {name: self._ask_for_seed_secret(name) for name in stored}
         pasted = {name: seed for name, seed in answers.items() if seed}
         if not pasted:
-            raise self._refused_seeds_error(seeds, first)
+            for row in self._skipped_rows(stored):
+                _echo_line(row, stderr=True)
+            refused = self._refused_seeds_error(seeds, rejection)
+            _echo_error(refused, leave_out=cause)
+            refused.already_shown = True
+            raise refused
         seeds = seeds | pasted
-        try:
-            return seeds, self._why_untested(seeds)
-        except ProviderRejectedError as e:
-            raise self._refused_seeds_error(seeds, e) from None
+        test = self._test_fetch(seeds)
+        if rejection := test.rejection:
+            refused = self._refused_seeds_error(seeds, rejection)
+            raise _echo_failure(names, "rejected", refused, seconds=test.seconds, leave_out=cause)
+        return seeds, test
 
-    def _why_untested(self, seeds: Mapping[str, _Candidate]) -> str | None:
+    def _test_fetch(self, seeds: Mapping[str, _Candidate]) -> _SeedTest:
         if not self.fnox_secrets:
-            return "`fnox_secrets` is empty, so there is no secret to fetch"
-        try:
-            value = fetch_from_fnox(
-                self.fnox_secrets[0],
-                {name: seed.value for name, seed in seeds.items()},
-                {name: seed.source for name, seed in seeds.items()},
-            )
-            self._report(value)
-        except ProviderRejectedError:
-            raise
-        except SecretError as e:
-            return e.without_hint().message
-        return None
+            return _SeedTest(SecretError("`fnox_secrets` is empty, so there is no secret to fetch"))
+        key = self.fnox_secrets[0]
+        value, error = "", None
+        with waiting(", ".join(seeds), f"fnox get {shlex.quote(key)}") as wait:
+            wait.shows_row = False
+            try:
+                value = fetch_from_fnox(
+                    key,
+                    {name: seed.value for name, seed in seeds.items()},
+                    {name: seed.source for name, seed in seeds.items()},
+                )
+            except SecretError as e:
+                error = e
+        self._report(value)
+        return _SeedTest(error, wait.seconds)
 
     def _refused_seeds_error(
         self, seeds: Mapping[str, _Candidate], error: ProviderRejectedError
     ) -> SecretError:
         told = f"{error.reason}\nNo new seed secret was stored."
-        if any(seed.source == "pasted" for seed in seeds.values()):
+        sources = {seed.source for seed in seeds.values()}
+        if "pasted" in sources:
             # the debug command reads the store, which does not hold a pasted seed
             again = "Run `bake setup-fnox` again to paste another one."
             return SecretError(f"{told}\n{again}\n{FETCH_CHECKS}")
+        if "stored" in sources and not cache_utils.can_prompt():
+            told += "\nRun `bake setup-fnox` in a terminal to paste a new one."
         return SecretError(told, how_to_see_why=error.how_to_see_why)
 
-    def _keep_seed_secret(self, name: str, seed: _Candidate, untested: str | None) -> None:
-        if untested and seed.source == "exported":
+    def _keep_seed_secrets(self, seeds: Mapping[str, _Candidate], test: _SeedTest) -> None:
+        kept: list[_KeptSeed] = []
+        for name, seed in seeds.items():
+            try:
+                kept.append(self._keep_seed_secret(name, seed, tested=test.error is None))
+            except SecretError as e:
+                self._echo_kept(kept, test)
+                raise _echo_failure(name, "not saved", e) from None
+        self._echo_kept(kept, test)
+
+    def _echo_kept(self, kept: list[_KeptSeed], test: _SeedTest) -> None:
+        width = self._seed_name_width()
+        if not test.error:
+            for seed in kept:
+                row = result_line(seed.name, 0, test.seconds, note=seed.state, name_width=width)
+                _echo_line(row, stderr=True)
+            return
+        rows: list[Text] = []
+        for seed in kept:
+            row = result_line(
+                seed.name, 0, test.seconds, status="warned", state=seed.state, name_width=width
+            )
+            rows.append(row)
+            if seed.advice:
+                rows.append(GutterLine(seed.advice, gutter=True))
+        if rows:
+            told = "; ".join(seed.told() for seed in kept)
+            _echo_warning(rows, told, test.error.without_hint())
+
+    def _keep_seed_secret(self, name: str, seed: _Candidate, *, tested: bool) -> _KeptSeed:
+        if not tested and seed.source == "exported":
             stored = self._stored_seed(name)
             if stored and stored != seed.value:
-                console.warning(
-                    f"{name}: kept the stored one. The exported one differs, and was not tested "
-                    f"and not stored. To replace the stored one, run `bake secret set {name}`. "
-                    f"Not tested: {untested}",
-                    **console.VERBATIM,
+                advice = (
+                    "The exported one differs, and was not tested and not stored. "
+                    f"To replace the stored one, run `bake secret set {name}`."
                 )
-                return
+                return _KeptSeed(name, "kept the stored one", advice)
         verb = "kept" if seed.source == "stored" else "stored"
         if seed.source != "stored":
             self.vault().set(name, seed.value)
@@ -408,10 +530,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
             if in_file.get() != seed.value:
                 msg = f"{name} was not saved to {in_file._cache_file()}"
                 raise SecretError(msg)
-        if untested:
-            console.warning(f"{name}: {verb}, not tested: {untested}", **console.VERBATIM)
-        else:
-            console.success(f"{name}: tested, {verb}")
+        return _KeptSeed(name, f"tested, {verb}" if tested else f"{verb}, not tested")
 
     def _why_seeds_unreadable(self) -> str | None:
         causes = self._unreadable_store_causes(self._keys_a_fetch_needs())

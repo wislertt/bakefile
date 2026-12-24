@@ -1,4 +1,6 @@
+import io
 import json
+import re
 import sys
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -8,13 +10,16 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from bake.cli.common.context import context
+from bake.ui import console
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bake.utils.settings import bake_settings
 from bakelib import FnoxSpace
-from bakelib.refreshable_cache import MemoryCache
+from bakelib.refreshable_cache import MemoryCache, SecretError
 from bakelib.refreshable_cache.fnox import _age_pubkey, check_fnox_runs
 from bakelib.spaces.misc.fnox import SEED_SECRETS_STEP
 from tests.utils.fake_fnox import INVALID_CLIENT, LOST_KEY, UNREACHABLE, FakeFnox
+from tests.utils.setup_fnox import run_setup_fnox
 
 SEED = "FNOX_BWS_ACCESS_TOKEN"
 FALLBACK = "BWS_ACCESS_TOKEN"
@@ -78,14 +83,15 @@ def _setup_fnox(tmp_path: Path, book: type[FnoxSpace] = Book, *, dry_run: bool =
     MemoryCache._storage.clear()
     space = book(fnox_age_key_file=tmp_path / "age.txt")
     with context(chdir=tmp_path, dry_run=dry_run) as ctx:
-        result = CliRunner().invoke(space._app, ["setup-fnox"], obj=ctx.obj)
+        result = run_setup_fnox(space, ctx)
     assert "fake-" not in result.output
     assert result.exception is None or isinstance(result.exception, SystemExit), result.exception
     return result
 
 
 def _text(result: Result) -> str:
-    return " ".join(strip_ansi(result.output).replace("│", " ").split())
+    shown = re.sub(r"  \d+\.\ds$", "", strip_ansi(result.output), flags=re.MULTILINE)
+    return " ".join(shown.replace("│", " ").split())
 
 
 def _in_file(fnox: FakeFnox, tmp_path: Path, name: str = SEED) -> str | None:
@@ -107,7 +113,7 @@ def test_a_stored_seed_that_works_is_kept_with_one_fetch_and_no_question(
     result = _setup_fnox(tmp_path)
 
     assert result.exit_code == 0, result.output
-    assert f"{SEED}: tested, kept" in _text(result)
+    assert f"{MARKS.ok} {SEED} tested, kept" in _text(result)
     assert [env[SEED] for env in _tested(fnox)] == [GOOD]
     assert terminal.asked == []
     assert _in_file(fnox, tmp_path) == GOOD
@@ -124,7 +130,7 @@ def test_an_exported_seed_is_tested_then_stored_without_a_question(
     result = _setup_fnox(tmp_path)
 
     assert result.exit_code == 0, result.output
-    assert f"{SEED}: tested, stored" in _text(result)
+    assert f"{MARKS.ok} {SEED} tested, stored" in _text(result)
     assert len(_tested(fnox)) == 1
     assert _in_file(fnox, tmp_path) == GOOD
 
@@ -150,11 +156,11 @@ def test_a_blank_exported_seed_counts_as_not_set(
     result = _setup_fnox(tmp_path, book, dry_run=dry_run)
 
     if dry_run:
-        action = f"test {SEED} from the store" if stored else f"prompt for {SEED}"
-        assert f"Would {action} (dry run)" in _text(result)
+        action = "test it from the store" if stored else "ask for it"
+        assert f"{MARKS.start} {SEED} would {action} (dry run)" in _text(result)
     else:
         assert result.exit_code == (0 if stored else 1), result.output
-        assert (f"Not set: {SEED}." in _text(result)) == (stored is None)
+        assert (f"{MARKS.skip} {SEED} skipped" in _text(result)) == (stored is None)
     assert _in_file(fnox, tmp_path) == stored
 
 
@@ -196,7 +202,7 @@ def test_a_rejected_stored_seed_is_replaced_and_the_failed_read_works_again(
     result = _setup_fnox(tmp_path)
 
     assert result.exit_code == 0, result.output
-    assert f"{SEED}: tested, stored" in _text(result)
+    assert f"{MARKS.ok} {SEED} tested, stored" in _text(result)
     assert len(terminal.asked) == 1
     assert [env[SEED] for env in _tested(fnox)] == [OLD, GOOD]
     assert _in_file(fnox, tmp_path) == GOOD
@@ -265,7 +271,7 @@ def test_a_missing_seed_is_asked_for_tested_and_stored(
 
     assert result.exit_code == 0, result.output
     assert terminal.asked == ["Paste your Bitwarden token (empty to skip)"]
-    assert f"{SEED}: tested, stored" in _text(result)
+    assert f"{MARKS.ok} {SEED} tested, stored" in _text(result)
     assert [env[SEED] for env in _tested(fnox)] == [GOOD]
     assert _in_file(fnox, tmp_path) == GOOD
 
@@ -321,7 +327,7 @@ def test_a_test_that_could_not_be_made_is_not_a_rejection(
 
     assert result.exit_code == 0, result.output
     verb = "kept" if source == "stored" else "stored"
-    assert f"{SEED}: {verb}, not tested: fnox get API_KEY failed: " in _text(result)
+    assert f"{MARKS.warn} {SEED} {verb}, not tested fnox get API_KEY failed: " in _text(result)
     assert code in _text(result)
     assert len(terminal.asked) == (source == "pasted")
     assert len(_tested(fnox)) == 1
@@ -348,13 +354,14 @@ def test_github_actions_masks_a_seed_before_any_line_about_it(
     space = book(fnox_age_key_file=tmp_path / "age.txt")
 
     with context(chdir=tmp_path) as ctx:
-        result = CliRunner().invoke(space._app, ["setup-fnox"], obj=ctx.obj)
+        result = run_setup_fnox(space, ctx)
 
     assert result.exit_code == 0, result.output
     before, mask, after = strip_ansi(result.output).partition(f"::add-mask::{GOOD}\n")
     assert mask
-    assert f"{SEED}: " not in before
-    assert f"{SEED}: " in after
+    assert "tested" not in before
+    assert SEED in after
+    assert "tested" in after
     assert ("::add-mask::fake-api\n" in after) == (book is Book)
 
 
@@ -388,7 +395,7 @@ def test_with_no_fnox_secrets_a_seed_is_not_tested(fnox: FakeFnox, tmp_path: Pat
     _store(tmp_path, **{SEED: OLD})
     result = _setup_fnox(tmp_path, NothingToFetch)
     assert result.exit_code == 0, result.output
-    assert f"{SEED}: kept, not tested: `fnox_secrets` is empty" in _text(result)
+    assert f"{MARKS.warn} {SEED} kept, not tested `fnox_secrets` is empty" in _text(result)
     assert _tested(fnox) == []
 
 
@@ -402,10 +409,10 @@ def test_a_rejection_names_and_asks_for_each_stored_seed(
 
     assert result.exit_code == 0, result.output
     told = "fnox get API_KEY failed: fnox reported an authentication failure"
-    assert f"{SEED} or {OTHER}: {told}" in _text(result)
+    assert f"{MARKS.fail} {SEED} or {OTHER} rejected {told}" in _text(result)
     assert len(terminal.asked) == 2
-    assert f"{SEED}: tested, stored" in _text(result)
-    assert f"{OTHER}: tested, kept" in _text(result)
+    assert f"{MARKS.ok} {SEED} tested, stored" in _text(result)
+    assert f"{MARKS.ok} {OTHER} tested, kept" in _text(result)
     assert _in_file(fnox, tmp_path) == GOOD
     assert _in_file(fnox, tmp_path, OTHER) == "fake-other"
 
@@ -430,8 +437,8 @@ def test_a_rejection_does_not_ask_for_an_exported_seed(
 
 def _kept(reason: str) -> str:
     return (
-        f"{SEED}: kept the stored one. The exported one differs, and was not tested and not "
-        f"stored. To replace the stored one, run `bake secret set {SEED}`. Not tested: {reason}"
+        f"{MARKS.warn} {SEED} kept the stored one The exported one differs, and was not tested and "
+        f"not stored. To replace the stored one, run `bake secret set {SEED}`. {reason}"
     )
 
 
@@ -447,7 +454,9 @@ def test_with_one_seed_missing_an_exported_one_never_replaces_a_stored_one(
 
     assert result.exit_code == 1
     reason = f"{OTHER} is not set"
-    assert (_kept(reason) if stored else f"{SEED}: stored, not tested: {reason}") in _text(result)
+    assert (
+        _kept(reason) if stored else f"{MARKS.warn} {SEED} stored, not tested {reason}"
+    ) in _text(result)
     assert _tested(fnox) == []
     assert _in_file(fnox, tmp_path) == (stored or GOOD)
 
@@ -516,7 +525,7 @@ def test_a_pasted_seed_replaces_a_rejected_one_when_it_cannot_be_tested(
     result = _setup_fnox(tmp_path, TwoSeeds)
 
     assert result.exit_code == 0, result.output
-    assert f"{SEED}: stored, not tested" in _text(result)
+    assert f"{MARKS.warn} {SEED} stored, not tested" in _text(result)
     assert _in_file(fnox, tmp_path) == GOOD
     assert _in_file(fnox, tmp_path, OTHER) == "fake-other"
 
@@ -527,7 +536,7 @@ def test_a_dry_run_tests_and_stores_nothing(fnox: FakeFnox, tmp_path: Path) -> N
     fnox.envs.clear()
     result = _setup_fnox(tmp_path, dry_run=True)
     assert result.exit_code == 0, result.output
-    assert f"Would test {SEED} from the store (dry run)" in _text(result)
+    assert f"{MARKS.start} {SEED} would test it from the store (dry run)" in _text(result)
     assert _tested(fnox) == []
     assert not [argv for argv in fnox.calls if "set" in argv]
 
@@ -581,7 +590,7 @@ def test_a_new_seed_whose_write_was_dropped_exits_1(
 
     assert result.exit_code == 1
     assert len(terminal.asked) == 1
-    assert f"{SEED}: tested, stored" not in _text(result)
+    assert "tested, stored" not in _text(result)
     assert _in_file(fnox, tmp_path) == stored
 
 
@@ -617,7 +626,7 @@ def test_each_readable_entry_is_stored_again_unchanged(fnox: FakeFnox, tmp_path:
     assert sorted(_written(fnox)) == ["API_KEY", SEED]
     assert all(argv[-2:] == ["--env", "false"] for argv in fnox.calls if "set" in argv)
     assert fnox.saved(tmp_path / "fnox.local.toml") == older
-    assert "DB_KEY: not stored again" in _text(result)
+    assert f"{MARKS.warn} DB_KEY not stored again" in _text(result)
 
 
 def test_every_stored_key_is_read_before_the_first_write(fnox: FakeFnox, tmp_path: Path) -> None:
@@ -640,7 +649,7 @@ def test_a_cause_that_several_entries_share_is_told_once(fnox: FakeFnox, tmp_pat
     fnox.fails["get"] = LOST_KEY[0]
     result = _setup_fnox(tmp_path, NoSeeds)
     assert result.exit_code == 0, result.output
-    assert "API_KEY, DB_KEY: not stored again: " in _text(result)
+    assert f"{MARKS.warn} API_KEY, DB_KEY not stored again " in _text(result)
     assert _text(result).count(LOST_KEY[0]) == 1
     assert _written(fnox) == []
 
@@ -660,7 +669,9 @@ def test_a_failed_save_of_an_older_entry_exits_1(fnox: FakeFnox, tmp_path: Path)
     fnox.fails["set"] = "fnox::config::write_failed"
     result = _setup_fnox(tmp_path)
     assert result.exit_code == 1
-    assert "fnox::config::write_failed" in _text(result)
+    assert f"{MARKS.fail} {SEED} not stored again" in _text(result)
+    assert _text(result).count("fnox::config::write_failed") == 1
+    assert "Error" not in _text(result)
     assert _in_file(fnox, tmp_path) == GOOD
 
 
@@ -694,7 +705,7 @@ def test_an_age_key_in_a_folder_that_cannot_be_made_is_a_plain_error(tmp_path: P
     (tmp_path / "a-file").touch()
     space = Book(fnox_age_key_file=tmp_path / "a-file" / "sub" / "age.txt")
     with context(chdir=tmp_path) as ctx:
-        result = CliRunner().invoke(space._app, ["setup-fnox"], obj=ctx.obj)
+        result = run_setup_fnox(space, ctx)
 
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
@@ -751,3 +762,196 @@ def test_the_setup_dev_row_without_a_store_or_fnox_names_setup_fnox(
     check_fnox_runs.cache_clear()
     row = _seed_row(tmp_path, capsys)
     assert f"✓ {SEED_SECRETS_STEP} not set up, run `bake setup-fnox`" in row
+
+
+def _rows(result: Result) -> list[str]:
+    return re.sub(r"\d+\.\ds", "TIME", strip_ansi(result.output)).splitlines()
+
+
+def _box_free(result: Result) -> bool:
+    return not {"╭", "┌", "Error"} & set(re.findall(r"[╭┌]|Error", result.output))
+
+
+START = f"{MARKS.start} {SEED}  $ fnox get API_KEY"
+CAUSE = "fnox get API_KEY failed: fnox reported an authentication failure"
+
+
+def test_a_log_shows_the_start_of_the_test_then_one_row(tmp_path: Path) -> None:
+    _store(tmp_path, **{SEED: GOOD})
+    assert _rows(_setup_fnox(tmp_path)) == [
+        f"{MARKS.ok} age key  {tmp_path / 'age.txt'}",
+        START,
+        f"{MARKS.ok} {SEED}  tested, kept  TIME",
+    ]
+
+
+def test_a_rejected_exported_seed_is_one_red_row_with_its_advice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(SEED, "fake-expired")
+    result = _setup_fnox(tmp_path)
+    _age_key, start, row, *details, command = _rows(result)
+    assert (start, row) == (START, f"{MARKS.fail} {SEED}  rejected  TIME")
+    assert all(line.startswith(f"  {MARKS.gutter} ") for line in details)
+    assert details[0].startswith(f"  {MARKS.gutter} {CAUSE}")
+    assert command == "fnox --if-missing error get API_KEY >/dev/null"
+    assert _text(result).count(CAUSE) == 1
+    assert _box_free(result)
+
+
+@pytest.mark.parametrize("answer", ["", "fake-mistyped"], ids=["skipped", "rejected-again"])
+def test_the_cause_of_a_rejection_is_told_once_across_the_prompt(
+    answer: str, terminal: Terminal, tmp_path: Path
+) -> None:
+    _store(tmp_path, **{SEED: OLD})
+    terminal.types(answer)
+    result = _setup_fnox(tmp_path)
+    assert result.exit_code == 1
+    assert _text(result).count(CAUSE) == 1
+    assert _text(result).count("No new seed secret was stored.") == 1
+    assert (f"{MARKS.skip} {SEED}  skipped" in _rows(result)) == (not answer)
+    assert _text(result).count(f"{MARKS.fail} {SEED} rejected") == (2 if answer else 1)
+    assert _box_free(result)
+
+
+def test_a_rejected_stored_seed_with_no_terminal_says_where_to_paste(tmp_path: Path) -> None:
+    _store(tmp_path, **{SEED: OLD})
+    result = _setup_fnox(tmp_path)
+    assert "Run `bake setup-fnox` in a terminal to paste a new one." in _text(result)
+    assert _text(result).count(CAUSE) == 1
+
+
+def test_a_skipped_seed_is_one_row_with_its_advice(tmp_path: Path) -> None:
+    result = _setup_fnox(tmp_path)
+    assert _rows(result)[1:] == [
+        f"{MARKS.skip} {SEED}  skipped",
+        f"  {MARKS.gutter} Run `bake setup-fnox` in a terminal to paste it.",
+    ]
+    assert result.stdout == ""
+
+
+def test_seeds_saved_before_a_failed_save_keep_their_rows(
+    fnox: FakeFnox, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _store(tmp_path, **{SEED: GOOD})
+    monkeypatch.setenv(OTHER, "fake-new-other")
+    fnox.drops_writes = True
+    result = _setup_fnox(tmp_path, TwoSeeds)
+    assert result.exit_code == 1
+    kept, failed, detail = _rows(result)[-3:]
+    assert kept == f"{MARKS.ok} {SEED}  tested, kept  TIME"
+    assert failed == f"{MARKS.fail} {OTHER}  not saved"
+    assert detail.startswith(f"  {MARKS.gutter} ")
+    assert _box_free(result)
+
+
+def test_two_untested_seeds_tell_the_reason_once(fnox: FakeFnox, tmp_path: Path) -> None:
+    _store(tmp_path, **{SEED: GOOD, OTHER: "fake-other"})
+    fnox.fails["fetch"] = UNREACHABLE
+    result = _setup_fnox(tmp_path, TwoSeeds)
+    rows = _rows(result)
+    width = max(len(SEED), len(OTHER))
+    at = rows.index(f"{MARKS.warn} {SEED.ljust(width)}  kept, not tested  TIME")
+    assert rows[at + 1] == f"{MARKS.warn} {OTHER.ljust(width)}  kept, not tested  TIME"
+    assert _text(result).count(UNREACHABLE) == 1
+
+
+@pytest.mark.parametrize("case", ["untested", "exported-differs", "skipped", "unreadable"])
+def test_in_github_actions_a_warning_is_one_annotation(
+    case: str, fnox: FakeFnox, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expected = {
+        "untested": f"{SEED}: kept, not tested: fnox get API_KEY failed: ",
+        "exported-differs": f"{SEED}: kept the stored one. The exported one differs, ",
+        "skipped": f"{SEED}: skipped: Run `bake setup-fnox` in a terminal to paste it.",
+        "unreadable": "DB_KEY: not stored again: ",
+    }[case]
+    if case != "skipped":
+        _store(tmp_path, **{SEED: GOOD})
+    if case == "unreadable":
+        fnox.entries["bakebook__DB_KEY"] = "fake-not-in-bakes-format"
+    elif case != "skipped":
+        fnox.fails["fetch"] = UNREACHABLE
+    if case == "exported-differs":
+        monkeypatch.setenv(SEED, OLD)
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    MemoryCache._storage.clear()
+
+    with context(chdir=tmp_path) as ctx:
+        result = run_setup_fnox(Book(fnox_age_key_file=tmp_path / "age.txt"), ctx)
+
+    lines = strip_ansi(result.stderr).splitlines()
+    (annotation,) = [line for line in lines if line.startswith("::warning::")]
+    assert annotation.startswith(f"::warning::{expected}")
+    assert result.exit_code == (case == "skipped")
+    assert not [line for line in lines if line.startswith((f"{MARKS.warn} ", f"{MARKS.skip} "))]
+    told = annotation.rpartition(": ")[2]
+    assert sum(told in line for line in lines) == 1
+    assert not [line for line in lines if "fake-" in line and "::add-mask::" not in line]
+
+
+@pytest.fixture
+def screen(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
+    shown = io.StringIO()
+    err = console.Console(
+        file=shown,
+        force_terminal=True,
+        force_interactive=True,
+        color_system="standard",
+        no_color=False,
+        width=100,
+        legacy_windows=False,
+    )
+    monkeypatch.setattr(console, "err", err)
+    monkeypatch.setattr(bake_settings, "github_actions", False)
+    return shown
+
+
+SHOW_CURSOR, HIDE_CURSOR = "\x1b[?25h", "\x1b[?25l"
+
+
+def test_the_spinner_stops_before_a_prompt(
+    screen: io.StringIO, terminal: Terminal, tmp_path: Path
+) -> None:
+    _store(tmp_path, **{SEED: OLD})
+    at_prompt: list[str] = []
+
+    def paste() -> Iterator[str]:
+        at_prompt.append(screen.getvalue())
+        yield GOOD
+
+    terminal.answers = paste()
+
+    assert _setup_fnox(tmp_path).exit_code == 0
+
+    (before,) = at_prompt
+    after = screen.getvalue().removeprefix(before)
+    assert before.count(HIDE_CURSOR) == before.count(SHOW_CURSOR) == 1
+    assert after.count(HIDE_CURSOR) == after.count(SHOW_CURSOR) == 1
+    assert f"\x1b[31m{MARKS.fail}\x1b[0m \x1b[1m{SEED}\x1b[0m  \x1b[31mrejected\x1b[0m" in before
+    assert f"\x1b[34m{MARKS.start}\x1b[0m \x1b[1m{SEED}\x1b[0m" in before
+    assert f"\x1b[32m{MARKS.ok}\x1b[0m \x1b[1m{SEED}\x1b[0m  \x1b[2mtested, stored" in after
+    assert "fake-" not in screen.getvalue()
+
+
+def test_a_terminal_colours_only_the_mark_and_the_word_that_needs_you(
+    screen: io.StringIO, fnox: FakeFnox, tmp_path: Path
+) -> None:
+    _store(tmp_path, **{SEED: OLD})
+    fnox.fails["fetch"] = UNREACHABLE
+    _setup_fnox(tmp_path)
+    shown = screen.getvalue()
+    warned = "\x1b[33mkept, not tested\x1b[0m"
+    assert f"\x1b[33m{MARKS.warn}\x1b[0m \x1b[1m{SEED}\x1b[0m  {warned}" in shown
+    assert f"{MARKS.gutter}\x1b[0m fnox get API_KEY failed: " in shown
+    assert "fake-" not in shown
+
+
+def test_a_python_caller_still_gets_the_whole_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(SEED, "fake-expired")
+    space = Book(fnox_age_key_file=tmp_path / "age.txt")
+    with context(chdir=tmp_path), pytest.raises(SecretError, match=CAUSE) as raised:
+        space.setup_fnox()
+    assert "No new seed secret was stored." in raised.value.message
