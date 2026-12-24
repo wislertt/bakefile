@@ -106,7 +106,7 @@ bake check-setup-dev  # Check that the development setup is complete
 
 bake test             # Unit tests (fast)
 bake test-integration # Integration tests (slow, real subprocess)
-bake lint             # oxfmt, toml-sort, ruff format, ruff check, ty, deptry
+bake lint             # oxfmt, toml-sort, ruff check, ruff format, ty, deptry
 bake lint -a          # every tier, as CI runs it: adds the locked-pins guard
 ```
 

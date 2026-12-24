@@ -95,7 +95,7 @@ bakebook = PythonSpace()
 
 Available commands:
 
-- `bake lint` - Run oxfmt, toml-sort, ruff format, ruff check, ty, deptry
+- `bake lint` - Run oxfmt, toml-sort, ruff check, ruff format, ty, deptry
 - `bake test` - Run pytest with coverage on `tests/unit/`; `-s` adds `tests/integration/`, `-a` adds `tests/e2e/` ([Test steps](#test-steps))
 - `bake test-integration`, `bake test-e2e`, `bake test-all` - Shortcuts for `bake test --tier integration`, `--tier e2e` and `-a` ([Test steps](#test-steps))
 - `bake clean` - Clean gitignored files, keeping git repositories and the default excludes. The default excludes hold the [local files](/bakelib/managed-content#local-files-in-new-worktrees) that new worktrees receive (`.env`, `.env.local`, `*.local.toml`, `*.local.md`, `fnox.local.toml`, `.claude/settings.local.json`). They also hold `.scratch`, `.local`, `*.local`, `*.local.*`, `.worktrees` and `.claude/worktrees`. In the root of a [MetaBakebook](/bakelib/meta-bakebook#cleaning-the-root), they also hold each SubBakebook's folder. An excluded path stays at any depth of an ignored folder, except inside a `.venv`, `node_modules` or `target` folder, which goes whole apart from git repositories in it. In a folder that git ignores as a whole, `bake clean` deletes nothing and says so. `bake clean -a` removes the default excludes too, and with them the source of a SubBakebook whose folder is gitignored. Bake removes the venv it runs from last and exits right after, so on macOS and Linux a task that calls `clean()` stops there. Windows locks a running Python, so there a helper removes that venv once bake has exited and the task carries on.
@@ -507,14 +507,14 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 
 These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import from `bake`. Each Space extends its parent's collection with `super()`, and the hook is the way a project changes the steps. `lint()`, `test()` and `setup_dev()` are [decorated stepped commands](/concepts/stepped-commands#your-own-stepped-command), so a child overrides one only to add a parameter. `update()` and its hidden `post-update` stay hand-written on the runner's lower pieces, which stay internal: update plans before it runs and runs its `post` phase in a second bake process. A child never overrides `update()`; it changes `_get_update_steps()`.
 
-`bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the `lint` git hook) runs the fast steps; `bake lint --slow` adds the slow ones, and `bake lint --all-tiers` runs every tier, a tier a project [adds](/concepts/stepped-commands#adding-a-tier) included, as CI does. Run `bake lint` before you commit and leave `--all-tiers` to the pull request's CI. Run `--all-tiers` yourself only to reproduce a CI failure. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
+`bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the `lint` git hook) runs the fast steps; `bake lint --slow` adds the slow ones, and `bake lint --all-tiers` runs every tier, a tier a project [adds](/concepts/stepped-commands#adding-a-tier) included, as CI does. Run `bake lint` before you commit and leave `--all-tiers` to the pull request's CI. Run `--all-tiers` yourself only to reproduce a CI failure or when CI does not run it. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
 
 `_get_lint_steps()` returns the steps as a `LintSteps` collection of name to `LintStep`, and each Space extends its parent's collection with `super()`. Every step also names its phase with `at=`: `pre-format`, `format` or `check`. `bake lint` runs the phases in that order, and the steps of one phase in the collection's order, which is base order. So every Space's formatters run before any Space's checks, whatever the base order.
 
 | Phase        | Steps                                                                                                                                           |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pre-format` | `expired-migrations`, `pending-migrations`, `managed-content-drift`, `claude-md-link`, `steering`, `tracker-layout`, `design-principles`        |
-| `format`     | `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`, `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `cargo-sort`, `cargo-fmt`, `lint-script` |
+| `format`     | `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`, `toml-sort-pyproject`, `ruff-check`, `ruff-format`, `cargo-sort`, `cargo-fmt`, `lint-script` |
 | `check`      | `ty`, `deptry`, `clippy`, `typecheck-script`, `stray-lockfiles`, `arbitre`, `arbitre-online`, `docs-check`, `dvc-check`, `release-age`          |
 
 | Space                                                     | Fast steps                                                                                      | Slow steps       |
@@ -522,7 +522,7 @@ These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import
 | `BaseSpace`                                               | `expired-migrations`, `pending-migrations`, `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`\* |                  |
 | `BaseSpace`, managed content on                           | `managed-content-drift`                                                                         |                  |
 | `BaseSpace`, [`release_age_days`](#release-age-delay) set | `release-age`                                                                                   |                  |
-| `PythonSpace`                                             | `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `ty`, `deptry`                              |                  |
+| `PythonSpace`                                             | `toml-sort-pyproject`, `ruff-check`, `ruff-format`, `ty`, `deptry`                              |                  |
 | `RustSpace`                                               | `cargo-sort`, `cargo-fmt`                                                                       | `clippy`         |
 | `GitHubActionsSpace`                                      | `arbitre`                                                                                       | `arbitre-online` |
 | `DvcSpace`                                                | `dvc-check`                                                                                     |                  |
@@ -587,7 +587,7 @@ check
     ✗ ruff-check (exit 1)
 ```
 
-**A fix fails the run.** When a built-in `format` step finds something wrong, it fixes what its tool can fix, says to run `bake lint` again, and fails. Lint runs no step a second time, so run `bake lint` again until it passes. The format steps do the same on your machine, under pre-commit and in CI, so an unformatted file fails in all three. The next run can find something new to fix: when `ruff-check` removes the only import of a file, `ruff-format` then has a blank line to remove. A dry run prints each step's check and not its fix.
+**A fix fails the run.** When a built-in `format` step finds something wrong, it fixes what its tool can fix, says to run `bake lint` again, and fails. Lint runs no step a second time, so run `bake lint` again until it passes. The format steps do the same on your machine, under pre-commit and in CI, so an unformatted file fails in all three. `ruff-check` runs before `ruff-format`, so one run also formats what a `ruff-check` fix leaves, such as the blank line after a removed only import. A dry run prints each step's check and not its fix.
 
 **Two kinds of write still pass.** `lint-script` and a formatter step you add yourself run your own command, so they pass when it fixes files and exits 0. Make the command exit non-zero on a fix if you want the run to fail. `managed-content-drift` passes after it rewrites `bake.lock` to match the files, so commit the new lock.
 
@@ -618,8 +618,8 @@ pre-format  ┌ expired-migrations   fast  -          yes       Fail on an expir
 format        oxfmt                fast  -          yes
               toml-sort-mise       fast  -          yes
               toml-sort-pyproject  fast  -          yes
-              ruff-format          fast  -          no
               ruff-check           fast  -          no
+              ruff-format          fast  -          no
               cargo-sort           fast  -          yes
               cargo-fmt            fast  -          yes
 check       ┌ ty                   fast  -          yes

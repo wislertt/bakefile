@@ -17,7 +17,7 @@ version = "1.2.3"
 requires-python = ">=3.11"
 """
 
-_PYTHON_LINT_STEPS = ["toml-sort-pyproject", "ruff-format", "ruff-check", "ty", "deptry"]
+_PYTHON_LINT_STEPS = ["toml-sort-pyproject", "ruff-check", "ruff-format", "ty", "deptry"]
 
 
 class SubfolderSpace(PythonSpace):

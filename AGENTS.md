@@ -7,7 +7,7 @@
 ## Commands
 
 - Quick automated checks (before you commit): `bake lint`.
-- Automated checks (before you open a pull request): `bake test`. Leave `bake lint --all-tiers` to the pull request's CI, and run it locally only to reproduce a CI failure.
+- Automated checks (before you open a pull request): `bake test`. Leave `bake lint --all-tiers` to the pull request's CI, and run it locally only to reproduce a CI failure or when CI does not run it.
 - Read `CONTRIBUTING.md` before running any other command.
 
 ## Read before

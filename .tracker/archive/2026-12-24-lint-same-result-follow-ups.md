@@ -1,0 +1,3 @@
+- **Automated checks**: `src/bake/cli/bakefile/lint.py` (`bakefile lint`) still runs ruff format before ruff check, so a file whose only import is unused passes on the third run. `bake lint` runs `ruff-check` first and passes on the second.
+- **Navigation**: `tests/unit/bakelib/factories/test_contributing.py` holds the "before you open a pull request" check line in two places, `CONTRIBUTING_FIXED` and the pre-PR commands test. `bake update-expected` rewrites neither.
+- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `tests/_docs/stepped-commands.md`, `src/bakelib/factories/_docs/base-factory.md`

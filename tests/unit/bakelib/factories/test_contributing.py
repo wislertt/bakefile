@@ -43,7 +43,7 @@ CONTRIBUTING_FIXED = (
     "- Quick automated checks (before you commit): `bake lint`.\n"
     "- Automated checks (before you open a pull request): `bake test`. "
     "Leave `bake lint --all-tiers` to the pull request's CI, and run it locally only "
-    "to reproduce a CI failure.\n"
+    "to reproduce a CI failure or when CI does not run it.\n"
     "- Update tools and dependencies: `bake update`.\n"
     "- Every other command: `bake --help`.\n\n"
 )
@@ -82,7 +82,7 @@ class TestContributing:
 
         assert result.exit_code == 0, result.output
         assert (
-            "run it locally only to reproduce a CI failure.\n"
+            "run it locally only to reproduce a CI failure or when CI does not run it.\n"
             "- Checks of every leaf (before you open a pull request): `bake foreach test`.\n"
             "- End-to-end tests: `bake e2e`.\n"
             "- Update tools and dependencies: `bake update`.\n"

@@ -84,6 +84,9 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         pytest.param(
             PythonSpace, "ruff-check", "a.py", UNUSED_IMPORT, UNUSED_IMPORT_FIXED, id="ruff-check"
         ),
+        pytest.param(
+            PythonSpace, "ruff-*", "a.py", "import os\n\nx = 1\n", "x = 1\n", id="ruff-only-import"
+        ),
     ],
 )
 def test_a_file_needing_a_fix_fails_lint_and_the_next_run_passes(
