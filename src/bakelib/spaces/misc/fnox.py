@@ -1,5 +1,5 @@
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, ClassVar
@@ -51,6 +51,15 @@ AGE_KEY_FILE_FIELD = "fnox_age_key_file"
 class _Candidate:
     value: str
     source: SeedSource
+
+
+@dataclass(frozen=True)
+class _SeedSecretsOptIn(OptIn):
+    why_unreadable: Callable[[], str | None]
+
+    def status(self) -> str:
+        reason = self.why_unreadable()
+        return f"not ready: {reason}" if reason else super().status()
 
 
 class FnoxSpace(SecretUtils, BaseSpace):
@@ -199,10 +208,11 @@ class FnoxSpace(SecretUtils, BaseSpace):
                         help="Create the age key fnox decrypts with",
                     ),
                     SEED_SECRETS_STEP: SetupDevStep(
-                        OptIn(
+                        _SeedSecretsOptIn(
                             check=self._has_seed_secrets,
                             action=self._ensure_seed_secrets,
                             command="setup-fnox",
+                            why_unreadable=self._why_seeds_unreadable,
                         ),
                         at="project",
                         help="Check each seed secret is in env or stored",
@@ -392,6 +402,17 @@ class FnoxSpace(SecretUtils, BaseSpace):
             console.warning(f"{name}: {verb}, not tested: {untested}", **console.VERBATIM)
         else:
             console.success(f"{name}: tested, {verb}")
+
+    def _why_seeds_unreadable(self) -> str | None:
+        causes = self._unreadable_store_causes(self._keys_a_fetch_needs())
+        if not causes:
+            return None
+        try:
+            # a mise shim without fnox fails each read, but with no reason
+            check_fnox_runs()
+        except SecretError as e:
+            return e.message
+        return "; ".join(causes)
 
     def _has_seed_secrets(self) -> bool:
         if not self.fnox_seed_secrets:

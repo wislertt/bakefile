@@ -669,7 +669,8 @@ class FnoxCache(RefreshableCache[CachedT]):
             result = self._fnox("write", ["remove", self._get_full_key()], copy)
             if result.returncode != 0 and not _is_missing_entry(result.stderr):
                 raise self._store_error("write", _failure_reason(result.stderr))
-            self._checked_text("write", copy)
+            if self._checked_text("write", copy) is None:
+                raise self._store_error("write", "fnox left the file empty")
 
     def _read(self) -> str | None:
         store = self._cache_file()
