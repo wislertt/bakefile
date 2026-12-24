@@ -35,11 +35,6 @@ class _KeyRegistry(RefreshableCacheRegistry[str]):
         return super().insert_cache(key, **kw)
 
 
-class _FetchingCheck(CallableFetchFn[str]):
-    def check_fetch(self) -> None:
-        self.fetch()
-
-
 def make_registry(
     namespace: str,
     *,
@@ -401,9 +396,8 @@ class TestRegistryMutation:
         assert registry.has_value("a") is True
         assert registry.has_value("b") is True
 
-    @pytest.mark.parametrize("name", ["refresh_all", "check_refresh_all"])
     def test_refresh_all_warns_of_a_declined_key_and_raises_the_failures(
-        self, name: str, capsys: pytest.CaptureFixture[str]
+        self, capsys: pytest.CaptureFixture[str]
     ):
         class Offline(CallableFetchFn[str]):
             def check_fetch(self) -> None:
@@ -411,18 +405,14 @@ class TestRegistryMutation:
 
         registry = make_registry("reg-refresh-each")
         registry.insert_cache("typed", fetch_fn=NullFetchFn("typed"))
-        assert getattr(registry, name)() == []
+        assert registry.refresh_all() == []
         assert "'typed' not refreshed" in capsys.readouterr().err
 
         registry.insert_cache("bad", fetch_fn=Offline("bad", fetch=lambda: "fake"))
         with pytest.raises(KeysFailedError, match="Could not refresh 1 of 2 secrets"):
-            getattr(registry, name)()
+            registry.refresh_all()
 
-    @pytest.mark.parametrize(
-        ("name", "fetch_type"),
-        [("refresh_all", CallableFetchFn), ("check_refresh_all", _FetchingCheck)],
-    )
-    def test_refresh_all_stops_at_an_abort(self, name: str, fetch_type: type[CallableFetchFn[str]]):
+    def test_refresh_all_stops_at_an_abort(self):
         fetched: list[str] = []
 
         def fetch(key: str) -> str:
@@ -434,19 +424,13 @@ class TestRegistryMutation:
         registry = make_registry("reg-refresh-abort")
         for key in ("a", "b", "c"):
             registry.insert_cache(
-                key, fetch_fn=fetch_type(key, fetch=functools.partial(fetch, key))
+                key, fetch_fn=CallableFetchFn(key, fetch=functools.partial(fetch, key))
             )
         with pytest.raises(Abort):
-            getattr(registry, name)()
+            registry.refresh_all()
         assert fetched == ["a", "b"]
 
-    @pytest.mark.parametrize(
-        ("name", "fetch_type", "stored_after"),
-        [("refresh_all", CallableFetchFn, "new"), ("check_refresh_all", _FetchingCheck, "old")],
-    )
-    def test_refresh_all_names_a_foreign_error_by_type_and_goes_on(
-        self, name: str, fetch_type: type[CallableFetchFn[str]], stored_after: str
-    ):
+    def test_refresh_all_names_a_foreign_error_by_type_and_goes_on(self):
         fake_secret = "fake-value-7f3a"
         fetched: list[str] = []
 
@@ -459,16 +443,16 @@ class TestRegistryMutation:
         registry = make_registry("reg-refresh-foreign")
         for key in ("a", "b", "c"):
             registry.insert_cache(
-                key, fetch_fn=fetch_type(key, fetch=functools.partial(fetch, key))
+                key, fetch_fn=CallableFetchFn(key, fetch=functools.partial(fetch, key))
             )
             registry.set(key, "old")
         with pytest.raises(KeysFailedError) as caught:
-            getattr(registry, name)()
+            registry.refresh_all()
         message = caught.value.format_message()
         assert message == "Could not refresh 1 of 3 secrets.\nb: RuntimeError"
         assert fake_secret not in "".join(traceback.format_exception(caught.value))
         assert fetched == ["a", "b", "c"]
-        assert [registry.get(key) for key in "abc"] == [stored_after, "old", stored_after]
+        assert [registry.get(key) for key in "abc"] == ["new", "old", "new"]
 
     def test_refresh_all_gives_a_declined_key_its_own_reason_when_a_failed_key_shares_it(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

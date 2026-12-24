@@ -169,18 +169,12 @@ class RefreshableCacheRegistry(Generic[T]):
         self.get_cache(key).check_refresh()
 
     def refresh_all(self) -> list[str]:
-        return self._refresh_each(self.refresh)
-
-    def check_refresh_all(self) -> list[str]:
-        return self._refresh_each(self.check_refresh)
-
-    def _refresh_each(self, refresh: Callable[[str], object]) -> list[str]:
         refreshed: list[str] = []
         declined: list[FetchDeclinedError] = []
         failures: dict[str, SecretError] = {}
         for key in self._caches:
             try:
-                refresh(key)
+                self.refresh(key)
             except FetchDeclinedError as e:
                 declined.append(e)
             except SecretError as e:
