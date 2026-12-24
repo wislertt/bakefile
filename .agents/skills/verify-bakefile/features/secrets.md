@@ -121,6 +121,25 @@ Preconditions:
 
     `git ls-files` lists no `fnox.local.toml`. `leaks` runs while the store is full and prints `leaks: 0`.
 
+- **Several keys at once**, in `fnox/`, after the step above. `MISSING_KEY` is one that fnox does not know, and the `bws` in `tmp/slow` answers too late:
+
+    ```sh
+    ANSWER=$TOKEN try 0 bake setup-fnox
+    cp bakefile.py "$RUN/secrets/tmp/bakefile.py"
+    sed 's/"DEFAULTED_KEY")/"DEFAULTED_KEY", "MISSING_KEY")/' "$RUN/secrets/tmp/bakefile.py" >bakefile.py
+    try 1 bake secret refresh
+    cp "$RUN/secrets/tmp/bakefile.py" bakefile.py
+    mkdir -p "$RUN/secrets/tmp/slow"
+    printf '#!/bin/sh\nexec sleep 30\n' >"$RUN/secrets/tmp/slow/bws"
+    chmod +x "$RUN/secrets/tmp/slow/bws"
+    before=$(cksum fnox.local.toml)
+    PATH="$RUN/secrets/tmp/slow:$PATH" bake secret refresh # on a terminal: press Ctrl-C while the rows spin
+    echo $?
+    same interrupted-saves-nothing "$(cksum fnox.local.toml)" "$before"
+    ```
+
+    The first `refresh` shows `MISSING_KEY` as `failed` and `API_KEY` and `DEFAULTED_KEY` as `refreshed`. In the second, both keys show a spinner and a clock at once, then `interrupted`, and `echo` prints `130`.
+
 - **Attacks**, in `attacks/`, one planted project per folder. The two `live` lines are the control: without bake, both planted commands run.
 
     ```sh

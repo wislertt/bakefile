@@ -70,6 +70,8 @@ A command run through [`ctx.run`](/concepts/context#output) is the exception: it
 
 The spinner runs only while the fetch function runs, never while bake looks up or saves the value in its store, because a keyring may ask for a password. `DeclaredFnoxFetchFn` reads the stored seed secrets as part of its fetch, so the spinner covers that read.
 
+A `refresh` of several keys fetches the `FnoxFetchFn` and `DeclaredFnoxFetchFn` keys together first, at most 4 at once, each with its own spinner and clock, and reads the stored seed secrets before the spinners start. Their result rows come once all these fetches have ended. Where the terminal is not live, as in CI, nothing is animated, and each `●` row prints then too, just before its result row.
+
 ## Rows and the total
 
 The layout of the rows, the output under a failed one and the total line are in [Rows and tally](/concepts/stepped-commands#rows-and-tally). To print a line in this style from your own task, use the [`console` helpers](/usage/logging#console-output), or [`ctx.step`](/concepts/context#steps) for a named, timed row.
