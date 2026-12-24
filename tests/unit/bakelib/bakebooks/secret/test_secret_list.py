@@ -279,12 +279,13 @@ def test_on_one_screen_the_cause_follows_the_last_secret_it_stopped(
     assert marks == [MARKS.fail, MARKS.gutter, MARKS.skip, MARKS.skip, MARKS.skip]
 
 
-def test_list_says_the_store_is_unreadable_when_every_secret_comes_from_the_environment(
+class SeedOnly(FnoxSpace):
+    fnox_seed_secrets: ClassVar[Mapping[str, str]] = {SEED: "Tok"}
+
+
+def test_list_gives_an_unreadable_store_its_own_row_when_every_secret_is_in_the_environment(
     monkeypatch: pytest.MonkeyPatch, fnox: FakeFnox, tmp_path: Path
 ) -> None:
-    class SeedOnly(FnoxSpace):
-        fnox_seed_secrets: ClassVar[Mapping[str, str]] = {SEED: "Tok"}
-
     monkeypatch.setenv(SEED, "fake-from-env")
     fnox.fails["get"] = LOST_KEY[0]
 
@@ -292,8 +293,24 @@ def test_list_says_the_store_is_unreadable_when_every_secret_comes_from_the_envi
 
     assert code == 1
     assert _cells(lines) == [[f"{MARKS.ok} {SEED}", f"set in the environment by {SEED}", "typed"]]
-    assert stderr.splitlines()[0] == f"  {MARKS.gutter} The store cannot be read."
+    row, *causes = stderr.splitlines()
+    assert row == f"{MARKS.fail} fnox.local.toml  cannot be read"
+    assert causes[0].startswith(f"  {MARKS.gutter} ")
     assert LOST_KEY[0] in _flat(stderr)
+
+
+def test_list_calls_a_store_whose_file_name_is_refused_just_store(
+    monkeypatch: pytest.MonkeyPatch, fnox: FakeFnox, tmp_path: Path
+) -> None:
+    monkeypatch.setenv(SEED, "fake-from-env")
+    monkeypatch.setenv("BAKE_FNOX_CACHE_FILE", str(tmp_path / "fnox.production.toml"))
+
+    code, _, stderr = _list(SeedOnly(fnox_age_key_file=tmp_path / "age.txt"))
+
+    assert code == 1
+    assert stderr.splitlines()[0] == f"{MARKS.fail} store  cannot be read"
+    assert "BAKE_FNOX_CACHE_FILE" in stderr
+    assert fnox.entries == {}
 
 
 def test_list_names_the_file_of_two_damaged_entries_once(

@@ -315,10 +315,17 @@ class SecretUtils(Bakebook):
         if not causes:
             return
         if not unreadable:
-            echo_details(["The store cannot be read.", *causes])
+            key = next(key for key, status in statuses.items() if status.unreadable_causes)
+            echo_failure(self._store_name(key), "cannot be read", causes)
         error = SecretError("; ".join(store_causes), store_causes=store_causes)
         error.already_shown = True
         raise error
+
+    def _store_name(self, key: str) -> str:
+        try:
+            return self.vault().get_cache(key).store_name()
+        except SecretError:
+            return "store"
 
     def _list_row(self, key: str, status: EntryStatus) -> _ListRow:
         note = "typed" if status.typed else "fetched"
