@@ -1,5 +1,6 @@
 import importlib
 import signal
+import venv
 from collections.abc import Generator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from bake.cli.common import reinvocation
 from bake.cli.common.reinvocation import _reinvoke_with_detected_python, detect_target_python
 from bake.ui.logger.capsys import strip_ansi
 from bake.utils import ENV__BAKE_REINVOKED, settings
+from tests.utils.startup_trace import venv_python
 
 
 class SubprocessCall(NamedTuple):
@@ -272,6 +274,34 @@ def test_reinvoke_failed_child_with_broken_env_prints_hint(
     assert f"uv sync --script {Path('/home/me/.config/bake/bakefile.py')}" in err
 
 
+@pytest.fixture
+def inline_bakefile(tmp_path: Path) -> Path:
+    bakefile = tmp_path / "bakefile.py"
+    bakefile.write_text('# /// script\n# dependencies = ["bakefile"]\n# ///\n', encoding="utf-8")
+    return bakefile
+
+
+def test_a_project_python_without_bakefile_ends_with_a_hint_and_no_traceback(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    bakefile = tmp_path / "bakefile.py"
+    bakefile.write_text("from bake import Bakebook\n\nbakebook = Bakebook()\n", encoding="utf-8")
+    venv.create(tmp_path / ".venv")
+    python = venv_python(tmp_path / ".venv")
+
+    with pytest.raises(SystemExit) as exc_info:
+        reinvoke(python, "bake.cli.bake", args=["hello"], bakefile_path=bakefile, cwd=tmp_path)
+
+    assert exc_info.value.code == 1
+    err = strip_ansi(capfd.readouterr().err)
+    assert "Traceback" not in err
+    assert "No module named" not in err
+    assert str(python) in err
+    assert "Add `bakefile` to the project's dependencies" in err
+    assert "bakefile add-inline" in err
+    assert "uv sync --script" not in err
+
+
 def test_reinvoke_failed_child_with_healthy_env_no_hint(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -341,6 +371,7 @@ def test_reinvoke_resyncs_a_broken_env_and_runs_once_more(
 def test_reinvoke_prints_the_hint_when_the_resync_fails(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    inline_bakefile: Path,
 ) -> None:
     monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
     importlib.reload(settings)
@@ -355,11 +386,11 @@ def test_reinvoke_prints_the_hint_when_the_resync_fails(
         patch("_bake_launcher.reinvoke.subprocess.Popen", fake_popen),
         pytest.raises(SystemExit) as exc_info,
     ):
-        _reinvoke_with_detected_python(Path("bakefile.py"), cli_module="bake.cli.bake")
+        _reinvoke_with_detected_python(inline_bakefile, cli_module="bake.cli.bake")
 
     assert exc_info.value.code == 1
     assert len(pythons) == 1
-    assert "uv sync --script bakefile.py" in strip_ansi(capsys.readouterr().err)
+    assert f"uv sync --script {inline_bakefile}" in strip_ansi(capsys.readouterr().err)
 
 
 def test_reinvoke_never_reruns_a_failed_task_in_a_healthy_env(
@@ -388,6 +419,7 @@ def test_reinvoke_never_reruns_a_failed_task_in_a_healthy_env(
 def test_reinvoke_never_reruns_a_task_that_failed_in_a_broken_env(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    inline_bakefile: Path,
 ) -> None:
     monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
     importlib.reload(settings)
@@ -402,12 +434,12 @@ def test_reinvoke_never_reruns_a_task_that_failed_in_a_broken_env(
         patch("_bake_launcher.reinvoke.subprocess.Popen", fake_popen),
         pytest.raises(SystemExit) as exc_info,
     ):
-        _reinvoke_with_detected_python(Path("bakefile.py"), cli_module="bake.cli.bake")
+        _reinvoke_with_detected_python(inline_bakefile, cli_module="bake.cli.bake")
 
     assert exc_info.value.code == 1
     assert len(pythons) == 1
     resync.assert_not_called()
-    assert "uv sync --script bakefile.py" in strip_ansi(capsys.readouterr().err)
+    assert f"uv sync --script {inline_bakefile}" in strip_ansi(capsys.readouterr().err)
 
 
 def test_reinvoke_reports_a_cli_failure_in_a_healthy_env_as_exit_code_1(

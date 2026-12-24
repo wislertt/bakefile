@@ -9,13 +9,20 @@ from pathlib import Path
 from types import FrameType
 from typing import NoReturn
 
-from _bake_launcher import lazy_imports, target_python, trace
+from _bake_launcher import inline, lazy_imports, target_python, trace
 from _bake_launcher.options import DEFAULT_FILE_NAME
 from _bake_launcher.target_python import CliModule
 from _bake_launcher.trace import ENV__BAKE_REINVOKED
 
 # what Windows reports for a process that Ctrl-C ended, STATUS_CONTROL_C_EXIT
 _ENDED_BY_CTRL_C = (-signal.SIGINT, 0xC000013A)
+
+# a target without bakefile gets the hint of _print_broken_env, not runpy's traceback
+_EXIT_WITHOUT_BAKE = (
+    "import importlib.util, sys\n"
+    "if importlib.util.find_spec('bake') is None:\n"
+    f"    sys.exit({lazy_imports.EXIT_BAKEFILE_NOT_LOADED})\n"
+)
 
 
 class _ChildSignals:
@@ -90,7 +97,7 @@ def run_cli(
 
 def _bootstrap() -> str:
     # its own source, not an import: the target may have an older bakefile without this module
-    return Path(lazy_imports.__file__).read_text(encoding="utf-8")
+    return _EXIT_WITHOUT_BAKE + Path(lazy_imports.__file__).read_text(encoding="utf-8")
 
 
 def reinvoke(
@@ -135,6 +142,15 @@ def _user_exit_code(returncode: int) -> int:
 def _print_broken_env(python: Path, cli_module: CliModule, bakefile_path: Path | None) -> None:
     from bake.ui import console, style
 
+    if bakefile_path and bakefile_path.exists() and inline.read_inline(bakefile_path) is None:
+        console.error(
+            f"Re-invoked CLI failed: the project environment at {python} "
+            f"cannot import {cli_module}.\n"
+            f"Add {style.code('bakefile')} to the project's dependencies, or run "
+            f"{style.code('bakefile add-inline')} to give {bakefile_path.name} an inline header.\n"
+            "If the project already depends on it, delete the environment directory and retry."
+        )
+        return
     script_path = bakefile_path or DEFAULT_FILE_NAME
     console.error(
         f"Re-invoked CLI failed: the script environment at {python} is broken "
