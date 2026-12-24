@@ -2402,15 +2402,70 @@ class TestSecondSignal:
         assert returncode == -signal.SIGTERM
 
 
-class TestSigintGuard:
-    def test_sigint_guard_raises_whatever_the_handler_before(self) -> None:
-        before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize(
+    "start",
+    [
+        pytest.param(lambda cmd: run(cmd, capture_output=True, echo=False), id="pty"),
+        pytest.param(lambda cmd: run(cmd, echo=False), id="pipe"),
+        pytest.param(
+            lambda cmd: run(cmd, stream=False, capture_output=True, echo=False), id="unsplit"
+        ),
+        pytest.param(
+            lambda cmd: main._run_collapsed(cmd, False, None, True, on_line=lambda _: None),
+            id="collapsed",
+        ),
+        pytest.param(lambda cmd: run(cmd, interactive=True, echo=False), id="interactive"),
+    ],
+)
+class TestIgnoredSigint:
+    def test_it_stays_ignored_for_bake_and_the_command(
+        self, start: Callable[[list[str]], object], tmp_path: Path
+    ) -> None:
+        seen = tmp_path / "seen"
+        script = (
+            "import os, pathlib, signal\n"
+            "os.kill(os.getppid(), signal.SIGINT)\n"
+            "ignored = signal.getsignal(signal.SIGINT) == signal.SIG_IGN\n"
+            f"pathlib.Path({str(seen)!r}).write_text(str(ignored))\n"
+        )
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+
         try:
-            with pytest.raises(KeyboardInterrupt), main._sigint_guard():
-                signal.raise_signal(signal.SIGINT)
-            assert signal.getsignal(signal.SIGINT) == signal.SIG_IGN
-        finally:
-            signal.signal(signal.SIGINT, before)
+            start([sys.executable, "-c", script])
+        except KeyboardInterrupt:
+            pytest.fail("an ignored Ctrl-C ended the run")
+
+        assert seen.read_text() == "True"
+        assert signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+
+    def test_sigterm_still_ends_the_command(
+        self, start: Callable[[list[str]], object], tmp_path: Path
+    ) -> None:
+        pid = tmp_path / "pid"
+        script = f"echo $$ > {pid}; kill -TERM $PPID; exec sleep 20"
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+        with pytest.raises(SystemExit) as raised, sigterm_interrupts():
+            start(["sh", "-c", script])
+
+        assert raised.value.code == 143
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pid.read_text()), 0)
+
+
+class TestSigintGuard:
+    @pytest.mark.usefixtures("default_sigint")
+    def test_sigint_guard_raises_in_place_of_the_handler_before(self) -> None:
+        handler = mock.Mock()
+        signal.signal(signal.SIGINT, handler)
+
+        with pytest.raises(KeyboardInterrupt), main._sigint_guard():
+            signal.raise_signal(signal.SIGINT)
+
+        assert signal.getsignal(signal.SIGINT) is handler
+        handler.assert_not_called()
 
     def test_sigint_guard_restores_old_handler(self) -> None:
         old_handler = mock.Mock()
@@ -3309,6 +3364,7 @@ class TestInteractive:
         assert re.fullmatch(rf"{MARKS.ok} .+  \d+\.\ds", lines[2])
         assert lines[3:] == ["no /dev/tty"]  # the default path still leaves the command without one
 
+    @pytest.mark.usefixtures("default_sigint")
     def test_ctrl_c_reaches_the_command_and_ends_bake_with_keyboard_interrupt(self) -> None:
         text = _run_on_a_terminal(
             "import os\n"
@@ -3380,6 +3436,7 @@ class TestInteractive:
         with pytest.raises(KeyboardInterrupt):
             run("exit 130", interactive=True)
 
+    @pytest.mark.usefixtures("default_sigint")
     def test_command_keeps_the_default_ctrl_c_handling(
         self, capfd: pytest.CaptureFixture[str]
     ) -> None:
@@ -3402,6 +3459,7 @@ class TestInteractive:
 
     # lost its output after ^C once on a macOS runner, cause not reproduced locally
     @flaky_on_macos_ci()
+    @pytest.mark.usefixtures("default_sigint")
     def test_ctrl_c_is_kept_until_the_command_ends_even_when_it_exits_1(self) -> None:
         cmd = "trap 'kill $!; exit 1' INT; echo ready-$((40 + 2)); sleep 30 & wait"
         text = _run_on_a_terminal(
@@ -3416,6 +3474,7 @@ class TestInteractive:
         assert "interrupted" in text
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    @pytest.mark.usefixtures("default_sigint")
     def test_ctrl_c_during_a_command_that_exits_0_raises_keyboard_interrupt(self) -> None:
         handler = signal.getsignal(signal.SIGINT)
 

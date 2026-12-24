@@ -7,7 +7,7 @@
 - `task-project` runs a task of a Project-level `bakefile.py` in fresh, healthy, gutted and stale environments.
 - `task-inline` runs a task of a Bakefile-level `bakefile.py` from its uv script environment.
 - `task-selection` picks the file with `-C`, `--chdir`, `--file-name` and `-g` (the Global `bakefile.py`).
-- `task-exit-codes` passes a failing task's code through. On Ctrl+C `bake` waits for the task to clean up and exits `130`; on SIGTERM it stops the task's command and exits `143`. An interrupted step's row shows that same code.
+- `task-exit-codes` passes a failing task's code through. On Ctrl+C `bake` waits for the task to clean up and exits `130`; on SIGTERM it stops the task's command and exits `143`. An interrupted step's row shows that same code. Started with SIGINT ignored (`nohup`), `bake` and the command keep ignoring it.
 - `task-nested` runs a `bake` started from a task.
 - `task-version-pair` runs a release's `bake` against this build's environment and the other way round.
 - `version` prints `bake <version> from <path>` for the build that runs the task.
