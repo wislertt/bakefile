@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Annotated, ClassVar
+from typing import Annotated, ClassVar, Self
 
 import typer
 from pydantic import Field, model_validator
@@ -49,6 +49,12 @@ class SubBakebook:
     envs: Sequence[str] | None = None
     deploy_units: Sequence[str] | None = None
 
+    def __new__(cls, *_args: object, **kwargs: object) -> Self:
+        # Python's own error suggests 'envs', which means something else
+        if "env" in kwargs:
+            raise TypeError("SubBakebook takes no 'env'. Use 'env_vars'")
+        return super().__new__(cls)
+
     def __post_init__(self) -> None:
         # a tuple, so a list and a tuple of the same values compare equal
         if self.envs is not None:
@@ -75,6 +81,12 @@ class ForeachCommand:
 
     def default_args(self) -> list[str]:
         return self.command_args()
+
+    def args_or_default(self, typed: Sequence[str]) -> list[str]:
+        # --plan alone asks what the default run would do
+        if all(arg == "--plan" for arg in typed):
+            return [*self.default_args(), *typed]
+        return list(typed)
 
 
 FOREACH_GROUP = "foreach"
@@ -126,6 +138,20 @@ def _overlaps(path: str, pattern: str) -> bool:
 
 def _overlaps_any(path: str, patterns: Sequence[str]) -> bool:
     return any(_overlaps(path, pattern) for pattern in patterns)
+
+
+def _filter_names(pattern: str, names: Sequence[str]) -> list[str]:
+    if matches := [name for name in names if fnmatchcase(name, pattern)]:
+        return matches
+    matches = [name for name in names if name.split("/")[-1] == pattern]
+    if not matches:
+        raise _fail(f"Filter {pattern!r} matches no SubBakebook")
+    if len(matches) > 1:
+        raise _fail(
+            f"Filter {pattern!r} matches several SubBakebooks: {', '.join(matches)}. "
+            "Use the full path"
+        )
+    return matches
 
 
 def _bake_args(bakefile: Path) -> list[str]:
@@ -196,7 +222,8 @@ def _epilog(foreach_command: ForeachCommand) -> str:
     return "\n\n".join(
         [
             "\n".join(lines),
-            "Arguments typed after the command replace its default arguments whole. "
+            "Arguments typed after the command replace its default arguments whole; "
+            "--plan alone keeps them. "
             "Put -- before --help to pass it to each SubBakebook.",
         ]
     )
@@ -322,11 +349,12 @@ class MetaBakebook(Bakebook, SubDeployUnitsHook):
                 list[str] | None,
                 typer.Argument(
                     metavar="ARGS",
-                    help="Arguments for each SubBakebook, replacing the default ones",
+                    help="Arguments for each SubBakebook, replacing the default ones "
+                    "(--plan alone keeps them)",
                 ),
             ] = None,
         ) -> None:
-            self._run_foreach_command(name, args or foreach_command.default_args())
+            self._run_foreach_command(name, foreach_command.args_or_default(args or []))
 
         return with_args
 
@@ -440,12 +468,10 @@ class MetaBakebook(Bakebook, SubDeployUnitsHook):
     def _filter_tasks(
         self, tasks: list[CliTask], include: list[str], exclude: list[str]
     ) -> list[CliTask]:
-        for pattern in [*include, *exclude]:
-            if not any(fnmatchcase(task.name, pattern) for task in tasks):
-                raise _fail(f"Filter {pattern!r} matches no SubBakebook")
-        if include:
-            tasks = [t for t in tasks if any(fnmatchcase(t.name, p) for p in include)]
-        return [t for t in tasks if not any(fnmatchcase(t.name, p) for p in exclude)]
+        names = [task.name for task in tasks]
+        included = {name for pattern in include for name in _filter_names(pattern, names)}
+        excluded = {name for pattern in exclude for name in _filter_names(pattern, names)}
+        return [t for t in tasks if (not include or t.name in included) and t.name not in excluded]
 
     def _foreach(
         self,
@@ -466,7 +492,7 @@ class MetaBakebook(Bakebook, SubDeployUnitsHook):
             verbose=False,
         )
         # the user's arguments replace the defaults whole, so count flags never add up
-        self._run_foreach(name, command_args or self.foreach_commands[name].default_args(), options)
+        self._run_foreach(name, self.foreach_commands[name].args_or_default(command_args), options)
 
     def _before_foreach(self, name: str, tasks: Sequence[CliTask]) -> None:
         # a hook: foreach itself prepares nothing, and a subclass may
@@ -574,11 +600,19 @@ class MetaBakebook(Bakebook, SubDeployUnitsHook):
         ctx: typer.Context,
         include: Annotated[
             list[str] | None,
-            typer.Option("--include", help="Run only SubBakebooks whose path matches this glob"),
+            typer.Option(
+                "--include",
+                help="Run only SubBakebooks whose path matches this glob, "
+                "or the one with this folder name",
+            ),
         ] = None,
         exclude: Annotated[
             list[str] | None,
-            typer.Option("--exclude", help="Skip SubBakebooks whose path matches this glob"),
+            typer.Option(
+                "--exclude",
+                help="Skip SubBakebooks whose path matches this glob, "
+                "or the one with this folder name",
+            ),
         ] = None,
         concurrency: Annotated[
             int | None,

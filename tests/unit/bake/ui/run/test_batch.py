@@ -361,7 +361,13 @@ class TestParallelFailFast:
             runner.run()
 
         assert [c["cmd"] for c in calls] == [["a"]]
-        assert re.fullmatch(rf"0 passed, 1 failed, 2 skipped in {TIME}", printed(capsys)[-2])
+        *_, tally, failed, second, third = printed(capsys)
+        assert re.fullmatch(rf"0 passed, 1 failed, 2 skipped in {TIME}", tally)
+        assert [failed, second, third] == [
+            "  ✗ a (exit 1)",
+            "  - b (not started)",
+            "  - c (not started)",
+        ]
 
     def test_without_fail_fast_runs_every_task(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = fake_commands(monkeypatch, {"a": ([], 1), "b": ([], 1)})
@@ -433,7 +439,8 @@ class TestSkippedTask:
 
         lines = printed(capsys)
         assert re.fullmatch(rf"- cc  skipped \(no Env d1\)  {TIME}", lines[1])
-        assert re.fullmatch(rf"0 passed, 1 failed, 2 skipped in {TIME}", lines[-2])
+        assert re.fullmatch(rf"0 passed, 1 failed, 2 skipped in {TIME}", lines[-3])
+        assert lines[-2:] == ["  ✗ a (exit 1)", "  - b (not started)"]
 
     def test_dry_run_shows_it_as_skipped_in_its_declared_place(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
