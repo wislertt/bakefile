@@ -1059,7 +1059,7 @@ def test_guarded_stderr_shows_what_was_written_before_an_error(
     monkeypatch.setattr(bake_settings, "github_actions", True)
 
     with pytest.raises(ValueError, match="stop"), console.guarded_stderr():
-        sys.stderr.write("a\n::error::x\n")
+        sys.stderr.write("a\n::error::x")
         raise ValueError("stop")
 
     assert _err(capsys) == f"a\n{MARKS.gutter} ::error::x\n"
