@@ -12,7 +12,7 @@ from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib import FnoxSpace
 from bakelib.refreshable_cache import MemoryCache
-from bakelib.refreshable_cache.fnox import check_fnox_runs
+from bakelib.refreshable_cache.fnox import _age_pubkey, check_fnox_runs
 from bakelib.spaces.misc.fnox import SEED_SECRETS_STEP
 from tests.utils.fake_fnox import INVALID_CLIENT, LOST_KEY, UNREACHABLE, FakeFnox
 
@@ -589,3 +589,55 @@ def test_an_age_key_in_a_folder_that_cannot_be_made_is_a_plain_error(tmp_path: P
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert "cannot create the folder of the age key" in _text(result)
+
+
+def _seed_row(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> str:
+    MemoryCache._storage.clear()
+    with context(chdir=tmp_path):
+        Book(fnox_age_key_file=tmp_path / "age.txt").setup_dev(
+            no_tiers=True, include=[SEED_SECRETS_STEP]
+        )
+    return " ".join(strip_ansi(capsys.readouterr().err).split())
+
+
+@pytest.mark.parametrize("missing", ["fnox", "fnox-behind-a-shim", "age"])
+def test_the_setup_dev_row_of_a_stored_seed_names_the_missing_tool(
+    missing: str,
+    fnox: FakeFnox,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def not_installed(*_args: object, **_kwargs: object) -> None:
+        raise FileNotFoundError
+
+    _store(tmp_path, **{SEED: OLD})
+    check_fnox_runs.cache_clear()
+    monkeypatch.setattr("shutil.which", lambda _: None)
+    if missing == "fnox":
+        monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", not_installed)
+        reason = "fnox not found. Install it (`mise install fnox`) or run `bake setup-dev`"
+    elif missing == "fnox-behind-a-shim":
+        fnox.fails.update({"--version": "fake-code", "get": "fake-code"})
+        reason = "`fnox --version` failed, so bake cannot use fnox here. Run `fnox --version`"
+    else:
+        monkeypatch.setattr("bakelib.refreshable_cache.fnox._age_pubkey", _age_pubkey)
+        reason = (
+            f"FnoxCache: cannot read {tmp_path / 'fnox.local.toml'}: age-keygen not found. "
+            "Install it (`mise install age`) or run `bake setup-dev`."
+        )
+
+    row = _seed_row(tmp_path, capsys)
+
+    assert f"✓ {SEED_SECRETS_STEP} not ready: {reason}" in row
+    assert "not set up" not in row
+
+
+def test_the_setup_dev_row_without_a_store_or_fnox_names_setup_fnox(
+    fnox: FakeFnox, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "fnox.local.toml").unlink()
+    fnox.fails["--version"] = "fake-code"
+    check_fnox_runs.cache_clear()
+    row = _seed_row(tmp_path, capsys)
+    assert f"✓ {SEED_SECRETS_STEP} not set up, run `bake setup-fnox`" in row

@@ -446,6 +446,20 @@ def test_setup_fnox_without_fnox_exits_1(fnox_project: FnoxProject, flags: tuple
     assert fnox_project.cache_file.read_bytes() == stored
 
 
+def test_setup_dev_without_fnox_says_so_and_passes(fnox_project: FnoxProject) -> None:
+    fnox_project.bake_ok("setup-fnox", **{SEED: "fake-seed"})
+    env = _take_fnox_off_path(fnox_project)
+
+    result = fnox_project.bake(
+        "setup-dev", "--no-tiers", "--include", "fnox-seed-secrets", COLUMNS="300", **env
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "fnox-seed-secrets not ready: fnox not found. Install it" in " ".join(
+        strip_ansi(result.stderr).split()
+    )
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="the wrapper is a shell script")
 def test_a_wrapper_that_reads_stdin_does_not_take_the_piped_value(
     fnox_project: FnoxProject, tmp_path: Path
