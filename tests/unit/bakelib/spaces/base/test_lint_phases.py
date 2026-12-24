@@ -130,8 +130,8 @@ AUDITED_SPACES = [
         {
             **BASE_STEPS,
             "toml-sort-pyproject": FAST_FORMAT,
-            "ruff-check": FAST_FORMAT,
             "ruff-format": FAST_FORMAT,
+            "ruff-check": FAST_FORMAT,
             "ty": FAST_CHECK,
             "deptry": FAST_CHECK,
         },

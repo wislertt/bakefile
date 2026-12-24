@@ -60,9 +60,11 @@ class _LintSpace(_MigrationsSpace):
     def _check_or_fix(self, check: CmdType, fix: CmdType, cwd: str | None = None) -> None:
         if self.ctx.run(check, cwd=cwd, check=False).returncode == 0:
             return
-        self.ctx.run(fix, cwd=cwd)
-        console.error("Fixed what the tool can fix in the files above. Run `bake lint` again.")
-        raise typer.Exit(1)
+        fixed = self.ctx.run(fix, cwd=cwd, check=False)
+        console.error(
+            "If files changed, run `bake lint` again. Fix by hand what the tool could not fix."
+        )
+        raise typer.Exit(fixed.returncode or 1)
 
     def _lint_standalone_bakefile(self) -> None:
         self.ctx.run("bakefile lint")

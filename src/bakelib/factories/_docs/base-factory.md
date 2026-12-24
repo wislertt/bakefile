@@ -41,7 +41,7 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 - **No `(editable)` comments.** The template leaves them out. A fixed heading follows every block, so bake reads the blocks without them, and where to edit is needed only by the task that edits the file, which reads `docs/agents/steering.md` first (principle 6). That file says to edit only the Editable blocks. The first line is the one every managed file gets, which points to `bake mc view <path>`.
 - **Commands.** Three commands, the same in every repo because the base Space defines them:
     - Quick automated checks (before you commit): `bake lint`.
-    - Automated checks (before you open a pull request): `bake test`. Leave `bake lint --all-tiers` to the pull request's CI, and run it locally only to reproduce a CI failure or when CI does not run it.
+    - Automated checks (before you open a pull request): `bake test`. Leave `bake lint --all-tiers` to the pull request's CI. Run it locally only to reproduce a CI failure or when CI does not run it.
     - One line pointing to `CONTRIBUTING.md` for the rest (`bake setup-dev`, `bake update`, `bake --help`).
     - The file never tells an agent to read `bake --help` for the daily commands: its output is longer than the whole budget.
     - A command only this repo has, such as how to run one test, is a line in the repo's Rules.

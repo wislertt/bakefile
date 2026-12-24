@@ -465,7 +465,7 @@ SORT_MISE = "uv run toml-sort --sort-inline-arrays --sort-table-keys"
 SORT_PYPROJECT = "uv run toml-sort --sort-inline-arrays --sort-first=project,dependency-groups"
 RUFF = f"uv tool run ruff@{TOOL_PINS['ruff']}"
 FORMATTERS = pytest.mark.parametrize(
-    ("space", "step", "check", "fix"),
+    ("space", "step", "check_cmd", "fix"),
     [
         (BaseSpace, "oxfmt", f"{OXFMT} --check", OXFMT),
         (
@@ -494,14 +494,23 @@ FORMATTERS = pytest.mark.parametrize(
 )
 
 
+AFTER_A_FIX = "If files changed, run `bake lint` again. Fix by hand what the tool could not fix."
+
+
 @FORMATTERS
-@pytest.mark.parametrize("needs_fix", [True, False])
+@pytest.mark.parametrize(
+    ("check_code", "fix_code", "row"),
+    [(0, 0, "✓ {step} "), (1, 0, "✗ {step} exit 1 "), (1, 2, "✗ {step} exit 2 ")],
+    ids=["clean", "fixed", "fix-fails"],
+)
 def test_a_format_step_fixes_and_fails_only_when_its_check_finds_something(
     space: type[BaseSpace],
     step: str,
-    check: str,
+    check_cmd: str,
     fix: str,
-    needs_fix: bool,
+    check_code: int,
+    fix_code: int,
+    row: str,
     real_ctx: Context,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -512,9 +521,13 @@ def test_a_format_step_fixes_and_fails_only_when_its_check_finds_something(
         (tmp_path / name).write_text("", encoding="utf-8")
     ran: list[str] = []
 
-    def run(_: Context, cmd: str | list[str], **__: object) -> subprocess.CompletedProcess[str]:
+    def run(
+        _: Context, cmd: str | list[str], *, check: bool = True, **__: object
+    ) -> subprocess.CompletedProcess[str]:
         ran.append(cmd if isinstance(cmd, str) else " ".join(cmd))
-        code = int(needs_fix and ran[-1] == check)
+        code = check_code if ran[-1] == check_cmd else fix_code
+        if check and code:
+            raise typer.Exit(code)
         return subprocess.CompletedProcess(args=cmd, returncode=code, stdout="", stderr="")
 
     monkeypatch.setattr(Context, "run", run)
@@ -522,6 +535,8 @@ def test_a_format_step_fixes_and_fails_only_when_its_check_finds_something(
     with real_ctx:
         code = exit_code(lambda: space().lint(no_tiers=True, include=[step]))
 
-    assert code == int(needs_fix)
-    assert ran == ([check, fix] if needs_fix else [check])
-    assert ("Run `bake lint` again." in strip_ansi(capsys.readouterr().err)) is needs_fix
+    assert code == check_code
+    assert ran == ([check_cmd, fix] if check_code else [check_cmd])
+    output = " ".join(strip_ansi(capsys.readouterr().err).split())
+    assert row.format(step=step) in output
+    assert (AFTER_A_FIX in output) is bool(check_code)

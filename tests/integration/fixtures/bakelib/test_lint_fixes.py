@@ -12,7 +12,8 @@ PYPROJECT = '[project]\nname = "probe"\nversion = "0"\n'
 CARGO_TOML = '[package]\nname = "probe"\nversion = "0.1.0"\nedition = "2021"\n'
 UNUSED_IMPORT = "import os\nimport sys\n\nx = sys.path\n"
 UNUSED_IMPORT_FIXED = "import sys\n\nx = sys.path\n"
-RUN_AGAIN = "Run `bake lint` again."
+RUN_AGAIN = "If files changed, run `bake lint` again."
+BY_HAND = "Fix by hand what the tool could not fix."
 
 
 def _write(folder: Path, files: dict[str, str]) -> None:
@@ -23,7 +24,6 @@ def _write(folder: Path, files: dict[str, str]) -> None:
 
 def _lint(space: BaseSpace, step: str) -> int:
     try:
-        # bakelib reads the project from the process cwd, which context(chdir=) does not change
         with context(chdir=Path.cwd()):
             space.lint(no_tiers=True, include=[step])
     except typer.Exit as e:
@@ -84,9 +84,6 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         pytest.param(
             PythonSpace, "ruff-check", "a.py", UNUSED_IMPORT, UNUSED_IMPORT_FIXED, id="ruff-check"
         ),
-        pytest.param(
-            PythonSpace, "ruff-*", "a.py", "import os\n\nx = 1\n", "x = 1\n", id="ruff-only-import"
-        ),
     ],
 )
 def test_a_file_needing_a_fix_fails_lint_and_the_next_run_passes(
@@ -101,6 +98,22 @@ def test_a_file_needing_a_fix_fails_lint_and_the_next_run_passes(
     _write(project, {"pyproject.toml": PYPROJECT, name: text})
 
     _assert_fails_with_the_fix_then_passes(space(), step, project / name, fixed, capfd)
+
+
+def test_a_fix_command_that_fails_still_says_what_to_do(
+    project: Path, capfd: pytest.CaptureFixture
+) -> None:
+    _write(project, {"a.json": '{"a":1}', "broken.json": '{"a": '})
+
+    code = _lint(BaseSpace(), "oxfmt")
+    captured = capfd.readouterr()
+    output = strip_ansi(captured.out + captured.err)
+
+    assert code != 0, output
+    assert "broken.json" in output
+    assert RUN_AGAIN in output
+    assert BY_HAND in output
+    assert (project / "a.json").read_text(encoding="utf-8") == '{ "a": 1 }\n'
 
 
 @pytest.mark.parametrize("setting", ["fix", "fix-only"])

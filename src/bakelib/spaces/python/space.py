@@ -304,9 +304,8 @@ class PythonSpace(BaseSpace):
                             cwd=cwd,
                         )
                     ),
-                    # before ruff-format, which tidies the blank lines its fixes leave
-                    "ruff-check": formatter(self._ruff_check),
                     "ruff-format": formatter(self._ruff_format),
+                    "ruff-check": formatter(self._ruff_check),
                     "ty": tool_check("ty", "check", self._ty_check_args),
                     "deptry": LintStep(
                         lambda: self._python_run(["uv", "run", "deptry", *self._deptry_args()]),

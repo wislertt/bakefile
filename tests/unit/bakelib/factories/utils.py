@@ -28,7 +28,7 @@ COMMANDS = (
     "## Commands\n\n"
     "- Quick automated checks (before you commit): `bake lint`.\n"
     "- Automated checks (before you open a pull request): `bake test`. "
-    "Leave `bake lint --all-tiers` to the pull request's CI, and run it locally only "
+    "Leave `bake lint --all-tiers` to the pull request's CI. Run it locally only "
     "to reproduce a CI failure or when CI does not run it.\n"
     "- Read `CONTRIBUTING.md` before running any other command.\n\n"
 )
