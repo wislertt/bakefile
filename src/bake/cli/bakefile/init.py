@@ -10,6 +10,7 @@ from bake.manage.write_bakefile import write_bakefile
 from bake.ui import console
 from bake.ui.look import result_line
 from bake.ui.rows import echo_line
+from bake.ui.run.waiting import waiting
 from bake.utils.exceptions import BakebookError
 
 
@@ -51,7 +52,8 @@ def init(
     created = "created"
     if inline:
         try:
-            add_inline_metadata(ctx.obj.bakefile_path)
+            with waiting(ctx.obj.bakefile_path.name, start_row=False, result_row=False):
+                add_inline_metadata(ctx.obj.bakefile_path)
         except BakebookError as e:
             console.error(f"Failed to add PEP 723 metadata: {e}")
             raise typer.Exit(code=1) from None

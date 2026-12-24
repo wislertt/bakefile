@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -14,7 +15,7 @@ from bake.utils.constants import (
 )
 from bake.utils.exceptions import BakebookError
 from tests.conftest import RunCli
-from tests.utils.cli import get_error_label
+from tests.utils.cli import get_error_label, record_live_terminal, shows_spinner
 
 
 @pytest.mark.parametrize(
@@ -137,3 +138,24 @@ def test_init_fails_when_bakebook_already_loaded_without_force(
     assert exc_info.value.exit_code == 1
     captured = capsys.readouterr()
     assert "Bakebook already loaded" in captured.err
+
+
+def test_init_inline_shows_a_spinner_while_it_waits_on_uv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bake.cli.bakefile.init import init
+
+    ctx = MagicMock()
+    ctx.obj.bakebook = None
+    ctx.obj.use_global = False
+    ctx.obj.start_dir = tmp_path
+    ctx.obj.file_name = DEFAULT_FILE_NAME
+    ctx.obj.bakebook_name = DEFAULT_BAKEBOOK_NAME
+    done = subprocess.CompletedProcess(["uv"], 0, "", "")
+    monkeypatch.setattr("bake.manage.add_inline.run_uv", lambda *_, **__: done)
+    shown = record_live_terminal(monkeypatch)
+
+    init(ctx, inline=True)
+
+    assert shows_spinner(shown.getvalue(), DEFAULT_FILE_NAME)
+    assert shown.getvalue().count(f"{MARKS.ok} ") == 1

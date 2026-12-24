@@ -43,6 +43,18 @@ def record_terminal(*, coloured: bool) -> tuple[io.StringIO, console.Console]:
     )
 
 
+def record_live_terminal(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
+    shown, terminal = record_terminal(coloured=False)
+    terminal.is_interactive = True
+    terminal.width = 200
+    monkeypatch.setattr(console, "err", terminal)
+    return shown
+
+
+def shows_spinner(shown: str, name: str) -> bool:
+    return any(f"{frame} {name}" in shown for frame in MARKS.spinner)
+
+
 class CaptureOutput(NamedTuple):
     out: str
     err: str

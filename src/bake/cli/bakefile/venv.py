@@ -7,12 +7,14 @@ from bake.manage.find_python import find_python_path, is_standalone_bakefile
 from bake.ui import console, run_uv
 from bake.ui.look import result_line
 from bake.ui.rows import echo_line
+from bake.ui.run.waiting import waiting
 from bake.utils.exceptions import PythonNotFoundError
 
 
 def _resolve_python_env(bakefile_path) -> Path:
     try:
-        python_path = find_python_path(bakefile_path)
+        with waiting(".venv", start_row=False, result_row=False):
+            python_path = find_python_path(bakefile_path)
     except PythonNotFoundError as e:
         console.error(str(e))
         raise typer.Exit(code=1) from None
