@@ -4,13 +4,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, ClassVar
 
-from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
 
 from bake import command
 from bake._params import fast_option
 from bake.ui import console
 from bake.utils.exceptions import BakebookError
+from bakelib._settings_sources import ExcludeFieldSource
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.bakebooks.secret.secret import removed_type_parameter_error
 from bakelib.refreshable_cache import utils as cache_utils
@@ -52,18 +52,6 @@ class _Candidate:
     source: SeedSource
 
 
-class _WithoutTheAgeKeyFile(PydanticBaseSettingsSource):
-    def __init__(self, source: PydanticBaseSettingsSource) -> None:
-        super().__init__(source.settings_cls)
-        self._source = source
-
-    def get_field_value(self, field: FieldInfo, field_name: str) -> tuple[Any, str, bool]:
-        return self._source.get_field_value(field, field_name)
-
-    def __call__(self) -> dict[str, Any]:
-        return {name: value for name, value in self._source().items() if name != AGE_KEY_FILE_FIELD}
-
-
 class FnoxSpace(SecretUtils, BaseSpace):
     fnox_age_key_file: Path | None = None
 
@@ -103,7 +91,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
             init_settings,
             env_settings,
             # a repo's `.env` could name an age key of its author, who then reads each saved secret
-            _WithoutTheAgeKeyFile(dotenv_settings),
+            ExcludeFieldSource(dotenv_settings, AGE_KEY_FILE_FIELD),
             file_secret_settings,
         )
 
@@ -274,8 +262,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
 
     def _ensure_seed_secrets(self) -> None:
         # callers run _ensure_age_key() first — the store's provider needs it
-        if self.fnox_seed_secrets:
-            check_fnox_runs()
+        check_fnox_runs()
         if self.ctx.dry_run:
             self._report_seed_secrets_dry_run()
             return

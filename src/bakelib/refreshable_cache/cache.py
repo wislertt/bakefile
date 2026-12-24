@@ -296,10 +296,8 @@ class RefreshableCache(ABC, Generic[CachedT]):
             self._fetch_fn.check_fetch()
 
     def check_usable(self, action: StoreAction) -> None:
-        """Raise what ``action`` would when the store as a whole cannot be used.
-
-        It changes nothing. A damaged entry passes, since a save or a delete repairs it.
-        """
+        # a damaged entry must pass, since a save or a delete repairs it
+        pass
 
     def _fetch_for_refresh(self) -> CachedT:
         hint = None

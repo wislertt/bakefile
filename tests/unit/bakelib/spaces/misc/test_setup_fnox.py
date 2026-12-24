@@ -12,6 +12,7 @@ from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib import FnoxSpace
 from bakelib.refreshable_cache import MemoryCache
+from bakelib.refreshable_cache.fnox import check_fnox_runs
 from bakelib.spaces.misc.fnox import SEED_SECRETS_STEP
 from tests.utils.fake_fnox import INVALID_CLIENT, LOST_KEY, UNREACHABLE, FakeFnox
 
@@ -458,14 +459,18 @@ def test_a_fnox_that_does_not_run_exits_1_before_a_question(
 
 
 @pytest.mark.parametrize("dry_run", [True, False], ids=["dry", "real"])
-def test_setup_fnox_without_seeds_needs_no_fnox(
+def test_setup_fnox_without_seeds_still_exits_1_when_fnox_does_not_run(
     fnox: FakeFnox, tmp_path: Path, dry_run: bool
 ) -> None:
     class NoSeeds(Book):
         fnox_seed_secrets: ClassVar[Mapping[str, str]] = {}
 
-    fnox.fails["--version"] = "fake-code"
     assert _setup_fnox(tmp_path, NoSeeds, dry_run=dry_run).exit_code == 0
+    check_fnox_runs.cache_clear()
+    fnox.fails["--version"] = "fake-code"
+    result = _setup_fnox(tmp_path, NoSeeds, dry_run=dry_run)
+    assert result.exit_code == 1
+    assert "bake cannot use fnox here" in _text(result)
 
 
 def test_the_setup_dev_step_passes_before_fnox_is_installed(

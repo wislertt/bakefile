@@ -1,5 +1,4 @@
 import os
-import re
 import select
 import sys
 from abc import ABC, abstractmethod
@@ -203,7 +202,8 @@ def _without_erased(line: str, controls: list[bytes]) -> str:
         if char == erase:
             kept = kept[:-1]
         elif char == erase_word:
-            kept = re.sub(r"\S*\s*$", "", kept)
+            words = kept.split()
+            kept = kept.rstrip().removesuffix(words[-1]) if words else ""
         elif char == erase_line:
             kept = ""
         else:

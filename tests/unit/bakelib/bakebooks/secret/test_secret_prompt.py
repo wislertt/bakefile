@@ -162,8 +162,17 @@ def test_set_reads_a_bracketed_paste_that_arrives_in_slow_pieces(terminal: Termi
         ((LONG + "\r",), True, LONG),
         ((" fäke ✓\t\r",), False, " fäke ✓\t"),
         (("fake-wrong\x15fake one\x17twoo\x7f\r",), False, "fake two"),
+        (("  \x17fake one \t\x17two\r",), False, "fake two"),
+        (("fake\x1a-one\r",), False, "fake-one"),
     ],
-    ids=["long", "long-bracketed", "spaces-and-accents", "line-word-and-character-erased"],
+    ids=[
+        "long",
+        "long-bracketed",
+        "spaces-and-accents",
+        "line-word-and-character-erased",
+        "spaces-and-word-before-spaces-erased",
+        "suspend-key",
+    ],
 )
 def test_set_saves_a_single_line_whole(
     terminal: Terminal, typed: tuple[str, ...], brackets: bool, stored: str

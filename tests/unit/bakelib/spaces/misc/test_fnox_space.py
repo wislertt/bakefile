@@ -22,6 +22,7 @@ from bakelib.refreshable_cache import (
 from bakelib.refreshable_cache import fnox as fnox_module
 from bakelib.spaces.base import BaseSpace, OptIn, SetupDevSteps
 from bakelib.spaces.misc.fnox import FnoxSpace
+from tests.utils.fake_fnox import FakeFnox
 from tests.utils.stepped import plain_text, step_rows
 
 
@@ -149,8 +150,13 @@ class TestSetupDevSteps:
 
 class TestSetupFnoxCommand:
     def test_runs_age_step_and_skips_seed_secrets_when_empty(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture, tmp_path: Path
+        self,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
     ) -> None:
+        monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", FakeFnox())
         key_file = tmp_path / "age.txt"
         key_file.write_text("AGE-SECRET-KEY-1...")
         space = FnoxSpace(fnox_age_key_file=key_file)

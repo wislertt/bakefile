@@ -74,6 +74,7 @@ FOREIGN: dict[str, Callable[[str], str]] = {
     ),
     "an-entry-that-is-a-string": lambda text: f'{text}ns__MY_KEY = "x"\n',
     "a-name-bake-never-writes": lambda text: text + ENTRY.replace("ns__MY_KEY", '"a b"'),
+    "a-name-with-no-key": lambda text: text + ENTRY.replace("ns__MY_KEY", "ns__"),
     "a-profile-with-a-provider": lambda text: f'{text}[profiles.p.providers.x]\ntype = "plain"\n',
     "a-profile-with-a-foreign-entry": lambda text: (
         f'{text}[profiles.p.secrets]\nns__MY_KEY = {{ default = "x" }}\n'
