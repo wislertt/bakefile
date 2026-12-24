@@ -1,4 +1,0 @@
-- **Stale steering**: `docs/site/img/preview/demo-app/README.md` lists `vhs` with no install command. On macOS arm64, `mise x aqua:charmbracelet/vhs conda:ttyd conda:ffmpeg aqua:sharkdp/bat -- vhs bakefile.tape` records without a global install; `aqua:tsl0922/ttyd` has no macOS build.
-- **Automated checks**: `pyproject.toml` excludes `scripts` from ruff and ty, so `bake lint` checks no Python in `scripts/branding/`.
-- **Repeated work**: `scripts/branding/build.py` prints the contrast ratios, and `scripts/branding/BRAND.md` repeats them by hand.
-- **Read**: `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `docs/agents/pstack/unslop.md`
