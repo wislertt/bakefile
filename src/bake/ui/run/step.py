@@ -16,6 +16,7 @@ from bake.ui.look import (
     MARKS,
     RowStatus,
     cmd_line,
+    escape_command_data,
     gutter_block,
     print_lines,
     result_line,
@@ -333,7 +334,7 @@ def _open(
     if folded is not None:
         folded.wrote(to_ansi(start_line(name, None)))
     elif group:
-        _print_marker(f"::group::{name}")
+        _print_marker(f"::group::{escape_command_data(name)}")
     elif collapse and console.err.is_interactive:
         return StepWindow(name, name_width=name_width, indent=indent)
     else:

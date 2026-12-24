@@ -14,7 +14,15 @@ from rich.rule import Rule
 from rich.text import Text
 from typing_extensions import TypedDict, Unpack
 
-from bake.ui.look import MARKS, supports_unicode, to_ansi, to_plain, unstyled
+from bake.ui.look import (
+    MARKS,
+    defuse_commands,
+    escape_command_data,
+    supports_unicode,
+    to_ansi,
+    to_plain,
+    unstyled,
+)
 from bake.ui.style import BLUE, BOLD_BLUE, BOLD_GREEN
 from bake.utils.settings import bake_settings
 
@@ -225,7 +233,24 @@ def _print_message(
     if fold and _fold_into_step(console, chrome, message, kwargs):
         return
     # the live area redraws around err's prints only, and on one terminal the streams look alike
-    (err if _shares_live_area(console) else console).print(*chrome, message, **kwargs)
+    target = err if _shares_live_area(console) else console
+    if isinstance(message, BaseException):
+        message = Text(str(message))
+    if not isinstance(message, (str, Text)):
+        target.print(*chrome, message, **kwargs)
+        return
+    text = message if isinstance(message, Text) else _rendered(target, message, kwargs)
+    said = Text(kwargs.get("sep", " ")).join([*chrome, text])
+    target.print(defuse_commands(said), **kwargs)
+
+
+def _rendered(console: Console, message: str, kwargs: PrintKwargs) -> Text:
+    return console.render_str(
+        message,
+        emoji=kwargs.get("emoji"),
+        markup=kwargs.get("markup"),
+        highlight=kwargs.get("highlight"),
+    )
 
 
 def _step_window() -> "Window | None":
@@ -257,7 +282,9 @@ def _fold_into_step(
         markup=kwargs.get("markup"),
         highlight=kwargs.get("highlight"),
     )
-    for line in Text(" ").join([*chrome, text]).split():
+    said = Text(" ").join([*chrome, text])
+    # no chrome is echo: its text is data and prints as written
+    for line in (defuse_commands(said) if chrome else said).split():
         window.wrote(line.plain if console.no_color else to_ansi(line))
     return True
 
@@ -381,7 +408,9 @@ def cmd(
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
     console = _get_console(stderr, no_color=no_color)
-    console.print(Text(MARKS.cmd, style=unstyled(console, arrow_style)), Text(cmd_str), **kwargs)
+    arrow = Text(MARKS.cmd, style=unstyled(console, arrow_style))
+    said = Text(kwargs.get("sep", " ")).join([arrow, Text(cmd_str)])
+    console.print(defuse_commands(said), **kwargs)
 
 
 def _block_width(console: Console) -> int:
@@ -450,7 +479,7 @@ def block(
         _rule(start, char=outer_line_char, **rule_kwargs)
     else:
         _rule(Text(), char=outer_line_char, **rule_kwargs)
-        console.print(start, highlight=False)
+        console.print(defuse_commands(start), highlight=False)
         _rule(Text(), char=inner_line_char, **rule_kwargs)
     try:
         yield
@@ -479,10 +508,10 @@ def script_block(
     print_kwargs: PrintKwargs = {**VERBATIM, "soft_wrap": True}
     print_kwargs.update(kwargs)
     console = _get_console(stderr, no_color=no_color)
-    script_text = formatted.strip("\n")
+    script_text = defuse_commands(_rendered(console, formatted.strip("\n"), print_kwargs))
     if bake_settings.github_actions_workflow_commands() and not _in_step():
         # GitHub folds the group into one row; groups cannot nest, so block() keeps its rules.
-        console.print(f"::group::{title}", **print_kwargs)
+        console.print(f"::group::{escape_command_data(title)}", **print_kwargs)
         console.print(script_text, **print_kwargs)
         console.print("::endgroup::", **print_kwargs)
         return
@@ -495,8 +524,7 @@ def _annotation(
 ) -> None:
     # The highlighter would colour numbers inside a path, and GitHub shows the codes raw.
     kwargs.setdefault("highlight", False)
-    # GitHub ends a workflow command at a raw line break
-    escaped = str(message).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    escaped = escape_command_data(str(message))
     _get_console(stderr, no_color=no_color).print(f"::{kind}::{escaped}", **kwargs)
 
 
@@ -555,7 +583,7 @@ def github_action_add_mask(value: str) -> None:
     lines = value.replace("\r\n", "\n").split("\n")
     # a log may show a bare \r as a line break, so its parts are masked too
     parts = dict.fromkeys(part for line in lines for part in (line, *line.split("\r")))
-    escaped = [part.replace("%", "%25").replace("\r", "%0D") for part in parts if part.strip()]
+    escaped = [escape_command_data(part) for part in parts if part.strip()]
     masks = "".join(f"::add-mask::{part}\n" for part in escaped)
     # past Rich and as bytes: any change to the value (markup, tab, encoding) masks another string
     typer.echo(masks.encode(), nl=False, err=True)

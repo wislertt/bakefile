@@ -8,7 +8,7 @@ from rich.markup import escape
 from rich.text import Text
 
 from bake.ui import console
-from bake.ui.look import MARKS, RowStatus, unstyled
+from bake.ui.look import MARKS, RowStatus, defuse_commands, unstyled
 from bake.utils.settings import bake_settings
 
 Severity = Literal["success", "info", "warning", "error"]
@@ -250,11 +250,11 @@ def _print_entry(entry: SummaryEntry, *, nested: bool = False) -> None:
         text = console.err.render_str(
             line, markup=entry.markup, emoji=entry.markup, highlight=False
         )
-        for part in _wrapped(text, indent):
+        for part in _wrapped(defuse_commands(text), indent):
             _echo(Text(indent).append_text(part))
     gutter = f"{indent}{MARKS.gutter} "
     for line in entry.output:
-        text = _cut(Text.from_ansi(line), gutter)
+        text = _cut(defuse_commands(Text.from_ansi(line), keep_first=True), gutter)
         text.stylize("dim")
         _echo(Text.assemble(indent, (f"{MARKS.gutter} ", "dim"), text))
 
@@ -280,7 +280,7 @@ def _print_nested_first(entry: SummaryEntry, first: str) -> None:
             style=unstyled(err, "yellow"),
         )
     )
-    head, *tail = _wrapped(line, _INDENT * 2)
+    head, *tail = _wrapped(defuse_commands(line), _INDENT * 2)
     _echo(head)
     for part in tail:
         _echo(Text(_INDENT * 2).append_text(part))

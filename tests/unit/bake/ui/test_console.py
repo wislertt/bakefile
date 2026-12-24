@@ -4,6 +4,8 @@ import os
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -12,7 +14,7 @@ from rich.text import Text
 
 from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
-from bake.ui.look import ASCII_MARKS, is_lifted_command
+from bake.ui.look import ASCII_MARKS, MARKS, is_lifted_command
 from bake.utils.settings import BakeSettings, bake_settings
 
 
@@ -325,6 +327,83 @@ class TestGitHubActions:
         captured = capsysbinary.readouterr()
         assert captured.err == "".join(f"::add-mask::{mask}\n" for mask in masks).encode()
         assert captured.out == b""
+
+
+OUTSIDE = "a\n::error::x\n  ::warning file=a::y"
+
+
+def _live(text: str) -> list[str]:
+    return [line for line in strip_ansi(text).splitlines() if line.lstrip().startswith("::")]
+
+
+def _block(title: str) -> None:
+    with console.block(title):
+        pass
+
+
+PRINTERS: dict[str, Callable[[str], None]] = {
+    "success": console.success,
+    "info": console.info,
+    "info with a label": lambda text: console.info(text, label="note"),
+    "skip": console.skip,
+    "prefix": lambda text: console.prefix(text, label="note"),
+    "warning": console.warning,
+    "error": console.error,
+    "cmd": console.cmd,
+    "block": _block,
+    "script_block": lambda text: console.script_block("deploy", text),
+    "script_block title": lambda text: console.script_block(text, "true"),
+}
+
+
+@pytest.mark.parametrize("nested", [True, False])
+@pytest.mark.parametrize("printer", PRINTERS)
+def test_no_line_of_outside_text_is_a_live_command(
+    local_run: BakeSettings, capsys: pytest.CaptureFixture[str], printer: str, nested: bool
+) -> None:
+    local_run.github_actions, local_run.bake_nested = True, nested
+
+    PRINTERS[printer](OUTSIDE)
+
+    err = capsys.readouterr().err
+    escaped = "a%0A::error::x%0A  ::warning file=a::y"
+    own = {
+        "warning": [f"::warning::{escaped}"],
+        "error": [f"::error::{escaped}"],
+        "script_block": ["::group::deploy", "::endgroup::"],
+        "script_block title": [f"::group::{escaped}", "::endgroup::"],
+    }
+    assert _live(err) == ([] if nested else own.get(printer, []))
+    assert "::error::x" in err
+
+
+@pytest.mark.usefixtures("local_run")
+@pytest.mark.parametrize(
+    "message",
+    [
+        "a\n:[bold]:error::x[/bold]",
+        "a\n\r::error::x",
+        Text("a\n::error::x"),
+        ValueError("a\n::error::x"),
+    ],
+)
+def test_a_command_that_shows_only_once_rendered_is_defused(
+    capsys: pytest.CaptureFixture[str], message: Any
+) -> None:
+    console.success(message)
+    assert capsys.readouterr().err == f"{MARKS.ok} a\n{MARKS.gutter} ::error::x\n"
+
+
+@pytest.mark.usefixtures("local_run")
+def test_a_message_that_is_a_rich_object_still_renders(capsys: pytest.CaptureFixture[str]) -> None:
+    console.success({"key": "value"})  # ty: ignore[invalid-argument-type]
+    assert "'key': 'value'" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("local_run")
+def test_echo_prints_a_command_as_given(capsys: pytest.CaptureFixture[str]) -> None:
+    console.echo(OUTSIDE)
+    assert capsys.readouterr().out == f"{OUTSIDE}\n"
 
 
 class TestCmd:

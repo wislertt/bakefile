@@ -251,6 +251,7 @@ Pieces the batch display and the console helpers share:
 - `start_line(name, command, name_width=..., note=...)`: `● name  $ command`; `command=None` prints `● name`, then the `note` if there is one.
 - `gutter_block(lines)`: captured output under ` │`; `GutterLine` wraps on an interactive terminal and goes out whole otherwise.
 - `print_lines(console, lines)`: prints them, with every style dropped on a no-colour console.
+- `defuse_commands(text)` puts `│` before each line GitHub Actions would run as a command (`::name::`, an indent does not stop it), and `escape_command_data(text)` keeps text inside the one command line bake prints. The message helpers, `cmd`, `block`, `script_block`, `print_lines` and the summary do this themselves; `echo` prints its text as given.
 
 Names are bold; commands and times are dimmed; a note is dimmed, or yellow in a warned row; `exit N` is red; the spinner is blue; the counts of a total have the normal colour, and the output a summary repeats is behind the gutter.
 

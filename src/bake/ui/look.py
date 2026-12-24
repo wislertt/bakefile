@@ -20,6 +20,8 @@ __all__ = [
     "RowName",
     "RowStatus",
     "cmd_line",
+    "defuse_commands",
+    "escape_command_data",
     "format_duration",
     "gutter_block",
     "is_lifted_command",
@@ -212,12 +214,40 @@ def is_lifted_command(line: str) -> bool:
     return _LIFTED_COMMAND.match(line) is not None
 
 
+def escape_command_data(text: str) -> str:
+    # GitHub ends a workflow command at a raw line break
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+# GitHub trims the spaces before a command, so an indent does not stop one
+_LIVE_COMMAND = re.compile(r"\s*::.*?::")
+
+
+def defuse_commands(text: Text, *, keep_first: bool = False) -> Text:
+    if "::" not in Text.from_ansi(text.plain).plain:
+        return text
+    lines = text.split("\n", allow_blank=True)
+    # colour codes inside the text are dropped when a gutter line reads it back
+    live = [
+        _LIVE_COMMAND.match(Text.from_ansi(line.plain).plain) is not None
+        and not (keep_first and index == 0)
+        for index, line in enumerate(lines)
+    ]
+    if not any(live):
+        return text
+    return text.blank_copy("\n").join(
+        Text.assemble(f"{MARKS.gutter} ", line) if is_live else line
+        for line, is_live in zip(lines, live, strict=True)
+    )
+
+
 class GutterLine(Text):
     # wraps only on an interactive terminal, so CI logs and files keep each line whole
     def __init__(
         self, raw: str, *, marks: Marks = MARKS, styled: bool = True, gutter: bool | None = None
     ) -> None:
-        body = Text.from_ansi(raw.rsplit("\r", 1)[-1])
+        # a tool's own command is one line: a later line comes from text inside a name or message
+        body = defuse_commands(Text.from_ansi(raw.rsplit("\r", 1)[-1]), keep_first=True)
         if gutter is None:
             # a workflow command works only at the start of a line, as an annotation or mask
             gutter = not is_lifted_command(body.plain)
@@ -295,4 +325,5 @@ def to_plain(line: Text) -> Text:
 
 def print_lines(console: Console, lines: list[Text]) -> None:
     for line in lines:
-        console.print(to_plain(line) if console.no_color else line, highlight=False, crop=False)
+        shown = line if isinstance(line, GutterLine) else defuse_commands(line)
+        console.print(to_plain(shown) if console.no_color else shown, highlight=False, crop=False)

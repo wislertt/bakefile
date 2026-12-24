@@ -24,8 +24,10 @@ from bake.steps.steps import ContextSpan, Skip, Step, Steps, StepsError, StepT, 
 from bake.ui import console
 from bake.ui.look import (
     MARKS,
+    GutterLine,
     RowName,
     RowStatus,
+    defuse_commands,
     print_lines,
     supports_unicode,
     total_line,
@@ -459,9 +461,10 @@ def _show_error(exc: Exception) -> None:
     step = current_step()
     for line in lines:
         if step is not None and step.window is not None:
-            step.window.wrote(line)
+            # the window's gutter lets a command out, so the line goes in already defused
+            step.window.wrote(defuse_commands(Text(line)).plain)
         else:
-            console.err.print(line, **console.VERBATIM)
+            print_lines(console.err, [GutterLine(line, gutter=True)])
 
 
 def _say_outside_the_row(message: str) -> None:

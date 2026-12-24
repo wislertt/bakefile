@@ -455,6 +455,30 @@ class TestStepGitHubActions:
             "::endgroup::",
         ]
 
+    @pytest.mark.parametrize("nested", [True, False])
+    def test_a_name_from_outside_starts_no_command(
+        self, monkeypatch: pytest.MonkeyPatch, gha: io.StringIO, nested: bool
+    ) -> None:
+        monkeypatch.setattr(step_module.bake_settings, "bake_nested", nested)
+        with console.step("a\n::error::x"):
+            pass
+
+        live = [line for line in _lines(gha) if line.lstrip().startswith("::")]
+        assert live == ([] if nested else ["::group::a%0A::error::x", "::endgroup::"])
+
+    @pytest.mark.usefixtures("gha")
+    def test_a_message_folded_into_a_step_is_defused_and_echo_is_not(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(console.err, "stderr", True)
+        window = step_module.Window(None, 0, threading.Lock())
+        with step_module._entered(step_module._Step(window), lambda _code, _row: None):
+            console.success("a\n::error::x")
+            console.echo("::notice::y", stderr=True)
+
+        record = [strip_ansi(line) for line in window.record]
+        assert record == [f"{MARKS.ok} a", f"{MARKS.gutter} ::error::x", "::notice::y"]
+
 
 class TestCtxStep:
     def test_an_open_step_shows_no_result_line_for_a_command_that_passed(
