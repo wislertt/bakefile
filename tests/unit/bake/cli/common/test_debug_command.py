@@ -13,6 +13,13 @@ COMMAND = (
 TOLD = "fetch failed\nTo see why, run the command below."
 
 
+@pytest.fixture(params=[(False, "╭", "╰"), (True, "┌", "└")], ids=["rounded", "legacy-windows"])
+def corners(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
+    legacy_windows, top, bottom = request.param
+    monkeypatch.setattr("rich.console.detect_legacy_windows", lambda: legacy_windows)
+    return top, bottom
+
+
 def _fail(
     error: ClickException, monkeypatch: pytest.MonkeyPatch, markup_mode: MarkupMode = "rich"
 ) -> list[str]:
@@ -40,20 +47,26 @@ def _error(*commands: str) -> DebugCommandError:
     return error
 
 
-def test_the_command_is_one_line_below_the_panel(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_command_is_one_line_below_the_panel(
+    corners: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    top, bottom = corners
     error = _error(COMMAND)
 
     *panel, command = _fail(error, monkeypatch)
 
     assert command == COMMAND
-    assert panel[0].startswith("╭─ Error")
+    assert panel[0].startswith(f"{top}─ Error")
     assert "To see why, run the command below." in panel[-2]
-    assert panel[-1].startswith("╰")
+    assert panel[-1].startswith(bottom)
     assert "DEMO_SEED" not in "".join(panel)
     assert error.message == str(error) == f"{TOLD}\n{COMMAND}"
 
 
-def test_each_command_is_one_line_below_the_panel(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_each_command_is_one_line_below_the_panel(
+    corners: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, bottom = corners
     other = COMMAND.replace("DEMO_API_KEY", "DEMO_OTHER_KEY")
     message = f"A: {TOLD}\n{COMMAND}\nB: {TOLD}\n{other}\nC: {TOLD}\n{COMMAND}"
     error = DebugCommandError(message)
@@ -62,17 +75,20 @@ def test_each_command_is_one_line_below_the_panel(monkeypatch: pytest.MonkeyPatc
     *panel, first, second = _fail(error, monkeypatch)
 
     assert [first, second] == [COMMAND, other]
-    assert panel[-1].startswith("╰")
+    assert panel[-1].startswith(bottom)
     assert "DEMO_SEED" not in "".join(panel)
     assert all(f"{key}: fetch failed" in "".join(panel) for key in "ABC")
     assert error.format_message() == message
 
 
-def test_an_error_without_a_command_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_error_without_a_command_is_unchanged(
+    corners: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, bottom = corners
     shown = _fail(_error(), monkeypatch)
 
     assert shown == _fail(ClickException(TOLD), monkeypatch)
-    assert shown[-1].startswith("╰")
+    assert shown[-1].startswith(bottom)
 
 
 def test_without_a_panel_the_message_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
