@@ -30,7 +30,7 @@ class _ChildSignals:
         self.interrupted = False
         self.terminated = False
         self._child: subprocess.Popen[bytes] | None = None
-        self._forwarded = False
+        self._stopped = False
 
     def on_sigint(self, _signum: int, _frame: FrameType | None) -> None:
         # not forwarded: at a terminal the child has it too, and a second one cuts its cleanup short
@@ -38,18 +38,20 @@ class _ChildSignals:
 
     def on_sigterm(self, _signum: int, _frame: FrameType | None) -> None:
         self.terminated = True
-        self._forward_sigterm()
+        self._stop_child()
 
     def wait(self, child: "subprocess.Popen[bytes]") -> int:
         self._child = child
-        if self.terminated:
-            # it arrived before there was a child to send it to
-            self._forward_sigterm()
-        return child.wait()
+        # it arrived before there was a child to get it
+        interrupted_early = self.interrupted
+        if self.terminated or interrupted_early:
+            self._stop_child()
+        returncode = child.wait()
+        return -signal.SIGINT if interrupted_early else returncode
 
-    def _forward_sigterm(self) -> None:
-        if self._child is not None and not self._forwarded:
-            self._forwarded = True
+    def _stop_child(self) -> None:
+        if self._child is not None and not self._stopped:
+            self._stopped = True
             self._child.terminate()
 
 
