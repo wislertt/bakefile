@@ -224,9 +224,11 @@ class StepBatch:
     def _process_started(self, proc: subprocess.Popen) -> None:
         with self._lock:
             self._procs.add(proc)
-            if not self.interrupted:
-                return
-        _kill_process_tree(proc)
+            interrupted = self.interrupted
+        if interrupted:
+            _kill_process_tree(proc)
+        elif self._folded is not None:
+            self._folded.process_started(proc)
 
     def _now(self) -> float:
         return time.monotonic() - self._t0
