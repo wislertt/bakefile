@@ -242,7 +242,7 @@ class RefreshableCache(ABC, Generic[CachedT]):
         try:
             with self._while_fetching():
                 return fetch()
-        except (SystemExit, Exit) as e:
+        except (SystemExit, Exit) as e:  # NOSONAR
             # sys.exit(0) would pass for success, and an exit message may hold a value
             stop = type(e).__name__
             msg = f"Could not fetch '{self._key}': its fetch function raised {stop}"

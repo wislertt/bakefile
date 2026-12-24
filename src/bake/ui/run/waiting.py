@@ -218,7 +218,8 @@ class _Workers(Generic[T]):
                 continue
             try:
                 value = self._fetch(index, call)
-            except BaseException as exc:
+            except BaseException as exc:  # NOSONAR
+                # not lost: the caller raises it again when it reads the future's result
                 call.future.set_exception(exc)
             else:
                 call.future.set_result(value)
