@@ -9,6 +9,7 @@ from bake.ui.look import (
     MARKS,
     Marks,
     RowStatus,
+    escape_command_data,
     format_duration,
     gutter_block,
     result_line,
@@ -127,7 +128,7 @@ class BatchDisplay:
                     return lines
                 if self.group:
                     # GitHub folds the output under the entry's name, as it does a step's
-                    name = state.entry.name
+                    name = escape_command_data(state.entry.name)
                     return [
                         *whole_lines([f"::group::{name}", *state.lines, "::endgroup::"]),
                         *lines,

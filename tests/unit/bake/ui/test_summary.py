@@ -377,3 +377,23 @@ def test_step_results_qualified_by_a_source_name_each_step_after_it() -> None:
         seconds=1.5,
         not_run=["x: e"],
     )
+
+
+@pytest.mark.parametrize("nested", [True, False])
+def test_no_line_of_an_entry_from_outside_is_a_live_command(
+    nested: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    monkeypatch.setattr(bake_settings, "bake_nested", nested)
+    summary = RunSummary()
+    summary.warning("a\n::error::x", markup=False, output=("b\n::error::y",), under="c\n::error::z")
+    summary.tally("1 warned", StepsResult(warned=["c\n::error::z"]))
+    summary.warning("d\n::error::w", markup=False)
+
+    summary.print()
+
+    err = capsys.readouterr().err
+    live = [line for line in err.splitlines() if line.lstrip().startswith("::")]
+    own = ["::warning::1 warned", "::warning::c%0A::error::z: a", "::warning::d"]
+    assert live == ([] if nested else own)
+    assert all(f"::error::{end}" in err for end in "wxyz")

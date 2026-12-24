@@ -265,3 +265,13 @@ def test_the_total_colours_its_mark_and_leaves_the_counts_plain(
         (0, colour),
         (expected.index("  2.4s"), "dim"),
     ]
+
+
+def test_a_group_name_from_outside_stays_on_its_own_line() -> None:
+    d = BatchDisplay([Entry("a\n::error::50%", "true")], group=True)
+    d.apply(EntryStarted(0, 0.0))
+    d.apply(EntryWrote(0, "::warning::from the tool"))
+
+    lines = [line.plain for line in d.apply(EntryEnded(0, 1, 1.0))]
+
+    assert lines[:3] == ["::group::a%0A::error::50%25", "::warning::from the tool", "::endgroup::"]
