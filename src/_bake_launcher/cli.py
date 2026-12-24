@@ -1,6 +1,7 @@
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar
@@ -70,17 +71,29 @@ def bakefile() -> None:
 
 
 def _run_bake(handover: Handover | None) -> None:
-    lazy_imports.enable()
-    from bake.cli.bake.main import main
+    with _quiet_interrupt():
+        lazy_imports.enable()
+        from bake.cli.bake.main import main
 
-    main(handover=handover)
+        main(handover=handover)
 
 
 def _run_bakefile(handover: Handover | None) -> None:
-    lazy_imports.enable()
-    from bake.cli.bakefile.main import main
+    with _quiet_interrupt():
+        lazy_imports.enable()
+        from bake.cli.bakefile.main import main
 
-    main(handover=handover)
+        main(handover=handover)
+
+
+@contextmanager
+def _quiet_interrupt() -> Generator[None]:
+    try:
+        yield
+    except (KeyboardInterrupt, ImportError) as e:
+        if lazy_imports.is_interrupt(e):
+            raise SystemExit(130) from None
+        raise
 
 
 def _guarded(step: Callable[[], _T]) -> _T:
