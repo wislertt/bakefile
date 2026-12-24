@@ -40,6 +40,7 @@ from bake.cli.common.params import (
 )
 from bake.manage.script_envs import warn_if_many_script_envs
 from bake.ui import console, style
+from bake.ui.rows import guarded_stderr
 from bake.ui.summary import RunSummary
 from bake.utils import BakebookError
 from bake.utils._sigterm import sigterm_interrupts
@@ -176,7 +177,8 @@ def main(handover: "Handover | None" = None):
         )
     except Exception as e:
         # printed here, not by the interpreter at exit, so the run summary comes after the traceback
-        sys.excepthook(type(e), e, e.__traceback__)
+        with guarded_stderr():
+            sys.excepthook(type(e), e, e.__traceback__)
         raise SystemExit(1) from None
     finally:
         _hand_over_or_print(bakefile_obj.summary)

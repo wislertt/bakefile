@@ -1,16 +1,29 @@
-from collections.abc import Iterable
+import contextlib
+import io
+from collections.abc import Generator, Iterable
 
 from rich.text import Text
 
 from bake.ui import console
 from bake.ui.look import GutterLine, RowStatus, defuse_commands, start_line, total_line
+from bake.utils.settings import bake_settings
 
-__all__ = ["echo_details", "echo_line", "echo_total"]
+__all__ = ["echo_details", "echo_line", "echo_total", "guarded_stderr"]
 
 
 def echo_line(text: str | Text, *, stderr: bool = False) -> None:
     row = defuse_commands(Text(text) if isinstance(text, str) else text)
     console.echo(row, stderr=stderr, soft_wrap=True, **console.VERBATIM)
+
+
+@contextlib.contextmanager
+def guarded_stderr() -> Generator[None]:
+    if not bake_settings.github_actions:
+        yield
+        return
+    with contextlib.redirect_stderr(io.StringIO()) as held:
+        yield
+    echo_line(Text.from_ansi(held.getvalue()), stderr=True)
 
 
 def echo_details(lines: Iterable[str]) -> None:
