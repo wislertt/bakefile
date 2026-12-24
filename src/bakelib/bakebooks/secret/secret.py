@@ -2,6 +2,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Mapping
+from concurrent.futures import Future
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -17,7 +18,7 @@ from bake import Bakebook, GroupKwargs, command, console
 from bake._typer_compat import Abort, ClickContext, UsageError
 from bake.cli.common.context import BakeCommand
 from bake.ui.look import RowStatus, result_line, start_line
-from bake.ui.run.waiting import Call, call_together, can_animate, waiting
+from bake.ui.run.waiting import Call, call_together, waiting
 from bake.utils.exceptions import BakebookError
 from bakelib.bakebooks.secret._output import (
     echo_commands,
@@ -91,11 +92,22 @@ def _error_without_text(action: str, key: str, error: Exception) -> SecretError:
     return SecretError(f"{_could_not(action, key)}{type(error).__name__}")
 
 
-_Seeds = dict[Callable[[], Mapping[str, str | None]], Mapping[str, str | None]]
+_Seeds = Mapping[str, str | None]
 
 
-def _echo_interrupted(call: Call[str | None], name_width: int) -> None:
-    echo_failure(call.name, "interrupted", seconds=call.seconds, name_width=name_width)
+def _outcome_of(read_seeds: Callable[[], _Seeds]) -> Future[_Seeds]:
+    outcome: Future[_Seeds] = Future()
+    try:
+        outcome.set_result(read_seeds())
+    except Abort:
+        raise
+    except (Exception, SystemExit) as e:
+        outcome.set_exception(e)
+    return outcome
+
+
+def _echo_interrupted(key: str, seconds: float | None, name_width: int) -> None:
+    echo_failure(key, "interrupted", seconds=seconds, name_width=name_width)
 
 
 @dataclass(slots=True)
@@ -138,6 +150,19 @@ class _RefreshReport:
             seconds=None if declined_by_name else seconds,
             name_width=self.name_width,
         )
+
+    def echo_interrupted(
+        self,
+        keys: Iterable[str],
+        calls: Mapping[str, Call[str | None]],
+        refused: Mapping[str, SecretError],
+    ) -> None:
+        for key in keys:
+            if key in refused:
+                self.echo_error(key, refused[key])
+            else:
+                seconds = calls[key].seconds if key in calls else None
+                _echo_interrupted(key, seconds, self.name_width)
 
     def _echo_declined(self, key: str, error: FetchDeclinedError) -> None:
         self.counts["kept" if error.stored else "not refreshed"] += 1
@@ -715,7 +740,7 @@ class SecretUtils(Bakebook):
     ) -> tuple[dict[str, Call[str | None]], dict[str, SecretError]]:
         calls: dict[str, Call[str | None]] = {}
         refused: dict[str, SecretError] = {}
-        seeds: _Seeds = {}
+        seeds: dict[Callable[[], _Seeds], Future[_Seeds]] = {}
         try:
             for key in keys:
                 if (command := self._fnox_command(key)) is None:
@@ -728,15 +753,16 @@ class SecretUtils(Bakebook):
             if ready := [call for key, call in calls.items() if key not in refused]:
                 call_together(ready, max_workers=MAX_FETCHES_AT_ONCE, name_width=report.name_width)
         except BaseException:
-            for key, call in calls.items():
-                if key in refused:
-                    report.echo_error(key, refused[key])
-                else:
-                    _echo_interrupted(call, report.name_width)
+            report.echo_interrupted(keys, calls, refused)
             raise
         return calls, refused
 
-    def _prepare_fetch(self, call: Call[str | None], seeds: _Seeds, key: str) -> None:
+    def _prepare_fetch(
+        self,
+        call: Call[str | None],
+        seeds: dict[Callable[[], _Seeds], Future[_Seeds]],
+        key: str,
+    ) -> None:
         cache = self.vault().get_cache(key)
         cache.check_refresh()
         fetch_fn = self._fetch_fn_of(key)
@@ -745,15 +771,13 @@ class SecretUtils(Bakebook):
             # a thread must not read a seed, since its store may ask for a password
             read = fetch_fn.read_seeds
             if read not in seeds:
-                seeds[read] = cache._only_fetch(read)
-            fetch_fn = replace(fetch_fn, read_seeds=partial(seeds.__getitem__, read))
+                seeds[read] = _outcome_of(read)
+            fetch_fn = replace(fetch_fn, read_seeds=seeds[read].result)
         call.run = partial(cache._only_fetch, fetch_fn)
 
     def _save_fetched(
         self, call: Call[str | None], name_width: int
     ) -> tuple[SecretError | None, float]:
-        if not can_animate():
-            echo_line(start_line(call.name, call.command, name_width=name_width), stderr=True)
         cache = self.vault().get_cache(call.name)
         try:
             with call.timed():
@@ -761,7 +785,7 @@ class SecretUtils(Bakebook):
                     call.name, lambda _: cache._finish_refresh(call.future.result)
                 )
         except BaseException:
-            _echo_interrupted(call, name_width)
+            _echo_interrupted(call.name, call.seconds, name_width)
             raise
         return error, call.seconds
 
@@ -809,8 +833,7 @@ class SecretUtils(Bakebook):
             with self._while_fetching(key, wait_for_fetch):
                 error = attempt()
         except BaseException:
-            seconds = time.monotonic() - started
-            echo_failure(key, "interrupted", seconds=seconds, name_width=name_width)
+            _echo_interrupted(key, time.monotonic() - started, name_width)
             raise
         return error, time.monotonic() - started if has_fetched else None
 
