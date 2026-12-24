@@ -340,7 +340,7 @@ def test_lint_shows_a_click_error_of_a_step_without_a_traceback(
 
     assert exc_info.value.exit_code == 1
     err = strip_ansi(capsys.readouterr().err)
-    assert "Error: no [config] found" in err.splitlines()
+    assert f"  {MARKS.gutter} Error: no [config] found" in err.splitlines()
     assert "Traceback" not in err
 
 

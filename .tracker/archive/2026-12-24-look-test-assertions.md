@@ -1,0 +1,2 @@
+- **Coding standards**: `MARKS` in a test is the test process's own set. `tests/integration/fixtures/bakelib/test_deploy_units.py` reads a child `bake`, which prints `ASCII_MARKS` into a Windows pipe before Python 3.15, so the test picks the set from the child's output, as `test_meta_bakebook.py` does. `tests/README.md` does not say so.
+- **Read**: `CODING_STANDARDS.md`, `src/bake/ui/README.md`, `docs/agents/debrief.md`

@@ -6,6 +6,7 @@ import pytest
 
 from bake.ui import run
 from bake.ui.logger import strip_ansi
+from bake.ui.look import ASCII_MARKS, UNICODE_MARKS
 
 ROOT_BAKEFILE = """
 from bakelib import ForeachCommand, MetaBakebook, SubBakebook
@@ -54,7 +55,9 @@ def test_foreach_check_deploy_units_fails_only_the_sub_bakebook_naming_its_own_u
     output = strip_ansi(" ".join(((result.stdout or "") + (result.stderr or "")).split()))
 
     assert result.returncode == 1
-    assert "✓ services/api declared by the root bakebook" in output
+    # a child whose stdout is not UTF-8 (a Windows pipe before Python 3.15) prints ASCII marks
+    marks = UNICODE_MARKS if f"{UNICODE_MARKS.start} services/api" in output else ASCII_MARKS
+    assert f"{marks.ok} services/api declared by the root bakebook" in output
     assert (
         "web not declared by the root bakebook, which check-regressed-in reads "
         "(it declares: services/web)"
