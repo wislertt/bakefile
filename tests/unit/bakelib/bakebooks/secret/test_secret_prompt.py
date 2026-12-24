@@ -1,4 +1,5 @@
 import os
+import re
 import select
 import subprocess
 import sys
@@ -11,6 +12,7 @@ import pytest
 
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib.bakebooks.secret.secret import SecretUtils
 from bakelib.refreshable_cache import FetchFn, NullFetchFn, SecretError, UserInputFetchFn
 from bakelib.refreshable_cache.utils import _read_some
@@ -258,6 +260,49 @@ def test_get_asks_on_the_terminal_and_gives_a_command_substitution_only_the_valu
     assert capsys.readouterr().out == "fake-one\n"
     _assert_nothing_escaped(terminal)
     assert b"Paste your demo token" in terminal.screen
+
+
+def _press_ctrl_c(_fd: int) -> bytes:
+    raise KeyboardInterrupt
+
+
+def _lose_the_terminal(_fd: int) -> bytes:
+    raise EOFError
+
+
+@pytest.mark.parametrize("name", ["get", "refresh"])
+@pytest.mark.parametrize(
+    ("read", "code", "is_interrupted"),
+    [
+        (_press_ctrl_c, 130, True),
+        (lambda _fd: b"\x04", 1, False),
+        (_lose_the_terminal, 1, False),
+    ],
+    ids=["ctrl-c", "ctrl-d", "terminal-gone"],
+)
+def test_only_ctrl_c_at_the_prompt_is_called_an_interrupt(
+    terminal: Terminal,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    read: Callable[[int], bytes],
+    code: int,
+    is_interrupted: bool,
+) -> None:
+    monkeypatch.delenv(KEY, raising=False)
+    monkeypatch.setattr("bakelib.refreshable_cache.utils._read_some", read)
+    terminal.answer()
+
+    with _attached(terminal), pytest.raises(SystemExit) as stopped:
+        _Asked()._app(["secret", name, KEY], obj=context().obj)
+
+    terminal.stop()
+    assert stopped.value.code == code
+    assert capsys.readouterr().out == ""
+    rows = re.findall(
+        rf"{MARKS.fail} {KEY}  interrupted  \d+\.\ds", strip_ansi(terminal.screen.decode())
+    )
+    assert len(rows) == is_interrupted
 
 
 ASK_ON_A_CONTROLLING_TERMINAL = """

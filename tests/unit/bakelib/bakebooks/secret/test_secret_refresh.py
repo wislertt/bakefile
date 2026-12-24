@@ -12,7 +12,6 @@ from keyring.errors import KeyringError
 from pydantic import PrivateAttr
 from typer.testing import Result
 
-from bake._typer_compat import Abort
 from bake.cli.common.context import context
 from bake.ui import console
 from bake.ui.logger import strip_ansi
@@ -421,17 +420,16 @@ def _raises(error: BaseException) -> Callable[..., str]:
     return fetch
 
 
-@pytest.mark.parametrize(("stop", "code"), [(KeyboardInterrupt(), 130), (Abort(), 1)])
 def test_ctrl_c_at_the_prompt_of_one_key_leaves_an_interrupted_row(
-    monkeypatch: pytest.MonkeyPatch, stop: BaseException, code: int
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("ASKED", raising=False)
     monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
-    monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", _raises(stop))
+    monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", _raises(KeyboardInterrupt()))
 
     result = _refresh(_book(UserInputFetchFn("ASKED")), "ASKED")
 
-    assert result.exit_code == code
+    assert result.exit_code == 130
     assert f"{MARKS.fail} ASKED  interrupted  TIME" in _lines(result.stderr)
     assert "refresh" not in result.stderr
 

@@ -916,6 +916,8 @@ class SecretUtils(Bakebook):
         try:
             with self._while_fetching(key, nullcontext if is_typed else wait_for_fetch):
                 error = attempt()
+        except Abort:
+            raise
         except BaseException:
             report.echo_interrupted(key, time.monotonic() - started)
             raise
@@ -938,6 +940,11 @@ class SecretUtils(Bakebook):
         cache._while_fetching = wait
         try:
             yield
+        except Abort as e:
+            # a prompt raises Abort for Ctrl-C and for the end of input
+            if isinstance(e.__context__, KeyboardInterrupt):
+                raise KeyboardInterrupt from None
+            raise
         finally:
             cache._while_fetching = nullcontext
 
