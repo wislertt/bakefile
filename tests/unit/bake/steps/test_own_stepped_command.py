@@ -180,7 +180,7 @@ def test_a_step_named_by_include_runs_whatever_its_tier(real_ctx: Context) -> No
     assert result.exit_code == 0, result.output
     assert commands_ran(result.output) == ["build", "lint", "e2e"]
     [tally] = real_ctx.summary.entries
-    assert plain_text(tally).startswith("ship  3 passed, 1 not run in ")
+    assert plain_text(tally).startswith("ship  3 passed, 1 not run  ")
 
 
 def test_own_command_takes_no_tiers(real_ctx: Context) -> None:
@@ -222,14 +222,14 @@ def test_the_tally_counts_steps_left_out_by_tier_as_not_run(real_ctx: Context) -
     invoke(TieredBakebook(), ["-f"], real_ctx)
 
     [tally] = real_ctx.summary.entries
-    assert plain_text(tally).startswith("ship  2 passed, 2 not run in ")
+    assert plain_text(tally).startswith("ship  2 passed, 2 not run  ")
 
 
 def test_the_tally_has_no_not_run_when_every_tier_ran(real_ctx: Context) -> None:
     invoke(TieredBakebook(), ["-s"], real_ctx)
 
     [tally] = real_ctx.summary.entries
-    assert plain_text(tally).startswith("ship  4 passed in ")
+    assert plain_text(tally).startswith("ship  4 passed  ")
 
 
 def test_plan_starts_with_the_tier_line_and_shows_each_step_tier(real_ctx: Context) -> None:
@@ -431,7 +431,7 @@ def test_the_tally_prints_the_end_of_each_failed_steps_output(real_ctx: Context)
     [tally] = real_ctx.summary.entries
     assert plain_text(tally).splitlines()[1:] == [
         f"  {MARKS.fail} lint (exit 2)",
-        "      error: no [x] config",
+        f"    {MARKS.gutter} error: no [x] config",
         f"  {MARKS.fail} typecheck (exit 2)",
-        "      type: bad line",
+        f"    {MARKS.gutter} type: bad line",
     ]

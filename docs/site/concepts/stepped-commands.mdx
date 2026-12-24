@@ -488,16 +488,16 @@ Each step prints one row, named by its key. On a terminal the row is live while 
   │ ❯ echo two; exit 2
   │ two
 
-✗ setup-dev  1 passed, 1 failed, 1 skipped in 0.1s
+✗ setup-dev  1 passed, 1 failed, 1 skipped  0.1s
     ✗ two (exit 2)
-        ❯ echo two; exit 2
-        two
+      │ ❯ echo two; exit 2
+      │ two
 ```
 
 - Under a failed step the tally repeats the end of its output, picked as for a `Warn` (at most 10 lines, from the first that mentions an error), so a run piped through `tail` still says why. It does so for every step on a terminal and for parallel steps anywhere; a step run alone off a terminal streams its output above instead.
 - "Skipped" counts the steps that returned `Skip` and the steps never started after a fail-fast stop.
-- "Not run" counts the steps the selected tiers left out and `--include` did not add back (`✓ stepped  4 passed, 6 not run in 3.1s`), so the tally says a run skipped part of the work, `--no-tiers` runs included. A step left out by `--exclude` is not counted.
-- A tally with a warned step and no failed one is a warning (`! update  15 passed, 1 warned in 42.6s`).
+- "Not run" counts the steps the selected tiers left out and `--include` did not add back (`✓ stepped  4 passed, 6 not run  3.1s`), so the tally says a run skipped part of the work, `--no-tiers` runs included. A step left out by `--exclude` is not counted.
+- A tally with a warned step and no failed one is a warning (`! update  15 passed, 1 warned  42.6s`).
 - The tally is an entry of the [run summary](/concepts/context#run-summary), so a run that chains two stepped commands ends with one tally for each. [Running lint](/bakelib/spaces#running-lint) has the details of the rows.
 
 ### Phase lines

@@ -698,7 +698,9 @@ REHEARSAL_STEPS = [
 
 
 def _row_names(output: str) -> list[str]:
-    rows = [line for line in output.splitlines() if line.startswith(f"{MARKS.start} ")]
+    # an info line has the start mark too, and a colon after the step's name
+    starts = [line for line in output.splitlines() if line.startswith(f"{MARKS.start} ")]
+    rows = [line for line in starts if ": " not in line]
     return [" ".join(row.split()[1:3]) for row in rows or step_rows(output)]
 
 
@@ -760,7 +762,7 @@ def test_a_subclass_adds_a_step_before_and_after_the_rehearsal_publish(
     reports = [
         line.split(": ", 1)[1]
         for line in output.splitlines()
-        if line.startswith(("npm-publish-partial: ", "npm-publish: ", "npm-publish-again: "))
+        if re.match(rf"{re.escape(MARKS.start)} npm-publish(-partial|-again)?: ", line)
     ]
     assert reports == ["1 uploaded, 0 skipped", "2 uploaded, 1 skipped", "0 uploaded, 3 skipped"]
     assert npm.containers == set()

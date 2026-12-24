@@ -306,7 +306,7 @@ class TestParallelSummary:
 
         lines = printed(capsys)
         assert lines[-2] == ""
-        assert re.fullmatch(rf"2 passed in {TIME}", lines[-1])
+        assert re.fullmatch(rf"✓ 2 passed  {TIME}", lines[-1])
 
     def test_lists_only_failed_names_with_exit_codes(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
@@ -318,7 +318,7 @@ class TestParallelSummary:
 
         assert exc.value.exit_code == 1
         lines = printed(capsys)
-        assert re.fullmatch(rf"1 passed, 2 failed in {TIME}", lines[-3])
+        assert re.fullmatch(rf"✗ 1 passed, 2 failed  {TIME}", lines[-3])
         assert lines[-2:] == ["  ✗ b (exit 2)", "  ✗ c (exit 5)"]
 
     def test_show_summary_false_drops_it_and_still_exits_1(
@@ -344,7 +344,7 @@ class TestParallelSummary:
             ParallelCliTaskRunner(tasks, max_workers=1).run()
 
         lines = printed(capsys)
-        assert re.fullmatch(rf"2 passed, 1 failed in {TIME}", lines[-2])
+        assert re.fullmatch(rf"✗ 2 passed, 1 failed  {TIME}", lines[-2])
         assert lines[-1] == "  ✗ dup (exit 2)"
 
 
@@ -362,7 +362,7 @@ class TestParallelFailFast:
 
         assert [c["cmd"] for c in calls] == [["a"]]
         *_, tally, failed, second, third = printed(capsys)
-        assert re.fullmatch(rf"0 passed, 1 failed, 2 skipped in {TIME}", tally)
+        assert re.fullmatch(rf"✗ 0 passed, 1 failed, 2 skipped  {TIME}", tally)
         assert [failed, second, third] == [
             "  ✗ a (exit 1)",
             "  - b (not started)",
@@ -400,7 +400,7 @@ class TestSkippedTask:
         assert sorted(c["cmd"][0] for c in [*captured, *streamed]) == ["a", "c"]
         lines = printed(capsys)
         assert any(re.fullmatch(rf"- bb  skipped \(no Env d1\)  {TIME}", line) for line in lines)
-        assert re.fullmatch(rf"2 passed, 1 skipped in {TIME}", lines[-1])
+        assert re.fullmatch(rf"✓ 2 passed, 1 skipped  {TIME}", lines[-1])
 
     @pytest.mark.parametrize(
         "make",
@@ -425,7 +425,7 @@ class TestSkippedTask:
 
         make(tasks).run()
 
-        rows = [line.split()[1] for line in printed(capsys) if line[:1] in ("-", "✓")]
+        rows = [line.split()[1] for line in printed(capsys)[:-1] if line[:1] in ("-", "✓")]
         assert rows == ["s1", "a", "s2", "c", "s3"]
 
     def test_one_at_a_time_after_a_fail_fast_stop_it_still_shows_its_reason(
@@ -439,7 +439,7 @@ class TestSkippedTask:
 
         lines = printed(capsys)
         assert re.fullmatch(rf"- cc  skipped \(no Env d1\)  {TIME}", lines[1])
-        assert re.fullmatch(rf"0 passed, 1 failed, 2 skipped in {TIME}", lines[-3])
+        assert re.fullmatch(rf"✗ 0 passed, 1 failed, 2 skipped  {TIME}", lines[-3])
         assert lines[-2:] == ["  ✗ a (exit 1)", "  - b (not started)"]
 
     def test_dry_run_shows_it_as_skipped_in_its_declared_place(
@@ -483,7 +483,7 @@ class TestParallelRun:
     def test_empty_batch_passes(self, capsys: pytest.CaptureFixture) -> None:
         ParallelCliTaskRunner([]).run()
 
-        assert re.fullmatch(rf"0 passed in {TIME}", printed(capsys)[-1])
+        assert re.fullmatch(rf"✓ 0 passed  {TIME}", printed(capsys)[-1])
 
     def test_default_max_workers_clamped_to_task_count(
         self, monkeypatch: pytest.MonkeyPatch
@@ -687,7 +687,7 @@ class TestSequentialCaptured:
         assert re.fullmatch(rf"  ✓ a       {TIME}", lines[1])
         assert re.fullmatch(rf"  ✗ b       exit 1  {TIME}", lines[2])
         assert lines[3] == "  │ from b"
-        assert re.fullmatch(rf"1 passed, 1 failed in {TIME}", lines[5])
+        assert re.fullmatch(rf"✗ 1 passed, 1 failed  {TIME}", lines[5])
         assert re.fullmatch(rf"✗ examples  exit 1  {TIME}", lines[-1])
 
     @pytest.mark.usefixtures("default_sigint")
@@ -815,7 +815,7 @@ class TestSequential:
 
         assert exc.value.exit_code == 1
         lines = printed(capsys)
-        assert re.fullmatch(rf"1 passed, 1 failed in {TIME}", lines[-2])
+        assert re.fullmatch(rf"✗ 1 passed, 1 failed  {TIME}", lines[-2])
         assert lines[-1] == "  ✗ b (exit 1)"
 
     def test_entries_sharing_a_name_are_counted_apart(
@@ -828,7 +828,7 @@ class TestSequential:
             SequentialCliTaskRunner(tasks).run()
 
         lines = printed(capsys)
-        assert re.fullmatch(rf"2 passed, 1 failed in {TIME}", lines[-2])
+        assert re.fullmatch(rf"✗ 2 passed, 1 failed  {TIME}", lines[-2])
         assert lines[-1] == "  ✗ dup (exit 1)"
 
     def test_fail_fast_starts_no_task_after_a_failure(
@@ -859,7 +859,7 @@ class TestSequential:
             SequentialCliTaskRunner([task("boom")], show_summary=False).run()
 
         assert exc.value.exit_code == 1
-        assert "failed in" not in "\n".join(printed(capsys))
+        assert "1 failed" not in "\n".join(printed(capsys))
 
 
 def fake_relayed(monkeypatch: pytest.MonkeyPatch, outputs: dict[str, tuple[bool, int]]) -> list:
@@ -1030,7 +1030,7 @@ class TestSequentialCollapse:
         assert re.fullmatch(rf"✓ a  {TIME}", lines[0])
         assert re.fullmatch(rf"✗ b  exit 3  {TIME}", lines[1])
         assert lines[2:4] == ["  │ out", "  │ boom"]
-        assert lines[4].startswith("1 passed, 1 failed")
+        assert lines[4].startswith("✗ 1 passed, 1 failed  ")
 
     def test_window_shows_the_entry_output_while_it_runs(
         self, monkeypatch: pytest.MonkeyPatch

@@ -70,7 +70,7 @@ def test_a_context_opens_before_its_first_step_and_closes_after_its_last(
         "✓ report",
     ]
     [tally] = real_ctx.summary.entries
-    assert plain_text(tally).startswith("deploy  5 passed in ")
+    assert plain_text(tally).startswith("deploy  5 passed  ")
 
 
 def test_a_context_with_no_selected_step_is_not_opened(
@@ -198,7 +198,7 @@ def test_a_context_that_fails_to_close_fails_the_run_with_its_row_name(
     assert "RuntimeError: could not unset the impersonation" in err
     [tally] = real_ctx.summary.entries
     first, *failed = plain_text(tally).splitlines()
-    assert first.startswith("deploy  5 passed, 1 failed in ")
+    assert first.startswith("deploy  5 passed, 1 failed  ")
     assert failed == ["  ✗ close impersonation (exit 1)"]
 
 
@@ -238,7 +238,7 @@ def test_ctrl_c_closes_every_open_context_innermost_first_with_keyboard_interrup
     ]
     [tally] = real_ctx.summary.entries
     first, *_ = plain_text(tally).splitlines()
-    assert first.startswith("deploy  3 passed, 1 failed, 1 skipped in ")
+    assert first.startswith("deploy  3 passed, 1 failed, 1 skipped  ")
     assert first.endswith("(interrupted)")
 
 

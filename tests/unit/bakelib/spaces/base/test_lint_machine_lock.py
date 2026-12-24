@@ -181,7 +181,7 @@ def test_ctrl_c_ends_a_parallel_step_that_waits_for_its_machine_lock(
     assert ran == []
     [entry] = real_ctx.summary.entries
     first, *rest = Text.from_markup(entry.message).plain.splitlines()
-    assert first.startswith("lint  0 passed, 2 failed in ")
+    assert first.startswith("lint  0 passed, 2 failed  ")
     assert first.endswith(" (interrupted)")
     assert rest == ["  ✗ interrupts (exit 130)", "  ✗ waits (exit 130)"]
 
