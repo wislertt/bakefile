@@ -65,7 +65,7 @@ Preconditions:
     try 0 bake secret list
     ```
 
-    `list` shows one line per secret: first `not cached` and `not set`, so the dry runs stored nothing, then `cached` and `stored`, then the first state again. `refresh` with no key warns about `TYPED_KEY`, which has nothing to fetch, and still exits `0`.
+    `list` shows one line per secret: first `not cached` and `not set`, so the dry runs stored nothing, then `cached` and `stored`, then the first state again. `refresh` with no key ends with a total, shows `TYPED_KEY`, which has nothing to fetch, as `kept, nothing fetched`, and still exits `0`. `refresh TYPED_KEY` shows it as `not refreshed`.
 
 - **Set up fnox**, in `fnox/`:
 
@@ -139,10 +139,11 @@ Preconditions:
     for project in link-store link-gitignore; do # a link out of the project
         (cd $project && printf %s "$TYPED" | WANT=$link try 1 bake secret set API_KEY)
     done
-    cd broken # a dry run on a broken store ends as the real run does
+    cd broken # a dry run on a broken store ends as the real run does, but for the time on the total
+    no_times() { sed -E 's/  ([0-9]+m[0-9]{2}|[0-9]+\.[0-9])s$//'; }
     for args in "set API_KEY" "del API_KEY" "del --all" "refresh API_KEY" "refresh"; do
         printf %s "$TYPED" | WANT=$broken try 1 sh -c "bake -n secret $args"
-        same "dry $args" "$(printf %s "$TYPED" | sh -c "bake -n secret $args" 2>&1)" "$(printf %s "$TYPED" | sh -c "bake secret $args" 2>&1)"
+        same "dry $args" "$(printf %s "$TYPED" | sh -c "bake -n secret $args" 2>&1 | no_times)" "$(printf %s "$TYPED" | sh -c "bake secret $args" 2>&1 | no_times)"
     done
     cd ..
     same refused-changes-nothing "$(files .)" "$before"
@@ -160,7 +161,7 @@ Preconditions:
 
     A refusal with another sentence than `WANT` names is a `BAD`: bake stopped before it reached the plant, so the check proved nothing.
 
-- **Verdict.** `leaks` prints `leaks: 0` again, `sort "$RUN/secrets/log/argv.log" | uniq -c` shows `keyring`, `fnox ... set`, `age-keygen` and `bws` calls, so the command lines were watched, and `grep -c BAD "$RUN/evidence/secrets.log"` prints `0`. Then read the log once as a user: each error says what failed and what to do or check next. A failed fetch in `get` also says where each seed secret was passed from, or that it is not set, and lists what to check, the fnox config file included. Its last line, below the error box, is a `fnox` command that ends in `>/dev/null`.
+- **Verdict.** `leaks` prints `leaks: 0` again, `sort "$RUN/secrets/log/argv.log" | uniq -c` shows `keyring`, `fnox ... set`, `age-keygen` and `bws` calls, so the command lines were watched, and `grep -c BAD "$RUN/evidence/secrets.log"` prints `0`. Then read the log once as a user: each error says what failed and what to do or check next. A failed fetch in `get` also says where each seed secret was passed from, or that it is not set, and lists what to check, the fnox config file included. Its last line, below the error box, is a `fnox` command that ends in `>/dev/null`. `refresh` prints that command after the total and `setup-fnox` after the rows, both under `To see why, run:`.
 
 ## Gotchas
 
