@@ -16,6 +16,7 @@ from rich.rule import Rule
 from rich.text import Text
 from typing_extensions import TypedDict, Unpack
 
+from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import (
     MARKS,
     GutterLine,
@@ -641,10 +642,11 @@ def script_block(
 def _annotation(
     kind: str, message: str, *, stderr: bool, no_color: bool, **kwargs: Unpack[PrintKwargs]
 ) -> None:
-    # The highlighter would colour numbers inside a path, and GitHub shows the codes raw.
-    kwargs.setdefault("highlight", False)
-    escaped = escape_command_data(str(message))
-    _get_console(stderr, no_color=no_color).print(f"::{kind}::{escaped}", **kwargs)
+    console = _get_console(stderr, no_color=no_color)
+    escaped = strip_ansi(escape_command_data(str(message)))
+    # GitHub shows colour codes raw, so only the text of the rendered message goes out
+    kwargs["style"] = None
+    console.print(Text(f"::{kind}::{_rendered(console, escaped, kwargs).plain}"), **kwargs)
 
 
 def warning(

@@ -5,6 +5,7 @@ import pytest
 from rich.console import Console
 from rich.markup import escape
 
+from bake.steps.runner import tally_message
 from bake.ui import console
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
@@ -239,6 +240,19 @@ def test_a_warned_tally_colours_its_mark_only(monkeypatch: pytest.MonkeyPatch) -
 
     line = buf.getvalue().splitlines()[1]
     assert line == f"\x1b[1;33m{MARKS.warn}\x1b[0m \x1b[1mlint\x1b[0m  1 warned"
+
+
+def test_output_in_a_tally_keeps_an_emoji_shortcode_as_typed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buf = _console(monkeypatch, interactive=True, no_color=True)
+    steps = StepsResult(failed=[("kid", 5)], failed_output={"kid": ["plain :smile:"]})
+    summary = RunSummary()
+    summary.tally(tally_message("lint", steps), steps)
+
+    summary.print()
+
+    assert strip_ansi(buf.getvalue()).splitlines()[-1].endswith(f"{MARKS.gutter} plain :smile:")
 
 
 @pytest.mark.parametrize("interactive", [True, False], ids=["terminal", "log"])

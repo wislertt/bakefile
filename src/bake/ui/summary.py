@@ -246,10 +246,10 @@ def _print_entry(entry: SummaryEntry, *, nested: bool = False) -> None:
         plain = {} if entry.steps is None else {"style": ""}
         _PRINTERS[entry.severity](first, markup=entry.markup, emoji=entry.markup, **plain)
     # a GitHub Actions annotation gets the first line alone, so the rest prints apart
+    # a tally's further lines hold command output, so a `:name:` there stays as typed
+    emoji = entry.markup and entry.steps is None
     for line in rest:
-        text = console.err.render_str(
-            line, markup=entry.markup, emoji=entry.markup, highlight=False
-        )
+        text = console.err.render_str(line, markup=entry.markup, emoji=emoji, highlight=False)
         for part in _wrapped(defuse_commands(text), indent):
             _echo(Text(indent).append_text(part))
     gutter = f"{indent}{MARKS.gutter} "

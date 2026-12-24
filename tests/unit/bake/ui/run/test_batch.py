@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any, ClassVar
 from unittest.mock import Mock
@@ -123,6 +124,18 @@ def worker_counts(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
     monkeypatch.setattr(rc, "_start_workers", _start_workers)
     return counts
+
+
+def test_a_task_cancelled_before_a_worker_picks_it_up_never_runs() -> None:
+    ran: list[str] = []
+    futures: list[Future[None]] = [Future(), Future()]
+    assert futures[0].cancel()
+
+    # one worker takes the tasks in order, so it has passed the cancelled one when b ends
+    rc._start_workers(1, lambda _, t: ran.append(t.name), [task("a"), task("b")], futures)
+    futures[1].result(timeout=30)
+
+    assert ran == ["b"]
 
 
 class TestParallelResultLines:

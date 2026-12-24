@@ -276,6 +276,27 @@ class TestGitHubActions:
         getattr(console, func_name)(f"skipped {path}", markup=False)
         assert colour_err.getvalue() == f"::{func_name}::skipped {path}\n"
 
+    @pytest.mark.parametrize(
+        ("message", "kwargs", "said"),
+        [
+            ("[bold]lint[/bold]  1 failed", {}, "lint  1 failed"),
+            ("Exc", {"cause": ValueError("\x1b[31mred\x1b[0m")}, "Exc: red"),
+            ("styled", {"style": "red"}, "styled"),
+        ],
+        ids=["markup", "cause", "style"],
+    )
+    def test_annotation_holds_no_colour_codes(
+        self,
+        local_run: BakeSettings,
+        colour_err: io.StringIO,
+        message: str,
+        kwargs: dict[str, Any],
+        said: str,
+    ) -> None:
+        local_run.github_actions = True
+        console.error(message, **kwargs)
+        assert colour_err.getvalue() == f"::error::{said}\n"
+
     @pytest.mark.parametrize("func_name", ["error", "warning"])
     def test_nested_bake_prints_no_annotation(
         self, local_run: BakeSettings, capsys: pytest.CaptureFixture[str], func_name: str
