@@ -160,7 +160,7 @@ Preconditions:
 
     A refusal with another sentence than `WANT` names is a `BAD`: bake stopped before it reached the plant, so the check proved nothing.
 
-- **Verdict.** `leaks` prints `leaks: 0` again, `sort "$RUN/secrets/log/argv.log" | uniq -c` shows `keyring`, `fnox ... set`, `age-keygen` and `bws` calls, so the command lines were watched, and `grep -c BAD "$RUN/evidence/secrets.log"` prints `0`. Then read the log once as a user: each error says what failed and what to do or check next. A failed fetch in `get` also says where each seed secret was passed from, or that it is not set, and its last line, below the error box, is a `fnox` command that ends in `>/dev/null`.
+- **Verdict.** `leaks` prints `leaks: 0` again, `sort "$RUN/secrets/log/argv.log" | uniq -c` shows `keyring`, `fnox ... set`, `age-keygen` and `bws` calls, so the command lines were watched, and `grep -c BAD "$RUN/evidence/secrets.log"` prints `0`. Then read the log once as a user: each error says what failed and what to do or check next. A failed fetch in `get` also says where each seed secret was passed from, or that it is not set, and lists what to check, the fnox config file included. Its last line, below the error box, is a `fnox` command that ends in `>/dev/null`.
 
 ## Gotchas
 

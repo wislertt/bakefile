@@ -610,11 +610,33 @@ class TestFailedFetchMessage:
         assert message.startswith("fnox get MY_KEY failed: fnox gave no error code\nCheck that ")
         assert "fake-" not in message
 
-    def test_a_failure_with_no_output_says_that_fnox_does_not_run(
+    def test_a_fnox_that_does_not_run_gets_only_its_own_advice(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        message = _failed_get(monkeypatch, "").message
-        assert message.startswith(f"fnox get MY_KEY failed: {FNOX_DOES_NOT_RUN}\nCheck that ")
+        lines = _failed_get(monkeypatch, "").message.splitlines()
+        assert lines[0] == f"fnox get MY_KEY failed: {FNOX_DOES_NOT_RUN}"
+        assert lines[1].startswith("To see why, ")
+
+    def test_a_failed_listing_by_a_fnox_that_does_not_run_gets_only_its_own_advice(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="")
+
+        monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
+        with pytest.raises(SecretError) as caught:
+            fetch_from_fnox("MY_KEY")
+        lines = caught.value.message.splitlines()
+        assert lines[0] == f"fnox config-files failed: {FNOX_DOES_NOT_RUN}"
+        assert lines[1].startswith("To see why, ")
+
+    @pytest.mark.parametrize("code", ["fnox::config::invalid_toml", "fnox::config::error"])
+    def test_the_checks_name_the_config_file_and_an_optional_key_with_no_value(
+        self, code: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        message = _failed_get(monkeypatch, _explained("fake-cause", code)).message
+        assert "the fnox config file is correct" in message
+        assert "`--if-missing error`, which also fails an optional key with no value" in message
 
     def test_a_providers_error_line_above_fnoxs_own_error_is_not_shown(
         self, monkeypatch: pytest.MonkeyPatch

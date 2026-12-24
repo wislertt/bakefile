@@ -199,8 +199,9 @@ FNOX_NEXT_STEPS = {
     ),
 }
 FETCH_CHECKS = (
-    "Check that the credential is complete and that this machine is online. The provider may also "
-    "use a login that is not listed in `fnox_seed_secrets`."
+    "Check that the credential is complete, that this machine is online and that the fnox config "
+    "file is correct. The provider may also use a login that is not listed in `fnox_seed_secrets`. "
+    "bake may run fnox with `--if-missing error`, which also fails an optional key with no value."
 )
 FNOX_ADVICE = (
     "Run `fnox --version` in a terminal to see why, or reinstall fnox (`mise install --force fnox`)"
@@ -372,10 +373,10 @@ def _config_files() -> list[Path]:
     listed = run_fnox(["config-files"])
     if listed.returncode != 0:
         command = "fnox config-files"
-        msg = (
-            f"{command} failed: {_failure_reason(listed.stderr)}\n"
-            "Check the fnox config files of this project."
-        )
+        reason = _failure_reason(listed.stderr)
+        msg = f"{command} failed: {reason}"
+        if reason != FNOX_DOES_NOT_RUN:
+            msg += "\nCheck the fnox config files of this project."
         raise SecretError(msg, how_to_see_why=_how_to_see_why(command, {}))
     return [Path(line) for line in (listed.stdout or "").splitlines()]
 
@@ -437,13 +438,15 @@ def _fetch_failure(
     # a plain `fnox get` says nothing about a key with `if_missing = "ignore"`
     option = "--if-missing error " if may_have_a_default else ""
     checks = [FNOX_NEXT_STEPS[code]] if code in FNOX_NEXT_STEPS else []
+    if reason != FNOX_DOES_NOT_RUN:
+        checks.append(FETCH_CHECKS)
     see_why = _how_to_see_why(f"fnox {option}get {key}", passed)
     error = ProviderRejectedError if rejected else SecretError
     return error(
         "\n".join([f"fnox get {key} failed: {reason}", *_seed_lines(passed)]),
         # bake drops the hint when the store cannot be read, since the seed may be in it
         hint="\n".join(f"{name} is not set. To store it, run `bake setup-fnox`." for name in unset),
-        how_to_see_why="\n".join([*checks, FETCH_CHECKS, see_why]),
+        how_to_see_why="\n".join([*checks, see_why]),
     )
 
 
