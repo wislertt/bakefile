@@ -132,7 +132,7 @@ def test_real_missing_key_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
         FnoxFetchFn(key="MY_KEY")()
     err = caught.value.message
     assert "fnox get MY_KEY failed" in err
-    assert "the provider refused access" not in err
+    assert "fnox::provider::auth_failed" not in err
 
 
 def test_missing_binary_raises_clear_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -455,10 +455,14 @@ def _failed_get(
 
 
 PROVIDER_SENTENCES = {
-    "fnox::provider::cli_failed": "the provider's command failed (fnox::provider::cli_failed)",
+    "fnox::provider::auth_failed": (
+        "fnox reported an authentication failure (fnox::provider::auth_failed)"
+    ),
+    "fnox::provider::cli_failed": (
+        "fnox reported that the provider's command failed (fnox::provider::cli_failed)"
+    ),
     "fnox::provider::secret_not_found": (
-        "the provider did not find what the fnox config names for this key "
-        "(fnox::provider::secret_not_found)"
+        "fnox reported that the provider did not find a secret (fnox::provider::secret_not_found)"
     ),
 }
 
@@ -477,14 +481,17 @@ class TestFailedFetchMessage:
     @pytest.mark.parametrize(
         ("code", "sentence"),
         [
-            ("fnox::config::invalid_toml", "a fnox config file is not valid TOML"),
+            ("fnox::config::invalid_toml", "fnox read TOML that is not valid, or"),
             ("fnox::config::not_found", "fnox found no config file"),
-            ("fnox::config::read_failed", "fnox cannot read one of its config files"),
+            ("fnox::config::read_failed", "fnox could not read one of the files it uses"),
             ("fnox::config::validation_failed", "fnox refuses its config as not valid"),
-            ("fnox::encryption::age::identity_not_found", "the age key is missing"),
-            ("fnox::encryption::age::identity_read_failed", "cannot be read"),
+            ("fnox::encryption::age::identity_not_found", "no age key at its default path"),
+            ("fnox::encryption::age::identity_read_failed", "could not read the age key file"),
             ("fnox::not_in_build", "this build of fnox leaves out a feature"),
-            ("fnox::provider::cli_not_found", "the provider's command was not found"),
+            (
+                "fnox::provider::cli_not_found",
+                "fnox reported that the provider's command was not found",
+            ),
             ("fnox::secret::not_found", "the active fnox profile does not declare the key"),
         ],
     )
@@ -527,7 +534,7 @@ class TestFailedFetchMessage:
         monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
         with pytest.raises(SecretError) as caught:
             fetch_from_fnox("MY_KEY")
-        assert caught.value.message.startswith("fnox config-files failed: a fnox config file is")
+        assert caught.value.message.startswith("fnox config-files failed: fnox read TOML that")
         assert "\nCheck the fnox config files of this project.\n" in caught.value.message
         assert caught.value.message.endswith("\nfnox config-files >/dev/null")
         assert "fake-" not in caught.value.message
@@ -654,7 +661,8 @@ class TestFailedFetchMessage:
         error = _failed_get(monkeypatch, stderr, {"FNOX_A_TOKEN": "fake-seed"})
         assert isinstance(error, ProviderRejectedError)
         assert error.message.startswith(
-            "fnox get MY_KEY failed: the provider's command failed (fnox::provider::cli_failed)\n"
+            "fnox get MY_KEY failed: fnox reported that the provider's command failed "
+            "(fnox::provider::cli_failed)\n"
             "FNOX_A_TOKEN was passed from the store."
         )
         assert "Check your configuration" not in error.message

@@ -401,7 +401,7 @@ def test_a_rejection_names_and_asks_for_each_stored_seed(
     result = _setup_fnox(tmp_path, TwoSeeds)
 
     assert result.exit_code == 0, result.output
-    told = "fnox get API_KEY failed: the provider refused access, or has no valid credential"
+    told = "fnox get API_KEY failed: fnox reported an authentication failure"
     assert f"{SEED} or {OTHER}: {told}" in _text(result)
     assert len(terminal.asked) == 2
     assert f"{SEED}: tested, stored" in _text(result)
@@ -455,7 +455,11 @@ def test_with_one_seed_missing_an_exported_one_never_replaces_a_stored_one(
 @pytest.mark.parametrize(
     ("book", "reason"),
     [
-        (Book, f"fnox get API_KEY failed: the provider's command failed ({UNREACHABLE})"),
+        (
+            Book,
+            f"fnox get API_KEY failed: fnox reported that the provider's command failed "
+            f"({UNREACHABLE})",
+        ),
         (NothingToFetch, "`fnox_secrets` is empty"),
     ],
     ids=["provider-down", "nothing-to-fetch"],

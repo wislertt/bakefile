@@ -170,20 +170,18 @@ NO_CONFIG_REASON = "fnox found no config file"
 # fnox's own text may quote its config or a provider's answer, so bake never shows it
 FNOX_REASONS = {
     "fnox::config::invalid_toml": (
-        "a fnox config file is not valid TOML, or holds a value fnox does not accept"
+        "fnox read TOML that is not valid, or that holds a value fnox does not accept"
     ),
     FNOX_CONFIG_NOT_FOUND: NO_CONFIG_REASON,
-    "fnox::config::read_failed": "fnox cannot read one of its config files",
+    "fnox::config::read_failed": "fnox could not read one of the files it uses",
     "fnox::config::validation_failed": "fnox refuses its config as not valid",
-    "fnox::encryption::age::identity_not_found": "the age key is missing",
-    "fnox::encryption::age::identity_read_failed": "the age key file is missing or cannot be read",
+    "fnox::encryption::age::identity_not_found": "fnox found no age key at its default path",
+    "fnox::encryption::age::identity_read_failed": "fnox could not read the age key file",
     "fnox::not_in_build": "this build of fnox leaves out a feature its config needs",
-    PROVIDER_AUTH_FAILED: "the provider refused access, or has no valid credential",
-    PROVIDER_CLI_FAILED: "the provider's command failed",
-    PROVIDER_CLI_NOT_FOUND: "the provider's command was not found",
-    PROVIDER_SECRET_NOT_FOUND: (
-        "the provider did not find what the fnox config names for this key"
-    ),
+    PROVIDER_AUTH_FAILED: "fnox reported an authentication failure",
+    PROVIDER_CLI_FAILED: "fnox reported that the provider's command failed",
+    PROVIDER_CLI_NOT_FOUND: "fnox reported that the provider's command was not found",
+    PROVIDER_SECRET_NOT_FOUND: "fnox reported that the provider did not find a secret",
     FNOX_SECRET_NOT_FOUND: "the active fnox profile does not declare the key",
 }
 FNOX_NEXT_STEPS = {
