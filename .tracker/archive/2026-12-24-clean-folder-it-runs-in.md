@@ -1,0 +1,3 @@
+- **Automated checks**: no clean test ran in a subfolder of untracked, ignored files. There `git ls-files --others --ignored --directory` lists the folder itself as `./`, and `src/bakelib/bakebooks/misc/clean.py` deleted it whole. `tests/integration/fixtures/bakelib/test_clean.py` now covers it.
+- **Navigation**: `git check-ignore .` also matches a contents pattern such as `*` or `w/*`. `_is_in_ignored_folder` in `src/bakelib/bakebooks/misc/clean.py` asks about `../<name>` instead, which git refuses with exit code 128 at the root of any repository or worktree.
+- **Read**: `docs/agents/debrief.md`, `CODING_STANDARDS.md`, `.agents/skills/verify-bakefile/features/clean.md`

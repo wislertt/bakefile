@@ -61,6 +61,7 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 | [Managed content](./managed-content.md) | `mc-check`           | drive                                                                    |
 |                                         | `mc-refresh`         | drive                                                                    |
 | [Clean](./clean.md)                     | `clean`, `clean-all` | e2e (`bakelib/test_clean.py`)                                            |
+|                                         | `clean-folders`      | drive (with `mono-clean`)                                                |
 | [Deploy](./deploy.md)                   | `deploy-auth`        | e2e (`registry/test_publish_auth.py`)                                    |
 |                                         | `deploy-plan`        | drive                                                                    |
 | [Deploy events](./deploy-events.md)     | `de-adopt`           | drive                                                                    |
@@ -74,10 +75,14 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 | [Monorepo](./monorepo.md)               | `mono-foreach`       | drive                                                                    |
 |                                         | `mono-failure`       | drive                                                                    |
 |                                         | `mono-update`        | drive                                                                    |
+|                                         | `mono-filters`       | drive                                                                    |
+|                                         | `mono-plan`          | drive                                                                    |
 |                                         | `mono-discovery`     | drive                                                                    |
 |                                         | `mono-mc`            | drive                                                                    |
 |                                         | `mono-units`         | drive                                                                    |
 |                                         | `mono-events`        | drive                                                                    |
+|                                         | `mono-workspace`     | drive                                                                    |
+|                                         | `mono-clean`         | drive                                                                    |
 | [Secrets](./secrets.md)                 | `secret-keyring`     | drive                                                                    |
 |                                         | `secret-fnox`        | drive                                                                    |
 |                                         | `secret-setup-fnox`  | drive                                                                    |

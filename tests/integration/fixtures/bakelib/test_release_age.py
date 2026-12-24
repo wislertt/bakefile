@@ -130,6 +130,12 @@ def index_url() -> Iterator[str]:
 
 
 @pytest.fixture
+def allowed_machine_commands() -> tuple[str, ...]:
+    # these run for real: `ctx` puts mise's folders in tmp_path, else the guard still refuses them
+    return ("mise lock", "mise trust", "mise upgrade", "uv lock", "uv sync")
+
+
+@pytest.fixture
 def ctx(index_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Context]:
     # fails rather than skips, so this never stops running unnoticed
     assert shutil.which("mise") is not None, "mise is not on PATH"

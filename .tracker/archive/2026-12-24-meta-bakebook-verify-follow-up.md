@@ -1,0 +1,5 @@
+- **Stale steering**: the Clean step of `.agents/skills/verify-bakefile/features/monorepo.md` ran `git checkout .`, `rm -rf data` and `bake clean` in the current folder, so a drive started in a checkout would have discarded its files. Fixed: each names `${RUN:?}`, as do the Plan step's undo and the Shared uv workspace commands.
+- **Stale steering**: `mono-workspace` in the same file claimed the root's update was checked, with no command for it. Fixed: the step runs `bake update --no-tiers --include uv-upgrade` at the root.
+- **Stale steering**: `.agents/skills/verify-bakefile/features/clean.md` said the default excludes stay at any depth of an ignored folder in one line and gave the `node_modules` exception in another. Fixed: `clean-folders` alone states the rule.
+- **Repeated work**: building `$RUN/mono` and `$RUN/ws` from the prose of `monorepo.md` was done by hand; a script beside `scripts/prepare` could do it.
+- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `docs/agents/steering.md`, `.agents/skills/verify-bakefile/SKILL.md`
