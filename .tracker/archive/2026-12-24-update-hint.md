@@ -1,0 +1,4 @@
+- **Navigation**: `docs/reference/architecture.md` does not say that a project-level bakefile keeps running on bake's own Python when the first `uv sync --frozen` fails (`_reinvoke_with_detected_python` in `src/bake/cli/common/reinvocation.py`). An update step can then create the `.venv`, and only `post-update` moves to it.
+- **Navigation**: `bake update` starts `post-update` as plain `bake` from PATH (`_bake_command` in `src/bakelib/spaces/base/_core.py`), so a trial from a worktree tests the installed bake unless the worktree's `.venv/bin` is first on PATH.
+- **Automated checks**: tests in `tests/unit/bake/cli/common/test_reinvoke.py` that pass `Path("bakefile.py")` point at this repo's own `bakefile.py`, because the tests run from the checkout.
+- **Read**: `CODING_STANDARDS.md`, `docs/reference/architecture.md`, `docs/agents/debrief.md`, `tests/README.md`
