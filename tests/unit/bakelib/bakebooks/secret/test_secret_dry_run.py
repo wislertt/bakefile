@@ -285,8 +285,8 @@ def test_dry_run_bare_refresh_warns_of_each_key_with_nothing_to_fetch() -> None:
     assert strip_ansi(result.stdout).splitlines() == [
         f"{MARKS.start} {FETCHED}  would refresh in {STORE}",
         "",
-        f"{MARKS.start} refresh  would refresh 1, 3 kept",
+        f"{MARKS.start} refresh  would refresh 1, 3 not refreshed",
     ]
     warnings = " ".join(strip_ansi(result.stderr).split())
     for key in (TYPED, SEED, ASKED):
-        assert f"{MARKS.warn} {key} kept, nothing fetched" in warnings
+        assert f"{MARKS.skip} {key} not refreshed, nothing stored" in warnings

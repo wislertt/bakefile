@@ -67,6 +67,7 @@ class FetchDeclinedError(SecretError):
         hint: str | None = None,
         hint_when_stored: str | None = None,
         store_causes: Iterable[str] = (),
+        stored: bool = False,
     ) -> None:
         subject = "Secret" if key is None else f"Secret '{key}'"
         super().__init__(
@@ -76,9 +77,12 @@ class FetchDeclinedError(SecretError):
         )
         self.key = key
         self.hint_when_stored = hint_when_stored
+        self.stored = stored
 
     def without_hint(self) -> "FetchDeclinedError":
-        return FetchDeclinedError(self.key, self.reason, store_causes=self.store_causes)
+        return FetchDeclinedError(
+            self.key, self.reason, store_causes=self.store_causes, stored=self.stored
+        )
 
 
 @dataclass(frozen=True)
