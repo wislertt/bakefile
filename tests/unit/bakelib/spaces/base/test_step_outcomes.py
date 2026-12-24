@@ -66,7 +66,7 @@ def test_each_outcome_a_step_returns_shows_on_its_row_and_in_the_tally(
         ("raised inside", (), None),
     ]
     assert tally.severity == "warning"
-    assert plain_text(tally).startswith("update  2 passed, 2 warned, 1 skipped in ")
+    assert plain_text(tally).startswith("update  2 passed, 2 warned, 1 skipped  ")
 
 
 def test_the_output_of_a_warning_starts_at_the_first_error_line_and_keeps_its_colours() -> None:

@@ -5,6 +5,7 @@ import pytest
 from rich.console import Console
 from rich.markup import escape
 
+from bake.steps.runner import tally_message
 from bake.ui import console
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
@@ -180,11 +181,11 @@ def test_a_warning_given_a_step_prints_under_the_tally_that_counts_the_step(
 
     assert strip_ansi(buf.getvalue()).splitlines() == [
         "",
-        "before",
+        f"{MARKS.start} before",
         f"{MARKS.warn} update  1 warned",
         f"  {MARKS.warn} mise-upgrade: upgrade failed",
         "    see the docs",
-        "    error: why",
+        f"    {MARKS.gutter} error: why",
     ]
 
 
@@ -227,7 +228,31 @@ def test_warning_output_prints_dimmed_in_its_own_colours(monkeypatch: pytest.Mon
 
     summary.print()
 
-    assert "  \x1b[2;31mred error\x1b[0m\n" in buf.getvalue()
+    assert f"  \x1b[2m{MARKS.gutter} \x1b[0m\x1b[2;31mred error\x1b[0m\n" in buf.getvalue()
+
+
+def test_a_warned_tally_colours_its_mark_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    buf = _console(monkeypatch, interactive=False, color_system="standard", no_color=False)
+    summary = RunSummary()
+    summary.tally("[bold]lint[/bold]  1 warned", StepsResult(warned=["ty"]))
+
+    summary.print()
+
+    line = buf.getvalue().splitlines()[1]
+    assert line == f"\x1b[1;33m{MARKS.warn}\x1b[0m \x1b[1mlint\x1b[0m  1 warned"
+
+
+def test_output_in_a_tally_keeps_an_emoji_shortcode_as_typed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buf = _console(monkeypatch, interactive=True, no_color=True)
+    steps = StepsResult(failed=[("kid", 5)], failed_output={"kid": ["plain :smile:"]})
+    summary = RunSummary()
+    summary.tally(tally_message("lint", steps), steps)
+
+    summary.print()
+
+    assert strip_ansi(buf.getvalue()).splitlines()[-1].endswith(f"{MARKS.gutter} plain :smile:")
 
 
 @pytest.mark.parametrize("interactive", [True, False], ids=["terminal", "log"])
@@ -246,7 +271,7 @@ def test_a_long_output_line_ends_at_the_edge_of_a_terminal_and_stays_whole_in_a_
         assert len(line) == 40
         assert line.endswith(MARKS.ellipsis)
     else:
-        assert line == f"  {long}"
+        assert line == f"  {MARKS.gutter} {long}"
 
 
 def test_a_long_nested_warning_wraps_under_its_step_on_a_terminal(
@@ -366,3 +391,23 @@ def test_step_results_qualified_by_a_source_name_each_step_after_it() -> None:
         seconds=1.5,
         not_run=["x: e"],
     )
+
+
+@pytest.mark.parametrize("nested", [True, False])
+def test_no_line_of_an_entry_from_outside_is_a_live_command(
+    nested: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    monkeypatch.setattr(bake_settings, "bake_nested", nested)
+    summary = RunSummary()
+    summary.warning("a\n::error::x", markup=False, output=("b\n::error::y",), under="c\n::error::z")
+    summary.tally("1 warned", StepsResult(warned=["c\n::error::z"]))
+    summary.warning("d\n::error::w", markup=False)
+
+    summary.print()
+
+    err = capsys.readouterr().err
+    live = [line for line in err.splitlines() if line.lstrip().startswith("::")]
+    own = ["::warning::1 warned", "::warning::c%0A::error::z: a", "::warning::d"]
+    assert live == ([] if nested else own)
+    assert all(f"::error::{end}" in err for end in "wxyz")

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import typer
 
 from bake import Context
 from bake.ui.logger import strip_ansi
@@ -48,6 +49,10 @@ def check(ctx: Context, version: str) -> tuple[int, list[str]]:
     return result.exit_code, [line.strip() for line in strip_ansi(result.output).splitlines()]
 
 
+def ending(lines: list[str], suffix: str) -> list[str]:
+    return [line for line in lines if line.endswith(suffix)]
+
+
 def starting(lines: list[str], prefix: str) -> list[str]:
     return [line for line in lines if line.startswith(prefix)]
 
@@ -60,7 +65,7 @@ def test_every_package_present_passes_without_packing_or_waiting(
     code, lines = check(real_ctx, "1.2.3")
 
     assert code == 0, lines
-    assert starting(lines, "Present ") == [f"Present {name}@1.2.3" for name in PACKAGES]
+    assert ending(lines, "  present") == [f"✓ {name}@1.2.3  present" for name in PACKAGES]
     assert npm.slept == []
 
 
@@ -73,7 +78,7 @@ def test_a_package_npm_serves_late_passes_after_a_retry(
     code, lines = check(real_ctx, "1.2.3")
 
     assert code == 0, lines
-    assert starting(lines, "Present ") == [f"Present {name}@1.2.3" for name in PACKAGES]
+    assert ending(lines, "  present") == [f"✓ {name}@1.2.3  present" for name in PACKAGES]
     assert npm.asked.count(("npm", MAIN, "1.2.3")) == 2
     assert npm.slept == [15]
 
@@ -86,8 +91,8 @@ def test_missing_packages_are_reported_and_fail_after_three_minutes_of_retries(
     code, lines = check(real_ctx, "1.2.3")
 
     assert code == 1
-    assert starting(lines, "Present ") == [f"Present {MAIN}@1.2.3"]
-    assert starting(lines, "Missing ") == [f"Missing {name}@1.2.3" for name in PLATFORMS]
+    assert ending(lines, "  present") == [f"✓ {MAIN}@1.2.3  present"]
+    assert ending(lines, "  missing") == [f"✗ {name}@1.2.3  missing" for name in PLATFORMS]
     assert npm.asked.count(("npm", MAIN, "1.2.3")) == 1
     assert [npm.asked.count(("npm", name, "1.2.3")) for name in PLATFORMS] == [13, 13]
     assert npm.slept == [15] * 12
@@ -113,9 +118,34 @@ def test_a_lookup_that_keeps_failing_fails_with_its_error_after_three_minutes(
     code, lines = check(real_ctx, "1.2.3")
 
     assert code == 1
-    assert len(starting(lines, "Present ")) == 2
-    assert starting(lines, "Lookup failed ") == [f"Lookup failed {MAIN}@1.2.3: {error}"]
+    assert len(ending(lines, "  present")) == 2
+    row = lines.index(f"✗ {MAIN}@1.2.3  lookup failed")
+    assert lines[row + 1] == f"│ {error}"
     assert npm.slept == [15] * 12
+
+
+def test_the_rows_are_the_answer_on_stdout_and_the_rest_goes_to_stderr(
+    real_ctx: Context, npm: FakeRegistry, capsys: pytest.CaptureFixture[str]
+) -> None:
+    publish(npm, "1.2.3", [MAIN])
+    npm.failures[PLATFORMS[0]] = 2
+
+    with pytest.raises(typer.Exit):
+        registry.check_registry_has_packages(
+            real_ctx, "npm", PACKAGES, "1.2.3", retry=registry.Retry(15, 15)
+        )
+
+    captured = capsys.readouterr()
+    assert strip_ansi(captured.out).splitlines() == [
+        f"✗ {PLATFORMS[0]}@1.2.3  lookup failed",
+        "  │ connection reset",
+        f"✗ {PLATFORMS[1]}@1.2.3  missing",
+        f"✓ {MAIN}@1.2.3  present",
+    ]
+    assert strip_ansi(captured.err).splitlines() == [
+        "● Not on npm yet: 2 of 3 packages. Retrying in 15s.",
+        "✗ 2 of 3 packages are unconfirmed on npm at 1.2.3.",
+    ]
 
 
 def test_checks_the_semver_version_npm_publishes(real_ctx: Context, npm: FakeRegistry) -> None:
@@ -135,8 +165,8 @@ def test_a_dry_run_prints_each_package_it_would_check_and_asks_nothing(
     code, lines = check(mock_ctx, "1.2.3")
 
     assert code == 0, lines
-    assert starting(lines, "Would check ") == [
-        f"Would check npm for {name} 1.2.3" for name in PACKAGES
+    assert starting(lines, "● Would check ") == [
+        f"● Would check npm for {name} 1.2.3" for name in PACKAGES
     ]
     assert npm.asked == []
 

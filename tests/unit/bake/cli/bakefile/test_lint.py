@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pytest
 
 from bake.manage.tool_pins import TOOL_PINS
+from bake.ui.look import MARKS
 from bake.utils.constants import CMD_BAKEFILE, CMD_LINT, DEFAULT_FILE_NAME
 from tests.conftest import RunCli
 
@@ -87,7 +88,7 @@ def test_lint_all_linters_disabled(empty_project_folder: Path, run_cli: RunCli) 
     )
 
     assert result.exit_code == 0
-    assert "All linters disabled" in result.err
+    assert f"{MARKS.skip} All linters disabled. Nothing to run." in result.err
 
 
 def test_lint_no_bakefile(tmp_path: Path, run_cli: RunCli) -> None:

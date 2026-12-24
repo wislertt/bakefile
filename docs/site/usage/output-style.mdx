@@ -5,7 +5,13 @@ description: How bake's output should look. Weight says how important a text is,
 
 bake's output should feel modern, calm and precise, and look the same in every command. This page is the target for every bake command, and a guide for your own.
 
-These commands follow it now: the [stepped commands](/concepts/stepped-commands) (`bake lint`, `bake setup-dev`, `bake update` and any you build), `bake secret` and `bake setup-fnox`. One part of a stepped command still differs: its total line colours the counts. The other commands still differ in places.
+Every `bake` and `bakefile` command follows it. The exceptions:
+
+- **Text from other tools** goes behind `│` where bake holds or repeats it, such as the output under a failed row. A command whose output shows live prints as it likes.
+- **Output for scripts** has no marks, such as the value from `bake secret get` and what `bakefile env` and `bakefile export` print.
+- **Your own `print`** in a bakefile is left as you wrote it, and so is `console.echo`.
+- **The dvc and deploy reports** keep their own layout.
+- **Lines that add to another**, such as `Using:` and `Searched in:`, have no mark.
 
 <img
     src="/img/usage/output-style.png"

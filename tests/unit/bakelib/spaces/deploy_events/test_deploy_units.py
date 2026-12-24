@@ -174,7 +174,7 @@ class TestCheckDeployUnits:
 
         assert (code, output) == (
             0,
-            f"✓ The root bakebook declares this bakebook's Deploy units: {unit}",
+            f"✓ {unit} declared by the root bakebook",
         )
 
     @pytest.mark.parametrize("declared", ["services/api", ""])
@@ -186,7 +186,7 @@ class TestCheckDeployUnits:
         code, output = _check(api, NamedService())
 
         assert code == 1
-        assert "Deploy unit 'api' is not declared by the root bakebook" in output
+        assert "✗ api not declared by the root bakebook" in output
         assert f"it declares: {declared or 'none'}" in output
         assert "add it to deploy_units= of this bakebook's SubBakebook entry" in output
 
@@ -226,7 +226,7 @@ class TestCheckDeployUnits:
 
         assert _check(api, FlowService()) == (
             0,
-            "✓ The root bakebook declares this bakebook's Deploy units: services/api",
+            "✓ services/api declared by the root bakebook",
         )
 
 

@@ -272,7 +272,7 @@ class TestSeedSecretStepInSetupDev:
         assert _seed_secret_row(capsys.readouterr().err) == row
         [entry] = real_ctx.summary.entries
         assert entry.severity == "success"
-        assert plain_text(entry).startswith("setup-dev  1 passed, 9 not run in ")
+        assert plain_text(entry).startswith("setup-dev  1 passed, 9 not run  ")
 
     def test_bws_access_token_makes_fnox_bws_access_token_ready(
         self,
@@ -313,7 +313,7 @@ class TestSeedSecretStepInSetupDev:
                 no_tiers=True, include=["fnox-seed-secrets"]
             )
         err = strip_ansi(capsys.readouterr().err).splitlines()
-        assert err[-2:] == ["● fnox-seed-secrets", "not set up, run `bake setup-fnox`"]
+        assert err[-2:] == ["● fnox-seed-secrets", "● not set up, run `bake setup-fnox`"]
         assert mock_ctx.summary.entries == ()
 
 
@@ -321,9 +321,9 @@ class TestCheckSetupDevSeedSecrets:
     @pytest.mark.parametrize(
         ("source", "line"),
         [
-            ("env", "fnox-seed-secrets: ready"),
-            ("cache", "fnox-seed-secrets: ready"),
-            ("missing", "fnox-seed-secrets: not set up, run `bake setup-fnox`"),
+            ("env", "✓ fnox-seed-secrets  ready"),
+            ("cache", "✓ fnox-seed-secrets  ready"),
+            ("missing", "- fnox-seed-secrets  not set up, run `bake setup-fnox`"),
         ],
         ids=["env", "cache", "missing"],
     )

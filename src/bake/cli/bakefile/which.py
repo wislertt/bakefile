@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
+import typer
 from rich.text import Text
 
 from bake.cli.common.context import Context
@@ -16,7 +17,7 @@ from bake.cli.utils.version import (
     _parse_version_string,
 )
 from bake.ui import console
-from bake.ui.console import ARROW
+from bake.ui.run.waiting import waiting
 from bake.ui.style import BOLD_GREEN
 
 _PROBE_MODULES: tuple[str, ...] = ("bake.cli.bake", "bake.cli.bakefile")
@@ -116,7 +117,7 @@ def _invoked_line(invoked: _Invoked) -> Text:
 
 
 def _summary_line(body: Text | str) -> Text:
-    line = Text.assemble((ARROW, BOLD_GREEN), (" ", ""))
+    line = Text.assemble((console.ARROW, BOLD_GREEN), (" ", ""))
     line.append(body)
     return line
 
@@ -150,11 +151,11 @@ def _section_no_bakefile(invoked: _Invoked) -> list[Text | str]:
     return [
         "No bakefile.py found here.",
         "",
-        f"Reinvoker commands ({_fmt_commands(_REINVOKERS)}) load the bakebook — with "
+        f"Reinvoker commands ({_fmt_commands(_REINVOKERS)}) load the bakebook. With "
         "no bakefile they have nothing to load and would error.",
         "",
-        f"{_fmt_commands(_TARGET_PYTHON_SPAWNERS)} resolve the bakefile's Python — "
-        "with no bakefile they would error too.",
+        f"{_fmt_commands(_TARGET_PYTHON_SPAWNERS)} resolve the bakefile's Python. "
+        "With no bakefile they would error too.",
         "",
         *_OTHER_SUBCOMMANDS_NOTE,
         "",
@@ -167,7 +168,7 @@ def _section_no_project_python(invoked: _Invoked) -> list[Text | str]:
     return [
         "Bakefile found, but no reinvoked Python could be determined.",
         "",
-        f"{_fmt_commands(_TARGET_PYTHON_USERS)} need the bakefile's Python — they "
+        f"{_fmt_commands(_TARGET_PYTHON_USERS)} need the bakefile's Python. They "
         "would error until one exists.",
         "Fix: `bakefile venv` (project) or `bakefile add-inline` (standalone).",
         "",
@@ -190,7 +191,7 @@ def _section_unified(invoked: _Invoked) -> list[Text | str]:
         ),
         "",
         _summary_line(
-            f"No reinvoke — {_fmt_commands(_TARGET_PYTHON_USERS)}, and all other "
+            f"No reinvoke: {_fmt_commands(_TARGET_PYTHON_USERS)}, and all other "
             "subcommands use this Python."
         ),
     ]
@@ -198,7 +199,8 @@ def _section_unified(invoked: _Invoked) -> list[Text | str]:
 
 def _section_switch(invoked: _Invoked, target: Path) -> list[Text | str]:
     target_python = str(target)
-    target_raw = _probe_target_version_string(target)
+    with waiting("Reinvoked Python", start_row=False, result_row=False):
+        target_raw = _probe_target_version_string(target)
     target_parts = _parse_version_string(target_raw) if target_raw is not None else None
     target_version = target_parts["version"] if target_parts else None
     target_pyver = target_parts["pyver"] if target_parts else ""
@@ -248,7 +250,10 @@ def _emit(parts: list[Text | str]) -> None:
         if len(acc):
             acc.append("\n")
         acc.append(part)
-    console.echo(acc, highlight=False)
+    if sys.stdout.isatty():
+        console.text(acc, stderr=False)
+    else:
+        typer.echo(acc.plain)
 
 
 def _print_which(bakefile_path: Path | None) -> None:
@@ -269,7 +274,7 @@ def _print_which(bakefile_path: Path | None) -> None:
         assert detected.python is not None  # "switch" always carries a target
         section = _section_switch(invoked, detected.python)
 
-    _emit(["bakefile which — which Python each command uses", "", *section])
+    _emit(["bakefile which: which Python each command uses", "", *section])
 
 
 def which(ctx: Context) -> None:

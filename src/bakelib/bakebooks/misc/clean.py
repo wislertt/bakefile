@@ -10,6 +10,7 @@ from typing import Annotated
 import typer
 
 from bake import Bakebook, Context, command, console
+from bake.ui.run.waiting import waiting
 from bakelib.utils.clean_excludes import CleanExcludesHook
 
 RUNNING_FILES_ARE_LOCKED = sys.platform == "win32"
@@ -32,21 +33,26 @@ for _ in range(300):
 """
 
 
-def _skip_msg(path: Path, suffix: str, dry_run: bool) -> None:
-    verb = "Would skip" if dry_run else "Skipping"
-    console.echo(f"[yellow]~[/yellow] {verb} {suffix}{path}")
+def _echo_kept(path: Path, reason: str = "") -> None:
+    note = f"kept, {reason}" if reason else "kept"
+    console.row(str(path), note, status="skipped", stderr=False)
 
 
-def _remove_msg(path: Path, dry_run: bool) -> None:
-    verb = "Would remove" if dry_run else "Removing"
-    console.echo(f"[red]-[/red] [dim]{verb}[/dim] {path}")
+def _echo_removed(path: Path) -> None:
+    console.row(str(path), "removed", stderr=False)
 
 
 def _should_remove_path(path: Path, dry_run: bool) -> None:
-    _remove_msg(path, dry_run)
     if dry_run:
+        console.row(str(path), "would remove", status="planned", stderr=False)
         return
+    with waiting(str(path), start_row=False) as wait:
+        wait.shows_row = False
+        _remove(path)
+    _echo_removed(path)
 
+
+def _remove(path: Path) -> None:
     if path.is_symlink():
         path.unlink(missing_ok=True)
     elif path.is_dir():
@@ -132,17 +138,17 @@ def remove_git_clean_candidates(
         path = Path(rel_path)
 
         if is_excluded(rel_path):
-            _skip_msg(path, "", dry_run)
+            _echo_kept(path)
             continue
 
         if path.is_dir() and (path / ".git").exists():
-            _skip_msg(path, "git repository ", dry_run)
+            _echo_kept(path, "git repository")
             continue
 
         holds_venv = running_venv.is_relative_to(path.resolve())
         in_venv = path.parent.resolve().is_relative_to(running_venv)
         if keep_running_venv and (holds_venv or in_venv):
-            _skip_msg(path, "running venv ", dry_run)
+            _echo_kept(path, "running venv")
             continue
 
         if holds_venv:
@@ -156,14 +162,20 @@ def remove_git_clean_candidates(
 
 
 def _remove_running_venv(path: Path, dry_run: bool) -> None:
+    if dry_run:
+        _should_remove_path(path, dry_run)
+        return
     # a symlink is unlinked, never followed, so the helper only gets a real venv
-    if RUNNING_FILES_ARE_LOCKED and not dry_run and not path.is_symlink():
-        _remove_msg(path, dry_run)
+    if RUNNING_FILES_ARE_LOCKED and not path.is_symlink():
+        console.row(str(path), "removed once bake exits", status="planned", stderr=False)
         _remove_after_exit(path)
         return
-    _should_remove_path(path, dry_run)
-    if not dry_run:
-        _exit_without_running_venv()
+    # rendered first: rich may import a module, and those go with the venv
+    with console.out.capture() as removed:
+        _echo_removed(path)
+    _remove(path)
+    sys.stdout.write(removed.get())
+    _exit_without_running_venv()
 
 
 def _remove_after_exit(path: Path) -> None:
@@ -242,14 +254,17 @@ def _is_in_ignored_folder(ctx: Context) -> bool:
 def list_git_clean_candidates(ctx: Context) -> list[str]:
     bakefile = ctx.obj.resolve_bakefile_path()
     if bakefile is not None and _is_ignored_bakefile(ctx, bakefile):
-        console.echo(
-            f"[yellow]~[/yellow] Skipping clean: git ignores {bakefile.name}, "
-            "so it can ignore other source here too"
+        console.skip(
+            f"Skipping clean: git ignores {bakefile.name}, so it can ignore other source here too",
+            stderr=False,
+            **console.VERBATIM,
         )
         return []
     if _is_in_ignored_folder(ctx):
-        console.echo(
-            "[yellow]~[/yellow] Skipping clean: git ignores this whole folder, source included"
+        console.skip(
+            "Skipping clean: git ignores this whole folder, source included",
+            stderr=False,
+            **console.VERBATIM,
         )
         return []
     # read-only: run even in dry-run so the preview lists each path
@@ -309,7 +324,8 @@ class CleanUtils(Bakebook, CleanExcludesHook):
         # an override may have taken a folder out of the default excludes
         excluded_folders = self._get_excluded_folders() & defaults
 
-        console.err.print(f"Exclude patterns: {typed | defaults}")
+        patterns = ", ".join(sorted(typed | defaults)) or "none"
+        console.row("Exclude patterns", patterns, status="planned")
 
         remove_git_clean_candidates(
             candidates=candidates,

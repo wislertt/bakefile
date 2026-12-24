@@ -56,7 +56,7 @@ def test_a_version_pypi_serves_late_passes_after_a_retry(
     result = check(PythonLibSpace(), "pypi", real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert output(result).count("Not on pypi yet: demo 1.2.3. Retrying in 15s.") == 1
+    assert output(result).count("● Not on pypi yet: demo 1.2.3. Retrying in 15s.") == 1
     assert fake_registry.slept == [15]
 
 
@@ -95,7 +95,7 @@ def test_a_passing_lookup_failure_is_retried(
     result = check(PythonLibSpace(), "pypi", real_ctx)
 
     assert result.exit_code == 0, result.output
-    notice = f"Lookup of demo 1.2.3 on pypi failed: {error}. Retrying in 15s."
+    notice = f"● Lookup of demo 1.2.3 on pypi failed. Retrying in 15s. │ {error}"
     assert output(result).count(notice) == 1
     assert fake_registry.slept == [15]
 
@@ -119,7 +119,9 @@ def test_a_lookup_that_keeps_failing_fails_with_its_last_error_after_three_minut
 
     assert result.exit_code == 1
     text = output(result)
-    assert text.count(f"Lookup of {package} 1.2.3 on {name} failed: HTTP Error 503") == 13
+    assert text.count(f"Lookup of {package} 1.2.3 on {name} failed. Retrying") == 12
+    said = f"✗ Lookup of {package} 1.2.3 on {name} failed: HTTP Error 503: Unavailable"
+    assert text.count(said) == 1
     assert f"is not on {name}" not in text
     assert fake_registry.slept == [15] * 12
 
@@ -135,7 +137,8 @@ def test_another_4xx_fails_after_one_lookup(
 
     assert result.exit_code == 1
     text = output(result)
-    assert text.count(f"Lookup of demo 1.2.3 on pypi failed: HTTP Error {code}: Refused.") == 1
+    assert text.count(f"✗ Lookup of demo 1.2.3 on pypi failed: HTTP Error {code}: Refused") == 1
+    assert "│ HTTP Error" not in text
     assert "Retrying" not in text
     assert fake_registry.slept == []
 
@@ -226,7 +229,7 @@ def test_without_dist_only_the_version_is_checked_and_a_line_says_so(
     result = check(PythonLibSpace(), "pypi", real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert "No files in dist/: checked the version only." in output(result)
+    assert "● No files in dist/: checked the version only." in output(result)
 
 
 def test_crates_is_always_version_only(real_ctx: Context, fake_registry: FakeRegistry) -> None:
@@ -237,7 +240,7 @@ def test_crates_is_always_version_only(real_ctx: Context, fake_registry: FakeReg
     result = check(RustLibSpace(), "crates", real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert "crates lists no files to compare: checked the version only." in output(result)
+    assert "● crates lists no files to compare: checked the version only." in output(result)
     assert fake_registry.asked == [("crates", "demo-crate", "1.2.3")]
     assert fake_registry.slept == []
 
@@ -300,7 +303,7 @@ def test_a_dry_run_asks_no_registry(
     result = check(PythonLibSpace(), "pypi", mock_ctx)
 
     assert result.exit_code == 0, result.output
-    assert "Would check pypi for demo 1.2.3" in output(result)
+    assert "● Would check pypi for demo 1.2.3" in output(result)
     assert fake_registry.asked == []
 
 

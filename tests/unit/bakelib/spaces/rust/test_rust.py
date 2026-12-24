@@ -297,8 +297,8 @@ class TestRunRustupUpdate:
 
         # Verify console logged removals
         captured = capsys.readouterr()
-        assert f"Removed {mock_tmp_path}" in captured.out
-        assert f"Removed {mock_downloads_path}" in captured.out
+        assert f"✓ Removed {mock_tmp_path}" in strip_ansi(captured.err)
+        assert f"✓ Removed {mock_downloads_path}" in strip_ansi(captured.err)
 
     def test_cleanup_skips_nonexistent_directories(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test that _cleanup_rustup_temp skips non-existent directories."""
@@ -346,7 +346,7 @@ class TestDryRun:
         captured = capsys.readouterr()
         assert all((directory / "partial").exists() for directory in rustup_temp_dirs)
         for directory in rustup_temp_dirs:
-            assert f"Would remove {directory.as_posix()}" in strip_ansi(captured.out)
+            assert f"Would remove {directory.as_posix()}" in strip_ansi(captured.err)
         assert "rustup update" in strip_ansi(captured.err)
 
     def test_skips_the_retry_wrapper(self, rustup_temp_dirs: list[Path]) -> None:
@@ -377,4 +377,4 @@ class TestDryRun:
             RustSpace().version("2.0.0")
 
         assert cargo_toml.read_text() == _CARGO_TOML_CONTENT
-        assert "Would set version 2.0.0 in Cargo.toml" in strip_ansi(capsys.readouterr().out)
+        assert "Would set version 2.0.0 in Cargo.toml" in strip_ansi(capsys.readouterr().err)

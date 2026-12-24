@@ -1,5 +1,6 @@
 import platform
 import re
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -12,8 +13,8 @@ _VERSION_RE = re.compile(
     r"^(?P<label>\S+) (?P<version>\S+) from (?P<path>[^()]+) \(python (?P<pyver>[^)]+)\)$"
 )
 
-_VERSION_STYLE = "bold cyan"
-_PATH_STYLE = "magenta"
+_VERSION_STYLE = "bold"
+_PATH_STYLE = "dim"
 
 
 def _get_version() -> str:
@@ -62,7 +63,11 @@ def make_version_callback(label: str) -> Callable[[bool], None]:
     def _version_callback(value: bool) -> None:
         if value:
             raw = _format_version(label)
-            console.out.print(_colorize_version_string(raw) or raw)
+            styled = _colorize_version_string(raw) if sys.stdout.isatty() else None
+            if styled is None:
+                typer.echo(raw)
+            else:
+                console.text(styled, stderr=False)
             console.err.print(
                 "Run `bakefile which` to see which Python each command uses.",
                 style="dim",

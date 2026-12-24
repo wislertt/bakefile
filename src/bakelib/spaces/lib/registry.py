@@ -1,6 +1,6 @@
 import hashlib
 import time
-from collections.abc import Callable, Generator, Iterable, Sequence
+from collections.abc import Generator, Iterable, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from enum import Enum
@@ -24,15 +24,10 @@ RETRY_LIMIT_SECONDS = 180
 _sleep = time.sleep
 
 
-def _info(notice: str) -> None:
-    console.info(notice, markup=False)
-
-
 @dataclass
 class Retry:
     seconds: int
     limit_seconds: int
-    say: Callable[[str], None] = _info
     waited: float = field(default=0, init=False)
     _counted_until: float | None = field(default=None, init=False)
 
@@ -51,11 +46,12 @@ class Retry:
             self.waited += now - self._counted_until
             self._counted_until = now
 
-    def again(self, notice: str) -> bool:
+    def again(self, notice: str, *, cause: str = "") -> bool:
         self._count_lookups()
         if self.waited >= self.limit_seconds:
             return False
-        self.say(notice)
+        console.info(notice, markup=False)
+        console.details(cause)
         _sleep(self.seconds)
         self.waited += self.seconds
         if self._counted_until is not None:
@@ -149,12 +145,14 @@ def _ask(registry: str, package: str, version: str) -> RegistryRelease | OSError
 def _release_after_retries(
     registry: str, package: str, version: str, local: dict[str, str], retry: Retry | None
 ) -> RegistryRelease | None:
-    def failed(error: OSError) -> str:
-        return f"Lookup of {package} {version} on {registry} failed: {error}."
+    failed = f"Lookup of {package} {version} on {registry} failed"
+
+    def cause(answer: RegistryRelease | OSError | None) -> str:
+        return str(answer) if isinstance(answer, OSError) else ""
 
     def retry_reason(answer: RegistryRelease | OSError | None) -> str:
         if isinstance(answer, OSError):
-            return failed(answer) if _may_pass(answer) else ""
+            return f"{failed}." if _may_pass(answer) else ""
         missing = _missing_on_registry(answer, local, package, version)
         return f"Not on {registry} yet: {', '.join(missing)}." if missing else ""
 
@@ -163,11 +161,11 @@ def _release_after_retries(
         while (
             (reason := retry_reason(answer))
             and retry is not None
-            and retry.again(f"{reason} Retrying in {retry.seconds}s.")
+            and retry.again(f"{reason} Retrying in {retry.seconds}s.", cause=cause(answer))
         ):
             answer = _ask(registry, package, version)
     if isinstance(answer, OSError):
-        console.error(failed(answer), markup=False)
+        console.error(failed, cause=cause(answer))
         raise typer.Exit(1)
     return answer
 
@@ -182,7 +180,7 @@ def check_registry_has_version(
     retry: Retry | None = None,
 ) -> None:
     if ctx.dry_run:
-        console.echo(f"Would check {registry} for {package} {version}", highlight=False)
+        console.info(f"Would check {registry} for {package} {version}", markup=False)
         return
     local = _dist_files(dist)
     release = _release_after_retries(registry, package, version, local, retry)
@@ -190,12 +188,12 @@ def check_registry_has_version(
         console.error(f"{package} {version} is not on {registry}.", markup=False)
         raise typer.Exit(1)
     if release.files is None:
-        console.echo(
-            f"{registry} lists no files to compare: checked the version only.", highlight=False
+        console.info(
+            f"{registry} lists no files to compare: checked the version only.", markup=False
         )
         return
     if not local:
-        console.echo("No files in dist/: checked the version only.", highlight=False)
+        console.info("No files in dist/: checked the version only.")
         return
 
     failed = False
@@ -213,9 +211,9 @@ def check_registry_has_version(
 
 
 class _State(Enum):
-    PRESENT = "Present"
-    MISSING = "Missing"
-    LOOKUP_FAILED = "Lookup failed"
+    PRESENT = "present"
+    MISSING = "missing"
+    LOOKUP_FAILED = "lookup failed"
 
 
 @dataclass(frozen=True)
@@ -223,9 +221,13 @@ class _Lookup:
     state: _State
     error: str = ""
 
-    def line(self, package: str, version: str) -> str:
-        detail = f": {self.error}" if self.error else ""
-        return f"{self.state.value} {package}@{version}{detail}"
+    def echo(self, package: str, version: str) -> None:
+        name = f"{package}@{version}"
+        if self.state is _State.PRESENT:
+            console.row(name, self.state.value, stderr=False)
+        else:
+            console.row(name, status="failed", state=self.state.value, stderr=False)
+        console.details(self.error, stderr=False)
 
 
 _PRESENT = _Lookup(_State.PRESENT)
@@ -254,7 +256,7 @@ def check_registry_has_packages(
 ) -> None:
     if ctx.dry_run:
         for package in packages:
-            console.echo(f"Would check {registry} for {package} {version}", highlight=False)
+            console.info(f"Would check {registry} for {package} {version}", markup=False)
         return
     with nullcontext() if retry is None else retry.waiting():
         unconfirmed = _unconfirmed(registry, packages, version)
@@ -268,7 +270,7 @@ def check_registry_has_packages(
         ):
             unconfirmed = _unconfirmed(registry, unconfirmed, version)
     for package in packages:
-        console.echo(unconfirmed.get(package, _PRESENT).line(package, version), highlight=False)
+        unconfirmed.get(package, _PRESENT).echo(package, version)
     if unconfirmed:
         console.error(
             f"{len(unconfirmed)} of {len(packages)} packages are unconfirmed on {registry} "

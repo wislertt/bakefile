@@ -1,6 +1,7 @@
 import importlib
 import inspect
 import pkgutil
+import re
 import shlex
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -238,7 +239,8 @@ class TestSetupDevMigrations:
 
         assert exc_info.value.exit_code == 1
         err = _err(capsys)
-        assert "Migration fail failed: boom" in err
+        assert "✗ Migration fail failed: boom\n" in err
+        assert "│ boom" not in err
         assert "mise unuse old-tool" not in err
         assert not old_cfg.exists()
 
@@ -247,6 +249,21 @@ class TestSetupDevMigrations:
         with mock_ctx:
             _apply_step(rerun)
         assert "Delete old.cfg" not in _err(capsys)
+
+    def test_failing_apply_with_no_text_names_the_exception_type(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        class SilentMigration(FailingMigration):
+            def apply(self, ctx: Context) -> None:
+                _ = ctx
+                raise NotImplementedError
+
+        mock_ctx.dry_run = False
+
+        with mock_ctx, pytest.raises(typer.Exit):
+            _apply_step(space_with({"silent": SilentMigration()}))
+
+        assert "✗ Migration silent failed: NotImplementedError\n" in _err(capsys)
 
     def test_setup_dev_applies_parent_migrations_before_child(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
@@ -311,8 +328,11 @@ class TestUpdateMigrations:
             space.post_update()
 
         err = _err(capsys)
+        assert "● unuse-old-tool  Remove old-tool from mise.toml\n" in err
         assert err.index("Remove old-tool from mise.toml") < err.index("mise unuse old-tool")
-        assert err.index("mise unuse old-tool") < err.index("would write oxfmt.config.ts")
+        written = re.search(r"oxfmt\.config\.ts +would write", err)
+        assert written is not None
+        assert err.index("mise unuse old-tool") < written.start()
         assert list(tmp_path.iterdir()) == []
 
     def test_post_update_skips_sync_without_managed_content_space(
@@ -337,7 +357,8 @@ class TestUpdateMigrations:
 
         assert exc_info.value.exit_code == 1
         err = _err(capsys)
-        assert "Migration fail failed: boom" in err
+        assert "✗ Migration fail failed: boom\n" in err
+        assert "│ boom" not in err
         assert "would write" not in err
 
     def test_post_update_is_hidden_from_help(self) -> None:

@@ -18,8 +18,9 @@ from bake.ui.run import run
 from bake.ui.run.main import _sigint_deferred
 from bake.ui.run.step_batch import StepBatch
 from bake.ui.run.waiting import Call, call_together, waiting
+from bake.utils._sigterm import SIGTERM_EXIT_CODE, sigterm_interrupts
 from bake.utils.settings import bake_settings
-from tests.utils.interrupt import interrupt_once_waiting
+from tests.utils.interrupt import interrupt_once_waiting, sigterm_bake_while_it_runs, wait_until
 
 COMMAND = "fnox get DB_PASSWORD"
 ERASE_LINE, SHOW_CURSOR = "\x1b[2K", "\x1b[?25h"
@@ -389,6 +390,39 @@ def test_a_second_ctrl_c_does_not_cut_the_kill_short(monkeypatch: pytest.MonkeyP
     assert codes[0] != 0
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.usefixtures("default_sigint", "terminal")
+def test_a_sigterm_after_a_ctrl_c_does_not_cut_the_kill_short(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    interrupt = interrupt_once_waiting(monkeypatch)
+    ready = tmp_path / "ready"
+    killpg = os.killpg
+
+    def killpg_then_sigterm(group: int, signum: int) -> None:
+        killpg(group, signum)
+        if signum == signal.SIGTERM:
+            signal.raise_signal(signal.SIGTERM)
+
+    monkeypatch.setattr(os, "killpg", killpg_then_sigterm)
+
+    def interrupt_when_ready() -> None:
+        assert wait_until(ready.exists)
+        interrupt()
+
+    def fetch() -> int:
+        threading.Thread(target=interrupt_when_ready, daemon=True).start()
+        script = ["sh", "-c", f"trap '' TERM; touch '{ready}'; sleep 5"]
+        return run(script, stream=False, capture_output=True, check=False, echo=False).returncode
+
+    call = Call("DB_PASSWORD", COMMAND, fetch)
+    with pytest.raises(SystemExit) as raised, sigterm_interrupts():
+        call_together([call], max_workers=1)
+
+    assert raised.value.code == SIGTERM_EXIT_CODE
+    assert call.future.result(timeout=20) == -signal.SIGKILL
+
+
 @pytest.mark.usefixtures("default_sigint")
 def test_a_ctrl_c_inside_the_handler_of_another_does_not_hang() -> None:
     inside: list[str] = []
@@ -444,3 +478,28 @@ def test_off_a_terminal_every_start_row_prints_before_the_first_call_ends(log: i
     rows = f"{MARKS.start} ONE   $ get ONE\n{MARKS.start} TWO   $ get TWO\n"
     assert strip_ansi(at_start[0]) == rows
     assert strip_ansi(log.getvalue()) == rows
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_sigterm_kills_the_commands_of_calls_made_together(tmp_path: Path) -> None:
+    body = (
+        "from bake.ui.run.waiting import Call, call_together\n"
+        "    fetch = lambda: run(COMMAND, stream=False, capture_output=True, check=False)\n"
+        "    call_together([Call('one', 'fetch', fetch)], max_workers=1)"
+    )
+
+    code, ended = sigterm_bake_while_it_runs(body, tmp_path)
+
+    assert (code, ended) == (143, [True, True])
+
+
+def test_no_line_of_a_row_is_a_live_command(
+    log: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    with pytest.raises(OSError), waiting("a\n::error::x", "rm ##[error]y"):
+        raise OSError
+
+    shown = strip_ansi(log.getvalue()).splitlines()
+    assert sum("::error::x" in line for line in shown) == 2
+    assert not [line for line in shown if line.lstrip().startswith("::") or "##[" in line]

@@ -27,7 +27,7 @@ from bake.steps.runner import (
     run_stepped_command,
 )
 from bake.steps.steps import ContextSpan, StepT
-from bake.ui.run.step import INTERRUPTED_EXIT_CODE
+from bake.ui.run.step import interrupted_exit_code
 from bake.utils.json_text import to_json_text
 from bake.utils.settings import (
     ENV__BAKE_CONCURRENCY_BUDGET,
@@ -168,7 +168,7 @@ class _ToolsSpace(_LintSpace):
         pass
 
     def _unsupported_platform(self) -> AbstractContextManager[None]:
-        console.echo(f"Detected platform: {self.ctx.platform}")
+        console.info(f"Detected platform: {self.ctx.platform}")
         self.ctx.summary.warning(
             f"Platform {self.ctx.platform!r} is not officially supported, "
             "so the platform phase runs as a dry run."
@@ -266,17 +266,16 @@ class _ToolsSpace(_LintSpace):
                 )
                 continue
             if self.ctx.dry_run:
-                console.echo(f"Would add {line} to {path}", highlight=False, markup=False)
+                console.info(f"Would add {line} to {path}", **console.VERBATIM)
                 file.relock()
                 continue
             file.add_line_and_relock()
             console.success(f"Added {line} to {path}", markup=False)
             if file.path == mise_config() and needs_trust_only_for_bake_settings(file.path):
-                console.echo(
+                console.text(
                     f"Run `mise trust` to use mise by hand here: it asks for trust now that "
                     f"{path} has [settings]",
-                    highlight=False,
-                    markup=False,
+                    stderr=False,
                 )
 
     def _get_install_commands(self) -> list[str]:
@@ -527,7 +526,7 @@ class _ToolsSpace(_LintSpace):
         if json:
             console.echo(to_json_text(tools, indent=2))
         else:
-            console.echo("\n".join(sorted(tools.keys())))
+            console.text("\n".join(sorted(tools.keys())), stderr=False)
 
     @command(help="Check that the development setup is complete")
     def check_setup_dev(
@@ -545,7 +544,12 @@ class _ToolsSpace(_LintSpace):
                 self.lint(all_tiers=True)
         if fast < 1:
             if "test" in type(self).__exclude_command_methods__:
-                console.info("Skipping tests: `test` is excluded")
+                console.row(
+                    "Testing",
+                    "`test` is excluded",
+                    status="skipped",
+                    state="skipped",
+                )
             else:
                 with self.ctx.step("Testing"):
                     self.test()
@@ -553,7 +557,9 @@ class _ToolsSpace(_LintSpace):
     def _report_opt_in_steps(self) -> None:
         for name, step in self._get_setup_dev_steps().items():
             if isinstance(step.run, OptIn):
-                console.info(f"{name}: {step.run.status()}", markup=False)
+                said = step.run.status()
+                status = "passed" if said == "ready" else "skipped"
+                console.row(name, said, status=status)
 
     @command(help="Upgrade all dependencies")
     @stepped_options(fail_fast=True)
@@ -631,7 +637,7 @@ class _ToolsSpace(_LintSpace):
                     command, interactive=True, env=env, check=False, echo=False
                 ).returncode
             except KeyboardInterrupt:
-                exit_code = INTERRUPTED_EXIT_CODE
+                exit_code = interrupted_exit_code()
                 result.interrupted = True
                 raise
             finally:

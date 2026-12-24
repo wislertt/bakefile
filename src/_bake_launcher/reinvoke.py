@@ -1,14 +1,77 @@
 import os
+import signal
 import subprocess
 import sys
-from collections.abc import Sequence
+import threading
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
+from types import FrameType
 from typing import NoReturn
 
-from _bake_launcher import lazy_imports, target_python, trace
+from _bake_launcher import inline, lazy_imports, target_python, trace
 from _bake_launcher.options import DEFAULT_FILE_NAME
 from _bake_launcher.target_python import CliModule
 from _bake_launcher.trace import ENV__BAKE_REINVOKED
+
+# what Windows reports for a process that Ctrl-C ended, STATUS_CONTROL_C_EXIT
+_ENDED_BY_CTRL_C = (-signal.SIGINT, 0xC000013A)
+
+# a target without bakefile gets the hint of _print_broken_env, not runpy's traceback
+_EXIT_WITHOUT_BAKE = (
+    "import importlib.util, sys\n"
+    "if importlib.util.find_spec('bake') is None:\n"
+    f"    sys.exit({lazy_imports.EXIT_BAKEFILE_NOT_LOADED})\n"
+)
+
+
+class _ChildSignals:
+    def __init__(self) -> None:
+        self.interrupted = False
+        self.terminated = False
+        self._child: subprocess.Popen[bytes] | None = None
+        self._stopped = False
+
+    def on_sigint(self, _signum: int, _frame: FrameType | None) -> None:
+        # not forwarded: at a terminal the child has it too, and a second one cuts its cleanup short
+        self.interrupted = True
+
+    def on_sigterm(self, _signum: int, _frame: FrameType | None) -> None:
+        self.terminated = True
+        self._stop_child()
+
+    def wait(self, child: "subprocess.Popen[bytes]") -> int:
+        self._child = child
+        # it arrived before there was a child to get it
+        interrupted_early = self.interrupted
+        if self.terminated or interrupted_early:
+            self._stop_child()
+        returncode = child.wait()
+        return -signal.SIGINT if interrupted_early else returncode
+
+    def _stop_child(self) -> None:
+        if self._child is not None and not self._stopped:
+            self._stopped = True
+            self._child.terminate()
+
+
+@contextmanager
+def _child_signals() -> Generator[_ChildSignals]:
+    signals = _ChildSignals()
+    previous = {}
+    if threading.current_thread() is threading.main_thread():
+        for signum, handler in (
+            (signal.SIGINT, signals.on_sigint),
+            (signal.SIGTERM, signals.on_sigterm),
+        ):
+            # an ignored signal (nohup, a shell's background job) stays ignored in the child
+            if signal.getsignal(signum) not in (signal.SIG_IGN, None):
+                previous[signum] = signal.signal(signum, handler)
+    try:
+        yield signals
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
 
 
 def run_cli(
@@ -24,16 +87,19 @@ def run_cli(
     # -P: keep cwd off sys.path so its packages can't shadow the bakefile's imports
     argv = [str(python), "-P", "-c", _bootstrap(), cli_module, *args]
     trace.subprocess_started(argv, "reinvoke")
-    try:
+    with _child_signals() as signals:
         # argv is the user's own bake arguments, re-run in the script env without a shell
-        return subprocess.run(argv, env=env, cwd=cwd).returncode  # NOSONAR
-    except KeyboardInterrupt as e:
-        raise SystemExit(130) from e
+        returncode = signals.wait(subprocess.Popen(argv, env=env, cwd=cwd))  # NOSONAR
+    if signals.terminated:
+        raise SystemExit(143)
+    if signals.interrupted:
+        raise SystemExit(130 if returncode in _ENDED_BY_CTRL_C else _user_exit_code(returncode))
+    return returncode
 
 
 def _bootstrap() -> str:
     # its own source, not an import: the target may have an older bakefile without this module
-    return Path(lazy_imports.__file__).read_text(encoding="utf-8")
+    return _EXIT_WITHOUT_BAKE + Path(lazy_imports.__file__).read_text(encoding="utf-8")
 
 
 def reinvoke(
@@ -78,6 +144,15 @@ def _user_exit_code(returncode: int) -> int:
 def _print_broken_env(python: Path, cli_module: CliModule, bakefile_path: Path | None) -> None:
     from bake.ui import console, style
 
+    if bakefile_path and bakefile_path.exists() and inline.read_inline(bakefile_path) is None:
+        console.error(
+            f"Re-invoked CLI failed: the project environment at {python} "
+            f"cannot import {cli_module}.\n"
+            f"Add {style.code('bakefile')} to the project's dependencies, or run "
+            f"{style.code('bakefile add-inline')} to give {bakefile_path.name} an inline header.\n"
+            "If the project already depends on it, delete the environment directory and retry."
+        )
+        return
     script_path = bakefile_path or DEFAULT_FILE_NAME
     console.error(
         f"Re-invoked CLI failed: the script environment at {python} is broken "

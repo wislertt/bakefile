@@ -1,27 +1,23 @@
 from rich.text import Text
 
 from bake import console, style
+from bake.ui.look import result_line
 
 
-def _styled_path(path: str) -> Text:
-    """Path as rich Text, final component colored — Text skips rich's
-    markup and number highlighter, which would mangle paths."""
-    parent, _, name = path.rpartition("/")
-    text = Text(parent + "/") if parent else Text()
-    text.append(name, style=style.BOLD_BLUE)
-    return text
-
-
-def _emit(items: list[tuple[str, str]]) -> None:
-    width = max(len(label) for label, _ in items)
+def _emit(items: list[tuple[str, str]], *, warned: bool = False) -> None:
+    width = max(len(path) for _, path in items)
     for label, path in items:
-        console.echo(Text(f"  {label.ljust(width)}  ") + _styled_path(path))
+        if warned:
+            row = result_line(path, status="warned", note=label, indent=2, name_width=width)
+        else:
+            row = result_line(path, 1, state=label, indent=2, name_width=width)
+        console.text(row, stderr=False)
 
 
 def _emit_remedies(items: list[tuple[str, str]]) -> None:
     width = max(len(label) for label, _ in items)
     for label, remedy in items:
-        console.echo(f"    {label.ljust(width + 1)} {style.code(remedy)}")
+        console.text(Text.assemble((f"    {label.ljust(width)}  ", "dim"), remedy), stderr=False)
 
 
 def _emit_report(
@@ -37,7 +33,7 @@ def _emit_report(
         if problems:
             console.echo("")
         console.warning(f"{len(warnings)} warning(s):")
-        _emit(warnings)
+        _emit(warnings, warned=True)
     if required or optional:
         console.echo("")
         console.echo(style.dim("remedies:"))

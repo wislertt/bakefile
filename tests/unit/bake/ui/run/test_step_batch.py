@@ -1,6 +1,7 @@
 import importlib
 import io
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -14,8 +15,10 @@ from bake.ui import console, run
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
 from bake.ui.run.batch import CliTask, ParallelCliTaskRunner
+from bake.ui.run.main import run_relayed
 from bake.ui.run.step import Window, current_step
 from bake.ui.run.step_batch import StepBatch
+from tests.utils.interrupt import sigterm_bake_while_it_runs
 
 step_module = importlib.import_module("bake.ui.run.step")
 step_batch_module = importlib.import_module("bake.ui.run.step_batch")
@@ -315,3 +318,69 @@ class TestStepBatch:
         assert running.exists()
         assert len(exit_codes) == 1
         assert exit_codes[0] != 0
+
+    @pytest.mark.usefixtures("err")
+    def test_ctrl_c_kills_a_relayed_command_in_a_parallel_step(self, tmp_path: Path) -> None:
+        running = tmp_path / "running"
+        script = f"import pathlib, time; pathlib.Path({str(running)!r}).touch(); time.sleep(10)"
+        exit_codes: list[int] = []
+
+        def in_step(batch: StepBatch) -> None:
+            with batch.step("row"):
+                command = [sys.executable, "-c", script]
+                exit_codes.append(run_relayed(command, on_first_output=lambda: None))
+
+        with pytest.raises(KeyboardInterrupt), StepBatch(["row"], collapse=True) as batch:
+            worker = threading.Thread(target=in_step, args=(batch,))
+            worker.start()
+            deadline = time.monotonic() + 30
+            while not running.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            raise KeyboardInterrupt
+        worker.join(timeout=30)
+
+        assert running.exists()
+        assert len(exit_codes) == 1
+        assert exit_codes[0] != 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_sigterm_kills_the_commands_of_a_step_batch(tmp_path: Path) -> None:
+    body = (
+        "import threading\n"
+        "    from bake.ui.run.step_batch import StepBatch\n"
+        "    def work(batch):\n"
+        "        with batch.step('one'):\n"
+        "            run(COMMAND, check=False)\n"
+        "    with StepBatch(['one'], collapse=True) as batch:\n"
+        "        worker = threading.Thread(target=work, args=(batch,))\n"
+        "        worker.start()\n"
+        "        worker.join()"
+    )
+
+    code, ended = sigterm_bake_while_it_runs(body, tmp_path)
+
+    assert (code, ended) == (143, [True, True])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX sleep")
+def test_commands_bake_may_not_signal_share_one_wait_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(step_batch_module, "_kill_all", lambda _procs: None)
+    procs = [subprocess.Popen(["sleep", "3"]) for _ in range(2)]
+
+    try:
+        started = time.monotonic()
+        with pytest.raises(KeyboardInterrupt), StepBatch(["a", "b"]) as batch:
+            for name, proc in zip(["a", "b"], procs, strict=True):
+                with batch.step(name):
+                    current_step_window().process_started(proc)
+            raise KeyboardInterrupt
+        seconds = time.monotonic() - started
+    finally:
+        for proc in procs:
+            proc.kill()
+            proc.wait()
+
+    assert seconds < 1.8

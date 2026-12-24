@@ -33,7 +33,7 @@ class TestClaudeMdLink:
     def test_dry_run_reports_the_link_and_creates_nothing(self, project: Path) -> None:
         result = _bake(project, "mc", "sync", "--dry-run")
 
-        assert "would link .claude/CLAUDE.md to AGENTS.md" in strip_ansi(result.output)
+        assert "● would link .claude/CLAUDE.md to AGENTS.md" in strip_ansi(result.output)
         assert not (project / ".claude").exists()
 
     def test_a_bakebook_that_drops_the_link_step_gets_no_link(self, project: Path) -> None:

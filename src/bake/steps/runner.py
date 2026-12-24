@@ -24,18 +24,22 @@ from bake.steps.steps import ContextSpan, Skip, Step, Steps, StepsError, StepT, 
 from bake.ui import console
 from bake.ui.look import (
     MARKS,
+    GutterLine,
     RowName,
     RowStatus,
-    format_duration,
+    counts_text,
+    defuse_commands,
+    print_lines,
     supports_unicode,
+    total_line,
 )
-from bake.ui.run.main import wait_interruptibly
+from bake.ui.run.main import _sigint_guard, wait_interruptibly
 from bake.ui.run.step import (
-    INTERRUPTED_EXIT_CODE,
     ROW_INDENT,
     Window,
     current_step,
     exit_code_of,
+    interrupted_exit_code,
     mark_step,
     step_depth,
 )
@@ -458,13 +462,14 @@ def _show_error(exc: Exception) -> None:
     step = current_step()
     for line in lines:
         if step is not None and step.window is not None:
-            step.window.wrote(line)
+            # the window's gutter lets a command out, so the line goes in already defused
+            step.window.wrote(defuse_commands(Text(line)).plain)
         else:
-            console.err.print(line, **console.VERBATIM)
+            print_lines(console.err, [GutterLine(line, gutter=True)])
 
 
 def _say_outside_the_row(message: str) -> None:
-    console.err.print(message, style=BLUE, **console.VERBATIM)
+    print_lines(console.err, [Text.assemble((MARKS.start, BLUE), " ", message)])
 
 
 def warning_output(output: str) -> list[str]:
@@ -594,7 +599,7 @@ def _run_one(
     try:
         code, status, output = _run_alone(ctx, item.name, item.step, width=width)
     except KeyboardInterrupt:
-        result.failed.append((item.name, INTERRUPTED_EXIT_CODE))
+        result.failed.append((item.name, interrupted_exit_code()))
         raise
     result.record(item.name, code, status, warning_output("\n".join(output)))
 
@@ -648,7 +653,7 @@ def _record_together(
         if name not in codes:
             result.skipped.append(name)
         elif (code := codes[name]) is None:
-            result.failed.append((name, INTERRUPTED_EXIT_CODE))
+            result.failed.append((name, interrupted_exit_code()))
         else:
             output = warning_output("\n".join(outputs.get(name, [])))
             result.record(name, code, statuses.get(name, "passed"), output)
@@ -668,8 +673,12 @@ def _run_together(
     names = [item.name for item in batch]
     codes_at_interrupt: dict[str, int | None] | None = None
     try:
-        with StepBatch(names, collapse=not ctx.show_output, name_width=name_width) as display:
+        with (
+            _sigint_guard() as once,
+            StepBatch(names, collapse=not ctx.show_output, name_width=name_width) as display,
+        ):
             try:
+                once.release()
                 for future in [executor.submit(together.work, display, item) for item in batch]:
                     wait_interruptibly(future.result)
             except KeyboardInterrupt:
@@ -731,7 +740,7 @@ class _PhaseLine:
         outer = current_step()
         # a step's window lines up its own rows; an open step indents them
         indent = 0 if outer is None or outer.window is not None else ROW_INDENT * step_depth()
-        console.echo(" " * indent + self.phase, stderr=True, style="dim", **console.VERBATIM)
+        console.text(Text(" " * indent + self.phase, style="dim"))
         self.shown = self.phase
 
 
@@ -861,18 +870,16 @@ def run_steps(
 
 
 def tally_message(command: str, result: StepsResult, *, name_warned: bool = False) -> str:
-    counts = [f"[green]{len(result.passed)} passed[/green]"]
-    if result.warned:
-        counts.append(f"[yellow]{len(result.warned)} warned[/yellow]")
-    if result.failed:
-        counts.append(f"[red]{len(result.failed)} failed[/red]")
-    if result.skipped:
-        counts.append(f"[yellow]{len(result.skipped)} skipped[/yellow]")
-    if result.not_run:
-        counts.append(f"[dim]{len(result.not_run)} not run[/dim]")
-    first = (
-        f"{escape(command)}  {', '.join(counts)}[dim] in {format_duration(result.seconds)}[/dim]"
+    counts = counts_text(
+        len(result.passed),
+        warned=len(result.warned),
+        failed=len(result.failed),
+        skipped=len(result.skipped),
+        not_run=len(result.not_run),
     )
+    total = total_line(command, counts, seconds=result.seconds)
+    # the summary prints the mark, or an annotation in its place
+    first = total[len(MARKS.ok) + 1 :].markup
     if result.interrupted:
         first += " (interrupted)"
     lines = [first]
@@ -881,7 +888,7 @@ def tally_message(command: str, result: StepsResult, *, name_warned: bool = Fals
             f"  [red]{MARKS.fail}[/red] [bold]{escape(name)}[/bold][dim] (exit {code})[/dim]"
         )
         lines += [
-            f"      [dim]{escape(_visible(line))}[/dim]"
+            f"    [dim]{MARKS.gutter}[/dim] {escape(_visible(line))}"
             for line in result.failed_output.get(name, ())
         ]
     if name_warned:
@@ -954,7 +961,7 @@ class SteppedPlan(Generic[StepT]):
         )
         if self.steps.tiers:
             table = Text("\n\n").join([_describe_tiers(self.steps.tiers, self.tiers or ()), table])
-        console.echo(table, soft_wrap=True, **console.VERBATIM)
+        console.text(table, stderr=False)
 
 
 def plan_stepped_or_exit(
@@ -995,7 +1002,7 @@ def run_stepped(
         stepped.show()
         return
     if not any(item.selected for item in stepped.planned):
-        console.info(f"Nothing to run: no step of {command} is selected.", **console.VERBATIM)
+        console.skip(f"Nothing to run: no step of {command} is selected.", **console.VERBATIM)
         return
     options = StepRunOptions(fail_fast=fail_fast, concurrency=concurrency)
     run_stepped_command(

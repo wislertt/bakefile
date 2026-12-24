@@ -1,12 +1,18 @@
+import contextlib
 import importlib.util
+import os
+import signal
+import subprocess
 import sys
 import sysconfig
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from _bake_launcher import reinvoke
 from tests.utils.startup_trace import (
+    CHILD_ENCODING,
     NO_ACTIVE_VENV,
     TracedRun,
     installed_command,
@@ -18,6 +24,10 @@ from tests.utils.startup_trace import (
 BOOTSTRAP = reinvoke._bootstrap()
 
 BAKEFILE = """\
+import signal
+import time
+from pathlib import Path
+
 from bake import Bakebook, console
 
 
@@ -31,7 +41,26 @@ bakebook = Book()
 @bakebook.command()
 def hello():
     console.echo("Hello launcher!")
+
+
+def _on_sigterm(*_):
+    raise KeyboardInterrupt
+
+
+@bakebook.command()
+def slow_cleanup(marker: Path):
+    signal.signal(signal.SIGTERM, _on_sigterm)
+    try:
+        print("slow_cleanup is ready", flush=True)
+        time.sleep(60)
+    finally:
+        time.sleep(1)
+        marker.touch()
 """
+
+posix_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="no reliable way to send Ctrl+C to a process group"
+)
 
 
 @pytest.fixture(scope="module")
@@ -96,6 +125,52 @@ def test_launcher_resolves_the_bakefile_in_the_first_process(
 
     assert resolved["bakefile"] == str(project / "bakefile.py")
     assert len(reinvoked.uv_python_finds) == 1
+
+
+def _exit_code_when_stopped(project: Path, marker: Path, stop: Callable[[int], None]) -> int:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("_BAKE_")}
+    process = subprocess.Popen(
+        [str(installed_command("bake")), "slow-cleanup", str(marker)],
+        cwd=project,
+        env={**env, **NO_ACTIVE_VENV},
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding=CHILD_ENCODING,
+        start_new_session=True,
+    )
+    assert process.stdout is not None
+    try:
+        assert process.stdout.readline() == "slow_cleanup is ready\n"
+        stop(process.pid)
+        return process.wait(timeout=30)
+    finally:
+        # the group outlives a launcher that left its child behind
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        process.stdout.close()
+
+
+@pytest.mark.usefixtures("default_sigint")
+@posix_only
+def test_ctrl_c_waits_for_the_task_to_clean_up(project: Path, tmp_path: Path) -> None:
+    marker = tmp_path / "cleaned-up"
+
+    code = _exit_code_when_stopped(project, marker, lambda pid: os.killpg(pid, signal.SIGINT))
+
+    assert code == 130
+    assert marker.exists()
+
+
+@pytest.mark.usefixtures("default_sigint")
+@posix_only
+def test_sigterm_to_the_launcher_stops_the_task_and_waits(project: Path, tmp_path: Path) -> None:
+    marker = tmp_path / "cleaned-up"
+
+    code = _exit_code_when_stopped(project, marker, lambda pid: os.kill(pid, signal.SIGTERM))
+
+    assert code == 143
+    assert marker.exists()
 
 
 def test_launcher_falls_back_to_bake_on_debug_verbosity(project: Path) -> None:

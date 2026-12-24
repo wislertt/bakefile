@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from bake.ui.look import MARKS
 from bake.utils.exceptions import BakebookError
 from bakelib import BaseFactory, BaseSpace, LocalMarkdownTrackerFactory
 from bakelib.factories.steering import SteeringRow
@@ -39,7 +40,8 @@ def test_a_bakebook_with_the_old_steering_rows_seam_fails_at_load(
 
     assert result.exit_code != 0
     output = " ".join((result.out + result.err).split())
-    assert f"BakebookError: {_error('MyBakebook')}" in output
+    failure = f"{MARKS.fail} BakebookError the bakebook did not load"
+    assert f"{failure} {MARKS.gutter} {_error('MyBakebook')}" in output
     assert "Traceback" not in output
 
 

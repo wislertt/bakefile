@@ -81,10 +81,10 @@ Under a dry run (`bake -n foreach update`), foreach still starts every SubBakebo
 Each SubBakebook is its own bake run, and it hands its [run summary](/concepts/context#run-summary) to the root instead of printing it. The root prints every SubBakebook's summary once, after the one-line count, in declared order, each part named by the SubBakebook's path. A stepped command's tally becomes a tally named by the path, with its failed and warned steps listed below it; a SubBakebook whose steps all passed and that reported nothing adds nothing. The roll-up changes no result: the result rows, the count and the exit code stay as they were. It runs when a SubBakebook fails and when Ctrl-C stops the run, with `-c 1`, `-v`, `--include` and `--exclude`, and under a dry run. A SubBakebook that exits non-zero with no failed step adds an error naming its path and exit code, so it never reads as a pass. A SubBakebook that hands nothing over (an older bake pinned in its inline metadata, or a process that died first) prints its own summary in its output, and adds nothing at the root. Inside a step (`self._foreach(...)` from a stepped command), the entries and errors still reach the summary, each named by its path and step, but no tally is added: the step's row is the result.
 
 ```
-1 passed, 1 failed in 2.4s
+✗ 1 passed, 1 failed  2.4s
   ✗ services/billing (exit 1)
 
-✗ services/billing: lint  1 passed, 1 warned, 1 failed in 2.1s
+✗ services/billing: lint  1 passed, 1 warned, 1 failed  2.1s
     ✗ mypy (exit 2)
     ! ty
   ! services/billing: ty: 2 issues
@@ -110,7 +110,7 @@ A failed SubBakebook prints its output at once, stdout and stderr merged in the 
   │ boom
 ✓ infra             2.1s
 
-2 passed, 1 failed in 2.4s
+✗ 2 passed, 1 failed  2.4s
   ✗ services/billing (exit 3)
 ```
 
@@ -148,7 +148,7 @@ $ ENV=d1 bake foreach deploy
 ✓ services/billing  3.2s
 ✓ libs/money        0.9s
 
-2 passed, 1 skipped in 3.2s
+✓ 2 passed, 1 skipped  3.2s
 ```
 
 - An entry without `envs` (`libs/*` here) runs for every Env.

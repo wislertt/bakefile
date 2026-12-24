@@ -1,3 +1,4 @@
+import importlib
 import json
 import sys
 from pathlib import Path
@@ -351,3 +352,38 @@ def test_bakefile_loads_the_bakebook_in_process_when_already_on_the_target_pytho
 
     assert code == 0
     assert out.strip() == "hi"
+
+
+@pytest.mark.parametrize("name", ["bake", "bakefile"])
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param("raise KeyboardInterrupt", SystemExit, id="ctrl-c"),
+        pytest.param(
+            "raise ImportError('lazy import of x') from KeyboardInterrupt()",
+            SystemExit,
+            id="ctrl-c in a lazy import",
+        ),
+        pytest.param("raise ImportError('x')", ImportError, id="a real import error"),
+    ],
+)
+def test_ctrl_c_while_importing_bake_in_process_exits_130(
+    name: str,
+    source: str,
+    expected: type[BaseException],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "main.py").write_text(source)
+    module = f"bake.cli.{name}.main"
+    package = importlib.import_module(f"bake.cli.{name}")
+    monkeypatch.delitem(sys.modules, module, raising=False)
+    monkeypatch.setattr(package, "__path__", [str(tmp_path)])
+
+    with pytest.raises(expected) as raised:
+        getattr(cli, f"_run_{name}")(None)
+
+    if expected is SystemExit:
+        assert getattr(raised.value, "code", None) == 130
+        # nothing is left for the interpreter to print
+        assert raised.value.__suppress_context__

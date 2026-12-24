@@ -21,6 +21,7 @@ from bake.bakebook.get import (
 from bake.bakebook.utils import parse_bake_log
 from bake.manage.find_python import is_standalone_bakefile
 from bake.ui import console
+from bake.ui.look import total_line
 from bake.ui.summary import RunSummary
 from bake.utils.constants import (
     DEFAULT_BAKE_LOG_PRETTY,
@@ -160,6 +161,12 @@ class BakefileObject:
             self._print_bakebook_error(e)
             raise SystemExit(1) from e
 
+    @staticmethod
+    def _print_load_failure(exc: BaseException) -> None:
+        failure = total_line(exc.__class__.__name__, "the bakebook did not load", 1)
+        console.text(failure)
+        console.details(str(exc))
+
     def _print_bakebook_error(self, e: BakebookError) -> None:
         exc_to_show = e.__cause__ if e.__cause__ else e
 
@@ -171,33 +178,37 @@ class BakefileObject:
             ImportError,
             ModuleNotFoundError,
         }:
-            console.err.print(f"[bold red]{exc_to_show.__class__.__name__}:[/bold red]", end=" ")
-            console.err.print(exc_to_show)
+            self._print_load_failure(exc_to_show)
             if isinstance(exc_to_show, ModuleNotFoundError) and self.is_standalone_bakefile:
-                console.err.print(
-                    "Check that the inline header lists the package, then run `bakefile lock`."
+                console.text(
+                    "Check that the inline header lists the package, then run `bakefile lock`.",
                 )
-            console.err.print(f"Searched in: {self.search_dir}\n")
+            console.text(f"Searched in: {self.search_dir}\n")
         elif self.bake_log_verbosity < 1:
-            console.err.print(f"[bold red]{exc_to_show.__class__.__name__}:[/bold red]", end=" ")
-            console.err.print(exc_to_show, markup=False)
-            console.err.print("Run with -v for the traceback.")
+            self._print_load_failure(exc_to_show)
+            console.text("Run with -v for the traceback.")
         else:
             # pre-3.15-lazy
             from rich.traceback import Traceback
 
-            console.err.print(
-                Traceback.from_exception(type(exc_to_show), exc_to_show, exc_to_show.__traceback__)
-            )
+            with console.guarded_stderr():
+                console.err.print(
+                    Traceback.from_exception(
+                        type(exc_to_show), exc_to_show, exc_to_show.__traceback__
+                    )
+                )
 
     def warn_if_no_bakebook(self):
         if self.bakebook is None:
             console.warning(f"Bakebook `{self.bakebook_name}` not found in `{self.file_name}`")
             if self.resolution is not None and not self.resolution.found:
-                console.echo(self.resolution.not_found_message(), markup=False, highlight=False)
+                console.text(self.resolution.not_found_message(), stderr=False)
             else:
-                console.echo(f"Searched in: {self.search_dir}")
-            console.echo("Run `bake -vvv <command>` for details if the bakefile failed to load.\n")
+                console.text(f"Searched in: {self.search_dir}", stderr=False)
+            console.text(
+                "Run `bake -vvv <command>` for details if the bakefile failed to load.\n",
+                stderr=False,
+            )
 
     def bootstrap_logging(self) -> None:
         bake_settings.bootstrap_bake_logging(

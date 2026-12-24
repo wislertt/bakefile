@@ -300,19 +300,20 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
             raise typer.Exit(1)
         named = [unit for unit in declared.split(",") if unit]
         own = sorted(require_valid_deploy_units(self._get_own_deploy_units()))
-        missing = [unit for unit in own if unit not in named]
-        for unit in missing:
+        for unit in own:
+            if unit in named:
+                console.row(unit, "declared by the root bakebook")
+                continue
+            # plain, since GitHub shows a style's ANSI codes in an annotation
             console.error(
-                f"Deploy unit {unit!r} is not declared by the root bakebook, "
-                f"which check-regressed-in reads (it declares: {', '.join(named) or 'none'}): "
+                f"{unit}  not declared by the root bakebook, "
+                "which check-regressed-in reads "
+                f"(it declares: {', '.join(named) or 'none'}): "
                 "add it to deploy_units= of this bakebook's SubBakebook entry",
-                markup=False,
+                **console.VERBATIM,
             )
-        if missing:
+        if not set(own) <= set(named):
             raise typer.Exit(1)
-        console.success(
-            f"The root bakebook declares this bakebook's Deploy units: {', '.join(own)}"
-        )
 
     def _with_deploy_event(
         self,

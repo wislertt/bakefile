@@ -1,10 +1,16 @@
 import errno
+import importlib
+import os
+import signal
+import sys
+import threading
 from unittest.mock import patch
 
 import pytest
 
 from bake._typer_compat import Abort, ClickException, Exit
 from bake.cli.common.exception_handler import typer_exception_handler
+from bake.utils._sigterm import SigtermInterrupt, sigterm_interrupts
 
 
 def _mock_exit_with_system_exit(code: int = 0) -> None:
@@ -156,3 +162,91 @@ class TestTyperExceptionHandlerMarkupModes:
                 raise exc
             if markup_mode is not None:
                 mock_rich.assert_called_once_with(exc)
+
+
+def _receive_sigterm(*_args: object) -> None:
+    handler = signal.getsignal(signal.SIGTERM)
+    assert callable(handler)
+    handler(signal.SIGTERM, None)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+class TestSigterm:
+    @pytest.mark.parametrize("cli", ["bake", "bakefile"])
+    def test_each_cli_exits_143_and_restores_the_handler(
+        self, cli: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cli_main = importlib.import_module(f"bake.cli.{cli}.main")
+        monkeypatch.setattr(cli_main, "load_bakefile_object", _receive_sigterm)
+        before = signal.getsignal(signal.SIGTERM)
+
+        with pytest.raises(SystemExit) as exc_info:
+            cli_main.main()
+
+        assert exc_info.value.code == 143
+        assert signal.getsignal(signal.SIGTERM) is before
+
+    def test_exits_143_after_typer_turned_the_interrupt_into_130(self) -> None:
+        with (
+            pytest.raises(SystemExit) as exc_info,
+            sigterm_interrupts(),
+            typer_exception_handler(standalone_mode=True, rich_markup_mode=None),
+        ):
+            _receive_sigterm()
+
+        assert exc_info.value.code == 143
+
+    def test_a_second_sigterm_is_ignored(self) -> None:
+        with pytest.raises(SystemExit), sigterm_interrupts():
+            with pytest.raises(SigtermInterrupt):
+                _receive_sigterm()
+            _receive_sigterm()
+
+    def test_ctrl_c_still_exits_130(self) -> None:
+        with (
+            pytest.raises(SystemExit) as exc_info,
+            sigterm_interrupts(),
+            typer_exception_handler(standalone_mode=True, rich_markup_mode=None),
+        ):
+            raise KeyboardInterrupt
+
+        assert exc_info.value.code == 130
+
+    @pytest.mark.parametrize("current", [signal.SIG_IGN, None], ids=["ignored", "not python's"])
+    def test_a_sigterm_bake_must_not_touch_keeps_its_handler(
+        self, current: signal.Handlers | None
+    ) -> None:
+        with (
+            patch("bake.utils._sigterm.signal.getsignal", return_value=current),
+            patch("bake.utils._sigterm.signal.signal") as install,
+            sigterm_interrupts(),
+        ):
+            pass
+
+        install.assert_not_called()
+
+    def test_a_forked_child_gets_the_handler_from_before_bake(self) -> None:
+        received: list[int] = []
+        before = signal.signal(signal.SIGTERM, lambda signum, _frame: received.append(signum))
+        try:
+            with sigterm_interrupts(), patch("os.getpid", return_value=os.getpid() + 1):
+                signal.raise_signal(signal.SIGTERM)
+                signal.raise_signal(signal.SIGTERM)
+        finally:
+            signal.signal(signal.SIGTERM, before)
+
+        assert received == [signal.SIGTERM, signal.SIGTERM]
+
+    def test_off_the_main_thread_no_handler_is_installed(self) -> None:
+        before = signal.getsignal(signal.SIGTERM)
+        inside: list[object] = []
+
+        def enter() -> None:
+            with sigterm_interrupts():
+                inside.append(signal.getsignal(signal.SIGTERM))
+
+        thread = threading.Thread(target=enter)
+        thread.start()
+        thread.join()
+
+        assert inside == [before]

@@ -17,5 +17,5 @@ def test_dim_wraps_with_dim_markup() -> None:
     assert style.dim("secondary") == "[dim]secondary[/dim]"
 
 
-def test_code_wraps_in_backticks_with_cyan() -> None:
-    assert style.code("bake test") == "`[cyan]bake test[/cyan]`"
+def test_code_wraps_in_backticks_without_colour() -> None:
+    assert style.code("bake test") == "`bake test`"

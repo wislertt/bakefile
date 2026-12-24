@@ -9,9 +9,10 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
+from unittest.mock import Mock
 
 import pytest
 import typer
@@ -28,6 +29,7 @@ from bake.ui.run.batch import (
 )
 from bake.ui.run.display import BatchDisplay, Entry, EntryStarted
 from bake.ui.run.step_batch import StepBatch
+from tests.utils.interrupt import SecondCtrlC, sigterm_bake_while_it_runs, wait_until
 
 # Import the module (not the re-exported classes) so monkeypatch can patch its globals.
 rc = importlib.import_module("bake.ui.run.batch")
@@ -112,12 +114,28 @@ def kill_with(monkeypatch: pytest.MonkeyPatch, kill: object) -> None:
     monkeypatch.setattr(step_batch_module, "_kill_process_tree", kill)
 
 
-class _SpyExecutor(ThreadPoolExecutor):
-    _captured_max_workers: int | None = None
+def worker_counts(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    counts: list[int] = []
+    start_workers = rc._start_workers
 
-    def __init__(self, max_workers=None):
-        type(self)._captured_max_workers = max_workers
-        super().__init__(max_workers=max_workers)
+    def _start_workers(count: int, *args: Any) -> None:
+        counts.append(count)
+        start_workers(count, *args)
+
+    monkeypatch.setattr(rc, "_start_workers", _start_workers)
+    return counts
+
+
+def test_a_task_cancelled_before_a_worker_picks_it_up_never_runs() -> None:
+    ran: list[str] = []
+    futures: list[Future[None]] = [Future(), Future()]
+    assert futures[0].cancel()
+
+    # one worker takes the tasks in order, so it has passed the cancelled one when b ends
+    rc._start_workers(1, lambda _, t: ran.append(t.name), [task("a"), task("b")], futures)
+    futures[1].result(timeout=30)
+
+    assert ran == ["b"]
 
 
 class TestParallelResultLines:
@@ -306,7 +324,7 @@ class TestParallelSummary:
 
         lines = printed(capsys)
         assert lines[-2] == ""
-        assert re.fullmatch(rf"2 passed in {TIME}", lines[-1])
+        assert re.fullmatch(rf"✓ 2 passed  {TIME}", lines[-1])
 
     def test_lists_only_failed_names_with_exit_codes(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
@@ -318,7 +336,7 @@ class TestParallelSummary:
 
         assert exc.value.exit_code == 1
         lines = printed(capsys)
-        assert re.fullmatch(rf"1 passed, 2 failed in {TIME}", lines[-3])
+        assert re.fullmatch(rf"✗ 1 passed, 2 failed  {TIME}", lines[-3])
         assert lines[-2:] == ["  ✗ b (exit 2)", "  ✗ c (exit 5)"]
 
     def test_show_summary_false_drops_it_and_still_exits_1(
@@ -344,7 +362,7 @@ class TestParallelSummary:
             ParallelCliTaskRunner(tasks, max_workers=1).run()
 
         lines = printed(capsys)
-        assert re.fullmatch(rf"2 passed, 1 failed in {TIME}", lines[-2])
+        assert re.fullmatch(rf"✗ 2 passed, 1 failed  {TIME}", lines[-2])
         assert lines[-1] == "  ✗ dup (exit 2)"
 
 
@@ -362,7 +380,7 @@ class TestParallelFailFast:
 
         assert [c["cmd"] for c in calls] == [["a"]]
         *_, tally, failed, second, third = printed(capsys)
-        assert re.fullmatch(rf"0 passed, 1 failed, 2 skipped in {TIME}", tally)
+        assert re.fullmatch(rf"✗ 0 passed, 1 failed, 2 skipped  {TIME}", tally)
         assert [failed, second, third] == [
             "  ✗ a (exit 1)",
             "  - b (not started)",
@@ -400,7 +418,7 @@ class TestSkippedTask:
         assert sorted(c["cmd"][0] for c in [*captured, *streamed]) == ["a", "c"]
         lines = printed(capsys)
         assert any(re.fullmatch(rf"- bb  skipped \(no Env d1\)  {TIME}", line) for line in lines)
-        assert re.fullmatch(rf"2 passed, 1 skipped in {TIME}", lines[-1])
+        assert re.fullmatch(rf"✓ 2 passed, 1 skipped  {TIME}", lines[-1])
 
     @pytest.mark.parametrize(
         "make",
@@ -425,7 +443,7 @@ class TestSkippedTask:
 
         make(tasks).run()
 
-        rows = [line.split()[1] for line in printed(capsys) if line[:1] in ("-", "✓")]
+        rows = [line.split()[1] for line in printed(capsys)[:-1] if line[:1] in ("-", "✓")]
         assert rows == ["s1", "a", "s2", "c", "s3"]
 
     def test_one_at_a_time_after_a_fail_fast_stop_it_still_shows_its_reason(
@@ -439,7 +457,7 @@ class TestSkippedTask:
 
         lines = printed(capsys)
         assert re.fullmatch(rf"- cc  skipped \(no Env d1\)  {TIME}", lines[1])
-        assert re.fullmatch(rf"0 passed, 1 failed, 2 skipped in {TIME}", lines[-3])
+        assert re.fullmatch(rf"✗ 0 passed, 1 failed, 2 skipped  {TIME}", lines[-3])
         assert lines[-2:] == ["  ✗ a (exit 1)", "  - b (not started)"]
 
     def test_dry_run_shows_it_as_skipped_in_its_declared_place(
@@ -483,27 +501,27 @@ class TestParallelRun:
     def test_empty_batch_passes(self, capsys: pytest.CaptureFixture) -> None:
         ParallelCliTaskRunner([]).run()
 
-        assert re.fullmatch(rf"0 passed in {TIME}", printed(capsys)[-1])
+        assert re.fullmatch(rf"✓ 0 passed  {TIME}", printed(capsys)[-1])
 
     def test_default_max_workers_clamped_to_task_count(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         fake_commands(monkeypatch)
-        monkeypatch.setattr(rc, "ThreadPoolExecutor", _SpyExecutor)
+        counts = worker_counts(monkeypatch)
 
         ParallelCliTaskRunner([task("a"), task("b")]).run()
 
-        assert _SpyExecutor._captured_max_workers == 2
+        assert counts == [2]
 
     def test_explicit_max_workers_clamped_to_task_count(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         fake_commands(monkeypatch)
-        monkeypatch.setattr(rc, "ThreadPoolExecutor", _SpyExecutor)
+        counts = worker_counts(monkeypatch)
 
         ParallelCliTaskRunner([task("a"), task("b"), task("c")], max_workers=10).run()
 
-        assert _SpyExecutor._captured_max_workers == 3
+        assert counts == [3]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGINT to self is POSIX only")
@@ -513,7 +531,7 @@ class TestParallelCtrlC:
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
         killed = threading.Event()
-        child = object()
+        child = Mock()
         kill_with(monkeypatch, lambda proc: proc is child and killed.set())
 
         def _run_lines(_cmd, *, on_line, on_start, **_):
@@ -536,7 +554,7 @@ class TestParallelCtrlC:
     def test_entry_that_starts_after_the_interrupt_is_killed_and_prints_nothing(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
-        first, late = object(), object()
+        first, late = Mock(), Mock()
         first_killed, late_killed, late_done = (
             threading.Event(),
             threading.Event(),
@@ -687,7 +705,7 @@ class TestSequentialCaptured:
         assert re.fullmatch(rf"  ✓ a       {TIME}", lines[1])
         assert re.fullmatch(rf"  ✗ b       exit 1  {TIME}", lines[2])
         assert lines[3] == "  │ from b"
-        assert re.fullmatch(rf"1 passed, 1 failed in {TIME}", lines[5])
+        assert re.fullmatch(rf"✗ 1 passed, 1 failed  {TIME}", lines[5])
         assert re.fullmatch(rf"✗ examples  exit 1  {TIME}", lines[-1])
 
     @pytest.mark.usefixtures("default_sigint")
@@ -722,10 +740,207 @@ class TestSequentialCaptured:
         assert late_done.wait(5)
         assert printed(capsys) == []
 
+    def test_ctrl_c_in_a_parallel_step_ends_the_running_entry_and_starts_no_other(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        running, second = tmp_path / "running", tmp_path / "second"
+        procs: list[subprocess.Popen[bytes]] = []
+        raised: list[BaseException] = []
+
+        def _run_lines(cmd, *, on_start, **kwargs):
+            def recorded(proc: subprocess.Popen[bytes]) -> None:
+                procs.append(proc)
+                on_start(proc)
+
+            return main_module.run_lines(cmd, on_start=recorded, **kwargs)
+
+        monkeypatch.setattr(rc, "run_lines", _run_lines)
+        wait = f"import pathlib, time; pathlib.Path({str(running)!r}).touch(); time.sleep(15)"
+        touch = f"import pathlib; pathlib.Path({str(second)!r}).touch()"
+        runner_tasks = [
+            CliTask("first", [sys.executable, "-c", wait]),
+            CliTask("second", [sys.executable, "-c", touch]),
+        ]
+
+        def in_step(batch: StepBatch) -> None:
+            with batch.step("outer"):
+                try:
+                    SequentialCliTaskRunner(runner_tasks, stream=False).run()
+                except KeyboardInterrupt as exc:
+                    raised.append(exc)
+
+        with pytest.raises(KeyboardInterrupt), StepBatch(["outer"]) as batch:
+            worker = threading.Thread(target=in_step, args=(batch,))
+            worker.start()
+            deadline = time.monotonic() + 10
+            while not running.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            raise KeyboardInterrupt
+        worker.join(timeout=10)
+
+        assert running.exists()
+        assert not worker.is_alive()
+        assert len(raised) == 1
+        assert [proc.poll() is not None for proc in procs] == [True]
+        assert not second.exists()
+        assert printed(capsys) == []
+
     @pytest.mark.parametrize("flag", ["show_fail_output", "show_success_output"])
     def test_output_flags_need_stream_false(self, flag: str) -> None:
         with pytest.raises(ValueError, match="stream=False"):
             SequentialCliTaskRunner([task("a")], **{flag: True})
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize(
+    ("runner_cls", "options"),
+    [
+        pytest.param(ParallelCliTaskRunner, {}, id="parallel"),
+        pytest.param(SequentialCliTaskRunner, {"stream": False}, id="captured"),
+    ],
+)
+def test_a_second_ctrl_c_at_any_point_after_the_first_cannot_skip_the_kill(
+    runner_cls: type[CliTaskRunner], options: dict[str, bool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    count = 2 if runner_cls is ParallelCliTaskRunner else 1
+    interrupts = SecondCtrlC(monkeypatch, rc, count)
+
+    def _run_lines(cmd, *, on_start, **kwargs):
+        def started(proc: subprocess.Popen[bytes]) -> None:
+            on_start(proc)
+            interrupts.started(proc)
+
+        return main_module.run_lines(cmd, on_start=started, **kwargs)
+
+    monkeypatch.setattr(rc, "run_lines", _run_lines)
+    tasks = [CliTask(str(index), ["sleep", "20"]) for index in range(count)]
+
+    interrupts.check(lambda: runner_cls(tasks, **options).run())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize(
+    ("live_is", "ctrl_c", "raises"),
+    [
+        ("running", False, FileNotFoundError),
+        ("starting", False, FileNotFoundError),
+        ("running", True, KeyboardInterrupt),
+    ],
+)
+def test_a_command_that_cannot_start_ends_the_others_before_the_run_raises(
+    live_is: str, ctrl_c: bool, raises: type[BaseException], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    procs: list[subprocess.Popen[bytes]] = []
+    started, registered = threading.Event(), threading.Event()
+    kill_all = step_batch_module._kill_all
+
+    def _kill_all(running: list[subprocess.Popen[bytes]]) -> None:
+        if ctrl_c:
+            signal.raise_signal(signal.SIGINT)
+        kill_all(running)
+
+    def _run_lines(cmd, *, on_start, **kwargs):
+        row = step_batch_module.current_step()
+        assert row is not None
+        window = row.window
+        assert window is not None
+
+        def on_started(proc: subprocess.Popen[bytes]) -> None:
+            procs.append(proc)
+            started.set()
+            if live_is == "starting":
+                wait_until(lambda: window.interrupted, timeout=5)
+            on_start(proc)
+            registered.set()
+
+        if cmd == ["no-such-cmd"]:
+            assert (started if live_is == "starting" else registered).wait(timeout=20)
+        return main_module.run_lines(cmd, on_start=on_started, **kwargs)
+
+    monkeypatch.setattr(step_batch_module, "_kill_all", _kill_all)
+    monkeypatch.setattr(rc, "run_lines", _run_lines)
+    tasks = [CliTask("bad", ["no-such-cmd"]), CliTask("live", ["sleep", "20"])]
+
+    try:
+        with pytest.raises(raises):
+            ParallelCliTaskRunner(tasks, max_workers=2).run()
+        returncodes = [proc.returncode for proc in procs]
+    finally:
+        for proc in procs:
+            proc.kill()
+            proc.wait()
+
+    assert returncodes == [-signal.SIGTERM]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_a_helper_that_holds_the_output_delays_neither_the_error_nor_the_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready = tmp_path / "ready"
+    procs: list[subprocess.Popen[bytes]] = []
+
+    def _run_lines(cmd, *, on_start, **kwargs):
+        def on_started(proc: subprocess.Popen[bytes]) -> None:
+            procs.append(proc)
+            on_start(proc)
+
+        if cmd == ["no-such-cmd"]:
+            wait_until(ready.exists, timeout=5)
+        return main_module.run_lines(cmd, on_start=on_started, **kwargs)
+
+    monkeypatch.setattr(rc, "run_lines", _run_lines)
+    helper = f"(trap '' TERM; touch '{ready}'; exec sleep 3) & wait"
+    tasks = [CliTask("bad", ["no-such-cmd"]), CliTask("live", ["sh", "-c", helper])]
+    threads = set(threading.enumerate())
+
+    try:
+        started = time.monotonic()
+        with pytest.raises(FileNotFoundError):
+            ParallelCliTaskRunner(tasks, max_workers=2).run()
+        seconds = time.monotonic() - started
+        joined_at_exit = [t for t in set(threading.enumerate()) - threads if not t.daemon]
+    finally:
+        for proc in procs:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
+
+    assert seconds < 1.9
+    assert joined_at_exit == []
+
+
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+def test_the_kill_of_a_command_still_starting_may_outlast_the_wait_limit(
+    error: type[BaseException], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    starting, killed = threading.Event(), threading.Event()
+
+    def _kill(_proc: object) -> None:
+        time.sleep(0.5)
+        killed.set()
+
+    def _run_lines(cmd, *, on_start, **_):
+        row = step_batch_module.current_step()
+        assert row is not None and row.window is not None
+        window = row.window
+        if cmd == ["bad"]:
+            starting.wait(5)
+            raise error  # NOSONAR raising an exception class is valid
+        starting.set()
+        wait_until(lambda: window.interrupted, timeout=5)
+        on_start(Mock())
+        return -15
+
+    monkeypatch.setattr(step_batch_module, "_WAIT_LIMIT", 0.2)
+    kill_with(monkeypatch, _kill)
+    monkeypatch.setattr(rc, "run_lines", _run_lines)
+
+    with pytest.raises(error):
+        ParallelCliTaskRunner([task("bad"), task("late")], max_workers=2).run()
+
+    assert killed.is_set()
 
 
 class TestDryRun:
@@ -815,7 +1030,7 @@ class TestSequential:
 
         assert exc.value.exit_code == 1
         lines = printed(capsys)
-        assert re.fullmatch(rf"1 passed, 1 failed in {TIME}", lines[-2])
+        assert re.fullmatch(rf"✗ 1 passed, 1 failed  {TIME}", lines[-2])
         assert lines[-1] == "  ✗ b (exit 1)"
 
     def test_entries_sharing_a_name_are_counted_apart(
@@ -828,7 +1043,7 @@ class TestSequential:
             SequentialCliTaskRunner(tasks).run()
 
         lines = printed(capsys)
-        assert re.fullmatch(rf"2 passed, 1 failed in {TIME}", lines[-2])
+        assert re.fullmatch(rf"✗ 2 passed, 1 failed  {TIME}", lines[-2])
         assert lines[-1] == "  ✗ dup (exit 1)"
 
     def test_fail_fast_starts_no_task_after_a_failure(
@@ -859,7 +1074,7 @@ class TestSequential:
             SequentialCliTaskRunner([task("boom")], show_summary=False).run()
 
         assert exc.value.exit_code == 1
-        assert "failed in" not in "\n".join(printed(capsys))
+        assert "1 failed" not in "\n".join(printed(capsys))
 
 
 def fake_relayed(monkeypatch: pytest.MonkeyPatch, outputs: dict[str, tuple[bool, int]]) -> list:
@@ -1030,7 +1245,7 @@ class TestSequentialCollapse:
         assert re.fullmatch(rf"✓ a  {TIME}", lines[0])
         assert re.fullmatch(rf"✗ b  exit 3  {TIME}", lines[1])
         assert lines[2:4] == ["  │ out", "  │ boom"]
-        assert lines[4].startswith("1 passed, 1 failed")
+        assert lines[4].startswith("✗ 1 passed, 1 failed  ")
 
     def test_window_shows_the_entry_output_while_it_runs(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1133,3 +1348,15 @@ class TestGitHubActions:
             ["✓", "b"],
         ]
         assert lines[5] == "::endgroup::"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_sigterm_kills_the_commands_of_a_parallel_batch(tmp_path: Path) -> None:
+    body = (
+        "from bake.ui.run.batch import CliTask, ParallelCliTaskRunner\n"
+        "    ParallelCliTaskRunner([CliTask('one', COMMAND)]).run()"
+    )
+
+    code, ended = sigterm_bake_while_it_runs(body, tmp_path)
+
+    assert (code, ended) == (143, [True, True])

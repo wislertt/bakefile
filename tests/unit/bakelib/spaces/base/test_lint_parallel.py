@@ -1,6 +1,8 @@
 import _thread
 import io
 import os
+import signal
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -14,6 +16,7 @@ from bake import Context, console
 from bake.steps.steps import StepFunction
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
+from bake.utils._sigterm import sigterm_interrupts
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, bake_settings
 from bakelib import BaseSpace, LintStep, LintSteps
 from tests.utils.stepped import (
@@ -96,7 +99,7 @@ def test_lint_runs_neighbouring_parallel_steps_at_the_same_time(real_ctx: Contex
     with real_ctx:
         _space({"check-a": _check(meet), "check-b": _check(meet)}).lint(concurrency=2)
 
-    assert _tally(real_ctx)[0].startswith("lint  2 passed in ")
+    assert _tally(real_ctx)[0].startswith("lint  2 passed  ")
 
 
 def test_lint_concurrency_1_runs_parallel_steps_one_at_a_time(real_ctx: Context) -> None:
@@ -115,7 +118,7 @@ def test_lint_concurrency_n_runs_at_most_n_steps_at_once(real_ctx: Context) -> N
         _space(steps).lint(concurrency=2)
 
     assert timeline.most_at_once == 2
-    assert _tally(real_ctx)[0].startswith("lint  5 passed in ")
+    assert _tally(real_ctx)[0].startswith("lint  5 passed  ")
 
 
 @pytest.mark.parametrize(("cpus", "most_at_once"), [(3, 3), (1, 1), (8, 4)])
@@ -165,7 +168,7 @@ def test_lint_runs_a_step_that_is_not_parallel_alone_between_its_parallel_neighb
 
     assert timeline.events[4:6] == ["barrier starts", "barrier ends"]
     assert {event.split()[0] for event in timeline.events[:4]} == {"before-a", "before-b"}
-    assert _tally(real_ctx)[0].startswith("lint  5 passed in ")
+    assert _tally(real_ctx)[0].startswith("lint  5 passed  ")
 
 
 def test_lint_runs_parallel_steps_of_two_phases_one_phase_after_the_other(
@@ -194,7 +197,7 @@ def test_lint_runs_parallel_steps_with_one_machine_lock_one_at_a_time(real_ctx: 
         _space(steps).lint(concurrency=2)
 
     assert timeline.most_at_once == 1
-    assert _tally(real_ctx)[0].startswith("lint  2 passed in ")
+    assert _tally(real_ctx)[0].startswith("lint  2 passed  ")
 
 
 def test_lint_gives_a_step_on_a_worker_thread_the_command_context(real_ctx: Context) -> None:
@@ -237,7 +240,7 @@ def test_lint_fail_fast_lets_the_running_steps_of_a_batch_finish_and_starts_no_n
 
     assert timeline.events == ["slow starts", "slow ends"]
     first, *rest = _tally(real_ctx)
-    assert first.startswith("lint  1 passed, 1 failed, 2 skipped in ")
+    assert first.startswith("lint  1 passed, 1 failed, 2 skipped  ")
     assert rest == ["  ✗ fails (exit 3)"]
 
 
@@ -253,7 +256,7 @@ def test_lint_fail_fast_one_at_a_time_skips_the_rest_of_the_batch(real_ctx: Cont
 
     assert timeline.events == []
     first, *rest = _tally(real_ctx)
-    assert first.startswith("lint  0 passed, 1 failed, 2 skipped in ")
+    assert first.startswith("lint  0 passed, 1 failed, 2 skipped  ")
     assert rest == ["  ✗ fails (exit 3)"]
 
 
@@ -270,7 +273,7 @@ def test_lint_keeps_going_in_a_batch_and_lists_the_failed_steps_in_plan_order(
 
     assert exc_info.value.exit_code == 1
     first, *rest = _tally(real_ctx)
-    assert first.startswith("lint  1 passed, 2 failed in ")
+    assert first.startswith("lint  1 passed, 2 failed  ")
     assert rest == ["  ✗ fails-late (exit 3)", "  ✗ fails-early (exit 2)"]
 
 
@@ -377,7 +380,7 @@ def test_lint_keeps_success_and_info_in_the_row_and_prints_warning_and_error_loo
     failed_at = next(i for i, line in enumerate(lines) if line.startswith("✗ fails "))
     assert [line.strip() for line in lines[failed_at + 1 : failed_at + 3]] == [
         "│ ✓ failing success",
-        "│ failing info",
+        "│ ● failing info",
     ]
     assert max(lines.index("! passing warning"), lines.index("✗ passing error")) < next(
         i for i, line in enumerate(lines) if line.startswith("✓ passes")
@@ -444,9 +447,37 @@ def test_lint_ctrl_c_in_a_batch_ends_its_commands_and_adds_an_interrupted_tally(
 
     assert time.monotonic() - t0 < 10
     first, *rest = _tally(real_ctx)
-    assert first.startswith("lint  0 passed, 2 failed, 1 skipped in ")
+    assert first.startswith("lint  0 passed, 2 failed, 1 skipped  ")
     assert first.endswith(" (interrupted)")
     assert rest == ["  ✗ interrupts (exit 130)", "  ✗ sleeps (exit 130)"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_lint_sigterm_in_a_batch_shows_its_exit_code_for_each_running_step(
+    real_ctx: Context, capfd: pytest.CaptureFixture[str]
+) -> None:
+    _ = capfd
+    both_run = _meeting(2)
+
+    class Space(BaseSpace):
+        def _get_lint_steps(self, **_: object) -> LintSteps:
+            def terminate() -> None:
+                both_run()
+                os.kill(os.getpid(), signal.SIGTERM)
+                self.ctx.run("sleep 30")
+
+            def sleep() -> None:
+                both_run()
+                self.ctx.run("sleep 30")
+
+            return lint_steps({"terminates": _check(terminate), "sleeps": _check(sleep)})
+
+    with pytest.raises(SystemExit) as exc_info, sigterm_interrupts(), real_ctx:
+        Space().lint(concurrency=2)
+
+    assert exc_info.value.code == 143
+    _, *rest = _tally(real_ctx)
+    assert rest == ["  ✗ terminates (exit 143)", "  ✗ sleeps (exit 143)"]
 
 
 def test_lint_cli_takes_concurrency_and_plans_the_same_order_with_it(real_ctx: Context) -> None:

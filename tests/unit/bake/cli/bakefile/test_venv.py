@@ -1,10 +1,15 @@
 from pathlib import Path
+from unittest.mock import MagicMock
 
+import pytest
+
+from bake.cli.bakefile import venv as venv_mod
 from bake.ui import run_uv
+from bake.ui.look import MARKS
 from bake.utils.constants import CMD_BAKEFILE, DEFAULT_FILE_NAME
 from bake.utils.exceptions import PythonNotFoundError
 from tests.conftest import RunCli
-from tests.utils.cli import get_error_label
+from tests.utils.cli import get_error_label, record_live_terminal, shows_spinner
 
 
 def test_venv_creates_symlink_for_pep723(
@@ -22,7 +27,7 @@ def test_venv_creates_symlink_for_pep723(
     venv_path = empty_project_folder / ".venv"
     assert result.exit_code == 0
     assert venv_path.is_symlink()
-    assert "Linked .venv ->" in result.err
+    assert f"{MARKS.ok} .venv  linked to " in result.err
 
 
 def test_venv_fails_when_venv_directory_exists(
@@ -85,7 +90,7 @@ def test_venv_force_overwrites_symlink(
 
     assert result.exit_code == 0
     assert venv_path.is_symlink()
-    assert "Linked .venv ->" in result.err
+    assert f"{MARKS.ok} .venv  linked to " in result.err
 
 
 def test_venv_force_does_not_remove_real_directory(
@@ -119,7 +124,7 @@ def test_venv_runs_sync_for_pyproject(
     venv_path = uv_project_folder_without_dep / ".venv"
     assert result.exit_code == 0
     assert venv_path.exists()
-    assert ".venv created at" in result.err
+    assert f"{MARKS.ok} .venv  ready at {venv_path}" in result.err
 
 
 def test_venv_fails_when_no_bakefile(
@@ -149,3 +154,21 @@ def test_venv_fails_when_python_not_found(
     assert result.exit_code == 1
     assert get_error_label() in result.err
     assert "no python" in result.err
+
+
+def test_venv_shows_a_spinner_while_it_waits_on_uv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = MagicMock()
+    ctx.obj.bakefile_path = tmp_path / DEFAULT_FILE_NAME
+    ctx.obj.bakefile_path.touch()
+    env_dir = tmp_path / "env"
+    env_dir.mkdir()
+    monkeypatch.setattr(venv_mod, "is_standalone_bakefile", lambda _: True)
+    monkeypatch.setattr(venv_mod, "find_python_path", lambda _: env_dir / "bin" / "python")
+    shown = record_live_terminal(monkeypatch)
+
+    venv_mod.venv(ctx, force=False)
+
+    assert shows_spinner(shown.getvalue(), ".venv")
+    assert shown.getvalue().count(f"{MARKS.ok} ") == 1

@@ -5,12 +5,16 @@ import typer
 from bake.cli.common.context import Context
 from bake.manage.find_python import find_python_path, is_standalone_bakefile
 from bake.ui import console, run_uv
+from bake.ui.run.waiting import waiting
 from bake.utils.exceptions import PythonNotFoundError
+
+_VENV = ".venv"
 
 
 def _resolve_python_env(bakefile_path) -> Path:
     try:
-        python_path = find_python_path(bakefile_path)
+        with waiting(_VENV, start_row=False, result_row=False):
+            python_path = find_python_path(bakefile_path)
     except PythonNotFoundError as e:
         console.error(str(e))
         raise typer.Exit(code=1) from None
@@ -53,13 +57,13 @@ def venv(
     if bakefile_path is None or not bakefile_path.exists():
         console.error("Bakefile not found.")
         raise typer.Exit(code=1)
-    venv_path = bakefile_path.parent / ".venv"
+    venv_path = bakefile_path.parent / _VENV
 
     if is_standalone_bakefile(bakefile_path):
         env_dir = _resolve_python_env(bakefile_path)
         _handle_existing_venv(venv_path, force)
         venv_path.symlink_to(env_dir)
-        console.success(f"Linked .venv -> {env_dir}")
+        console.row(_VENV, f"linked to {env_dir}")
     else:
         run_uv(["sync"], check=True, cwd=bakefile_path.parent)
-        console.success(f".venv created at {venv_path}")
+        console.row(_VENV, f"ready at {venv_path}")

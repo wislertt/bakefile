@@ -9,6 +9,7 @@ from tests.utils.fake_fnox import FAKE_RECIPIENT, write_empty_store
 
 @pytest.fixture(autouse=True)
 def fresh_secret_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("BAKE_SECRET_CACHE_MODE", raising=False)
     monkeypatch.setattr(MemoryCache, "_storage", {})
     monkeypatch.setattr(RefreshableCache, "_warned_causes", set())
     check_fnox_runs.cache_clear()

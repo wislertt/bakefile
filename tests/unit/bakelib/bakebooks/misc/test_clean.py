@@ -1,10 +1,12 @@
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from bake import Context
 from bake.ui.logger import strip_ansi
+from bake.ui.run import waiting
 from bakelib.bakebooks.misc import clean
 from bakelib.bakebooks.misc.clean import (
     CleanUtils,
@@ -22,7 +24,7 @@ class TestShouldRemovePath:
         _should_remove_path(test_file, dry_run=True)
 
         captured = capsys.readouterr()
-        assert "Would remove" in captured.out
+        assert "would remove" in captured.out
         assert test_file.exists()
 
     def test_dry_run_with_directory(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
@@ -32,7 +34,7 @@ class TestShouldRemovePath:
         _should_remove_path(test_dir, dry_run=True)
 
         captured = capsys.readouterr()
-        assert "Would remove" in captured.out
+        assert "would remove" in captured.out
         assert test_dir.exists()
 
     def test_non_dry_run_removes_symlink(
@@ -46,7 +48,7 @@ class TestShouldRemovePath:
         _should_remove_path(link, dry_run=False)
 
         captured = capsys.readouterr()
-        assert "Removing" in captured.out
+        assert "removed" in captured.out
         assert not link.exists()
         assert target.exists()
 
@@ -57,7 +59,7 @@ class TestShouldRemovePath:
         _should_remove_path(test_file, dry_run=False)
 
         captured = capsys.readouterr()
-        assert "Removing" in captured.out
+        assert "removed" in captured.out
         assert not test_file.exists()
 
     def test_non_dry_run_removes_directory(
@@ -70,8 +72,39 @@ class TestShouldRemovePath:
         _should_remove_path(test_dir, dry_run=False)
 
         captured = capsys.readouterr()
-        assert "Removing" in captured.out
+        assert strip_ansi(captured.out) == f"✓ {test_dir}  removed\n"
+        assert captured.err == ""
         assert not test_dir.exists()
+
+    def test_a_path_that_cannot_go_gets_a_failed_row_before_its_error(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        test_dir = tmp_path / "test_dir"
+        test_dir.mkdir()
+
+        with (
+            patch.object(clean.shutil, "rmtree", side_effect=PermissionError("in use")),
+            pytest.raises(PermissionError, match="in use"),
+        ):
+            _should_remove_path(test_dir, dry_run=False)
+
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert strip_ansi(captured.err).startswith(f"✗ {test_dir}  failed")
+        assert len(captured.err.splitlines()) == 1
+
+    def test_a_removal_shows_a_spinner_on_a_terminal(self, tmp_path: Path) -> None:
+        test_file = tmp_path / "test.txt"
+        test_file.write_text("content")
+
+        with (
+            patch.object(waiting, "can_animate", return_value=True),
+            patch.object(waiting, "_make_live") as make_live,
+        ):
+            _should_remove_path(test_file, dry_run=False)
+
+        make_live.return_value.start.assert_called_once_with()
+        make_live.return_value.stop.assert_called_once_with()
 
 
 class TestRemoveGitCleanCandidates:
@@ -89,7 +122,7 @@ class TestRemoveGitCleanCandidates:
         remove_git_clean_candidates(candidates, set(), dry_run=True)
 
         captured = capsys.readouterr()
-        assert "git repository" in captured.out
+        assert strip_ansi(captured.out) == "- submodule  kept, git repository\n"
         assert git_dir.exists()
 
     def test_skips_running_venv(
@@ -103,7 +136,7 @@ class TestRemoveGitCleanCandidates:
         remove_git_clean_candidates([".venv/"], set(), dry_run=False, keep_running_venv=True)
 
         captured = capsys.readouterr()
-        assert "running venv" in captured.out
+        assert strip_ansi(captured.out) == "- .venv  kept, running venv\n"
         assert venv.exists()
 
     def test_removes_running_venv_last_then_exits(
@@ -120,14 +153,55 @@ class TestRemoveGitCleanCandidates:
 
         remove_git_clean_candidates([".venv/", "build/"], set(), dry_run=False)
 
-        out = capsys.readouterr().out
-        assert out.index("build") < out.index(".venv")
+        out = strip_ansi(capsys.readouterr().out)
+        assert out == "✓ build  removed\n✓ .venv  removed\n"
         assert not venv.exists()
         assert not (tmp_path / "build").exists()
         assert exits == [0]
 
+    def test_prints_nothing_through_rich_once_the_running_venv_is_gone(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        venv = tmp_path / ".venv"
+        venv.mkdir()
+        monkeypatch.setattr("sys.prefix", str(venv))
+        monkeypatch.setattr(clean, "RUNNING_FILES_ARE_LOCKED", False)
+        monkeypatch.setattr(clean.os, "_exit", lambda _code: None)
+        venv_was_there: list[bool] = []
+        render = clean.console.out.print
+
+        def print_and_look(*args: Any, **kwargs: Any) -> None:
+            venv_was_there.append(venv.exists())
+            render(*args, **kwargs)
+
+        monkeypatch.setattr(clean.console.out, "print", print_and_look)
+
+        remove_git_clean_candidates([".venv/"], set(), dry_run=False)
+
+        assert venv_was_there == [True]
+        assert not venv.exists()
+        assert strip_ansi(capsys.readouterr().out) == "✓ .venv  removed\n"
+
+    def test_a_running_venv_that_cannot_go_is_not_called_removed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        venv = tmp_path / ".venv"
+        venv.mkdir()
+        monkeypatch.setattr("sys.prefix", str(venv))
+        monkeypatch.setattr(clean, "RUNNING_FILES_ARE_LOCKED", False)
+
+        with (
+            patch.object(clean.shutil, "rmtree", side_effect=PermissionError),
+            pytest.raises(PermissionError),
+        ):
+            remove_git_clean_candidates([".venv/"], set(), dry_run=False)
+
+        assert capsys.readouterr().out == ""
+
     def test_hands_running_venv_to_a_helper_where_running_files_are_locked(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
         monkeypatch.chdir(tmp_path)
         venv = tmp_path / ".venv"
@@ -143,6 +217,7 @@ class TestRemoveGitCleanCandidates:
         assert venv.exists()
         assert str(venv.resolve()) in popen.call_args.args[0]
         assert exits == []
+        assert strip_ansi(capsys.readouterr().out) == "● .venv  removed once bake exits\n"
 
     def test_unlinks_a_symlinked_running_venv_without_touching_its_target(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -189,7 +264,7 @@ class TestRemoveGitCleanCandidates:
 
         remove_git_clean_candidates([".venv/"], set(), dry_run=True)
 
-        assert "Would remove .venv" in capsys.readouterr().out
+        assert strip_ansi(capsys.readouterr().out) == "● .venv  would remove\n"
         assert venv.exists()
         assert exits == []
 
@@ -217,7 +292,7 @@ class TestRemoveGitCleanCandidates:
         remove_git_clean_candidates(candidates, {"*.log"}, dry_run=True)
 
         captured = capsys.readouterr()
-        assert "Skipping" in captured.out or "Would skip" in captured.out
+        assert strip_ansi(captured.out) == "- test.log  kept\n"
         assert test_file.exists()
 
     def test_removes_matching_files_dry_run(
@@ -235,7 +310,7 @@ class TestRemoveGitCleanCandidates:
         remove_git_clean_candidates(candidates, set(), dry_run=True)
 
         captured = capsys.readouterr()
-        assert "Would remove" in captured.out
+        assert "would remove" in captured.out
         assert test_file.exists()
 
     def test_removes_matching_files_non_dry_run(
@@ -253,7 +328,7 @@ class TestRemoveGitCleanCandidates:
         remove_git_clean_candidates(candidates, set(), dry_run=False)
 
         captured = capsys.readouterr()
-        assert "Removing" in captured.out
+        assert "removed" in captured.out
         assert not test_file.exists()
 
     def test_removes_matching_directories_non_dry_run(
@@ -272,7 +347,7 @@ class TestRemoveGitCleanCandidates:
         remove_git_clean_candidates(candidates, set(), dry_run=False)
 
         captured = capsys.readouterr()
-        assert "Removing" in captured.out
+        assert "removed" in captured.out
         assert not test_dir.exists()
 
     def test_default_excludes_keep_worktrees_folder_and_its_paths(
@@ -306,7 +381,7 @@ class TestRemoveGitCleanCandidates:
         remove_git_clean_candidates(candidates, {"*.log"}, dry_run=False)
 
         captured = capsys.readouterr()
-        assert "Skipping" in captured.out
+        assert strip_ansi(captured.out) == "- test.log  kept\n"
         assert test_file.exists()
 
     def test_handles_multiple_lines(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
@@ -325,7 +400,7 @@ class TestRemoveGitCleanCandidates:
         remove_git_clean_candidates(candidates, {"*.log"}, dry_run=True)
 
         captured = capsys.readouterr()
-        assert "Would remove" in captured.out
+        assert "would remove" in captured.out
         assert file1.exists()
         assert file2.exists()
 
@@ -343,7 +418,7 @@ class TestRemoveGitCleanCandidates:
         remove_git_clean_candidates(candidates, set(), dry_run=False)
 
         captured = capsys.readouterr()
-        assert "Removing" in captured.out
+        assert "removed" in captured.out
         assert not test_file.exists()
 
 
@@ -417,7 +492,7 @@ class TestSkippedPathsInsideAnIgnoredFolder:
         remove_git_clean_candidates(["build/"], {".env"}, dry_run=False)
 
         assert not (project / "build").exists()
-        assert strip_ansi(capsys.readouterr().out) == "- Removing build\n"
+        assert strip_ansi(capsys.readouterr().out) == "✓ build  removed\n"
 
     def test_dry_run_prints_what_the_run_does(
         self, project: Path, capsys: pytest.CaptureFixture
@@ -432,9 +507,9 @@ class TestSkippedPathsInsideAnIgnoredFolder:
         done = strip_ansi(capsys.readouterr().out).replace("\\", "/")
 
         assert planned == (
-            "~ Would skip secrets/.env\n- Would remove secrets/deep\n- Would remove secrets/junk\n"
+            "- secrets/.env  kept\n● secrets/deep  would remove\n● secrets/junk  would remove\n"
         )
-        assert done == planned.replace("Would skip", "Skipping").replace("Would remove", "Removing")
+        assert done == planned.replace("●", "✓").replace("would remove", "removed")
 
     @pytest.mark.parametrize("target", ["../outside", "real"])
     def test_symlinked_folder_is_unlinked_never_entered(
@@ -551,7 +626,8 @@ class TestListGitCleanCandidates:
         with mock_ctx, patch.object(mock_ctx, "run", return_value=result):
             assert list_git_clean_candidates(mock_ctx) == []
 
-        assert "git ignores this whole folder" in strip_ansi(capsys.readouterr().out)
+        out = strip_ansi(capsys.readouterr().out)
+        assert out.startswith("- Skipping clean: git ignores this whole folder")
 
     def test_clean_with_an_ignored_bakefile_lists_nothing(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
@@ -567,7 +643,8 @@ class TestListGitCleanCandidates:
         run.assert_called_once()
         asked = run.call_args.args[0]
         assert asked[asked.index("--") + 1 :] == [str(bakefile.resolve())]
-        assert "git ignores bakefile.py" in strip_ansi(capsys.readouterr().out)
+        out = strip_ansi(capsys.readouterr().out)
+        assert out.startswith("- Skipping clean: git ignores bakefile.py")
 
 
 class TestCleanUtils:
@@ -627,7 +704,17 @@ class TestCleanUtils:
         assert clean.LIST_IGNORED_COMMAND in err
         assert "*.log" in err
         assert "*.tmp" in err
+        patterns = err.split("● Exclude patterns  ")[1].splitlines()[0].split(", ")
+        assert patterns == sorted(patterns)
         assert ".env" in err  # default excludes still applied
+
+    def test_clean_all_says_it_has_no_exclude_patterns(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with mock_ctx:
+            CleanUtils().clean(remove_all=True)
+
+        assert "● Exclude patterns  none\n" in strip_ansi(capsys.readouterr().err)
 
     def test_clean_removes_running_venv_by_default(self, mock_ctx: Context) -> None:
         with mock_ctx, patch.object(clean, "remove_git_clean_candidates") as remove:

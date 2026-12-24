@@ -25,31 +25,31 @@ Preconditions:
 - The release sweep in `SKILL.md` passed in `$RUN/leetcode-py`. Its `prepare` moved the dev group from `bakefile[lib]>=0.0.113` to the wheel, and `setup-dev` and `update` did the upgrade. Commit that state in the clone (`git -C "$RUN/leetcode-py" commit -qam "chore: upgrade bakefile"`, with a local `user.name` and `user.email` set in the clone) so the DORA diff stands alone.
 - **Bare origin.** `git clone -q --bare "$RUN/leetcode-py" "$RUN/origin.git"`, then `git -C "$RUN/leetcode-py" remote set-url origin "$RUN/origin.git"`. Both `git remote get-url origin` and `git remote get-url --push origin` print `$RUN/origin.git`, and `git config --get-regexp 'pushurl|insteadof'` prints nothing. Move later commits and tags to it with `git -C "$RUN/origin.git" fetch -q "$RUN/leetcode-py" 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'`, never `git push`.
 - **Guard.** Before every command that reads or writes origin, run `test "$(git remote get-url origin)" = "$RUN/origin.git"` and stop when it fails. These are `bake deploy` and `bake check-deploy` in every form, since each pushes its event to `bake-data` on origin, in CI or not. They are also `bake deploy-report`, and `bake check-regressed-in`, which lists origin's tags with `git ls-remote`.
-- **Upload stub.** Add `RootDeployEventsSpace` and `UnitDeployEventsSpace` (from `bakelib`) to `MyBakebook`'s bases, add `Step` and `Steps` to its `from bake import` line, and add these overrides to the class. The `# noqa: ARG002` keeps leetcode-py's ruff from failing the unused arguments. The check-deploy stub passes only 9.0.1, so 9.0.0's check still asks pypi.org and fails. Keep `dist/` empty and never run `bake build` or `bake bd`. With no wheel, an unstubbed upload stops before `uv publish`.
+- **Without the spaces.** leetcode-py already lists both spaces and holds their workflows, so take them out for Adopt to show a diff. Delete `RootDeployEventsSpace` and `UnitDeployEventsSpace` from `MyBakebook`'s bases, keeping their import, and run `bake mc sync`: exit code `0`, and it deletes `deploy-report.yml` and `regressed-in.yml`. Commit it in the clone (`git commit -qam "chore: drop deploy events"`).
+- **Upload stub.** Put `RootDeployEventsSpace` and `UnitDeployEventsSpace` back in `MyBakebook`'s bases where they were, add `Step` and `Steps` to its `from bake import` line, and add these overrides to the class. The `# noqa: ARG002` keeps leetcode-py's ruff from failing the unused arguments. The check-deploy stub passes only 9.0.1, so 9.0.0's check still asks pypi.org and fails. Keep `dist/` empty and never run `bake build` or `bake bd`. With no wheel, an unstubbed upload stops before `uv publish`.
 
     ```python
-    def _upload_dist(self, registry: str, token: str | None, *, check: bool) -> None:  # noqa: ARG002
-        console.echo("STUB upload")
+    class MyBakebook(...):
+        def _upload_dist(self, registry: str, token: str | None, *, check: bool) -> None:  # noqa: ARG002
+            console.echo("STUB upload")
 
+        def _wait_for_registry(self, registry: str, version: str | None) -> None:  # noqa: ARG002
+            console.echo("STUB wait")
 
-    def _wait_for_registry(self, registry: str, version: str | None) -> None:  # noqa: ARG002
-        console.echo("STUB wait")
-
-
-    def _get_check_deploy_steps(
-        self, version: str, *, registry: str | None = None, **options: object
-    ) -> Steps[Step]:
-        steps = super()._get_check_deploy_steps(version, registry=registry, **options)
-        if version != "9.0.1":
-            return steps
-        return steps.replace("registry-has-version", run=lambda: console.echo("STUB check"))
+        def _get_check_deploy_steps(
+            self, version: str, *, registry: str | None = None, **options: object
+        ) -> Steps[Step]:
+            steps = super()._get_check_deploy_steps(version, registry=registry, **options)
+            if version != "9.0.1":
+                return steps
+            return steps.replace("registry-has-version", run=lambda: console.echo("STUB check"))
     ```
 
 - **Fake CI.** Write `$RUN/gh-fake.sh` with these exports: `GITHUB_ACTIONS=true`, `GITHUB_REPOSITORY=wislertt/leetcode-py`, `GITHUB_REF=refs/heads/main`, `GITHUB_EVENT_NAME=push`, `GITHUB_RUN_ATTEMPT=1`, `GITHUB_SERVER_URL=https://github.com`, `UV_PUBLISH_URL=http://127.0.0.1:9/`, and `unset GITHUB_TOKEN GH_TOKEN UV_PUBLISH_TOKEN GITHUB_STEP_SUMMARY`. Run each command that needs CI in a subshell that sources it, such as `( . "$RUN/gh-fake.sh"; GITHUB_RUN_ID=101 bake deploy --registry pypi --version 9.0.0 )`, so the exports end with that command. Set `GITHUB_RUN_ID` per run on the command line.
 
 Steps:
 
-- **Adopt.** Run `bake mc sync`, then `bake lint`. Exit codes `0`. `git status --short` shows the two new workflows, changed `ci.yml`, `cd.yml` and `bake.lock`, and `bake lint` leaves the tree as `mc sync` left it. Commit it in the clone and fetch it into the bare repo.
+- **Adopt.** Run `bake mc sync`, then `bake lint`. Exit codes `0`. `git status --short` shows the two new workflows, the edited `bakefile.py`, and changed `ci.yml`, `cd.yml`, `bake.lock` and `.github/settings.yml` (bake's two rulesets, and `PR_BODY` as the squash message), and `bake lint` leaves the tree as `mc sync` left it. Commit it in the clone and fetch it into the bare repo.
 - **Dry runs.** Guard. Under the fake CI, `bake -n deploy --registry pypi --version 9.0.0` and `bake deploy --registry pypi --version 9.0.0 --dry-run` push nothing: `git -C "$RUN/origin.git" branch --list bake-data` prints nothing. With no wheel in `dist/`, the `--dry-run` run builds one in its `build-if-needed` step. Run `rm -rf dist` right after it, or that 9.0.0 wheel fails the 9.0.1 deploy's `dist-has-version` step.
 - **Release that fails.** Guard. With the fake CI and `GITHUB_RUN_ID=101`, run `bake deploy --registry pypi --version 9.0.0`, then `bake check-deploy --registry pypi --version 9.0.0`. The deploy passes with `STUB upload`. check-deploy sends a read-only GET to pypi.org every 15 seconds and fails after about 3 minutes (leetcode-py has no 9.0.0). `git -C "$RUN/origin.git" ls-tree -r --name-only bake-data` lists `deploys/default/pypi/...-9.0.0-deployed-101.json` and the `check-failed` one. Read the `deployed` file with `git -C "$RUN/origin.git" show bake-data:<path>`. It holds `repo` `wislertt/leetcode-py`, `run_id` `101`, `source` `github-actions`, `unit` `default`, `env` `pypi`, `production` `true`, `version` `9.0.0`, and `sha` the clone's `HEAD`. No `deploy-events/` folder exists in the clone.
 - **Local and other CI.** Guard before each. Without the fake CI, `bake deploy --registry pypi --version 9.0.0` pushes one more `deployed` event with `source` `local`, `repo` from origin's URL, `ref` `refs/heads/main`, a UUID `run_id` and `from_pull_request` `false`. With only `CI=true`, the same deploy pushes one with `source` `ci` and the same git facts. With a tracked file edited (undo it after), a local deploy pushes `dirty` `true`, `sha` the clone's `HEAD`, and no `range_start`, `fixes` or `changes`.
@@ -72,7 +72,7 @@ Steps:
 - leetcode-py's bakebook has its own `ci` field, which a `CI` variable sets. Set `CI=true` only in the other-CI check.
 - Lead time reads `bake-data` from origin, so a deploy whose earlier events are still pending starts its range at the last `v*` tag before its commit, or holds `HEAD` alone when no tag precedes it.
 - A production deploy under the fake CI looks up each shipped commit's pull request with `gh`. The sandbox has no `gh` login: `env.sh` drops the mise tool folders from `PATH` and points `HOME` at the run, and the fake CI unsets every token. So `record-event` warns `no pull request lookup (gh is not on the path)`, the deploy reads `1 warned` and exits `0`, its `changes` hold `source` `unlinked`, and the report shows lead time `n/a` with "Left out of lead time: ... not linked to a pull request". Expected, not a failure.
-- With `gh` on the path but not logged in, the warning reads `no pull request lookup (gh is not logged in)` instead (not driven).
+- With `gh` on the path but not logged in, the warning reads `no pull request lookup (gh is not logged in)` instead (not driven). With a `gh` wrapper on the path that finds no real `gh`, it reads `no pull request lookup (gh api failed: <the wrapper's first error line>)`. Expected too.
 - A local deploy to the bare repo makes no lookup and does not warn.
 - `check-deploy` and the settle step contact pypi.org read-only. With no network they fail after about 3 minutes with `Lookup of ... failed`, which is an environment limit, not a product failure.
 - What a real GitHub remote needs (the push with the token `actions/checkout` persists, the rulesets the Settings app applies, the cron report, the pull-request `regressed-in` run, the pull request lookup through `gh` with a token) is out of reach here. Report it as not driven.

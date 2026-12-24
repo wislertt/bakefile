@@ -4,9 +4,12 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from collections import deque
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +38,7 @@ from bake.ui.run.main import (
     _kill_all,
     _kill_process_tree,
     _make_live,
+    _sigint_guard,
     run,
     run_lines,
     run_relayed,
@@ -201,10 +205,15 @@ class CliTaskRunner:
         print_lock = threading.Lock()
         procs: set[subprocess.Popen[bytes]] = set()
         done: list[tuple[int, CompletedCliTask]] = []
+        # read here: the executor's threads have no current step
+        outer = _outer_window()
+
+        def is_interrupted() -> bool:
+            return interrupted.is_set() or outer.interrupted
 
         def emit(event: Event) -> None:
             with print_lock:
-                if interrupted.is_set():
+                if is_interrupted():
                     return
                 with state_lock:
                     lines = self._display.apply(event)
@@ -213,14 +222,13 @@ class CliTaskRunner:
         def started(proc: subprocess.Popen[bytes]) -> None:
             with state_lock:
                 procs.add(proc)
-                if not interrupted.is_set():
-                    return
-            _kill_process_tree(proc)
+                ended = interrupted.is_set()
+            _register_or_kill(proc, outer, ended=ended)
 
         def _run(index: int, task: CliTask) -> None:
-            if stop.is_set():
+            if stop.is_set() or is_interrupted():
                 return
-            self._print_skip_rows(index, print_lock, interrupted)
+            self._print_skip_rows(index, print_lock, is_interrupted)
             emit(EntryStarted(index, self._now()))
             lines: list[str] = []
 
@@ -231,7 +239,7 @@ class CliTaskRunner:
             code = run_lines(
                 task.command, on_line=on_line, on_start=started, cwd=task.cwd, env=task.env
             )
-            if interrupted.is_set():
+            if is_interrupted():
                 return
             # set before the end event, so this worker cannot pick up the next task first
             if self.fail_fast and code:
@@ -243,31 +251,33 @@ class CliTaskRunner:
 
         executor = ThreadPoolExecutor(max_workers=workers)
         running: list[subprocess.Popen[bytes]] = []
-        try:
-            with self._live(state_lock):
-                try:
-                    for future in [executor.submit(_run, *item) for item in enumerate(self.tasks)]:
-                        wait_interruptibly(future.result)
-                except KeyboardInterrupt:
-                    # silence the workers before the live area is erased
-                    stop.set()
-                    with print_lock, state_lock:
-                        interrupted.set()
-                        running = list(procs)
-                    raise
-        except KeyboardInterrupt:
-            executor.shutdown(wait=False, cancel_futures=True)
-            _kill_all(running)
-            raise
-        finally:
-            self.completed = [item for _, item in sorted(done, key=lambda d: d[0])]
+        with _sigint_guard() as once:
+            try:
+                with self._live(state_lock):
+                    try:
+                        once.release()
+                        futures = [executor.submit(_run, *item) for item in enumerate(self.tasks)]
+                        _wait_for_all(futures, is_interrupted)
+                    except KeyboardInterrupt:
+                        # silence the workers before the live area is erased
+                        stop.set()
+                        with print_lock, state_lock:
+                            interrupted.set()
+                            running = list(procs)
+                        raise
+            except KeyboardInterrupt:
+                executor.shutdown(wait=False, cancel_futures=True)
+                _kill_all(running)
+                raise
+            finally:
+                self.completed = [item for _, item in sorted(done, key=lambda d: d[0])]
         executor.shutdown()
 
     def _print_skip_rows(
-        self, started_index: int, print_lock: threading.Lock, interrupted: threading.Event
+        self, started_index: int, print_lock: threading.Lock, is_interrupted: Callable[[], bool]
     ) -> None:
         with print_lock:
-            if not interrupted.is_set():
+            if not is_interrupted():
                 self._print(self._skip_rows_before(started_index))
 
     def _live(self, lock: threading.Lock) -> AbstractContextManager[object]:
@@ -309,7 +319,6 @@ class ParallelCliTaskRunner(CliTaskRunner):
         self._print(self._skip_rows_before(len(self.tasks)))
         if not self.tasks:
             return
-        workers = min(self.max_workers or (os.cpu_count() or 4), len(self.tasks))
         batch = StepBatch(
             [task.name for task in self.tasks],
             collapse=not self.show_success_output,
@@ -339,20 +348,30 @@ class ParallelCliTaskRunner(CliTaskRunner):
                 if code:
                     raise typer.Exit(code)
 
-        executor = ThreadPoolExecutor(max_workers=workers)
+        futures: list[Future[None]] = [Future() for _ in self.tasks]
         try:
-            with batch:
+            with _sigint_guard() as once:
                 try:
-                    futures = [executor.submit(work, *item) for item in enumerate(self.tasks)]
-                    for future in futures:
-                        wait_interruptibly(future.result)
-                except KeyboardInterrupt:
-                    stop.set()
-                    executor.shutdown(wait=False, cancel_futures=True)
+                    with batch:
+                        try:
+                            once.release()
+                            _start_workers(self._worker_count(), work, self.tasks, futures)
+                            for future in futures:
+                                wait_interruptibly(future.result)
+                        except BaseException:
+                            # a signal must not cut short the kill as the batch ends
+                            once.hold()
+                            stop.set()
+                            raise
+                except BaseException:
+                    # the worker of a command still starting kills it, and no signal cuts that short
+                    batch.wait_for_workers([future for future in futures if not future.cancel()])
                     raise
         finally:
             self.completed = [item for _, item in sorted(done, key=lambda d: d[0])]
-        executor.shutdown()
+
+    def _worker_count(self) -> int:
+        return min(self.max_workers or (os.cpu_count() or 4), len(self.tasks))
 
     @staticmethod
     def _run_in_row(task: CliTask, window: Window) -> tuple[int, str]:
@@ -451,6 +470,63 @@ class SequentialCliTaskRunner(CliTaskRunner):
             return run_relayed(
                 task.command, on_first_output=output_began, cwd=task.cwd, env=task.env
             )
+
+
+def _outer_window() -> Window:
+    step = current_step()
+    if step is None or step.window is None:
+        return Window(None, 0, threading.Lock())
+    return step.window
+
+
+def _register_or_kill(proc: subprocess.Popen[bytes], outer: Window, *, ended: bool) -> None:
+    if ended:
+        _kill_process_tree(proc)
+    else:
+        outer.process_started(proc)
+
+
+def _wait_for_all(futures: list[Future[None]], is_interrupted: Callable[[], bool]) -> None:
+    def check_interrupt() -> None:
+        if is_interrupted():
+            raise KeyboardInterrupt
+
+    def wait_for(future: Future[None], timeout: float) -> None:
+        check_interrupt()
+        future.result(timeout)
+
+    for future in futures:
+        wait_interruptibly(partial(wait_for, future))
+    # the last entry may end because the outer step was interrupted
+    check_interrupt()
+
+
+def _start_workers(
+    count: int,
+    work: Callable[[int, CliTask], None],
+    tasks: list[CliTask],
+    futures: list[Future[None]],
+) -> None:
+    pending = deque(enumerate(zip(tasks, futures, strict=True)))
+
+    def run_pending() -> None:
+        while True:
+            try:
+                index, (task, future) = pending.popleft()
+            except IndexError:
+                return
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                work(index, task)
+            except BaseException as exc:  # NOSONAR the caller raises it from the future
+                future.set_exception(exc)
+            else:
+                future.set_result(None)
+
+    for _ in range(count):
+        # daemon, since Python joins an executor's threads at exit without a limit
+        threading.Thread(target=run_pending, daemon=True).start()
 
 
 def _skips_with_started_count(tasks: list[CliTask]) -> list[tuple[int, CliTask]]:

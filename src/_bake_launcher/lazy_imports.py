@@ -86,13 +86,53 @@ def enable() -> None:
             sys.set_lazy_imports("all")
 
 
-def main(argv: list[str]) -> None:
-    import runpy
+def defuse_commands(text: str) -> str:
+    import re
 
-    enable()
+    # as bake.ui.look.defuse_commands does: bake itself may be what failed to load
+    text = re.sub(r"(?m)(^|\r)(?=[^\S\r\n]*::.*?::)", r"\1| ", text)
+    return text.replace("##[", "## [")
+
+
+def _guard_traceback() -> None:
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    import contextlib
+    import io
+    import types
+
+    hook = sys.excepthook
+
+    def guarded(
+        kind: type[BaseException], error: BaseException, trace: types.TracebackType | None
+    ) -> None:
+        with contextlib.redirect_stderr(io.StringIO()) as held:
+            hook(kind, error, trace)
+        sys.stderr.write(defuse_commands(held.getvalue()))
+
+    sys.excepthook = guarded
+
+
+def is_interrupt(error: BaseException) -> bool:
+    # a lazy import wraps a Ctrl-C that arrives while it resolves
+    while isinstance(error, ImportError) and error.__cause__ is not None:
+        error = error.__cause__
+    return isinstance(error, KeyboardInterrupt)
+
+
+def main(argv: list[str]) -> None:
     try:
+        import runpy
+
+        enable()
         runpy.run_module(argv.pop(1), run_name="__main__", alter_sys=True)
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None
     except Exception as e:
+        if is_interrupt(e):
+            raise SystemExit(130) from None
+        # the interpreter prints a raised one through the same hook
+        _guard_traceback()
         if BAKEFILE_MODULE in sys.modules:
             raise
         sys.excepthook(type(e), e, e.__traceback__)

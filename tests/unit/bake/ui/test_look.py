@@ -8,7 +8,9 @@ from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import (
     MARKS,
     UNICODE_MARKS,
+    GutterLine,
     RowName,
+    defuse_commands,
     format_duration,
     gutter_block,
     print_lines,
@@ -16,6 +18,7 @@ from bake.ui.look import (
     start_line,
     total_line,
 )
+from bake.utils.settings import bake_settings
 
 
 def printed(*, terminal: bool, interactive: bool | None = None) -> list[str]:
@@ -138,6 +141,11 @@ def test_a_step_row_named_like_a_context_row_stays_bold() -> None:
             f"{MARKS.fail} refresh  1 kept, 1 failed  0.7s",
             {MARKS.fail: "red", "  0.7s": "dim"},
         ),
+        (
+            total_line("", "2 passed", 0, 1.2),
+            f"{MARKS.ok} 2 passed  1.2s",
+            {MARKS.ok: "green", "  1.2s": "dim"},
+        ),
         (result_line("KEY", name_width=9), f"{MARKS.ok} KEY", {MARKS.ok: "green"}),
         (
             result_line("ruff", 2, 0.4, status="warned", note="hidden", name_width=5),
@@ -157,3 +165,61 @@ def test_a_row_colours_its_mark_and_state_and_leaves_out_what_it_lacks(
     assert line.plain == plain
     shown = {text: style for text, style in _styles(line).items() if style != "bold"}
     assert {text: style for text, style in shown.items() if style} == styles
+
+
+def _printed_plain(line: Text) -> list[str]:
+    buf = io.StringIO()
+    print_lines(Console(file=buf, width=80, no_color=True, color_system=None), [line])
+    return buf.getvalue().splitlines()
+
+
+@pytest.mark.parametrize("command", ["::error::x", "  ::error file=a::x", "::group::x"])
+def test_a_later_line_of_a_row_is_no_live_command(command: str) -> None:
+    lines = _printed_plain(result_line(f"build\n{command}"))
+    assert lines == [f"{MARKS.ok} build", f"{MARKS.gutter} {command}"]
+
+
+def test_a_line_break_inside_a_tool_line_starts_no_command() -> None:
+    raw = "::warning::a\n::error::x"
+    assert _printed_plain(GutterLine(raw)) == ["::warning::a", f"{MARKS.gutter} ::error::x"]
+
+
+def test_defused_text_keeps_its_styles_and_blank_lines() -> None:
+    text = Text.assemble("a\n\n", ("::error::x", "red"), "\n")
+    defused = defuse_commands(text)
+    assert defused.plain == f"a\n\n{MARKS.gutter} ::error::x\n"
+    assert _styles(defused)["::error::x"] == "red"
+
+
+def test_text_with_no_command_is_left_alone() -> None:
+    text = Text("std::vector\n  a::b")
+    assert defuse_commands(text) is text
+
+
+@pytest.fixture
+def in_github(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+
+
+@pytest.mark.usefixtures("in_github")
+def test_an_old_style_command_is_broken_anywhere_in_a_line() -> None:
+    text = Text.assemble("a ", ("##[error]x", "red"), "\n##[group]b ##[debug]c")
+    defused = defuse_commands(text)
+    assert defused.plain == "a ## [error]x\n## [group]b ## [debug]c"
+    assert _styles(defused)["[error]x"] == "red"
+    assert _printed_plain(GutterLine("a ##\x1b[31m[error]x")) == [f"  {MARKS.gutter} a ## [error]x"]
+
+
+@pytest.mark.usefixtures("in_github")
+def test_a_mask_keeps_its_value() -> None:
+    raw = "::add-mask::a##[b"
+    assert _printed_plain(GutterLine(raw)) == [raw]
+    assert _printed_plain(GutterLine(f"{raw}\n##[error]x")) == [raw, "## [error]x"]
+
+
+def test_an_old_style_command_is_left_alone_outside_github(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", False)
+    text = Text("a ##[error]x")
+    assert defuse_commands(text) is text

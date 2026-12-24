@@ -32,6 +32,7 @@ from bake.ui.run.display import (
 )
 from bake.ui.run.splitter import OutputSplitter, _process_is_exiting
 from bake.ui.run.step import COLLAPSE_LINES, _make_live, current_step, fit_result
+from bake.utils._sigterm import InterruptOnce, SigtermInterrupt, current_sigterm_handler
 from bake.utils.settings import ENV__BAKE_NESTED, INTERNAL_ENV_PREFIX, bake_settings
 
 # CompletedProcess is invariant in T, so this is a str|None union, not [str | None].
@@ -850,6 +851,16 @@ def _register_with_step(proc: subprocess.Popen) -> None:
         step.window.process_started(proc)
 
 
+@contextlib.contextmanager
+def _killed_on_interrupt(proc: subprocess.Popen) -> Generator[None]:
+    try:
+        yield
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        _kill_process_tree(proc)
+        proc.wait()
+        raise
+
+
 def _ignore_line(_line: str) -> None:
     pass  # redacted output must not reach the step's window or its failure record
 
@@ -869,19 +880,8 @@ def _run_collapsed(
 ) -> StrOrNoneCompletedProcess:
     encoding = _encoding or "utf-8"
     env = _prepare_subprocess_env(env, color=color, held=True)
-    with _subprocess_create_lock:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=cwd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            shell=shell,
-            env=env,
-            start_new_session=True,
-            **kwargs,
-        )
-    _register_with_step(proc)
     chunks: tuple[bytearray, bytearray] = (bytearray(), bytearray())
+    readers: list[threading.Thread] = []
 
     def _read(pipe: IO[bytes], chunk: bytearray) -> None:
         # a pipe closed under the reader after a kill ends the loop
@@ -890,22 +890,30 @@ def _run_collapsed(
                 chunk.extend(raw)
                 on_line(raw.decode(encoding, errors="replace").rstrip("\n").removesuffix("\r"))
 
-    assert proc.stdout is not None and proc.stderr is not None
-    readers = [
-        threading.Thread(target=_read, args=(pipe, chunk), daemon=True)
-        for pipe, chunk in zip((proc.stdout, proc.stderr), chunks, strict=True)
-    ]
-    for reader in readers:
-        reader.start()
-    with _sigint_guard(proc):
+    with _sigint_guard() as once:
+        with _subprocess_create_lock:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=cwd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                shell=shell,
+                env=env,
+                start_new_session=True,
+                **kwargs,
+            )
+        assert proc.stdout is not None and proc.stderr is not None
         try:
-            _wait_proc(proc, timeout)
-            for reader in readers:
-                _join(reader)
-        except (subprocess.TimeoutExpired, KeyboardInterrupt):
-            _kill_process_tree(proc)
-            proc.wait()
-            raise
+            with _killed_on_interrupt(proc):
+                once.release()
+                _register_with_step(proc)
+                for pipe, chunk in zip((proc.stdout, proc.stderr), chunks, strict=True):
+                    reader = threading.Thread(target=_read, args=(pipe, chunk), daemon=True)
+                    reader.start()
+                    readers.append(reader)
+                _wait_proc(proc, timeout)
+                for reader in readers:
+                    _join(reader)
         finally:
             for reader in readers:
                 reader.join(timeout=1)
@@ -935,6 +943,21 @@ class _Interrupt:
 
 
 @contextlib.contextmanager
+def _sigint_handled_by(
+    handler: Callable[[int, types.FrameType | None], None],
+) -> Generator[None]:
+    # an ignored signal (`nohup`, a script's background job) stays ignored, for the command too
+    if signal.getsignal(signal.SIGINT) in (signal.SIG_IGN, None):
+        yield
+        return
+    old_handler = signal.signal(signal.SIGINT, handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, old_handler)
+
+
+@contextlib.contextmanager
 def _sigint_deferred() -> Generator[_Interrupt]:
     # the command gets the same Ctrl-C and ends first; bake stops after it, whatever its exit code
     interrupted = _Interrupt()
@@ -947,11 +970,8 @@ def _sigint_deferred() -> Generator[_Interrupt]:
         yield interrupted
         return
     # a handler, not SIG_IGN: exec resets a handler, but the child would inherit SIG_IGN
-    old_handler = signal.signal(signal.SIGINT, _on_sigint)
-    try:
+    with _sigint_handled_by(_on_sigint):
         yield interrupted
-    finally:
-        signal.signal(signal.SIGINT, old_handler)
 
 
 def _run_interactive(
@@ -965,15 +985,24 @@ def _run_interactive(
 ) -> subprocess.CompletedProcess[None]:
     env = _prepare_subprocess_env(env, color=color)
     # no new session: the command keeps bake's controlling terminal, so /dev/tty prompts work
-    with _sigint_deferred() as interrupted:
+    with _sigint_guard() as once, _sigint_deferred() as interrupted:
         with _subprocess_create_lock:
             proc = subprocess.Popen(cmd, cwd=cwd, shell=shell, env=env, **kwargs)
         try:
+            once.release()
             _wait_proc(proc, timeout)
         except subprocess.TimeoutExpired:
             # killpg would hit bake's own process group
             proc.kill()
             proc.wait()
+            raise
+        except KeyboardInterrupt:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
             raise
     if interrupted.is_set() or proc.returncode in _INTERRUPTED_CODES:
         raise KeyboardInterrupt
@@ -1200,16 +1229,17 @@ def _setup_pty_stream(
 
     # Attach threads BEFORE releasing lock to ensure reader is ready
     # when fast-exiting processes complete
-    splitter = OutputSplitter(
-        stream=True,
-        capture=capture_output,
-        pty_fd=stdout_fd,
-        stderr_pty_fd=stderr_fd,
-        encoding=_encoding,
-        drain_timeout=drain_timeout,
-        on_first_output=on_first_output,
-    )
-    threads = splitter.attach(proc)
+    with _killed_on_interrupt(proc):
+        splitter = OutputSplitter(
+            stream=True,
+            capture=capture_output,
+            pty_fd=stdout_fd,
+            stderr_pty_fd=stderr_fd,
+            encoding=_encoding,
+            drain_timeout=drain_timeout,
+            on_first_output=on_first_output,
+        )
+        threads = splitter.attach(proc)
 
     return StreamSetup(
         proc=proc,
@@ -1250,13 +1280,14 @@ def _setup_pipe_stream(
         )
         # Attach threads BEFORE releasing lock to ensure reader is ready
         # when fast-exiting processes complete
-        splitter = OutputSplitter(
-            stream=True,
-            capture=capture_output,
-            encoding=_encoding,
-            on_first_output=on_first_output,
-        )
-        threads = splitter.attach(proc)
+        with _killed_on_interrupt(proc):
+            splitter = OutputSplitter(
+                stream=True,
+                capture=capture_output,
+                encoding=_encoding,
+                on_first_output=on_first_output,
+            )
+            threads = splitter.attach(proc)
 
     return StreamSetup(proc=proc, splitter=splitter, threads=threads)
 
@@ -1305,65 +1336,73 @@ def _run_with_split(
 
     _setup = _setup_pty_stream if use_pty else _setup_pipe_stream
 
-    setup = _setup(
-        cmd=cmd,
-        shell=shell,
-        cwd=cwd,
-        capture_output=capture_output,
-        color=color,
-        env=env,
-        drain_timeout=drain_timeout,
-        _encoding=_encoding,
-        on_first_output=on_first_output,
-        **kwargs,
-    )
-
-    # Slaves stay open until the capture is drained (PTYCaptureHold); closing
-    # them lets macOS start the ~0.65s unread-data decay. The list makes the
-    # release idempotent: try-path, except-path, and finally each call it.
-    slave_fds = list(setup.slave_fds)
+    setup: StreamSetup | None = None
+    slave_fds: list[int] = []
 
     def _release_slave_fds() -> None:
         while slave_fds:
             with contextlib.suppress(OSError):
                 os.close(slave_fds.pop())
 
-    with _sigint_guard(setup.proc), _sigwinch_forwarder(setup.master_fds, setup.proc):
-        try:
-            _wait_no_reap(setup.proc, timeout)
+    try:
+        with _sigint_guard() as once:
+            setup = _setup(
+                cmd=cmd,
+                shell=shell,
+                cwd=cwd,
+                capture_output=capture_output,
+                color=color,
+                env=env,
+                drain_timeout=drain_timeout,
+                _encoding=_encoding,
+                on_first_output=on_first_output,
+                **kwargs,
+            )
+            # Slaves stay open until the capture is drained (PTYCaptureHold); closing
+            # them lets macOS start the ~0.65s unread-data decay. The list makes the
+            # release idempotent: try-path, except-path, and finally each call it.
+            slave_fds.extend(setup.slave_fds)
+            with (
+                _killed_on_interrupt(setup.proc),
+                _sigwinch_forwarder(setup.master_fds, setup.proc),
+            ):
+                once.release()
+                _register_with_step(setup.proc)
+                _wait_no_reap(setup.proc, timeout)
 
-            # macOS discards unread PTY master data once the child is reaped,
-            # and the reader threads may not have consumed it yet (CPU
-            # starvation). Recover it from this thread, join the readers, and
-            # only then reap (see OutputSplitter.rescue_pending and
-            # _wait_no_reap)
-            if use_pty:
-                setup.splitter.rescue_pending(setup.master_fds, setup.threads)
+                # macOS discards unread PTY master data once the child is reaped,
+                # and the reader threads may not have consumed it yet (CPU
+                # starvation). Recover it from this thread, join the readers, and
+                # only then reap (see OutputSplitter.rescue_pending and
+                # _wait_no_reap)
+                if use_pty:
+                    setup.splitter.rescue_pending(setup.master_fds, setup.threads)
 
-            _release_slave_fds()
+                _release_slave_fds()
 
-            setup.splitter.finalize(setup.threads)
+                setup.splitter.finalize(setup.threads)
 
-            setup.proc.wait()
-        except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
-            _kill_process_tree(setup.proc)
-            setup.proc.wait()
-            _release_slave_fds()
-            setup.splitter.finalize(setup.threads)
-            if isinstance(exc, subprocess.TimeoutExpired):
-                # Parity with subprocess.run: attach the partial capture
-                partial = _process_stream_output(
-                    splitter=setup.splitter,
-                    proc=setup.proc,
-                    cmd=cmd,
-                    clean_output=use_pty and clean_capture_output,
-                    decode_errors=decode_errors,
-                )
-                exc.output = partial.stdout
-                exc.stderr = partial.stderr  # ty: ignore[invalid-assignment]
+                setup.proc.wait()
+    except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+        if setup is None:
             raise
-        finally:
-            _release_slave_fds()
+        _release_slave_fds()
+        # outside the guard: a helper that outlives the kill can hold the output open
+        setup.splitter.finalize(setup.threads)
+        if isinstance(exc, subprocess.TimeoutExpired):
+            # Parity with subprocess.run: attach the partial capture
+            partial = _process_stream_output(
+                splitter=setup.splitter,
+                proc=setup.proc,
+                cmd=cmd,
+                clean_output=use_pty and clean_capture_output,
+                decode_errors=decode_errors,
+            )
+            exc.output = partial.stdout
+            exc.stderr = partial.stderr  # ty: ignore[invalid-assignment]
+        raise
+    finally:
+        _release_slave_fds()
 
     return _process_stream_output(
         splitter=setup.splitter,
@@ -1402,18 +1441,19 @@ def _kill_process_tree(proc: subprocess.Popen) -> None:
             proc.kill()
             return
 
+        cut_short: BaseException
         try:
             proc.wait(timeout=5)
             return
-        except subprocess.TimeoutExpired:
-            pass
-        except KeyboardInterrupt:
-            pass
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+            cut_short = exc
 
         try:
             os.killpg(pgid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             proc.kill()
+        if isinstance(cut_short, SigtermInterrupt):
+            raise cut_short
 
 
 def _kill_all(procs: list[subprocess.Popen[bytes]]) -> None:
@@ -1477,27 +1517,39 @@ def _pipe_sigwinch_forwarder(proc: subprocess.Popen):
 
 
 @contextlib.contextmanager
-def _sigint_guard(proc: subprocess.Popen):
-    """Install SIGINT handler to kill the process tree on Ctrl+C.
-
-    Needed because ``proc.wait()``/``proc.communicate()`` don't reliably
-    raise ``KeyboardInterrupt`` when ``capture_output=False``.
-    """
-
-    def _on_sigint(signum: int, frame: types.FrameType | None) -> None:
-        _ = signum, frame
-        _kill_process_tree(proc)
-        raise KeyboardInterrupt
-
+def _sigint_guard() -> Generator[InterruptOnce]:
+    """Raise only on the first Ctrl+C or SIGTERM; an ignored SIGINT stays ignored."""
+    once = InterruptOnce()
     if threading.current_thread() is not threading.main_thread():
-        yield
+        yield once
         return
 
-    old_handler = signal.signal(signal.SIGINT, _on_sigint)
+    def _on_sigint(signum: int, frame: types.FrameType | None) -> None:
+        _ = signum
+        # raising out of the SIGTERM handler would lose the SIGTERM, and with it exit code 143
+        if sigterm is None or not sigterm.is_about_to_raise(frame):
+            once.interrupt(KeyboardInterrupt)
+
+    sigterm = current_sigterm_handler()
+    outer = None if sigterm is None else sigterm.once
     try:
-        yield
+        if sigterm is not None:
+            sigterm.once = once
+        with _sigint_handled_by(_on_sigint):
+            try:
+                yield once  # NOSONAR an error or Ctrl-C in the body is handled below
+            finally:
+                once.hold()
+    except KeyboardInterrupt:
+        # the first signal is already on its way out
+        raise
+    except BaseException:
+        once.raise_recorded()
+        raise
     finally:
-        signal.signal(signal.SIGINT, old_handler)
+        if sigterm is not None:
+            sigterm.once = outer
+    once.raise_recorded()
 
 
 def _run_without_split(
@@ -1528,33 +1580,25 @@ def _run_without_split(
         kwargs["stdin"] = subprocess.PIPE
 
     # Use Popen instead of run() for better cleanup control on KeyboardInterrupt
-    with _subprocess_create_lock:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=cwd,
-            stdout=subprocess.PIPE if capture_output else None,
-            stderr=subprocess.PIPE if capture_output else None,
-            shell=shell,
-            env=env,
-            start_new_session=True,
-            **kwargs,
-        )
-    _register_with_step(proc)
-
-    with (
-        _sigint_guard(proc),
-        contextlib.nullcontext() if capture_output else _pipe_sigwinch_forwarder(proc),
-    ):
-        try:
+    with _sigint_guard() as once:
+        with _subprocess_create_lock:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=cwd,
+                stdout=subprocess.PIPE if capture_output else None,
+                stderr=subprocess.PIPE if capture_output else None,
+                shell=shell,
+                env=env,
+                start_new_session=True,
+                **kwargs,
+            )
+        with (
+            _killed_on_interrupt(proc),
+            contextlib.nullcontext() if capture_output else _pipe_sigwinch_forwarder(proc),
+        ):
+            once.release()
+            _register_with_step(proc)
             stdout_bytes, stderr_bytes = proc.communicate(input_bytes, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            _kill_process_tree(proc)
-            proc.wait()
-            raise
-        except KeyboardInterrupt:
-            # SIGINT handler already called _kill_process_tree, just wait for proc.
-            proc.wait()
-            raise
 
     # Handle output based on capture_output and encoding
     if capture_output:

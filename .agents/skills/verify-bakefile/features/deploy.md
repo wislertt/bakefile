@@ -17,7 +17,7 @@ Preconditions:
 
 - The Doctor passes in `$RUN/leetcode-py`.
 
-- **Plan.** Run `bake bd --plan`. Exit code `0`; the plan lists `clean-dist` and `uv-build` under build and `dist-has-version` and `uv-publish` under deploy, and nothing runs: `git status --short` and `ls dist` are unchanged.
+- **Plan.** Run `bake bd --plan`. Exit code `0`; the plan lists `clean-dist` and `uv-build` under `build`, `dist-has-version`, `uv-publish` and `record-event` under `deploy:deploy`, and `registry-has-version` under `deploy:settle`, and nothing runs: `git status --short` and `ls dist` are unchanged.
 
 ## Gotchas
 

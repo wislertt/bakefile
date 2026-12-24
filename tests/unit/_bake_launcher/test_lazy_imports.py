@@ -106,6 +106,7 @@ def run_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callab
     # forced eager so enable() leaves this test process alone on 3.15
     monkeypatch.setenv("PYTHON_LAZY_IMPORTS", "normal")
     monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(sys, "excepthook", sys.__excepthook__)
     # other tests may leave a loaded bakefile behind, which main reads as "already loaded"
     monkeypatch.delitem(sys.modules, lazy_imports.BAKEFILE_MODULE, raising=False)
 
@@ -145,8 +146,43 @@ def test_main_raises_the_error_of_a_cli_that_fails_after_the_bakefile_loads(
         )
 
 
+@pytest.mark.parametrize("in_github", [True, False])
+def test_main_prints_a_traceback_that_is_no_live_command_in_github_actions(
+    run_main: Callable[[str], None],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    in_github: bool,
+) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true" if in_github else "")
+    with pytest.raises(SystemExit):
+        run_main("raise ValueError('a\\n  ::error::x ##[error]y')\n")
+
+    said = "|   ::error::x ## [error]y" if in_github else "  ::error::x ##[error]y"
+    assert capsys.readouterr().err.splitlines()[-1] == said
+
+
 def test_main_passes_a_task_exit_code_through(run_main: Callable[[str], None]) -> None:
     with pytest.raises(SystemExit) as exit_info:
         run_main("raise SystemExit(3)\n")
 
     assert exit_info.value.code == 3
+
+
+@pytest.mark.parametrize(
+    "cli_source",
+    [
+        "raise KeyboardInterrupt\n",
+        "raise ImportError('lazy import of x') from KeyboardInterrupt()\n",
+        "raise ImportError('x') from ImportError('y')\n",
+    ],
+    ids=["ctrl-c", "ctrl-c in a lazy import", "a real import error"],
+)
+def test_main_ends_quietly_only_on_ctrl_c(
+    run_main: Callable[[str], None], capsys: pytest.CaptureFixture[str], cli_source: str
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        run_main(cli_source)
+
+    interrupted = "KeyboardInterrupt" in cli_source
+    assert exit_info.value.code == (130 if interrupted else lazy_imports.EXIT_BAKEFILE_NOT_LOADED)
+    assert ("Traceback" in capsys.readouterr().err) is not interrupted

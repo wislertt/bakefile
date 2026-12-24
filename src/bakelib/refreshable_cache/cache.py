@@ -102,6 +102,7 @@ class RefreshableCache(ABC, Generic[CachedT]):
     """Cache that can be refreshed when values expire or become invalid."""
 
     RefreshNeededError: type[RefreshNeededError] = RefreshNeededError
+    persistent: ClassVar[bool] = True
     _warned_causes: ClassVar[set[str]] = set()
 
     def __init__(
@@ -241,7 +242,7 @@ class RefreshableCache(ABC, Generic[CachedT]):
         try:
             with self._while_fetching():
                 return fetch()
-        except (SystemExit, Exit) as e:
+        except (SystemExit, Exit) as e:  # NOSONAR
             # sys.exit(0) would pass for success, and an exit message may hold a value
             stop = type(e).__name__
             msg = f"Could not fetch '{self._key}': its fetch function raised {stop}"
@@ -486,6 +487,7 @@ class KeyringCache(RefreshableCache[CachedT]):
 class MemoryCache(RefreshableCache[CachedT]):
     """In-memory cache for ephemeral storage."""
 
+    persistent: ClassVar[bool] = False
     _storage: ClassVar[dict[str, CacheEntry[Any]]] = {}
 
     def _get_entry(self) -> CacheEntry[CachedT] | None:
@@ -573,7 +575,7 @@ class ChainedCache(RefreshableCache[CachedT]):
         ]
 
     def store_name(self) -> str:
-        lasting = [b for b in self._backends if not isinstance(b, MemoryCache)]
+        lasting = [b for b in self._backends if b.persistent]
         return " and ".join(b.store_name() for b in lasting or self._backends)
 
     def _get_entry(self) -> CacheEntry[CachedT] | None:

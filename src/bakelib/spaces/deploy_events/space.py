@@ -47,7 +47,7 @@ def _publish(
     dry_run: bool,
 ) -> None:
     if output_format == "markdown":
-        console.echo(markdown, end="", soft_wrap=True, **console.VERBATIM)
+        console.text(markdown.removesuffix("\n"), stderr=False)
     else:
         pretty()
     if summary is not None and not dry_run:

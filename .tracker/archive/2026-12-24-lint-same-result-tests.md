@@ -1,3 +1,0 @@
-- **Automated checks**: a check command that stands in for a fixer must report everything the fixer rewrites. `ruff check` obeys the project's own `fix = true`, so `src/bakelib/spaces/python/space.py` passes `--no-fix --no-fix-only`. `cargo sort --check` ignores formatting, so `src/bakelib/spaces/rust/space.py` adds `--check-format`.
-- **Navigation**: `tests/integration/fixtures/bakelib/test_lint_fixes.py` runs each real formatter twice on a file that needs a fix. Its Rust cases skip where `cargo sort` or nightly rustfmt is missing.
-- **Read**: `tests/README.md`, `tests/_docs/stepped-commands.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`

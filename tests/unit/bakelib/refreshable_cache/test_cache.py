@@ -820,6 +820,26 @@ class FaultyCache(RefreshableCache):
         raise RuntimeError("Faulty backend")
 
 
+class _PassingCache(FaultyCache):
+    persistent = False
+
+
+@pytest.mark.parametrize(
+    ("backends", "name"),
+    [
+        ([_PassingCache, KeyringCache], "the system keyring"),
+        ([MemoryCache, FaultyCache], "FaultyCache"),
+        ([MemoryCache, _PassingCache], "MemoryCache and _PassingCache"),
+    ],
+)
+def test_chained_store_name_leaves_out_backends_that_do_not_persist(
+    monkeypatch: pytest.MonkeyPatch, backends: list[type[RefreshableCache]], name: str
+) -> None:
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", pytest.fail)
+    cache = ChainedCache(backends=backends, key="k", fetch_fn=lambda: "fake", cached_type=str)
+    assert cache.store_name() == name
+
+
 class TestChainedCacheFaultyBackends:
     """Tests for ChainedCache with faulty backends."""
 

@@ -4,6 +4,7 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
+from bake.cli.utils import version as version_mod
 from bake.cli.utils.version import (
     _colorize_version_string,
     _format_version,
@@ -11,6 +12,7 @@ from bake.cli.utils.version import (
     _parse_version_string,
     make_version_callback,
 )
+from tests.utils.cli import record_terminal
 
 runner = CliRunner()
 
@@ -23,6 +25,30 @@ def test_make_version_callback_bake_label(capsys: pytest.CaptureFixture[str]) ->
     assert " from " in out
     assert "(python " in out
     assert out.endswith(")\n")
+
+
+def test_a_script_reads_the_version_line_as_given(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = "bake 1.0.0 from /work/##[x]/a\tb (python 3.14.0)"
+    monkeypatch.setattr(version_mod, "_format_version", lambda _label: raw)
+    monkeypatch.setattr("bake.ui.console.out", record_terminal(coloured=True)[1])
+
+    with pytest.raises(typer.Exit):
+        make_version_callback("bake")(True)
+
+    assert capsys.readouterr().out == f"{raw}\n"
+
+
+def test_a_terminal_gets_the_version_line_styled(monkeypatch: pytest.MonkeyPatch) -> None:
+    shown, terminal = record_terminal(coloured=True)
+    monkeypatch.setattr("bake.ui.console.out", terminal)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+
+    with pytest.raises(typer.Exit):
+        make_version_callback("bake")(True)
+
+    assert "\x1b[1m" in shown.getvalue()
 
 
 def test_make_version_callback_bakefile_label(capsys: pytest.CaptureFixture[str]) -> None:
@@ -84,6 +110,9 @@ def test_colorize_version_string_returns_text() -> None:
     assert text is not None
     rendered = text.plain
     assert rendered == "bakefile 0.0.54 from /venv (python 3.12.1)"
+    styled = {rendered[span.start : span.end]: span.style for span in text.spans}
+    assert styled["0.0.54"] == "bold"
+    assert styled["/venv"] == "dim"
 
 
 def test_colorize_version_string_none_on_malformed() -> None:

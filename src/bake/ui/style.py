@@ -20,4 +20,4 @@ def dim(message: str) -> str:
 
 
 def code(message: str) -> str:
-    return f"`{span(message, 'cyan')}`"
+    return f"`{message}`"

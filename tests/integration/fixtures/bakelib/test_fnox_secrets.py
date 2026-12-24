@@ -801,14 +801,7 @@ def test_a_planted_link_never_makes_bake_write_outside_the_project(
     assert not target.exists()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGKILL")
-@pytest.mark.parametrize("name", ["SIGTERM", "SIGKILL"])
-def test_a_killed_save_leaves_one_ignored_copy_that_the_next_write_removes(
-    fnox_project: FnoxProject, name: str
-) -> None:
-    fnox_project.bake_ok("secret", "set", KEY, stdin="fake-saved")
-    assert fnox_project.run("git", "init").returncode == 0
-    stored = fnox_project.cache_file.read_bytes()
+def _exit_code_of_a_save_ended_by(fnox_project: FnoxProject, name: str) -> int:
     tools, saving = fnox_project.folder.parent / "slow", fnox_project.folder.parent / "saving"
     tools.mkdir()
     slow = tools / "fnox"
@@ -834,11 +827,35 @@ def test_a_killed_save_leaves_one_ignored_copy_that_the_next_write_removes(
             time.sleep(0.05)
         assert saving.exists()
         os.killpg(bake.pid, signal.Signals[name])
-        assert bake.wait(30) != 0
+        return bake.wait(30)
     finally:
         if bake.poll() is None:
             os.killpg(bake.pid, signal.Signals["SIGKILL"])
             bake.wait()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows sends no SIGTERM")
+def test_a_save_ended_by_sigterm_removes_its_copy_and_keeps_the_store(
+    fnox_project: FnoxProject,
+) -> None:
+    fnox_project.bake_ok("secret", "set", KEY, stdin="fake-saved")
+    stored = fnox_project.cache_file.read_bytes()
+
+    assert _exit_code_of_a_save_ended_by(fnox_project, "SIGTERM") == 128 + signal.SIGTERM
+
+    assert set(fnox_project.folder.glob("*.local.toml")) == {fnox_project.cache_file}
+    assert fnox_project.cache_file.read_bytes() == stored
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGKILL")
+def test_a_killed_save_leaves_one_ignored_copy_that_the_next_write_removes(
+    fnox_project: FnoxProject,
+) -> None:
+    fnox_project.bake_ok("secret", "set", KEY, stdin="fake-saved")
+    assert fnox_project.run("git", "init").returncode == 0
+    stored = fnox_project.cache_file.read_bytes()
+
+    assert _exit_code_of_a_save_ended_by(fnox_project, "SIGKILL") != 0
 
     copy = fnox_project.folder / "new-fnox.local.toml.local.toml"
     beside = {fnox_project.cache_file, copy}

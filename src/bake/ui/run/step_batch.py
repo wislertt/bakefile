@@ -2,7 +2,8 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Generator, Sequence
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from concurrent.futures import Future, wait
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from types import TracebackType
 from typing import Self
 
@@ -29,6 +30,9 @@ from bake.ui.run.step import (
 from bake.utils.settings import bake_settings
 
 __all__ = ["StepBatch"]
+
+# bake may not be allowed to signal a command, and a helper may outlive one and hold its output
+_WAIT_LIMIT = 1.0
 
 
 class _Row(Window):
@@ -118,6 +122,8 @@ class StepBatch:
         self._printed = 0
         self._procs: set[subprocess.Popen] = set()
         self._interrupted = False
+        self._wait_deadline = 0.0
+        self._late_kills: list[threading.Event] = []
 
     @property
     def interrupted(self) -> bool:
@@ -137,7 +143,7 @@ class StepBatch:
         traceback: TracebackType | None,
     ) -> None:
         running: list[subprocess.Popen] = []
-        if exc_type is not None and issubclass(exc_type, KeyboardInterrupt):
+        if exc_type is not None:
             # silence the steps before the live area is erased
             with self._print_lock, self._lock:
                 self._interrupted = True
@@ -146,9 +152,24 @@ class StepBatch:
         if self._live is not None:
             self._live.stop()
         _kill_all(running)
+        self._wait_deadline = time.monotonic() + _WAIT_LIMIT
+        for proc in running:
+            with suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=self._wait_left())
         with self._print_lock:
-            if not self._interrupted:
+            if exc_type is None or not issubclass(exc_type, KeyboardInterrupt):
                 self._print_ended(skip_gaps=True)
+
+    def wait_for_workers(self, futures: Sequence[Future[None]]) -> None:
+        wait(futures, timeout=self._wait_left())
+        with self._lock:
+            late_kills = list(self._late_kills)
+        # a kill ends by itself, and bake exiting first would cut it short
+        for killed in late_kills:
+            killed.wait()
+
+    def _wait_left(self) -> float:
+        return max(0.0, self._wait_deadline - time.monotonic())
 
     @contextmanager
     def step(self, name: str, *, index: int | None = None, fold: bool = True) -> Generator[None]:
@@ -225,8 +246,14 @@ class StepBatch:
         with self._lock:
             self._procs.add(proc)
             interrupted = self.interrupted
+            killed = threading.Event()
+            if interrupted:
+                self._late_kills.append(killed)
         if interrupted:
-            _kill_process_tree(proc)
+            try:
+                _kill_process_tree(proc)
+            finally:
+                killed.set()
         elif self._folded is not None:
             self._folded.process_started(proc)
 

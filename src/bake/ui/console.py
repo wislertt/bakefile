@@ -1,20 +1,36 @@
+import io
 import os
 import sys
 import textwrap
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import Generator, Iterable, Iterator
+from contextlib import AbstractContextManager, contextmanager, redirect_stderr
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TextIO
 
 import rich
 import rich.style
 import typer
 from rich.console import Console as RichConsole
-from rich.console import JustifyMethod, OverflowMethod
+from rich.console import JustifyMethod, OverflowMethod, RenderableType
 from rich.emoji import Emoji
 from rich.rule import Rule
 from rich.text import Text
 from typing_extensions import TypedDict, Unpack
 
-from bake.ui.look import MARKS, supports_unicode, to_ansi, to_plain, unstyled
+from bake.ui.logger.capsys import strip_ansi
+from bake.ui.look import (
+    MARKS,
+    GutterLine,
+    RowStatus,
+    defuse_commands,
+    escape_command_data,
+    result_line,
+    start_line,
+    supports_unicode,
+    to_ansi,
+    to_plain,
+    total_line,
+    unstyled,
+)
 from bake.ui.style import BLUE, BOLD_BLUE, BOLD_GREEN
 from bake.utils.settings import bake_settings
 
@@ -52,10 +68,14 @@ ARROW = MARKS.cmd
 
 BLOCK_WIDTH = 70
 
+LineStatus = RowStatus | Literal["failed", "planned"]
+
 __all__ = [
     "VERBATIM",
+    "LineStatus",
     "block",
     "cmd",
+    "details",
     "echo",
     "err",
     "error",
@@ -67,10 +87,14 @@ __all__ = [
     "plain_err",
     "plain_out",
     "prefix",
+    "row",
     "script_block",
+    "skip",
     "step",
     "success",
+    "text",
     "thin_line",
+    "total",
     "warning",
 ]
 
@@ -223,8 +247,24 @@ def _print_message(
         kwargs.setdefault("style", message_style)
     if fold and _fold_into_step(console, chrome, message, kwargs):
         return
-    # the live area redraws around err's prints only, and on one terminal the streams look alike
-    (err if _shares_live_area(console) else console).print(*chrome, message, **kwargs)
+    target = _loose_target(console)
+    if isinstance(message, BaseException):
+        message = Text(str(message))
+    if not isinstance(message, (str, Text)):
+        target.print(*chrome, message, **kwargs)
+        return
+    text = message if isinstance(message, Text) else _rendered(target, message, kwargs)
+    said = Text(kwargs.get("sep", " ")).join([*chrome, text])
+    target.print(defuse_commands(said), **kwargs)
+
+
+def _rendered(console: Console, message: str, kwargs: PrintKwargs) -> Text:
+    return console.render_str(
+        message,
+        emoji=kwargs.get("emoji"),
+        markup=kwargs.get("markup"),
+        highlight=kwargs.get("highlight"),
+    )
 
 
 def _step_window() -> "Window | None":
@@ -242,6 +282,11 @@ def _shares_live_area(console: Console) -> bool:
     return window is not None and window.live
 
 
+def _loose_target(console: Console) -> Console:
+    # the live area redraws around err's prints only, and on one terminal the streams look alike
+    return err if _shares_live_area(console) else console
+
+
 def _fold_into_step(
     console: Console, chrome: list[Text], message: Any, kwargs: PrintKwargs
 ) -> bool:
@@ -249,14 +294,18 @@ def _fold_into_step(
     if window is None:
         return False
     # a step that shows as one row keeps its messages with its output: gone on a pass
-    text = console.render_str(
-        str(message),
-        style=kwargs.get("style") or "",
-        emoji=kwargs.get("emoji"),
-        markup=kwargs.get("markup"),
-        highlight=kwargs.get("highlight"),
-    )
-    for line in Text(" ").join([*chrome, text]).split():
+    if isinstance(message, GutterLine):
+        text = message.body()
+    elif isinstance(message, Text):
+        text = message.copy()
+    else:
+        text = _rendered(console, str(message), kwargs)
+    text.stylize_before(text.style)
+    text.style = kwargs.get("style") or ""
+    said = Text(" ").join([*chrome, text])
+    # no chrome is echo: its text is data and prints as written
+    defused = chrome or isinstance(message, GutterLine)
+    for line in (defuse_commands(said) if defused else said).split():
         window.wrote(line.plain if console.no_color else to_ansi(line))
     return True
 
@@ -312,12 +361,38 @@ def info(
     no_color: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
-    console = _get_console(stderr, no_color=no_color)
     if label:
+        console = _get_console(stderr, no_color=no_color)
         label_text = _get_prefix(console, emoji_code=None, label=label, label_style=BLUE)
         _print_message(console, [label_text], message, no_color=no_color, fold=True, **kwargs)
         return
-    _print_message(console, [], message, no_color=no_color, message_style=BLUE, fold=True, **kwargs)
+    _marked(
+        message,
+        mark=MARKS.start,
+        mark_style=BLUE,
+        stderr=stderr,
+        no_color=no_color,
+        fold=True,
+        **kwargs,
+    )
+
+
+def skip(
+    message: str,
+    *,
+    stderr: bool = True,
+    no_color: bool = False,
+    **kwargs: Unpack[PrintKwargs],
+) -> None:
+    _marked(
+        message,
+        mark=MARKS.skip,
+        mark_style="dim",
+        stderr=stderr,
+        no_color=no_color,
+        fold=True,
+        **kwargs,
+    )
 
 
 def _in_step() -> bool:
@@ -345,6 +420,100 @@ def echo(
     console.print(message, **kwargs)
 
 
+def _print_guarded(message: Text, *, fold: bool, stderr: bool, no_color: bool) -> None:
+    console = _get_console(stderr, no_color=no_color)
+    said = defuse_commands(message)
+    if fold and _fold_into_step(console, [], said, {}):
+        return
+    # a plain print can go out through err, which has colours
+    shown = to_plain(said) if no_color else said
+    _loose_target(console).print(shown, soft_wrap=True, **VERBATIM)
+
+
+def text(message: str | Text, *, stderr: bool = True, no_color: bool = False) -> None:
+    said = Text(message) if isinstance(message, str) else message
+    _print_guarded(said, fold=True, stderr=stderr, no_color=no_color)
+
+
+def row(
+    name: str,
+    note: str = "",
+    *,
+    status: LineStatus = "passed",
+    state: str = "",
+    seconds: float | None = None,
+    name_width: int = 0,
+    stderr: bool = True,
+    no_color: bool = False,
+) -> None:
+    if status == "planned":
+        said = start_line(name, None, name_width=name_width, note=note)
+    elif status == "failed":
+        said = result_line(
+            name, 1, seconds, name_width=name_width, state=state or "failed", note=note
+        )
+    else:
+        said = result_line(
+            name, 0, seconds, name_width=name_width, status=status, state=state, note=note
+        )
+    text(said, stderr=stderr, no_color=no_color)
+
+
+def _gutter_lines(texts: Iterable[str]) -> Iterator[GutterLine]:
+    # these go out in the gutter, even one that reads as a GitHub workflow command
+    return (GutterLine(said, gutter=True) for lines in texts for said in lines.splitlines())
+
+
+def details(
+    text_or_lines: str | Iterable[str], *, stderr: bool = True, no_color: bool = False
+) -> None:
+    texts = [text_or_lines] if isinstance(text_or_lines, str) else text_or_lines
+    for said in _gutter_lines(texts):
+        text(said, stderr=stderr, no_color=no_color)
+
+
+def total(
+    name: str,
+    said: str,
+    *,
+    status: LineStatus = "passed",
+    seconds: float | None = None,
+    stderr: bool = True,
+    no_color: bool = False,
+) -> None:
+    if status == "planned":
+        shown = start_line(name, None).append(f"  {said}")
+    elif status == "failed":
+        shown = total_line(name, said, 1, seconds)
+    else:
+        shown = total_line(name, said, 0, seconds, status=status)
+    text("", stderr=stderr, no_color=no_color)
+    text(shown, stderr=stderr, no_color=no_color)
+
+
+def echo_rendered(renderable: RenderableType) -> None:
+    # drawn first: a table's cell or its wrap can put a command at the start of a line
+    options = out.options.update(overflow="ignore", highlight=False)
+    drawn = out.render(renderable, options)
+    rows = Text.assemble(*((part.text, part.style or "") for part in drawn))
+    rows.right_crop(1)
+    text(rows, stderr=False)
+
+
+@contextmanager
+def guarded_stderr() -> Generator[None]:
+    if not bake_settings.github_actions:
+        yield
+        return
+    held = io.StringIO()
+    try:
+        with redirect_stderr(held):
+            yield
+    finally:
+        if said := held.getvalue():
+            _print_guarded(Text.from_ansi(said), fold=False, stderr=True, no_color=False)
+
+
 def cmd(
     cmd_str: str,
     *,
@@ -354,7 +523,9 @@ def cmd(
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
     console = _get_console(stderr, no_color=no_color)
-    console.print(Text(MARKS.cmd, style=unstyled(console, arrow_style)), Text(cmd_str), **kwargs)
+    arrow = Text(MARKS.cmd, style=unstyled(console, arrow_style))
+    said = Text(kwargs.get("sep", " ")).join([arrow, Text(cmd_str)])
+    console.print(defuse_commands(said), **kwargs)
 
 
 def _block_width(console: Console) -> int:
@@ -388,6 +559,8 @@ def _rule(title: Text, *, char: str, style: str, stderr: bool, no_color: bool) -
     console = _get_console(stderr, no_color=no_color)
     if console.no_color:
         title = to_plain(title)
+    # a rule draws its title on one line, after the rule characters
+    title = defuse_commands(title, keep_first=True)
     rule = Rule(title, characters=char, style=unstyled(console, style))
     console.print(rule, width=_block_width(console))
 
@@ -423,7 +596,7 @@ def block(
         _rule(start, char=outer_line_char, **rule_kwargs)
     else:
         _rule(Text(), char=outer_line_char, **rule_kwargs)
-        console.print(start, highlight=False)
+        console.print(defuse_commands(start), highlight=False)
         _rule(Text(), char=inner_line_char, **rule_kwargs)
     try:
         yield
@@ -452,10 +625,13 @@ def script_block(
     print_kwargs: PrintKwargs = {**VERBATIM, "soft_wrap": True}
     print_kwargs.update(kwargs)
     console = _get_console(stderr, no_color=no_color)
-    script_text = formatted.strip("\n")
+    script_text = _rendered(console, formatted.strip("\n"), print_kwargs)
+    # not github_actions_workflow_commands(): a nested bake's output can reach the log too
+    if bake_settings.github_actions:
+        script_text = defuse_commands(script_text)
     if bake_settings.github_actions_workflow_commands() and not _in_step():
         # GitHub folds the group into one row; groups cannot nest, so block() keeps its rules.
-        console.print(f"::group::{title}", **print_kwargs)
+        console.print(f"::group::{escape_command_data(title)}", **print_kwargs)
         console.print(script_text, **print_kwargs)
         console.print("::endgroup::", **print_kwargs)
         return
@@ -466,11 +642,11 @@ def script_block(
 def _annotation(
     kind: str, message: str, *, stderr: bool, no_color: bool, **kwargs: Unpack[PrintKwargs]
 ) -> None:
-    # The highlighter would colour numbers inside a path, and GitHub shows the codes raw.
-    kwargs.setdefault("highlight", False)
-    # GitHub ends a workflow command at a raw line break
-    escaped = str(message).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-    _get_console(stderr, no_color=no_color).print(f"::{kind}::{escaped}", **kwargs)
+    console = _get_console(stderr, no_color=no_color)
+    escaped = strip_ansi(escape_command_data(str(message)))
+    # GitHub shows colour codes raw, so only the text of the rendered message goes out
+    kwargs["style"] = None
+    console.print(Text(f"::{kind}::{_rendered(console, escaped, kwargs).plain}"), **kwargs)
 
 
 def warning(
@@ -497,23 +673,38 @@ def warning(
 def error(
     message: str,
     *,
+    cause: str | BaseException | None = None,
     stderr: bool = True,
     no_color: bool = False,
     fold: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
+    rest: list[str] = []
+    reason = "" if cause is None else str(cause)
+    if isinstance(cause, BaseException) and not reason.strip():
+        reason = type(cause).__name__
+    if cause is not None:
+        # a GitHub annotation shows only the error itself, so it names the cause too
+        first, *rest = reason.strip().splitlines() or [""]
+        message = f"{message}: {first}" if first else message
+        kwargs = {**kwargs, **VERBATIM}
     if bake_settings.github_actions_workflow_commands():
+        fold = False
         _annotation("error", message, stderr=stderr, no_color=no_color, **kwargs)
+    else:
+        _marked(
+            message,
+            mark=MARKS.fail,
+            mark_style="bold red",
+            stderr=stderr,
+            no_color=no_color,
+            fold=fold,
+            **kwargs,
+        )
+    if not rest:
         return
-    _marked(
-        message,
-        mark=MARKS.fail,
-        mark_style="bold red",
-        stderr=stderr,
-        no_color=no_color,
-        fold=fold,
-        **kwargs,
-    )
+    for said in _gutter_lines([reason]):
+        _print_guarded(said, fold=fold, stderr=stderr, no_color=no_color)
 
 
 def flush() -> None:
@@ -528,7 +719,7 @@ def github_action_add_mask(value: str) -> None:
     lines = value.replace("\r\n", "\n").split("\n")
     # a log may show a bare \r as a line break, so its parts are masked too
     parts = dict.fromkeys(part for line in lines for part in (line, *line.split("\r")))
-    escaped = [part.replace("%", "%25").replace("\r", "%0D") for part in parts if part.strip()]
+    escaped = [escape_command_data(part) for part in parts if part.strip()]
     masks = "".join(f"::add-mask::{part}\n" for part in escaped)
     # past Rich and as bytes: any change to the value (markup, tab, encoding) masks another string
     typer.echo(masks.encode(), nl=False, err=True)

@@ -1,11 +1,16 @@
+import subprocess
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+
+import pytest
 
 from _bake_launcher.inline import read_inline
+from bake.cli.bakefile.add_inline import add_inline
+from bake.ui.look import MARKS
 from bake.utils.constants import CMD_ADD_INLINE, CMD_BAKEFILE, DEFAULT_FILE_NAME
 from bake.utils.exceptions import BakebookError
 from tests.conftest import RunCli
-from tests.utils.cli import get_error_label
+from tests.utils.cli import get_error_label, record_live_terminal, shows_spinner
 from tests.utils.misc import remove_whitespace
 
 
@@ -23,7 +28,8 @@ def test_add_inline_cli(
     )
 
     assert result.exit_code == 0
-    assert "Successfully added PEP 723 inline metadata" in result.err
+    row = f"{MARKS.ok} {DEFAULT_FILE_NAME}  PEP 723 metadata added to {bakefile_path}"
+    assert row in result.err.splitlines()
 
     metadata = read_inline(bakefile_path)
     assert metadata is not None
@@ -70,3 +76,19 @@ def test_add_inline_cli_handles_metadata_error(
 
     assert result.exit_code == 1
     assert "Failed to add PEP 723 metadata" in result.err
+
+
+def test_add_inline_shows_a_spinner_while_it_waits_on_uv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = MagicMock()
+    ctx.obj.bakefile_path = tmp_path / DEFAULT_FILE_NAME
+    ctx.obj.bakefile_path.touch()
+    done = subprocess.CompletedProcess(["uv"], 0, "", "")
+    monkeypatch.setattr("bake.manage.add_inline.run_uv", lambda *_, **__: done)
+    shown = record_live_terminal(monkeypatch)
+
+    add_inline(ctx)
+
+    assert shows_spinner(shown.getvalue(), DEFAULT_FILE_NAME)
+    assert shown.getvalue().count(f"{MARKS.ok} ") == 1

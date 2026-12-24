@@ -5,8 +5,10 @@
 ## Sub-features
 
 - `secret-keyring` drives `set` (prompt and pipe), `get`, `list`, `refresh`, `del`, `del --all` and the dry run with `SecretUtils`.
+- `secret-cache-mode` drives the same commands with `BAKE_SECRET_CACHE_MODE` set to `memory` and to an invalid value.
 - `secret-fnox` drives the same commands with `FnoxSpace`, the real `fnox` and a fake `bws`.
 - `secret-setup-fnox` drives `bake setup-fnox` with a missing, good, rejected, untestable and exported seed secret.
+- `secret-fnox-memory` drives `bake setup-fnox` and `get` with `BAKE_SECRET_CACHE_MODE=memory` and an exported, missing, rejected and untestable seed secret.
 - `secret-errors` reads each error as a user: it says what went wrong and what to do next.
 - `secret-attacks` runs bake in projects with planted files: it runs nothing from them, uses no planted key and writes nothing outside the project.
 - `secret-no-leak` looks for a value in the command lines, output, debug log, files and git.
@@ -67,6 +69,32 @@ Preconditions:
 
     `list` shows one line per secret: first `not saved yet, bake fetches it on first use` for `API_KEY` and ``not saved, run `bake secret set TYPED_KEY` `` for `TYPED_KEY`, so the dry runs saved nothing, then `saved on this machine` and `saved on this machine, set by you`, then the first state again. `refresh` with no key ends with a total, shows `TYPED_KEY`, which has nothing to fetch, as `kept, nothing fetched`, and still exits `0`. `refresh TYPED_KEY` shows it as `not refreshed`.
 
+- **Cache mode**, in `keyring/`, after the step above:
+
+    ```sh
+    printf %s "$TYPED" | try 0 bake secret set TYPED_KEY
+    export BAKE_SECRET_CACHE_MODE=memory
+    printf %s "$NEW_TOKEN" | WANT="BAKE_SECRET_CACHE_MODE is" try 1 bake secret set TYPED_KEY
+    WANT="BAKE_SECRET_CACHE_MODE is" try 1 bake secret del TYPED_KEY
+    WANT="BAKE_SECRET_CACHE_MODE is" try 1 bake secret del --all
+    WANT="fetched, not saved" try 0 bake secret refresh API_KEY
+    WANT="fetched and not saved" try 0 bake secret refresh
+    WANT="BAKE_SECRET_CACHE_MODE is" try 0 bake secret list
+    same memory-fetches "$(bake secret get API_KEY)" "$(cat "$RUN/secrets/stand-in/API_KEY")"
+    try 1 bake secret get TYPED_KEY
+    for mode in "" MEMORY; do
+        for args in list "get API_KEY" "del --all" refresh; do
+            BAKE_SECRET_CACHE_MODE=$mode WANT="bake_secret_cache_mode" try 1 sh -c "bake secret $args"
+        done
+    done
+    unset BAKE_SECRET_CACHE_MODE
+    same memory-keeps-the-store "$(bake secret get TYPED_KEY)" "$TYPED"
+    WANT="Values are kept in the system keyring" try 0 bake secret list
+    try 0 bake secret del --all
+    ```
+
+    In `memory`, `list` shows `API_KEY` as `not saved, bake fetches it on each run that needs it` and `TYPED_KEY` as `not set`, although the store holds a value for `TYPED_KEY`.
+
 - **Set up fnox**, in `fnox/`:
 
     ```sh
@@ -85,20 +113,44 @@ Preconditions:
     ANSWER="  " try 1 bake setup-fnox
     ANSWER=$BAD_TOKEN try 1 bake setup-fnox
     same rejected-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$TOKEN"
-    try 1 bake secret get DEFAULTED_KEY
+    WANT="fnox warned, so bake cannot tell the value" try 1 bake secret get DEFAULTED_KEY
     ANSWER=$NEW_TOKEN try 0 bake setup-fnox
     same replaced "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"
     touch "$RUN/secrets/stand-in/offline"
     try 0 bake setup-fnox
     FNOX_BWS_ACCESS_TOKEN=$TOKEN try 0 bake setup-fnox
     same untested-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"
-    WANT="the provider's command failed" try 1 bake secret get DEFAULTED_KEY
+    WANT="fnox warned, so bake cannot tell the value" try 1 bake secret get DEFAULTED_KEY
     rm "$RUN/secrets/stand-in/offline"
     FNOX_BWS_ACCESS_TOKEN=$BAD_TOKEN try 1 bake setup-fnox
     same exported-bad-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"
     ```
 
-    The good seed reads `tested, saved`, then `tested, kept` with no prompt. Offline reads `kept, not tested`, and for the exported one `kept the saved one`. Neither `get DEFAULTED_KEY` prints `the-fallback`.
+    The good seed reads `tested, saved`, then `tested, kept` with no prompt. Offline reads `kept, not tested`, and for the exported one `kept the saved one`. Neither `get DEFAULTED_KEY` prints `the-fallback`: fnox exits `0` with the default and a warning, so bake refuses the value.
+
+- **fnox in memory mode**, in `fnox/`, after the step above, whose store still holds `$NEW_TOKEN`:
+
+    ```sh
+    before=$(cksum fnox.local.toml)
+    export BAKE_SECRET_CACHE_MODE=memory
+    WANT="Export FNOX_BWS_ACCESS_TOKEN" try 1 bake setup-fnox
+    WANT="Export FNOX_BWS_ACCESS_TOKEN" try 1 bake secret get FNOX_BWS_ACCESS_TOKEN
+    WANT="FNOX_BWS_ACCESS_TOKEN is not set" try 1 bake secret get API_KEY
+    WANT="export FNOX_BWS_ACCESS_TOKEN" try 0 bake secret list
+    FNOX_BWS_ACCESS_TOKEN=$NEW_TOKEN WANT="would test it from the environment" try 0 bake -n setup-fnox
+    FNOX_BWS_ACCESS_TOKEN=$NEW_TOKEN WANT="FNOX_BWS_ACCESS_TOKEN  tested" try 0 bake setup-fnox
+    BWS_ACCESS_TOKEN=$NEW_TOKEN WANT="FNOX_BWS_ACCESS_TOKEN  tested" try 0 bake setup-fnox
+    FNOX_BWS_ACCESS_TOKEN=$BAD_TOKEN WANT="rejected" try 1 bake setup-fnox
+    same memory-fetches "$(FNOX_BWS_ACCESS_TOKEN=$NEW_TOKEN bake secret get API_KEY)" "$(cat "$RUN/secrets/stand-in/API_KEY")"
+    touch "$RUN/secrets/stand-in/offline"
+    FNOX_BWS_ACCESS_TOKEN=$NEW_TOKEN WANT="FNOX_BWS_ACCESS_TOKEN  not tested" try 0 bake setup-fnox
+    rm "$RUN/secrets/stand-in/offline"
+    unset BAKE_SECRET_CACHE_MODE
+    same memory-saves-nothing "$(cksum fnox.local.toml)" "$before"
+    same memory-keeps-the-seed "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"
+    ```
+
+    No command asks for a value. No error names `bake setup-fnox` or says that a seed secret was or was not saved: a missing one is to be exported.
 
 - **fnox store**, in `fnox/`, after the step above:
 

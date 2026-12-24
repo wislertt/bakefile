@@ -168,11 +168,10 @@ def lock_mise_release_age(ctx: Context, config: Path) -> None:
     except typer.Exit:
         # asked while the line is still there: without it, mise may accept the config
         if _mise_refuses(ctx, config):
-            console.echo(
+            console.text(
                 f"Run `mise trust`, then run this again: mise needs it for {config} with "
                 f"[settings] {MISE_RELEASE_AGE}",
-                highlight=False,
-                markup=False,
+                stderr=False,
             )
         raise
 

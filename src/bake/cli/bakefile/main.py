@@ -2,6 +2,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import typer
+from rich.text import Text
 
 from _bake_launcher import trace
 from bake.cli.common.app import (
@@ -27,6 +28,7 @@ from bake.cli.common.params import (
 )
 from bake.manage.script_envs import warn_if_many_script_envs
 from bake.ui import console, style
+from bake.utils._sigterm import sigterm_interrupts
 from bake.utils.constants import (
     DEFAULT_BAKE_LOG,
     DEFAULT_BAKE_LOG_PRETTY,
@@ -95,14 +97,7 @@ def _print_using_bakefile(obj: BakefileObject, subcommand: str | None) -> None:
         return
     if obj.resolution is None or not obj.resolution.found:
         return
-    console.echo(
-        f"Using: {obj.resolution.path}",
-        stderr=True,
-        soft_wrap=True,
-        markup=False,
-        highlight=False,
-        style="dim",
-    )
+    console.text(Text(f"Using: {obj.resolution.path}", style="dim"))
 
 
 def create_bakefile_app(bakefile_obj: BakefileObject) -> BakefileApp:
@@ -137,6 +132,7 @@ def create_bakefile_app(bakefile_obj: BakefileObject) -> BakefileApp:
     return bakefile_app
 
 
+@sigterm_interrupts()
 def main(handover: "Handover | None" = None):
     bakefile_obj = load_bakefile_object(handover, rich_markup_mode)
     warn_if_many_script_envs(bakefile_obj.file_name)

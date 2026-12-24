@@ -1,2 +1,0 @@
-- **Automated checks**: nothing lints `examples/python-package`, so its `uv.lock` went stale and its `pyproject.toml` unsorted on `main`; the silent fixes of the old `bake lint` hid both from `tests/e2e/examples/`.
-- **Read**: `tests/README.md`, `docs/agents/debrief.md`, `src/bakelib/spaces/README.md`

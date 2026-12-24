@@ -266,7 +266,11 @@ class SeedSecretFetchFn(NullFetchFn[str]):
     """Chicken-and-egg provider credential: the provider needs this very
     credential, so there is nowhere to fetch it from."""
 
+    saves: bool = True
+
     def __call__(self) -> str:
+        if not self.saves:
+            raise FetchDeclinedError(self.key, hint=_export_advice(self.key))
         hint = "Run `bake setup-fnox`, which asks for a seed secret, tests it and saves it."
         raise FetchDeclinedError(
             self.key,
@@ -413,11 +417,17 @@ def _may_have_a_default(key: str, config_files: Iterable[Path]) -> bool:
     return defaults != {None}
 
 
+def _export_advice(name: str) -> str:
+    return f"Export {name}, and run the same command again."
+
+
 def _fetch_failure(
     key: str,
     result: subprocess.CompletedProcess[str],
     may_have_a_default: bool,
     sources: Mapping[str, SeedSource | None],
+    *,
+    saves: bool,
 ) -> SecretError | None:
     if result.returncode != 0:
         code = _error_code(result.stderr)
@@ -439,7 +449,11 @@ def _fetch_failure(
     # the provider answered; a token without access may get this code too, so the seed lines stay
     if reason != FNOX_DOES_NOT_RUN and code != PROVIDER_SECRET_NOT_FOUND:
         checks.append(FETCH_CHECKS)
-    unset_lines = [f"{name} is not set. To save it, run `bake setup-fnox`." for name in unset]
+    unset_lines = [
+        f"{name} is not set. "
+        + ("To save it, run `bake setup-fnox`." if saves else _export_advice(name))
+        for name in unset
+    ]
     see_why = _how_to_see_why(f"fnox {option}get {shlex.quote(key)}", passed)
     error = ProviderRejectedError if rejected else SecretError
     return error(
@@ -468,6 +482,8 @@ def fetch_from_fnox(
     key: str,
     seeds: Mapping[str, str | None] | None = None,
     sources: Mapping[str, SeedSource] | None = None,
+    *,
+    saves: bool = True,
 ) -> str:
     seeds, sources = seeds or {}, sources or {}
     # fnox hides its warning about a `default` at a lower RUST_LOG, or with `if_missing = "ignore"`
@@ -482,7 +498,7 @@ def fetch_from_fnox(
         name: sources.get(name, _seed_source(name)) if value else None
         for name, value in seeds.items()
     }
-    failure = _fetch_failure(key, result, may_have_a_default, told)
+    failure = _fetch_failure(key, result, may_have_a_default, told, saves=saves)
     if failure is not None:
         raise failure
     # fnox ends the value with one newline of its own
@@ -504,12 +520,13 @@ class FnoxFetchFn(FetchFn[str]):
 @dataclass(frozen=True)
 class DeclaredFnoxFetchFn(FetchFn[str]):
     read_seeds: Callable[[], Mapping[str, str | None]]
+    saves: bool = True
 
     def check_fetch(self) -> None:
         checked_config_files()
 
     def __call__(self) -> str:
-        return fetch_from_fnox(self.key, self.read_seeds())
+        return fetch_from_fnox(self.key, self.read_seeds(), saves=self.saves)
 
 
 class FnoxCache(RefreshableCache[CachedT]):

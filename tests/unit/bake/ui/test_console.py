@@ -4,16 +4,21 @@ import os
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
+from typing import Any
 from unittest import mock
 
 import pytest
 from rich.console import Console as RichConsole
+from rich.table import Table
 from rich.text import Text
 
 from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
-from bake.ui.look import ASCII_MARKS, is_lifted_command
+from bake.ui.look import ASCII_MARKS, MARKS, is_lifted_command, result_line, start_line
 from bake.utils.settings import BakeSettings, bake_settings
+
+Capture = pytest.CaptureFixture[str]
 
 
 @pytest.fixture
@@ -114,7 +119,8 @@ HELPER_LINES = [
     ("success", "✓ Lint passed\n"),
     ("error", "✗ Lint passed\n"),
     ("warning", "! Lint passed\n"),
-    ("info", "Lint passed\n"),
+    ("info", "● Lint passed\n"),
+    ("skip", "- Lint passed\n"),
 ]
 
 
@@ -141,6 +147,8 @@ class TestHelperLines:
             ("error", "x done\n"),
             ("warning", "! done\n"),
             ("cmd", "> done\n"),
+            ("info", "* done\n"),
+            ("skip", "- done\n"),
         ],
     )
     def test_ascii_marks_without_unicode(
@@ -175,7 +183,17 @@ class TestHelperLines:
 
     def test_markup_false_prints_message_literally(self, colour_err: io.StringIO) -> None:
         console.info("would write tests[unit]", markup=False)
-        assert _text(colour_err) == "would write tests[unit]\n"
+        assert _text(colour_err) == "● would write tests[unit]\n"
+
+    @pytest.mark.parametrize(
+        ("func_name", "expected"),
+        [("info", "\x1b[34m●\x1b[0m Lint passed\n"), ("skip", "\x1b[2m-\x1b[0m Lint passed\n")],
+    )
+    def test_only_the_mark_of_a_plain_message_is_styled(
+        self, colour_err: io.StringIO, func_name: str, expected: str
+    ) -> None:
+        getattr(console, func_name)("Lint passed")
+        assert colour_err.getvalue() == expected
 
 
 class TestPrefix:
@@ -258,6 +276,27 @@ class TestGitHubActions:
         getattr(console, func_name)(f"skipped {path}", markup=False)
         assert colour_err.getvalue() == f"::{func_name}::skipped {path}\n"
 
+    @pytest.mark.parametrize(
+        ("message", "kwargs", "said"),
+        [
+            ("[bold]lint[/bold]  1 failed", {}, "lint  1 failed"),
+            ("Exc", {"cause": ValueError("\x1b[31mred\x1b[0m")}, "Exc: red"),
+            ("styled", {"style": "red"}, "styled"),
+        ],
+        ids=["markup", "cause", "style"],
+    )
+    def test_annotation_holds_no_colour_codes(
+        self,
+        local_run: BakeSettings,
+        colour_err: io.StringIO,
+        message: str,
+        kwargs: dict[str, Any],
+        said: str,
+    ) -> None:
+        local_run.github_actions = True
+        console.error(message, **kwargs)
+        assert colour_err.getvalue() == f"::error::{said}\n"
+
     @pytest.mark.parametrize("func_name", ["error", "warning"])
     def test_nested_bake_prints_no_annotation(
         self, local_run: BakeSettings, capsys: pytest.CaptureFixture[str], func_name: str
@@ -312,6 +351,83 @@ class TestGitHubActions:
         captured = capsysbinary.readouterr()
         assert captured.err == "".join(f"::add-mask::{mask}\n" for mask in masks).encode()
         assert captured.out == b""
+
+
+OUTSIDE = "a\n::error::x\n  ::warning file=a::y"
+
+
+def _live(text: str) -> list[str]:
+    return [line for line in strip_ansi(text).splitlines() if line.lstrip().startswith("::")]
+
+
+def _block(title: str) -> None:
+    with console.block(title):
+        pass
+
+
+PRINTERS: dict[str, Callable[[str], None]] = {
+    "success": console.success,
+    "info": console.info,
+    "info with a label": lambda text: console.info(text, label="note"),
+    "skip": console.skip,
+    "prefix": lambda text: console.prefix(text, label="note"),
+    "warning": console.warning,
+    "error": console.error,
+    "cmd": console.cmd,
+    "block": _block,
+    "script_block": lambda text: console.script_block("deploy", text),
+    "script_block title": lambda text: console.script_block(text, "true"),
+}
+
+
+@pytest.mark.parametrize("nested", [True, False])
+@pytest.mark.parametrize("printer", PRINTERS)
+def test_no_line_of_outside_text_is_a_live_command(
+    local_run: BakeSettings, capsys: pytest.CaptureFixture[str], printer: str, nested: bool
+) -> None:
+    local_run.github_actions, local_run.bake_nested = True, nested
+
+    PRINTERS[printer](OUTSIDE)
+
+    err = capsys.readouterr().err
+    escaped = "a%0A::error::x%0A  ::warning file=a::y"
+    own = {
+        "warning": [f"::warning::{escaped}"],
+        "error": [f"::error::{escaped}"],
+        "script_block": ["::group::deploy", "::endgroup::"],
+        "script_block title": [f"::group::{escaped}", "::endgroup::"],
+    }
+    assert _live(err) == ([] if nested else own.get(printer, []))
+    assert "::error::x" in err
+
+
+@pytest.mark.usefixtures("local_run")
+@pytest.mark.parametrize(
+    "message",
+    [
+        "a\n:[bold]:error::x[/bold]",
+        "a\n\r::error::x",
+        Text("a\n::error::x"),
+        ValueError("a\n::error::x"),
+    ],
+)
+def test_a_command_that_shows_only_once_rendered_is_defused(
+    capsys: pytest.CaptureFixture[str], message: Any
+) -> None:
+    console.success(message)
+    assert capsys.readouterr().err == f"{MARKS.ok} a\n{MARKS.gutter} ::error::x\n"
+
+
+@pytest.mark.usefixtures("local_run")
+def test_a_message_that_is_a_rich_object_still_renders(capsys: pytest.CaptureFixture[str]) -> None:
+    console.success({"key": "value"})  # ty: ignore[invalid-argument-type]
+    assert "'key': 'value'" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("local_run")
+def test_echo_prints_a_command_as_given(capsys: pytest.CaptureFixture[str]) -> None:
+    console.echo(OUTSIDE)
+    assert capsys.readouterr().out == f"{OUTSIDE}\n"
 
 
 class TestCmd:
@@ -454,6 +570,13 @@ class TestScriptBlock:
         console.script_block("Script: deploy", SCRIPT)
         assert capsys.readouterr().err == (f"::group::Script: deploy\n{SCRIPT}\n::endgroup::\n")
 
+    def test_a_line_that_reads_as_a_command_is_raw_outside_github_actions(
+        self, local_run: BakeSettings, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert not local_run.github_actions
+        console.script_block("deploy", "::error::x", no_color=True)
+        assert capsys.readouterr().err.splitlines()[3] == "::error::x"
+
     def test_dedents_when_formatter_fails(self, capsys: pytest.CaptureFixture[str]) -> None:
         with mock.patch("beautysh.BashFormatter") as mock_formatter:
             mock_formatter.return_value.beautify_string.return_value = ("", "error message")
@@ -516,6 +639,9 @@ class TestOutputToCorrectStream:
             ("success", "err"),
             ("warning", "err"),
             ("error", "err"),
+            ("text", "err"),
+            ("row", "err"),
+            ("details", "err"),
             ("script_block", "err"),
         ],
     )
@@ -548,6 +674,9 @@ class TestStderrOverride:
             ("cmd", False, "out"),
             ("warning", False, "out"),
             ("error", False, "out"),
+            ("text", False, "out"),
+            ("row", False, "out"),
+            ("details", False, "out"),
         ],
     )
     def test_stderr_override_routes_to_other_stream(
@@ -708,3 +837,326 @@ def test_a_no_color_message_inside_a_step_is_recorded_plain(
     console.info("kept", label="note", no_color=True, style="bold")
 
     assert window.record == ["held back", "[note] kept"]
+
+
+def _err(capsys: Capture) -> str:
+    out, err = capsys.readouterr()
+    assert out == ""
+    return strip_ansi(err)
+
+
+def test_line_goes_out_whole_and_as_written(capsys: Capture) -> None:
+    text = "[bold]a[/bold] :smile: " + "word " * 60 + "end"
+
+    console.text(text, stderr=False)
+
+    out, err = capsys.readouterr()
+    assert (strip_ansi(out), err) == (f"{text}\n", "")
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize(
+    "row",
+    [
+        "a\n::error::x",
+        "  ::error::x",
+        Text("a\n::error::x"),
+        result_line("a\n::error::x"),
+        result_line("a", note="b\n  ::error::x"),
+        start_line("a\n::error::x", None),
+        start_line("a", None, note="b\n::error::x"),
+    ],
+)
+def test_no_line_of_a_row_is_a_live_command(
+    capsys: Capture, monkeypatch: pytest.MonkeyPatch, row: str | Text, nested: bool
+) -> None:
+    settings = bake_settings.model_copy(update={"github_actions": True, "bake_nested": nested})
+    monkeypatch.setattr(console, "bake_settings", settings)
+
+    console.text(row)
+
+    shown = _err(capsys)
+    assert "::error::x" in shown
+    assert not [line for line in shown.splitlines() if line.lstrip().startswith("::")]
+
+
+def test_no_line_of_a_total_is_a_live_command(capsys: Capture) -> None:
+    console.total("check\n::error::x", "2 checked\n::error::y")
+
+    gutter = MARKS.gutter
+    assert _err(capsys) == (
+        f"\n{MARKS.ok} check\n{gutter} ::error::x  2 checked\n{gutter} ::error::y\n"
+    )
+
+
+def test_every_line_of_the_details_is_in_the_gutter(capsys: Capture) -> None:
+    console.details(["one\ntwo", "::error::three"])
+
+    gutter = f"  {MARKS.gutter} "
+    assert _err(capsys) == f"{gutter}one\n{gutter}two\n{gutter}::error::three\n"
+
+
+@pytest.mark.parametrize(
+    ("status", "mark"),
+    [
+        ("passed", MARKS.ok),
+        ("warned", MARKS.warn),
+        ("skipped", MARKS.skip),
+        ("failed", MARKS.fail),
+        ("planned", MARKS.start),
+    ],
+)
+def test_total_follows_an_empty_line(
+    capsys: Capture, status: console.LineStatus, mark: str
+) -> None:
+    console.total("check", "2 checked", status=status)
+
+    assert _err(capsys) == f"\n{mark} check  2 checked\n"
+
+
+@pytest.mark.parametrize(
+    ("status", "state", "shown"),
+    [
+        ("passed", "", "✓ a    why  1m05s"),
+        ("warned", "", "! a    why  1m05s"),
+        ("skipped", "kept", "- a    kept  why  1m05s"),
+        ("failed", "", "✗ a    failed  why  1m05s"),
+        ("failed", "missing", "✗ a    missing  why  1m05s"),
+        ("planned", "", "● a    why"),
+    ],
+)
+def test_a_row_shows_its_status_and_lines_up(
+    capsys: Capture, status: console.LineStatus, state: str, shown: str
+) -> None:
+    console.row("a", "why", status=status, state=state, seconds=65, name_width=3)
+
+    assert _err(capsys) == f"{shown}\n"
+
+
+def test_no_line_of_a_built_row_is_a_live_command(capsys: Capture) -> None:
+    console.row("a\n::error::x", "b\n::error::y")
+
+    gutter = MARKS.gutter
+    assert _err(capsys) == f"{MARKS.ok} a\n{gutter} ::error::x  b\n{gutter} ::error::y\n"
+
+
+def test_details_take_one_text_too(capsys: Capture) -> None:
+    console.details("one\ntwo")
+
+    assert _err(capsys) == f"  {MARKS.gutter} one\n  {MARKS.gutter} two\n"
+
+
+def test_the_cause_of_an_error_follows_it_to_its_stream(capsys: Capture) -> None:
+    console.error("it failed", cause="one\ntwo", stderr=False, no_color=True)
+
+    out, err = capsys.readouterr()
+    assert (out, err) == ("✗ it failed: one\n  │ one\n  │ two\n", "")
+
+
+def test_total_can_show_its_time_and_go_to_stdout(capsys: Capture) -> None:
+    console.total("check", "2 checked", seconds=65, stderr=False)
+
+    out, err = capsys.readouterr()
+    assert (strip_ansi(out), err) == (f"\n{MARKS.ok} check  2 checked  1m05s\n", "")
+
+
+@pytest.fixture
+def colour_terminal(terminal: io.StringIO, monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
+    monkeypatch.setattr(console.err, "no_color", False)
+    return terminal
+
+
+def _shown_by_a_failed_step(terminal: io.StringIO, *rows: Text, details: list[str]) -> list[str]:
+    with pytest.raises(ValueError, match="stop"), console.step("deploy", collapse=True):
+        for row in rows:
+            console.text(row)
+        console.details(details)
+        raise ValueError("stop")
+    return terminal.getvalue().splitlines()[1:]
+
+
+def test_a_row_in_a_failed_folded_step_keeps_the_colours_of_its_parts(
+    colour_terminal: io.StringIO,
+) -> None:
+    row = result_line("[bold]a[/bold]", 1, state="failed")
+
+    (shown,) = _shown_by_a_failed_step(colour_terminal, row, details=[])
+
+    assert strip_ansi(shown) == f"  {MARKS.gutter} {MARKS.fail} [bold]a[/bold]  failed"
+    assert f"\x1b[31m{MARKS.fail}\x1b[0m" in shown
+    assert "\x1b[1m[bold]a[/bold]\x1b[0m" in shown
+    assert "\x1b[31mfailed\x1b[0m" in shown
+
+
+def test_details_in_a_failed_folded_step_are_behind_one_gutter(
+    colour_terminal: io.StringIO,
+) -> None:
+    shown = _shown_by_a_failed_step(colour_terminal, details=["one\n  \x1b[31mtwo\x1b[0m"])
+
+    gutter = f"  {MARKS.gutter} "
+    assert [strip_ansi(line) for line in shown] == [f"{gutter}one", f"{gutter}  two"]
+    assert "\x1b[31mtwo\x1b[0m" in shown[1]
+
+
+def test_a_style_passed_with_a_folded_row_stays_under_its_own(
+    colour_terminal: io.StringIO,
+) -> None:
+    with pytest.raises(ValueError, match="stop"), console.step("deploy", collapse=True):
+        console.echo(Text("own", style="red"), stderr=True, style="blue")
+        raise ValueError("stop")
+
+    assert "\x1b[31mown\x1b[0m" in colour_terminal.getvalue()
+
+
+def test_a_workflow_command_in_the_details_stays_dead_in_a_failed_folded_step(
+    colour_terminal: io.StringIO,
+) -> None:
+    (shown,) = _shown_by_a_failed_step(colour_terminal, details=["::error::x"])
+
+    assert strip_ansi(shown) == f"  {MARKS.gutter} {MARKS.gutter} ::error::x"
+
+
+def test_a_workflow_command_in_a_row_stays_dead_in_a_failed_folded_step(
+    colour_terminal: io.StringIO,
+) -> None:
+    row = result_line("a\n::error::x")
+
+    shown = _shown_by_a_failed_step(colour_terminal, row, details=[])
+
+    gutter = f"  {MARKS.gutter} "
+    assert [strip_ansi(line) for line in shown] == [
+        f"{gutter}{MARKS.ok} a",
+        f"{gutter}{MARKS.gutter} ::error::x",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("cause", "shown"),
+    [
+        ("", "✗ it failed\n"),
+        ("[b]no[/b] :x:\n", "✗ it failed: [b]no[/b] :x:\n"),
+        ("one\ntwo", "✗ it failed: one\n  │ one\n  │ two\n"),
+    ],
+)
+def test_an_error_names_the_first_line_of_its_cause(
+    cause: str, shown: str, capsys: Capture
+) -> None:
+    console.error("it failed", cause=cause)
+
+    assert _err(capsys) == shown
+
+
+@pytest.mark.parametrize("fold", [False, True])
+def test_the_cause_of_an_error_goes_where_the_message_goes_in_a_step_that_passes(
+    terminal: io.StringIO, fold: bool
+) -> None:
+    with console.step("deploy", collapse=True):
+        console.error("it failed", cause="one\ntwo", fold=fold)
+
+    *shown, _ = strip_ansi(terminal.getvalue()).splitlines()
+    whole = [f"{MARKS.fail} it failed: one", f"  {MARKS.gutter} one", f"  {MARKS.gutter} two"]
+    assert shown == ([] if fold else whole)
+
+
+def test_an_error_names_the_type_of_an_exception_with_no_text(capsys: Capture) -> None:
+    console.error("it failed", cause=ValueError())
+
+    assert _err(capsys) == f"{MARKS.fail} it failed: ValueError\n"
+
+
+def test_a_cause_is_guarded_as_details_are(
+    monkeypatch: pytest.MonkeyPatch, capsys: Capture
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    cause = "one\n::add-mask::abc ##[error]x"
+
+    console.details(cause)
+    in_details = _err(capsys)
+    console.error("it failed", cause=cause)
+
+    assert "##[" not in in_details
+    assert _err(capsys) == f"::error::it failed: one\n{in_details}"
+
+
+def test_a_plain_error_on_stdout_has_a_plain_cause_in_a_live_step(
+    colour_terminal: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(console.plain_out, "_force_terminal", True)
+
+    with console.step("deploy", collapse=True):
+        console.error("it failed", cause="a\nb", stderr=False, no_color=True)
+
+    gutter = f"  {MARKS.gutter} "
+    shown = f"{MARKS.fail} it failed: a\n{gutter}a\n{gutter}b\n"
+    assert shown in colour_terminal.getvalue()
+
+
+def test_the_cause_of_an_error_can_be_an_exception(capsys: Capture) -> None:
+    console.error("it failed", cause=ValueError("one\ntwo"))
+
+    gutter = f"  {MARKS.gutter} "
+    assert _err(capsys) == f"{MARKS.fail} it failed: one\n{gutter}one\n{gutter}two\n"
+
+
+def test_a_github_annotation_holds_the_first_line_of_the_cause(
+    monkeypatch: pytest.MonkeyPatch, capsys: Capture
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+
+    console.error("it failed", cause="50% of\nthe rest")
+
+    assert _err(capsys) == "::error::it failed: 50%25 of\n  │ 50% of\n  │ the rest\n"
+
+
+@pytest.mark.parametrize("text", ["a\n::error::x ##[error]y", f"{'a' * 75} ::error::x ##[error]y"])
+def test_no_line_of_a_table_or_rule_is_a_live_command(
+    capsys: Capture, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    table = Table(box=None)
+    table.add_column("Env")
+    table.add_row(Text(text))
+
+    console.echo_rendered(table)
+    console.line(text, stderr=False)
+
+    shown = strip_ansi(capsys.readouterr().out)
+    assert "::error::x" in shown
+    assert "##[" not in shown
+    assert not [line for line in shown.splitlines() if line.lstrip().startswith("::")]
+
+
+def test_guarded_stderr_shows_what_was_written_before_an_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: Capture
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+
+    with pytest.raises(ValueError, match="stop"), console.guarded_stderr():
+        sys.stderr.write("a\n::error::x")
+        raise ValueError("stop")
+
+    assert _err(capsys) == f"a\n{MARKS.gutter} ::error::x\n"
+
+
+def test_guarded_stderr_prints_nothing_for_an_error_before_any_output(
+    monkeypatch: pytest.MonkeyPatch, capsys: Capture
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+
+    with pytest.raises(ValueError, match="stop"), console.guarded_stderr():
+        raise ValueError("stop")
+
+    assert _err(capsys) == ""
+
+
+def test_guarded_stderr_prints_directly_in_a_step_that_passes(
+    terminal: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a nested bake opens no group, so its step has a window
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    monkeypatch.setattr(bake_settings, "bake_nested", True)
+
+    with console.step("deploy", collapse=True), console.guarded_stderr():
+        sys.stderr.write("a\n::error::x")
+
+    assert strip_ansi(terminal.getvalue()).startswith(f"a\n{MARKS.gutter} ::error::x\n")

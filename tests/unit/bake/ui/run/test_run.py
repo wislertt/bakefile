@@ -16,6 +16,8 @@ import sys
 import termios
 import threading
 import time
+import types
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar, get_args
 from unittest import mock
@@ -38,6 +40,8 @@ from bake.ui.look import MARKS
 from bake.ui.run import main
 from bake.ui.run.main import RunKwargs, RunScriptKwargs, RunUvKwargs
 from bake.ui.run.step import step as run_step
+from bake.utils._sigterm import SigtermInterrupt, sigterm_interrupts
+from tests.utils.interrupt import signal_bake_while_it_runs, sigterm_bake_while_it_runs, wait_until
 from tests.utils.misc import flaky_on_macos_ci
 
 
@@ -2066,9 +2070,6 @@ class TestKeyboardInterrupt:
         with (
             mock.patch.object(main.subprocess, "Popen", return_value=mock_proc),
             mock.patch.object(main, "_kill_process_tree") as mock_kill,
-            mock.patch.object(
-                main, "_sigint_guard", side_effect=lambda _: contextlib.nullcontext()
-            ),
         ):
             with pytest.raises(KeyboardInterrupt):
                 run(["echo", "test"], stream=True, capture_output=True, echo=False)
@@ -2087,68 +2088,444 @@ class TestKeyboardInterrupt:
         with (
             mock.patch.object(main.subprocess, "Popen", return_value=mock_proc),
             mock.patch.object(main, "_kill_process_tree") as mock_kill,
-            mock.patch.object(
-                main, "_sigint_guard", side_effect=lambda _: contextlib.nullcontext()
-            ),
         ):
             with pytest.raises(KeyboardInterrupt):
                 run(["echo", "test"], stream=False, capture_output=True, echo=False)
 
-            # _kill_process_tree is called by _sigint_guard's signal handler,
-            # not by the except block (which expects the guard to have done it).
-            # With passthrough guard, only proc.wait is called.
-            mock_kill.assert_not_called()
+            mock_kill.assert_called_once_with(mock_proc)
             mock_proc.wait.assert_called_once()
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    @pytest.mark.usefixtures("default_sigint")
+    @pytest.mark.parametrize(
+        "options",
+        ["stream=True", "capture_output=True", "stream=False, capture_output=True"],
+    )
+    def test_ctrl_c_kills_the_command_and_its_helpers(self, tmp_path: Path, options: str) -> None:
+        code, ended = signal_bake_while_it_runs(signal.SIGINT, f"run(COMMAND, {options})", tmp_path)
+
+        # Python ends itself by SIGINT after an uncaught KeyboardInterrupt
+        assert (code, ended) == (-signal.SIGINT, [True, True])
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    @pytest.mark.usefixtures("default_sigint")
+    @pytest.mark.parametrize("capture_output", [False, True])
+    def test_a_second_ctrl_c_leaves_the_command_its_cleanup(
+        self, tmp_path: Path, capture_output: bool
+    ) -> None:
+        ready, stopping, cleaned = (tmp_path / name for name in ("ready", "stopping", "cleaned"))
+        script = (
+            f"trap 'touch {stopping}; sleep 1; touch {cleaned}; exit 0' TERM; "
+            f"touch {ready}; sleep 20 & wait"
+        )
+
+        def interrupt_twice() -> None:
+            for reached in (ready, stopping):
+                if wait_until(reached.exists):
+                    os.kill(os.getpid(), signal.SIGINT)
+
+        interrupter = threading.Thread(target=interrupt_twice, daemon=True)
+        interrupter.start()
+        with pytest.raises(KeyboardInterrupt):
+            run(["sh", "-c", script], stream=True, capture_output=capture_output, echo=False)
+        interrupter.join(timeout=20)
+
+        assert cleaned.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+class TestSigterm:
+    @pytest.mark.parametrize(
+        "options",
+        ["capture_output=True", "echo=False", "stream=False, capture_output=True"],
+    )
+    def test_sigterm_kills_the_command_and_its_helpers(self, tmp_path: Path, options: str) -> None:
+        code, ended = sigterm_bake_while_it_runs(f"run(COMMAND, {options})", tmp_path)
+
+        assert (code, ended) == (143, [True, True])
+
+    def test_sigterm_during_a_collapsed_command_kills_it_and_its_helpers(
+        self, tmp_path: Path
+    ) -> None:
+        code, ended = sigterm_bake_while_it_runs("run(COMMAND, collapse=True)", tmp_path)
+
+        assert (code, ended) == (143, [True, True])
+
+    def test_sigterm_ends_an_interactive_command_alone(self, tmp_path: Path) -> None:
+        code, ended = sigterm_bake_while_it_runs("run(COMMAND, interactive=True)", tmp_path)
+
+        # the helper shares bake's process group, so only the command is signalled
+        assert (code, ended) == (143, [True, False])
+
+    def test_an_unsplit_command_is_killed_before_the_interrupt_goes_on(self) -> None:
+        mock_proc = mock.Mock(spec=subprocess.Popen, pid=12345, returncode=None)
+        mock_proc.communicate.side_effect = SigtermInterrupt()
+
+        with (
+            mock.patch.object(main.subprocess, "Popen", return_value=mock_proc),
+            mock.patch.object(main, "_kill_process_tree") as mock_kill,
+            pytest.raises(SigtermInterrupt),
+        ):
+            run(["echo", "test"], stream=False, capture_output=True, echo=False)
+
+        mock_kill.assert_called_once_with(mock_proc)
+
+    @pytest.mark.parametrize(
+        ("target", "start"),
+        [
+            pytest.param(
+                "_register_with_step",
+                lambda cmd: run(cmd, capture_output=True, echo=False),
+                id="split",
+            ),
+            pytest.param(
+                "_register_with_step",
+                lambda cmd: run(cmd, stream=False, capture_output=True, echo=False),
+                id="unsplit",
+            ),
+            pytest.param(
+                "_register_with_step",
+                lambda cmd: main._run_collapsed(cmd, False, None, True, on_line=lambda _: None),
+                id="collapsed",
+            ),
+            pytest.param(
+                "OutputSplitter.attach",
+                lambda cmd: main._setup_pty_stream(cmd, False, None, True),
+                id="pty readers",
+            ),
+            pytest.param(
+                "OutputSplitter.attach",
+                lambda cmd: main._setup_pipe_stream(cmd, False, None, True),
+                id="pipe readers",
+            ),
+        ],
+    )
+    def test_sigterm_right_after_the_spawn_kills_the_command(
+        self,
+        target: str,
+        start: Callable[[list[str]], object],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        spawned: list[subprocess.Popen[bytes]] = []
+
+        def _receive_sigterm(*args: subprocess.Popen[bytes]) -> None:
+            spawned.append(args[-1])
+            raise SigtermInterrupt
+
+        owner, _, name = target.rpartition(".")
+        monkeypatch.setattr(getattr(main, owner) if owner else main, name, _receive_sigterm)
+
+        with pytest.raises(SigtermInterrupt):
+            start(["sleep", "20"])
+
+        [proc] = spawned
+        try:
+            assert proc.returncode == -signal.SIGTERM
+        finally:
+            proc.kill()
+            proc.wait()
+
+    def test_an_interactive_command_that_ignores_sigterm_is_killed(self) -> None:
+        mock_proc = mock.Mock(spec=subprocess.Popen, pid=12345, returncode=None)
+        mock_proc.wait.side_effect = [
+            SigtermInterrupt(),
+            subprocess.TimeoutExpired("test", 5),
+            None,
+        ]
+
+        with (
+            mock.patch.object(main.subprocess, "Popen", return_value=mock_proc),
+            mock.patch("os.killpg") as mock_killpg,
+            pytest.raises(SigtermInterrupt),
+        ):
+            run(["echo", "test"], interactive=True, echo=False)
+
+        mock_proc.terminate.assert_called_once_with()
+        mock_proc.kill.assert_called_once_with()
+        mock_killpg.assert_not_called()
+
+    def test_sigterm_while_a_kill_waits_is_raised_after_the_sigkill(self) -> None:
+        mock_proc = mock.Mock(spec=subprocess.Popen, pid=12345)
+        mock_proc.poll.return_value = None
+        mock_proc.wait.side_effect = SigtermInterrupt()
+
+        with (
+            mock.patch("os.getpgid", return_value=12345),
+            mock.patch("os.killpg") as mock_killpg,
+            pytest.raises(SigtermInterrupt),
+        ):
+            main._kill_process_tree(mock_proc)
+
+        assert mock_killpg.call_args_list == [
+            mock.call(12345, signal.SIGTERM),
+            mock.call(12345, signal.SIGKILL),
+        ]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.usefixtures("default_sigint")
+class TestSecondSignal:
+    @pytest.mark.parametrize(
+        ("first", "second", "ends_with"),
+        [
+            pytest.param(signal.SIGINT, signal.SIGINT, KeyboardInterrupt, id="int int"),
+            pytest.param(signal.SIGINT, signal.SIGTERM, SystemExit, id="int term"),
+            pytest.param(signal.SIGTERM, signal.SIGINT, SystemExit, id="term int"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("wait", "start"),
+        [
+            pytest.param(
+                "_wait_no_reap",
+                lambda cmd: run(cmd, stream=True, capture_output=True, echo=False),
+                id="split",
+            ),
+            pytest.param(
+                "communicate",
+                lambda cmd: run(cmd, stream=False, capture_output=True, echo=False),
+                id="unsplit",
+            ),
+            pytest.param(
+                "_wait_proc",
+                lambda cmd: main._run_collapsed(cmd, False, None, True, on_line=lambda _: None),
+                id="collapsed",
+            ),
+        ],
+    )
+    def test_a_second_signal_at_any_point_after_the_first_cannot_skip_the_kill(
+        self,
+        wait: str,
+        start: Callable[[list[str]], object],
+        first: signal.Signals,
+        second: signal.Signals,
+        ends_with: type[BaseException],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        spawned: list[subprocess.Popen[bytes]] = []
+        events_left = 0
+
+        def signal_again(_frame: object, _event: str, _arg: object) -> None:
+            nonlocal events_left
+            events_left -= 1
+            if events_left == 0:
+                signal.raise_signal(second)
+
+        def receive_first(proc: subprocess.Popen[bytes], *_args: object, **_kwargs: object) -> None:
+            spawned.append(proc)
+            try:
+                signal.raise_signal(first)
+            finally:
+                sys.setprofile(signal_again)
+
+        owner = subprocess.Popen if wait == "communicate" else main
+        monkeypatch.setattr(owner, wait, receive_first)
+
+        # the kill starts within the first events after the signal
+        for events_before_second in range(1, 61):
+            events_left = events_before_second
+            with pytest.raises(ends_with) as raised, sigterm_interrupts():
+                try:
+                    start(["sleep", "20"])
+                finally:
+                    sys.setprofile(None)
+            proc = spawned.pop()
+            returncode = proc.returncode
+            proc.kill()
+            proc.wait()
+
+            assert events_left <= 0
+            assert returncode == -signal.SIGTERM, events_before_second
+            assert getattr(raised.value, "code", 143) == 143
+
+    def test_ctrl_c_on_entry_to_the_sigterm_handler_keeps_exit_code_143(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def interrupt_the_handler(frame: types.FrameType, event: str, _arg: object) -> None:
+            if event == "call" and frame.f_code.co_name == "__call__":
+                sys.setprofile(None)
+                # as Python delivers it: with the frame it interrupted
+                on_sigint = signal.getsignal(signal.SIGINT)
+                assert callable(on_sigint)
+                on_sigint(signal.SIGINT, frame)
+
+        def receive_sigterm(*_args: object) -> None:
+            handler = signal.getsignal(signal.SIGTERM)
+            assert callable(handler)
+            sys.setprofile(interrupt_the_handler)
+            handler(signal.SIGTERM, None)
+
+        monkeypatch.setattr(main, "_wait_no_reap", receive_sigterm)
+
+        with pytest.raises((SystemExit, KeyboardInterrupt)) as raised, sigterm_interrupts():
+            run(["sleep", "20"], stream=True, capture_output=True, echo=False)
+
+        assert getattr(raised.value, "code", None) == 143
+
+    @pytest.mark.parametrize(
+        "start",
+        [
+            pytest.param(lambda cmd: run(cmd, capture_output=True, echo=False), id="pty"),
+            pytest.param(lambda cmd: run(cmd, echo=False), id="pipe"),
+            pytest.param(
+                lambda cmd: run(cmd, stream=False, capture_output=True, echo=False), id="unsplit"
+            ),
+            pytest.param(
+                lambda cmd: main._run_collapsed(cmd, False, None, True, on_line=lambda _: None),
+                id="collapsed",
+            ),
+        ],
+    )
+    def test_ctrl_c_during_the_spawn_kills_the_command(
+        self, start: Callable[[list[str]], object], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        spawned: list[subprocess.Popen[Any]] = []
+        popen = subprocess.Popen
+
+        def spawn(*args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
+            spawned.append(popen(*args, **kwargs))
+            signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGINT)
+            return spawned[0]
+
+        monkeypatch.setattr(main.subprocess, "Popen", spawn)
+
+        try:
+            with pytest.raises(KeyboardInterrupt):
+                start(["sleep", "20"])
+        finally:
+            [proc] = spawned
+            returncode = proc.returncode
+            proc.kill()
+            proc.wait()
+
+        assert returncode == -signal.SIGTERM
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize(
+    "start",
+    [
+        pytest.param(lambda cmd: run(cmd, capture_output=True, echo=False), id="pty"),
+        pytest.param(lambda cmd: run(cmd, echo=False), id="pipe"),
+        pytest.param(
+            lambda cmd: run(cmd, stream=False, capture_output=True, echo=False), id="unsplit"
+        ),
+        pytest.param(
+            lambda cmd: main._run_collapsed(cmd, False, None, True, on_line=lambda _: None),
+            id="collapsed",
+        ),
+        pytest.param(lambda cmd: run(cmd, interactive=True, echo=False), id="interactive"),
+    ],
+)
+class TestIgnoredSigint:
+    def test_it_stays_ignored_for_bake_and_the_command(
+        self, start: Callable[[list[str]], object], tmp_path: Path
+    ) -> None:
+        seen = tmp_path / "seen"
+        script = (
+            "import os, pathlib, signal\n"
+            "os.kill(os.getppid(), signal.SIGINT)\n"
+            "ignored = signal.getsignal(signal.SIGINT) == signal.SIG_IGN\n"
+            f"pathlib.Path({str(seen)!r}).write_text(str(ignored))\n"
+        )
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+        try:
+            start([sys.executable, "-c", script])
+        except KeyboardInterrupt:
+            pytest.fail("an ignored Ctrl-C ended the run")
+
+        assert seen.read_text() == "True"
+        assert signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+
+    def test_sigterm_still_ends_the_command(
+        self, start: Callable[[list[str]], object], tmp_path: Path
+    ) -> None:
+        pid = tmp_path / "pid"
+        script = f"echo $$ > {pid}; kill -TERM $PPID; exec sleep 20"
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+        with pytest.raises(SystemExit) as raised, sigterm_interrupts():
+            start(["sh", "-c", script])
+
+        assert raised.value.code == 143
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pid.read_text()), 0)
+
+    def test_sigterm_during_the_spawn_ends_the_command(
+        self, start: Callable[[list[str]], object], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        spawned: list[subprocess.Popen[Any]] = []
+        popen = subprocess.Popen
+
+        def spawn(*args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
+            spawned.append(popen(*args, **kwargs))
+            signal.raise_signal(signal.SIGTERM)
+            return spawned[0]
+
+        monkeypatch.setattr(main.subprocess, "Popen", spawn)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+        try:
+            with pytest.raises(SystemExit) as raised, sigterm_interrupts():
+                start(["sleep", "20"])
+        finally:
+            [proc] = spawned
+            returncode = proc.returncode
+            proc.kill()
+            proc.wait()
+
+        assert raised.value.code == 143
+        assert returncode == -signal.SIGTERM
+
+
+def _signal_held_then_raise(error: Exception) -> None:
+    signal.raise_signal(signal.SIGINT)
+    raise error
 
 
 class TestSigintGuard:
-    def test_sigint_guard_calls_kill_process_tree(self) -> None:
-        mock_proc = mock.Mock(spec=subprocess.Popen)
-        mock_proc.poll.return_value = None
+    @pytest.mark.usefixtures("default_sigint")
+    def test_sigint_guard_raises_in_place_of_the_handler_before(self) -> None:
+        handler = mock.Mock()
+        signal.signal(signal.SIGINT, handler)
 
+        with pytest.raises(KeyboardInterrupt), main._sigint_guard():
+            signal.raise_signal(signal.SIGINT)
+
+        assert signal.getsignal(signal.SIGINT) is handler
+        handler.assert_not_called()
+
+    @pytest.mark.usefixtures("default_sigint")
+    def test_ctrl_c_during_a_spawn_that_fails_wins_over_the_spawn_error(self) -> None:
+        error = FileNotFoundError("no such command")
+
+        with pytest.raises(KeyboardInterrupt) as raised, main._sigint_guard():
+            # the guard still holds the signal, as it does until the command has started
+            _signal_held_then_raise(error)
+
+        assert raised.value.__context__ is error
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    @pytest.mark.usefixtures("default_sigint")
+    def test_a_later_ctrl_c_does_not_replace_the_sigterm_on_its_way_out(self) -> None:
         with (
-            mock.patch.object(main, "_kill_process_tree") as mock_kill,
-            mock.patch.object(main, "signal") as mock_signal,
+            pytest.raises(SystemExit),
+            sigterm_interrupts(),
+            pytest.raises(KeyboardInterrupt) as raised,
+            main._sigint_guard() as once,
         ):
-            installed_handler = None
+            once.release()
+            try:
+                signal.raise_signal(signal.SIGTERM)
+            finally:
+                signal.raise_signal(signal.SIGINT)
 
-            def capture_handler(sig, handler):
-                _ = sig
-                nonlocal installed_handler
-                installed_handler = handler
-                return mock.Mock()
-
-            mock_signal.signal.side_effect = capture_handler
-
-            with main._sigint_guard(mock_proc):
-                assert installed_handler is not None
-                with pytest.raises(KeyboardInterrupt):
-                    installed_handler(signal.SIGINT, None)
-
-            mock_kill.assert_called_once_with(mock_proc)
-            mock_signal.signal.assert_called()
-
-    def test_sigint_guard_idempotent_on_dead_process(self) -> None:
-        mock_proc = mock.Mock(spec=subprocess.Popen)
-        mock_proc.poll.return_value = 0
-
-        with mock.patch.object(main, "signal") as mock_signal:
-            installed_handler = None
-
-            def capture_handler(sig, handler):
-                _ = sig
-                nonlocal installed_handler
-                installed_handler = handler
-                return mock.Mock()
-
-            mock_signal.signal.side_effect = capture_handler
-
-            with main._sigint_guard(mock_proc), pytest.raises(KeyboardInterrupt):
-                assert installed_handler is not None
-                installed_handler(signal.SIGINT, None)
+        assert isinstance(raised.value, SigtermInterrupt)
 
     def test_sigint_guard_restores_old_handler(self) -> None:
-        mock_proc = mock.Mock(spec=subprocess.Popen)
         old_handler = mock.Mock()
         call_order = []
 
@@ -2160,7 +2537,7 @@ class TestSigintGuard:
             mock_signal.SIGINT = signal.SIGINT
             mock_signal.signal.side_effect = mock_signal_fn
 
-            with main._sigint_guard(mock_proc):
+            with main._sigint_guard():
                 pass
 
         assert call_order[0][0] == "install"
@@ -2168,13 +2545,12 @@ class TestSigintGuard:
         assert call_order[1][2] is old_handler
 
     def test_sigint_guard_restores_handler_on_exception(self) -> None:
-        mock_proc = mock.Mock(spec=subprocess.Popen)
         old_handler = mock.Mock()
 
         with mock.patch.object(main, "signal") as mock_signal:
             mock_signal.signal.return_value = old_handler
 
-            with pytest.raises(RuntimeError), main._sigint_guard(mock_proc):
+            with pytest.raises(RuntimeError), main._sigint_guard():
                 raise RuntimeError("test")
 
             last_call = mock_signal.signal.call_args_list[-1]
@@ -3046,6 +3422,7 @@ class TestInteractive:
         assert re.fullmatch(rf"{MARKS.ok} .+  \d+\.\ds", lines[2])
         assert lines[3:] == ["no /dev/tty"]  # the default path still leaves the command without one
 
+    @pytest.mark.usefixtures("default_sigint")
     def test_ctrl_c_reaches_the_command_and_ends_bake_with_keyboard_interrupt(self) -> None:
         text = _run_on_a_terminal(
             "import os\n"
@@ -3117,6 +3494,7 @@ class TestInteractive:
         with pytest.raises(KeyboardInterrupt):
             run("exit 130", interactive=True)
 
+    @pytest.mark.usefixtures("default_sigint")
     def test_command_keeps_the_default_ctrl_c_handling(
         self, capfd: pytest.CaptureFixture[str]
     ) -> None:
@@ -3139,6 +3517,7 @@ class TestInteractive:
 
     # lost its output after ^C once on a macOS runner, cause not reproduced locally
     @flaky_on_macos_ci()
+    @pytest.mark.usefixtures("default_sigint")
     def test_ctrl_c_is_kept_until_the_command_ends_even_when_it_exits_1(self) -> None:
         cmd = "trap 'kill $!; exit 1' INT; echo ready-$((40 + 2)); sleep 30 & wait"
         text = _run_on_a_terminal(
@@ -3153,6 +3532,7 @@ class TestInteractive:
         assert "interrupted" in text
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    @pytest.mark.usefixtures("default_sigint")
     def test_ctrl_c_during_a_command_that_exits_0_raises_keyboard_interrupt(self) -> None:
         handler = signal.getsignal(signal.SIGINT)
 

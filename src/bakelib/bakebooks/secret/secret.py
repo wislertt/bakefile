@@ -18,16 +18,13 @@ from typing_extensions import TypedDict
 from bake import Bakebook, GroupKwargs, command, console
 from bake._typer_compat import Abort, ClickContext, UsageError
 from bake.cli.common.context import BakeCommand
-from bake.ui.look import RowStatus, result_line, start_line
+from bake.ui.look import RowStatus, result_line
 from bake.ui.run.step import current_step
 from bake.ui.run.waiting import Call, call_together, waiting
 from bake.utils.exceptions import BakebookError
 from bakelib.bakebooks.secret._output import (
     echo_commands,
-    echo_details,
     echo_failure,
-    echo_line,
-    echo_total,
     echo_warning,
     error_details,
 )
@@ -49,7 +46,7 @@ from bakelib.refreshable_cache.fnox import (
     FnoxFetchFn,
     SeedSecretFetchFn,
 )
-from bakelib.refreshable_cache.registry import KeysFailedError
+from bakelib.refreshable_cache.registry import CacheMode, KeysFailedError
 
 SECRET_GROUP = "secret"
 REMOVED_REGISTRY_ATTRIBUTE = "_cache_registry_cls"
@@ -58,6 +55,8 @@ NO_TRACKED_SECRETS = "No tracked secrets."
 NOT_SAVED = "not saved"
 NOT_SAVED_YET = "not saved yet"
 SECRET_KEY_HELP = "Secret key"
+MEMORY_MODE = "BAKE_SECRET_CACHE_MODE is `memory`, so bake saves no secret on this machine"
+HOW_TO_SAVE = "To use saved values, set BAKE_SECRET_CACHE_MODE to `persistent`."
 
 
 class _Deletion(StrEnum):
@@ -75,6 +74,19 @@ _DELETION_COUNTS: dict[_Deletion, str] = {
     _Deletion.WOULD_DELETE: "would delete {}",
     _Deletion.ABSENT: "{} not saved",
 }
+_DELETION_STATUSES: dict[_Deletion, console.LineStatus] = {
+    _Deletion.WOULD_DELETE: "planned",
+    _Deletion.ABSENT: "skipped",
+}
+
+
+def _total_status(*, failed: bool, planned: bool, done: bool) -> console.LineStatus:
+    if failed:
+        return "failed"
+    if planned:
+        return "planned"
+    return "passed" if done else "skipped"
+
 
 MAX_FETCHES_AT_ONCE = 4
 
@@ -83,7 +95,9 @@ STORE_ALSO_FAILED = "The store also failed: "
 
 class _RefreshOutcome(StrEnum):
     REFRESHED = "refreshed"
+    FETCHED = "fetched, not saved"
     WOULD_REFRESH = "would refresh"
+    WOULD_FETCH = "would fetch, not save"
     KEPT = "kept"
     NOT_REFRESHED = "not refreshed"
     FAILED = "failed"
@@ -92,7 +106,9 @@ class _RefreshOutcome(StrEnum):
 
 _REFRESH_COUNTS: dict[_RefreshOutcome, str] = {
     _RefreshOutcome.REFRESHED: "{} refreshed",
+    _RefreshOutcome.FETCHED: "{} fetched and not saved",
     _RefreshOutcome.WOULD_REFRESH: "would refresh {}",
+    _RefreshOutcome.WOULD_FETCH: "would fetch {} and save nothing",
     _RefreshOutcome.KEPT: "{} kept",
     _RefreshOutcome.NOT_REFRESHED: "{} not refreshed",
     _RefreshOutcome.FAILED: "{} failed",
@@ -133,7 +149,8 @@ def _outcome_of(read_seeds: Callable[[], _Seeds]) -> Future[_Seeds]:
         outcome.set_result(read_seeds())
     except Abort:
         raise
-    except (Exception, SystemExit) as e:
+    # the future raises it again in the thread that reads the result
+    except (Exception, SystemExit) as e:  # NOSONAR
         outcome.set_exception(e)
     return outcome
 
@@ -142,6 +159,7 @@ def _outcome_of(read_seeds: Callable[[], _Seeds]) -> Future[_Seeds]:
 class _RefreshReport:
     name_width: int
     is_bare: bool
+    saves: bool = True
     stderr: bool = True
     counts: Counter[_RefreshOutcome] = field(default_factory=Counter)
     failures: dict[str, SecretError] = field(default_factory=dict)
@@ -174,17 +192,16 @@ class _RefreshReport:
             raise
 
     def echo_refreshed(self, key: str, seconds: float | None) -> None:
-        self.counts[_RefreshOutcome.REFRESHED] += 1
+        outcome = _RefreshOutcome.REFRESHED if self.saves else _RefreshOutcome.FETCHED
+        self.counts[outcome] += 1
         self._end_key(key)
-        row = result_line(
-            key, seconds=seconds, name_width=self.name_width, note=_RefreshOutcome.REFRESHED
-        )
-        echo_line(row, stderr=self.stderr)
+        console.row(key, outcome, seconds=seconds, name_width=self.name_width, stderr=self.stderr)
 
     def echo_would_refresh(self, key: str, store: str) -> None:
-        self.counts[_RefreshOutcome.WOULD_REFRESH] += 1
-        row = start_line(key, None, name_width=self.name_width, note=f"would refresh in {store}")
-        echo_line(row, stderr=self.stderr)
+        outcome = _RefreshOutcome.WOULD_REFRESH if self.saves else _RefreshOutcome.WOULD_FETCH
+        self.counts[outcome] += 1
+        note = f"{outcome} in {store}" if self.saves else outcome
+        console.row(key, note, status="planned", name_width=self.name_width, stderr=self.stderr)
 
     def echo_error(self, key: str, error: SecretError, seconds: float | None = None) -> None:
         self._end_key(key)
@@ -222,7 +239,7 @@ class _RefreshReport:
                 self.echo_error(key, refused[key])
             else:
                 self.echo_interrupted(key, calls[key].seconds if key in calls else None)
-        if saving:
+        if saving and self.saves:
             self.echo_end(f"{saving} may have been saved")
         elif self.counts[_RefreshOutcome.REFRESHED] or self.has_failed_save:
             self.echo_end()
@@ -269,20 +286,26 @@ class _RefreshReport:
 
     def echo_end(self, note: str = "") -> None:
         if self.is_bare:
+            done = self.counts[_RefreshOutcome.REFRESHED] or self.counts[_RefreshOutcome.FETCHED]
+            planned = _RefreshOutcome.WOULD_REFRESH if self.saves else _RefreshOutcome.WOULD_FETCH
             counted = [
                 text.format(self.counts[outcome])
                 for outcome, text in _REFRESH_COUNTS.items()
                 if self.counts[outcome]
             ]
-            echo_total(
+            console.total(
                 "refresh",
                 ", ".join([*counted, note] if note else counted),
-                failed=bool(self.failures or self.counts[_RefreshOutcome.INTERRUPTED]),
-                status="passed" if self.counts[_RefreshOutcome.REFRESHED] else "skipped",
-                planned=bool(self.counts[_RefreshOutcome.WOULD_REFRESH]),
+                status=_total_status(
+                    failed=bool(self.failures or self.counts[_RefreshOutcome.INTERRUPTED]),
+                    planned=bool(self.counts[planned]),
+                    done=bool(done),
+                ),
                 seconds=time.monotonic() - self.started if self.stderr else None,
                 stderr=self.stderr,
             )
+        if not self.saves:
+            console.details([f"{MEMORY_MODE}.", HOW_TO_SAVE])
         echo_commands(c for error in self.failures.values() for c in error.debug_commands)
 
     def raise_failures(self) -> None:
@@ -349,6 +372,8 @@ def _name_shared_place_once(causes: list[str]) -> list[str]:
 
 
 class SecretUtils(Bakebook):
+    bake_secret_cache_mode: CacheMode = "persistent"
+
     _vault: RefreshableCacheRegistry[str | None] | None = PrivateAttr(default=None)
 
     def __class_getitem__(cls, typevar_values: Any) -> Any:
@@ -384,8 +409,17 @@ class SecretUtils(Bakebook):
 
     def _build_registry(self) -> RefreshableCacheRegistry[str | None]:
         return RefreshableCacheRegistry(
-            namespace=self.get_secret_namespace(), backends=[MemoryCache, KeyringCache]
+            namespace=self.get_secret_namespace(),
+            backends=[MemoryCache, KeyringCache],
+            cache_mode=self.bake_secret_cache_mode,
         )
+
+    def _saves_secrets(self) -> bool:
+        return self.bake_secret_cache_mode != "memory"
+
+    def _require_saving(self, action: str) -> None:
+        if not self._saves_secrets():
+            raise SecretError(f"Could not {action}: {MEMORY_MODE}.", hint=HOW_TO_SAVE)
 
     def get_group_kwargs(self) -> dict[str, GroupKwargs]:
         group_kwargs = super().get_group_kwargs()
@@ -415,10 +449,11 @@ class SecretUtils(Bakebook):
         unreadable = [key for key, row in rows.items() if row["exit_code"]]
         name_width = max(map(len, keys))
         for key, row in rows.items():
-            echo_line(self._list_line(key, row, name_width))
+            console.text(self._list_line(key, row, name_width), stderr=False)
             if unreadable and key == unreadable[-1]:
-                echo_details(causes)
+                console.details(causes)
         if not causes:
+            console.details(self._where_values_are_kept(keys[0]))
             return
         if not unreadable:
             key = next(key for key, status in statuses.items() if status.unreadable_causes)
@@ -426,6 +461,11 @@ class SecretUtils(Bakebook):
         error = SecretError("; ".join(store_causes), store_causes=store_causes)
         error.already_shown = True
         raise error
+
+    def _where_values_are_kept(self, key: str) -> list[str]:
+        if self._saves_secrets():
+            return [f"Values are kept in {self._store_name(key)} on this machine."]
+        return [f"{MEMORY_MODE}.", HOW_TO_SAVE]
 
     def _store_name(self, key: str) -> str:
         try:
@@ -454,11 +494,16 @@ class SecretUtils(Bakebook):
         _ = key
         if not status.stored:
             return None
+        if not self._saves_secrets():
+            return "in memory until this run ends", ""
         # `set` may have replaced a fetched value, so a fetched key's row names no source
         return "saved on this machine", "set by you" if status.typed else ""
 
     def _missing_state(self, key: str) -> tuple[str, str]:
-        match self.vault().get_cache(key)._fetch_fn:
+        fetch_fn = self.vault().get_cache(key)._fetch_fn
+        if not self._saves_secrets():
+            return self._missing_state_in_memory(key, fetch_fn)
+        match fetch_fn:
             case SeedSecretFetchFn():
                 return NOT_SAVED, "run `bake setup-fnox`"
             case NullFetchFn():
@@ -469,6 +514,20 @@ class SecretUtils(Bakebook):
                 return NOT_SAVED_YET, "bake asks you for it on first use"
             case _:
                 return NOT_SAVED_YET, "bake fetches it on first use"
+
+    def _missing_state_in_memory(self, key: str, fetch_fn: object) -> tuple[str, str]:
+        match fetch_fn:
+            case SeedSecretFetchFn():
+                return "not set", f"export {key}"
+            case NullFetchFn():
+                return "not set", "bake has nowhere to fetch it from"
+            case UserInputFetchFn() if cache_utils.exported_value(key):
+                how = "takes it from the environment"
+            case UserInputFetchFn():
+                how = "asks you for it"
+            case _:
+                how = "fetches it"
+        return NOT_SAVED, f"bake {how} on each run that needs it"
 
     def get_secret(self, key: str) -> str | None:
         self._require_tracked_key(key)
@@ -551,7 +610,7 @@ class SecretUtils(Bakebook):
                 self._value_or_error(key)
             else:
                 # stdout is for the value alone
-                echo_line(would, stderr=True)
+                console.info(would, stderr=True, soft_wrap=True, **console.VERBATIM)
             return
         command = self._fnox_command(key)
         spinner = partial(waiting, key, command, start_row=False, result_row=False)
@@ -571,6 +630,8 @@ class SecretUtils(Bakebook):
             return f"Would print {key} from {cache.store_name()}"
         if cache.can_fetch():
             cache.check_fetch()
+            if not self._saves_secrets():
+                return f"Would fetch {key} and print it, and save nothing"
             return f"Would fetch {key}, save it in {cache.store_name()} and print it"
         return None
 
@@ -592,8 +653,10 @@ class SecretUtils(Bakebook):
                         f"Secret '{key}' not found: its fetch returned {returned}. "
                         f"Give it a value in the remote, then run `bake secret get {key}` again."
                     )
-                else:
+                elif self._saves_secrets():
                     hint = f"Run `bake secret set {key}` to save a value."
+                else:
+                    hint = f"{MEMORY_MODE} and reads none. {HOW_TO_SAVE}"
                 seen = RefreshableCache._warned_causes
                 error = SecretError(message, hint=hint, store_causes=seen)
             raise self._with_store_cause(error, (key, *self._keys_a_fetch_needs()))
@@ -609,11 +672,12 @@ class SecretUtils(Bakebook):
         self,
         key: Annotated[str, typer.Argument(help=SECRET_KEY_HELP)],
     ) -> None:
+        self._require_saving(f"save '{key}'")
         self._require_tracked_key(key)
         self.vault().get_cache(key).check_usable("save")
         if self.ctx.dry_run:
             note = f"would save in {self._store_on_this_machine(key)}"
-            echo_line(start_line(key, None, note=note))
+            console.row(key, note, status="planned", stderr=False)
             return
         value = _read_value(key)
         if not value.strip() and not cache_utils.can_prompt():
@@ -624,8 +688,8 @@ class SecretUtils(Bakebook):
             raise cache_utils.empty_value_error(key, hint=hint)
         self.vault().set(key, value if value.strip() else "")
         saved = f"saved in {self._store_on_this_machine(key)}"
-        echo_line(result_line(key, note=saved), stderr=True)
-        echo_details(self._saved_notes(key))
+        console.row(key, saved)
+        console.details(self._saved_notes(key))
 
     def _store_on_this_machine(self, key: str) -> str:
         return f"{self.vault().get_cache(key).store_name()} on this machine"
@@ -658,6 +722,7 @@ class SecretUtils(Bakebook):
                 "Name one key, as in `bake secret del KEY`, "
                 "or delete every tracked secret with `bake secret del --all`."
             )
+        self._require_saving("delete the tracked secrets" if key is None else f"delete '{key}'")
         if key is None:
             self._delete_all()
             return
@@ -702,16 +767,18 @@ class SecretUtils(Bakebook):
         counts = Counter(deletions.values())
         said = ", ".join(t.format(counts[d]) for d, t in _DELETION_COUNTS.items() if counts[d])
         deleted = counts[_Deletion.DELETED] or counts[_Deletion.MAY_HAVE_BEEN_DELETED]
-        echo_total(
+        console.total(
             "del",
             f"{said} (namespace: {vault.namespace})",
-            failed=bool(reasons),
-            status="passed" if deleted else "skipped",
-            planned=bool(counts[_Deletion.WOULD_DELETE]),
+            status=_total_status(
+                failed=bool(reasons),
+                planned=bool(counts[_Deletion.WOULD_DELETE]),
+                done=bool(deleted),
+            ),
             stderr=stderr,
         )
         if stderr:
-            echo_details(["No remote was changed."])
+            console.details("No remote was changed.")
         if failed:
             failed.already_shown = True
             raise failed
@@ -750,14 +817,13 @@ class SecretUtils(Bakebook):
                     annotation=" ".join([*said, advice]) if is_last else "",
                 )
             else:
-                echo_line(self._deletion_line(key, deletion, name_width=name_width), stderr=stderr)
-
-    def _deletion_line(self, key: str, deletion: _Deletion, *, name_width: int) -> Text:
-        note = self._deletion_note(key, deletion)
-        if deletion == _Deletion.WOULD_DELETE:
-            return start_line(key, None, note=note, name_width=name_width)
-        status: RowStatus = "skipped" if deletion == _Deletion.ABSENT else "passed"
-        return result_line(key, status=status, note=note, name_width=name_width)
+                console.row(
+                    key,
+                    self._deletion_note(key, deletion),
+                    status=_DELETION_STATUSES.get(deletion, "passed"),
+                    name_width=name_width,
+                    stderr=stderr,
+                )
 
     def _deletion_note(self, key: str, deletion: _Deletion) -> str:
         if deletion == _Deletion.ABSENT:
@@ -785,7 +851,9 @@ class SecretUtils(Bakebook):
             console.echo(NO_TRACKED_SECRETS, stderr=not self.ctx.dry_run)
 
     def _refresh_keys(self, keys: list[str], *, is_bare: bool) -> None:
-        report = _RefreshReport(name_width=max(map(len, keys)), is_bare=is_bare)
+        report = _RefreshReport(
+            name_width=max(map(len, keys)), is_bare=is_bare, saves=self._saves_secrets()
+        )
         if self.ctx.dry_run:
             self._check_refresh_of(keys, report)
         else:
@@ -886,7 +954,8 @@ class SecretUtils(Bakebook):
         try:
             refresh(key)
         except FetchDeclinedError as e:
-            return e
+            # its hint tells how to save a value, which this mode refuses
+            return e if self._saves_secrets() else e.without_hint()
         except Abort:
             raise
         except SecretError as e:
@@ -940,11 +1009,6 @@ class SecretUtils(Bakebook):
         cache._while_fetching = wait
         try:
             yield
-        except Abort as e:
-            # a prompt raises Abort for Ctrl-C and for the end of input
-            if isinstance(e.__context__, KeyboardInterrupt):
-                raise KeyboardInterrupt from None
-            raise
         finally:
             cache._while_fetching = nullcontext
 

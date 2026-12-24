@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 from typing import TextIO
 
+from _bake_launcher.lazy_imports import defuse_commands
+
 # rich reads `:name:` as an emoji code even with markup off
 _EMOJI_CODE = re.compile(r":[^:\s]*:")
 
@@ -36,6 +38,11 @@ def _prints_plain(line: str, stream: TextIO, *, github_actions: bool) -> bool:
 def _print_dim(line: str, *, colors_enabled: bool, github_actions: bool) -> None:
     # bake.ui.console.err's settings, without importing bake
     from rich.console import Console
+    from rich.control import strip_control_codes
+
+    if github_actions:
+        # rich drops these codes as it prints, which could join a command back together
+        line = defuse_commands(strip_control_codes(line))
 
     console = Console(
         stderr=True,

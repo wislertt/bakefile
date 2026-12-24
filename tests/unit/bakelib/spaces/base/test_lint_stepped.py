@@ -1,4 +1,5 @@
 import io
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ from bake.cli.common.context import context
 from bake.manage.tool_pins import TOOL_PINS
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
+from bake.utils._sigterm import sigterm_interrupts
 from bake.utils.settings import bake_settings
 from bakelib import BaseSpace, LintStep, LintSteps, PythonSpace, RustSpace
 from tests.utils.cli import exit_code
@@ -90,7 +92,7 @@ def test_lint_prints_a_row_per_step_in_phase_order_and_adds_a_passing_tally(
     assert padded_step_rows(err) == ["✓ format-a", "✓ check-a ", "✓ check-b "]
     [entry] = real_ctx.summary.entries
     assert entry.severity == "success"
-    assert plain_text(entry).startswith("lint  3 passed, 1 not run in ")
+    assert plain_text(entry).startswith("lint  3 passed, 1 not run  ")
 
 
 def test_lint_keeps_going_after_a_failure_and_exits_1_with_the_failed_steps_in_the_tally(
@@ -110,7 +112,7 @@ def test_lint_keeps_going_after_a_failure_and_exits_1_with_the_failed_steps_in_t
     [entry] = real_ctx.summary.entries
     assert entry.severity == "error"
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("lint  1 passed, 2 failed, 1 not run in ")
+    assert first.startswith("lint  1 passed, 2 failed, 1 not run  ")
     assert rest == ["  ✗ format-a (exit 3)", "  ✗ check-a (exit 1)"]
 
 
@@ -195,7 +197,7 @@ def test_lint_counts_no_skipped_step_when_it_keeps_going(real_ctx: Context) -> N
         FailingSpace().lint(exclude=["check-b"])
 
     [entry] = real_ctx.summary.entries
-    assert plain_text(entry).splitlines()[0].startswith("lint  0 passed, 2 failed, 1 not run in ")
+    assert plain_text(entry).splitlines()[0].startswith("lint  0 passed, 2 failed, 1 not run  ")
 
 
 def test_lint_fail_fast_stops_at_the_first_failure_and_counts_the_rest_as_skipped(
@@ -208,7 +210,7 @@ def test_lint_fail_fast_stops_at_the_first_failure_and_counts_the_rest_as_skippe
     assert padded_step_rows(capsys.readouterr().err) == [FORMAT_FAILED]
     [entry] = real_ctx.summary.entries
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("lint  0 passed, 1 failed, 2 skipped, 1 not run in ")
+    assert first.startswith("lint  0 passed, 1 failed, 2 skipped, 1 not run  ")
     assert rest == ["  ✗ format-a (exit 3)"]
 
 
@@ -262,9 +264,24 @@ def test_lint_adds_an_interrupted_tally_on_ctrl_c(real_ctx: Context) -> None:
     [entry] = real_ctx.summary.entries
     assert entry.severity == "error"
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("lint  1 passed, 1 failed, 1 skipped, 1 not run in ")
+    assert first.startswith("lint  1 passed, 1 failed, 1 skipped, 1 not run  ")
     assert first.endswith(" (interrupted)")
     assert rest == ["  ✗ check-a (exit 130)"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_lint_tally_shows_the_exit_code_of_a_sigterm(real_ctx: Context) -> None:
+    class Terminated(SteppedSpace):
+        def _get_lint_steps(self, **options: object) -> LintSteps:
+            steps = super()._get_lint_steps(**options)
+            return steps.replace("check-a", run=lambda: signal.raise_signal(signal.SIGTERM))
+
+    with pytest.raises(SystemExit) as exc_info, sigterm_interrupts(), real_ctx:
+        Terminated().lint()
+
+    assert exc_info.value.code == 143
+    [entry] = real_ctx.summary.entries
+    assert plain_text(entry).splitlines()[1:] == ["  ✗ check-a (exit 143)"]
 
 
 @pytest.mark.parametrize("name", ["format-a", "check-a"])
@@ -340,7 +357,7 @@ def test_lint_shows_a_click_error_of_a_step_without_a_traceback(
 
     assert exc_info.value.exit_code == 1
     err = strip_ansi(capsys.readouterr().err)
-    assert "Error: no [config] found" in err.splitlines()
+    assert f"  {MARKS.gutter} Error: no [config] found" in err.splitlines()
     assert "Traceback" not in err
 
 

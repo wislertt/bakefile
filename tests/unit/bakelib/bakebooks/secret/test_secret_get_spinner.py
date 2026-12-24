@@ -65,7 +65,7 @@ class Book(SecretUtils):
         return (FnoxFetchFn("API_KEY"),)
 
 
-def fetch(key, seeds=None):
+def fetch(key, seeds=None, *, saves=True):
     time.sleep(30 if case == "interrupted" else 0.3)
     if case == "failed":
         raise SecretError("the vault is sealed")
@@ -200,6 +200,7 @@ def test_a_failed_fetch_leaves_only_the_error_box(app: _App) -> None:
 
 
 @needs_pty
+@pytest.mark.usefixtures("default_sigint")
 def test_ctrl_c_during_the_fetch_restores_the_cursor_and_leaves_an_interrupted_row(
     app: _App,
 ) -> None:

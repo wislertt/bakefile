@@ -3,6 +3,7 @@ from textwrap import dedent
 
 import pytest
 
+from bake.ui.look import MARKS
 from tests.utils.cli import RunCli
 
 NO_TRACKER = """\
@@ -30,7 +31,8 @@ class TestTicketTrackerSlotIsFilledExactlyOnce:
 
         assert result.exit_code != 0
         output = result.out + result.err
-        assert "BakebookError: MyBakebook: the ticket tracker slot is empty" in output
+        failure = f"{MARKS.fail} BakebookError  the bakebook did not load\n  {MARKS.gutter} "
+        assert f"{failure}MyBakebook: the ticket tracker slot is empty" in output
         assert "LocalMarkdownTrackerFactory" in output
         assert "Traceback" not in output
 

@@ -9,11 +9,14 @@ from bake.ui.look import (
     MARKS,
     Marks,
     RowStatus,
+    counts_text,
+    escape_command_data,
     format_duration,
     gutter_block,
     result_line,
     start_line,
     to_plain,
+    total_line,
     whole_lines,
 )
 
@@ -126,7 +129,7 @@ class BatchDisplay:
                     return lines
                 if self.group:
                     # GitHub folds the output under the entry's name, as it does a step's
-                    name = state.entry.name
+                    name = escape_command_data(state.entry.name)
                     return [
                         *whole_lines([f"::group::{name}", *state.lines, "::endgroup::"]),
                         *lines,
@@ -168,16 +171,9 @@ class BatchDisplay:
         passed = sum(1 for s in states if s.exit_code == 0)
         not_started = [s for s in states if s.started_at is None]
         skipped += len(not_started)
-        line = Text()
-        line.append(f"{passed} passed", style="green")
-        if failed:
-            line.append(", ")
-            line.append(f"{len(failed)} failed", style="red")
-        if skipped:
-            line.append(", ")
-            line.append(f"{skipped} skipped", style="yellow")
-        line.append(f" in {format_duration(now)}", style="dim")
-        lines = [Text(), line]
+        counts = counts_text(passed, failed=len(failed), skipped=skipped)
+        total = total_line("", counts, int(bool(failed)), now, marks=self.marks)
+        lines = [Text(), total]
         for state in failed:
             row = Text("  ")
             row.append(self.marks.fail, style="red")

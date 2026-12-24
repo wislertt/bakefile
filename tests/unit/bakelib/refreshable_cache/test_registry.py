@@ -2,6 +2,8 @@ import functools
 import inspect
 import traceback
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, ClassVar
 
 import pytest
 from tenacity import stop_after_attempt, wait_fixed
@@ -21,7 +23,7 @@ from bakelib.refreshable_cache import (
     RefreshableCacheRegistry,
     SecretError,
 )
-from bakelib.refreshable_cache.cache import EntryStatus
+from bakelib.refreshable_cache.cache import CacheEntry, EntryStatus, StoreAction
 from bakelib.refreshable_cache.registry import KeysFailedError
 
 
@@ -567,3 +569,110 @@ def test_store_name_is_that_of_the_store_that_lasts(
 ) -> None:
     cache = make_registry("reg-store-name", backends=backends).insert_cache("k")
     assert cache.store_name() == name
+
+
+@pytest.fixture
+def refused_fnox(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", pytest.fail)
+
+
+@pytest.fixture
+def file_backend(tmp_path: Path) -> tuple[type[RefreshableCache], Path, list[str]]:
+    store = tmp_path / "store.json"
+    calls: list[str] = []
+
+    class FileCache(RefreshableCache[str]):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            calls.append("init")
+            super().__init__(*args, **kwargs)
+
+        def _get_entry(self) -> CacheEntry[str] | None:
+            calls.append("get")
+            return self._deserialize_entry(store.read_bytes()) if store.exists() else None
+
+        def set(self, value: str) -> None:
+            calls.append("set")
+            store.write_bytes(self._serialize_entry(value))
+
+        def delete(self) -> None:
+            calls.append("delete")
+            store.unlink(missing_ok=True)
+
+        def check_usable(self, action: StoreAction) -> None:
+            calls.append(f"check {action}")
+
+    return FileCache, store, calls
+
+
+def _use_every_action(registry: RefreshableCacheRegistry[str]) -> None:
+    cache = registry.insert_cache("k", fetch_fn=lambda: "fake-fetched")
+    assert registry.get("k") == "fake-fetched"
+    registry.set("k", "fake-typed")
+    assert registry.get("k") == "fake-typed"
+    assert registry.refresh("k") == "fake-fetched"
+    assert registry.refresh_all() == ["k"]
+    assert registry.list_entries() == [("k", True)]
+    assert cache.status().stored
+    registry.check_delete_all()
+    registry.delete("k")
+    assert not registry.has_value("k")
+    registry.remove_cache("k")
+
+
+@pytest.mark.usefixtures("refused_fnox")
+class TestRegistryCacheMode:
+    @pytest.mark.parametrize("with_memory", [True, False])
+    def test_memory_never_calls_a_custom_backend(
+        self,
+        file_backend: tuple[type[RefreshableCache], Path, list[str]],
+        with_memory: bool,
+    ) -> None:
+        backend, store, calls = file_backend
+        backends = [MemoryCache, backend] if with_memory else [backend]
+        registry = RefreshableCacheRegistry[str](
+            namespace="reg-mode-memory", backends=backends, cached_type=str, cache_mode="memory"
+        )
+        _use_every_action(registry)
+        assert calls == []
+        assert not store.exists()
+
+    def test_persistent_is_the_default_and_calls_a_custom_backend(
+        self, file_backend: tuple[type[RefreshableCache], Path, list[str]]
+    ) -> None:
+        backend, store, _ = file_backend
+        registry = RefreshableCacheRegistry[str](
+            namespace="reg-mode-default", backends=[backend], cached_type=str
+        )
+        registry.insert_cache("k", fetch_fn=lambda: "fake-fetched")
+        assert registry.get("k") == "fake-fetched"
+        assert "fake-fetched" in store.read_text()
+
+    def test_memory_drops_the_built_in_stores_and_the_class_backends(self) -> None:
+        class StoringRegistry(RefreshableCacheRegistry[str]):
+            _backends: ClassVar = [MemoryCache, KeyringCache, FnoxCache]
+
+        registry = StoringRegistry(cached_type=str, cache_mode="memory")
+        assert registry.backends == [MemoryCache]
+        assert StoringRegistry(cached_type=str).backends == [MemoryCache, KeyringCache, FnoxCache]
+
+    def test_memory_keeps_a_custom_backend_that_says_it_is_not_persistent(
+        self, file_backend: tuple[type[RefreshableCache], Path, list[str]]
+    ) -> None:
+        backend, _, _ = file_backend
+        passing = type("PassingCache", (backend,), {"persistent": False})
+        registry = RefreshableCacheRegistry[str](
+            backends=[passing, KeyringCache], cached_type=str, cache_mode="memory"
+        )
+        assert registry.backends == [passing]
+
+    @pytest.mark.parametrize("mode", ["", "Memory", "memory ", "disk", None])
+    def test_an_invalid_mode_is_refused(self, mode: Any) -> None:
+        with pytest.raises(ValueError, match="cache_mode must be 'persistent' or 'memory', not"):
+            RefreshableCacheRegistry[str](cached_type=str, cache_mode=mode)
+
+    def test_the_environment_does_not_change_the_mode(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("BAKE_SECRET_CACHE_MODE", "memory")
+        registry = RefreshableCacheRegistry[str](backends=[KeyringCache], cached_type=str)
+        assert registry.backends == [KeyringCache]

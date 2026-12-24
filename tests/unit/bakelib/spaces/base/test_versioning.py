@@ -27,6 +27,12 @@ def _tagged_repo_flow(**kwargs: Any) -> str:
 
 
 class TestGitVersionDefault:
+    def test_version_prints_the_value_as_given(self) -> None:
+        with patch("zerv.flow", return_value="1.0.0 ##[x]\t::y::"):
+            result = runner.invoke(PlainSpace()._app, ["version"])
+
+        assert result.stdout == "1.0.0 ##[x]\t::y::\n"
+
     def test_version_reads_git_through_zerv_with_the_space_schema(self) -> None:
         with patch("zerv.flow", side_effect=_tagged_repo_flow):
             result = runner.invoke(ContextSchemaSpace()._app, ["version"])

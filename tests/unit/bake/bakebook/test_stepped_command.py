@@ -40,7 +40,7 @@ def test_a_decorated_command_runs_its_builder_steps_and_adds_a_tally(real_ctx: C
     assert result.exit_code == 0, result.output
     assert commands_ran(result.output) == ["build", "lint", "upload-staging"]
     [tally] = real_ctx.summary.entries
-    assert plain_text(tally).startswith("ship  3 passed, 1 not run in ")
+    assert plain_text(tally).startswith("ship  3 passed, 1 not run  ")
 
 
 class ChildBakebook(ShipBakebook):
@@ -137,7 +137,7 @@ def test_a_python_call_runs_the_command_and_returns_its_steps(real_ctx: Context)
     assert list(steps) == ["build", "lint", "e2e", "upload"]
     assert steps.command == "ship"
     [tally] = real_ctx.summary.entries
-    assert plain_text(tally).startswith("ship  4 passed in ")
+    assert plain_text(tally).startswith("ship  4 passed  ")
 
 
 def test_an_undecorated_override_builds_on_super_and_keeps_the_parent_settings(
@@ -151,7 +151,7 @@ def test_an_undecorated_override_builds_on_super_and_keeps_the_parent_settings(
     assert result.exit_code == 0, result.output
     assert commands_ran(result.output) == ["build", "lint", "upload-qa", "notify"]
     [tally] = real_ctx.summary.entries
-    assert plain_text(tally).startswith("ship  4 passed, 1 not run in ")
+    assert plain_text(tally).startswith("ship  4 passed, 1 not run  ")
 
 
 class PlainShipBakebook(ShipBakebook):
@@ -219,7 +219,7 @@ def test_no_tiers_with_include_runs_exactly_the_named_steps(real_ctx: Context) -
     assert result.exit_code == 0, result.output
     assert commands_ran(result.output) == ["e2e"]
     [tally] = real_ctx.summary.entries
-    assert plain_text(tally).startswith("ship  1 passed, 3 not run in ")
+    assert plain_text(tally).startswith("ship  1 passed, 3 not run  ")
 
 
 def test_no_tiers_without_include_fails_and_says_where_the_dry_run_flag_goes(
@@ -272,14 +272,14 @@ def test_no_tiers_on_a_command_without_tiers_starts_from_no_steps(real_ctx: Cont
     assert result.exit_code == 0, result.output
     assert commands_ran(result.output) == ["first"]
     [tally] = real_ctx.summary.entries
-    assert plain_text(tally).startswith("tidy  1 passed, 1 not run in ")
+    assert plain_text(tally).startswith("tidy  1 passed, 1 not run  ")
 
 
 def test_an_excluded_step_is_not_counted_as_not_run(real_ctx: Context) -> None:
     invoke(ShipBakebook(), ["--include", "e2e", "--exclude", "lint"], real_ctx)
 
     [tally] = real_ctx.summary.entries
-    assert plain_text(tally).startswith("ship  3 passed in ")
+    assert plain_text(tally).startswith("ship  3 passed  ")
 
 
 def test_plan_under_no_tiers_shows_every_tier_unselected(real_ctx: Context) -> None:

@@ -75,25 +75,26 @@ class ManagedContent:
             if dry_run:
                 return
             if write_lock(self.root, entries):
-                console.success(f"{LOCK_FILE}: written", markup=False)
+                console.row(LOCK_FILE, "written")
 
     def sync(self, *, dry_run: bool, force: bool) -> None:
         plan = self._plan(force=force, record_edits=not dry_run)
         for note in plan.notes:
             console.warning(note, markup=False)
+        width = max(map(len, (*plan.writes, *plan.deletes)), default=0)
         if dry_run:
             for path in plan.writes:
-                console.info(f"would write {path}", markup=False)
+                console.row(path, "would write", status="planned", name_width=width)
             for path in plan.deletes:
-                console.info(f"would delete {path}", markup=False)
+                console.row(path, "would delete", status="planned", name_width=width)
             return
         apply_plan(self.root, plan)
         for path in plan.writes:
-            console.success(f"{path}: written", markup=False)
+            console.row(path, "written", name_width=width)
         for path in plan.deletes:
-            console.success(f"{path}: deleted, no Space produces it", markup=False)
+            console.row(path, "deleted, no Space produces it", name_width=width)
         if write_lock(self.root, plan.lock) and not plan.changes:
-            console.success(f"{LOCK_FILE}: written", markup=False)
+            console.row(LOCK_FILE, "written")
         if not plan.changes:
             console.success("managed content up to date")
 
@@ -128,7 +129,7 @@ class ManagedContent:
             else:
                 spans = reading.spans
             for line in draw_blocks(text, spans):
-                console.echo(line, **console.VERBATIM, soft_wrap=True)
+                console.text(line, stderr=False)
 
     def _as_bake_writes_it(self, path: str, template: Template, current: str | None) -> WrittenFile:
         entry = read_lock(self.root).get(path)
@@ -162,7 +163,7 @@ class ManagedContent:
             for path in self.managed_files
         }
         for line in draw_index(counts):
-            console.echo(line, **console.VERBATIM, soft_wrap=True)
+            console.text(line, stderr=False)
 
     def _managed_path(self, path: str) -> str:
         root, given = self.root.resolve(), (self.root / path).resolve()

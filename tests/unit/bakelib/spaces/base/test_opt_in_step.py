@@ -56,7 +56,7 @@ def test_setup_dev_reports_an_opt_in_step_and_the_tally_passes(
     assert _row(capsys.readouterr().err, "access-a") == row
     [entry] = real_ctx.summary.entries
     assert entry.severity == "success"
-    assert plain_text(entry).startswith("setup-dev  6 passed, 1 not run in ")
+    assert plain_text(entry).startswith("setup-dev  6 passed, 1 not run  ")
     assert space.acted == 0
 
 
@@ -68,7 +68,7 @@ def test_setup_dev_dry_run_shows_what_an_opt_in_step_would_report(
         space.setup_dev()
 
     err = strip_ansi(capsys.readouterr().err).splitlines()
-    assert err[-2:] == ["● access-a", "not set up, run `bake setup-access`"]
+    assert err[-2:] == ["● access-a", "● not set up, run `bake setup-access`"]
     assert space.acted == 0
     assert mock_ctx.summary.entries == ()
 
@@ -97,7 +97,7 @@ def test_a_project_drops_an_opt_in_step_by_name(
 
     assert "access-a" not in capsys.readouterr().err
     [entry] = real_ctx.summary.entries
-    assert plain_text(entry).startswith("setup-dev  5 passed, 1 not run in ")
+    assert plain_text(entry).startswith("setup-dev  5 passed, 1 not run  ")
 
 
 def test_a_project_replaces_an_opt_in_steps_check_by_name(
@@ -122,7 +122,7 @@ def test_replacing_an_opt_in_steps_run_with_a_function_makes_it_a_normal_step(
 
 @pytest.mark.parametrize(
     ("access", "line"),
-    [(True, "access-a: ready"), (False, "access-a: not set up, run `bake setup-access`")],
+    [(True, "✓ access-a  ready"), (False, "- access-a  not set up, run `bake setup-access`")],
     ids=["present", "missing"],
 )
 def test_check_setup_dev_reports_an_opt_in_step_without_failing(
