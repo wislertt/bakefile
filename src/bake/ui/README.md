@@ -166,11 +166,14 @@ built
 - A pass leaves the result line. `echo=False` draws no window and leaves nothing on a pass. A failure leaves the result line and the full output under the `│` gutter, also with `echo=False` or `check=False`, since the output was only ever in the window; `redact=True` keeps it to the result line.
 - `run_script(collapse=True)` names the window by the script's title; `run_uv(collapse=True)` streams by default.
 
+While the `bake` or `bakefile` CLI runs, SIGTERM raises a `KeyboardInterrupt` subclass on the main thread (`bake/utils/_sigterm.py`), so it stops commands as Ctrl-C does, and the CLI exits 143. Later SIGTERMs are ignored. Code that imports bakefile as a library gets no handler, and Windows is unchanged.
+
 `interactive=True` runs the command on bake's own terminal, for commands that prompt through `/dev/tty` (`sudo`, `ssh`, `gpg`, `git` credentials). Every other path starts the command with `start_new_session=True`, so Ctrl-C can kill its whole process tree, which leaves it without a controlling terminal.
 
 - Same session and foreground process group as bake, stdin, stdout and stderr inherited, no pty and no pipes. Windows: a plain inherited `Popen`.
 - `❯ cmd` first, then the command's own output, then the result line. No spinner: nothing draws while the command owns the terminal.
 - Ctrl-C reaches bake and the command together. bake ignores it while it waits (with a handler, since a child inherits `SIG_IGN`), then raises `KeyboardInterrupt` once the command ends, whatever its exit code; a command exiting 130 raises it too. A timeout kills the command alone, not its process group, which is bake's.
+- SIGTERM to bake ends the command alone: SIGTERM first, then SIGKILL if it still runs after 5 seconds.
 - `capture_output=True`, `stream=False`, `collapse=True` and `redact=True` raise `ValueError`: bake never sees the output.
 - Inside a collapsing step the step's window stops before the command and a new one starts after it; the `❯` and result lines print above the window and stay in the step's failure record. Batches do not offer it.
 
@@ -188,7 +191,7 @@ built
 - Inside a collapsing step the rows draw in the step's live area, each with up to 3 of its latest output lines under it (`ROW_LINES`), shared as a step batch's are; the line then keeps the command.
 - With more running entries than terminal rows, the live lines end in `… N more running`; finished lines scroll away above.
 - Redrawing is decided by `console.err.is_interactive`, not by whether it is a terminal: GitHub Actions forces a terminal for colour but is never interactive, and neither is a pipe or a file that `FORCE_COLOR` makes rich read as a terminal (a bake started by `ctx.run` or foreach with its output captured). `TTY_INTERACTIVE=0` turns redrawing off, and `TTY_INTERACTIVE=1` turns it on where the stream is not a terminal.
-- Ctrl-C kills the running entries' process trees, clears the live lines, shows the cursor and exits 130 without waiting.
+- Ctrl-C kills the running entries' process trees, clears the live lines, shows the cursor and exits 130 without waiting. SIGTERM does the same and exits 143.
 
 What is printed, the same on a terminal and piped:
 

@@ -28,6 +28,7 @@ from bake.ui.run.batch import (
 )
 from bake.ui.run.display import BatchDisplay, Entry, EntryStarted
 from bake.ui.run.step_batch import StepBatch
+from tests.utils.interrupt import sigterm_bake_while_it_runs
 
 # Import the module (not the re-exported classes) so monkeypatch can patch its globals.
 rc = importlib.import_module("bake.ui.run.batch")
@@ -1178,3 +1179,15 @@ class TestGitHubActions:
             ["✓", "b"],
         ]
         assert lines[5] == "::endgroup::"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_sigterm_kills_the_commands_of_a_parallel_batch(tmp_path: Path) -> None:
+    body = (
+        "from bake.ui.run.batch import CliTask, ParallelCliTaskRunner\n"
+        "    ParallelCliTaskRunner([CliTask('one', COMMAND)]).run()"
+    )
+
+    code, ended = sigterm_bake_while_it_runs(body, tmp_path)
+
+    assert (code, ended) == (143, [True, True])

@@ -32,6 +32,7 @@ from bake.ui.run.display import (
 )
 from bake.ui.run.splitter import OutputSplitter, _process_is_exiting
 from bake.ui.run.step import COLLAPSE_LINES, _make_live, current_step, fit_result
+from bake.utils._sigterm import SigtermInterrupt
 from bake.utils.settings import ENV__BAKE_NESTED, INTERNAL_ENV_PREFIX, bake_settings
 
 # CompletedProcess is invariant in T, so this is a str|None union, not [str | None].
@@ -975,6 +976,14 @@ def _run_interactive(
             proc.kill()
             proc.wait()
             raise
+        except SigtermInterrupt:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            raise
     if interrupted.is_set() or proc.returncode in _INTERRUPTED_CODES:
         raise KeyboardInterrupt
     return subprocess.CompletedProcess(args=cmd, returncode=proc.returncode)
@@ -1403,18 +1412,19 @@ def _kill_process_tree(proc: subprocess.Popen) -> None:
             proc.kill()
             return
 
+        cut_short: BaseException
         try:
             proc.wait(timeout=5)
             return
-        except subprocess.TimeoutExpired:
-            pass
-        except KeyboardInterrupt:
-            pass
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+            cut_short = exc
 
         try:
             os.killpg(pgid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             proc.kill()
+        if isinstance(cut_short, SigtermInterrupt):
+            raise cut_short
 
 
 def _kill_all(procs: list[subprocess.Popen[bytes]]) -> None:
@@ -1549,6 +1559,10 @@ def _run_without_split(
         try:
             stdout_bytes, stderr_bytes = proc.communicate(input_bytes, timeout=timeout)
         except subprocess.TimeoutExpired:
+            _kill_process_tree(proc)
+            proc.wait()
+            raise
+        except SigtermInterrupt:
             _kill_process_tree(proc)
             proc.wait()
             raise

@@ -17,6 +17,7 @@ from bake.ui.run.batch import CliTask, ParallelCliTaskRunner
 from bake.ui.run.main import run_relayed
 from bake.ui.run.step import Window, current_step
 from bake.ui.run.step_batch import StepBatch
+from tests.utils.interrupt import sigterm_bake_while_it_runs
 
 step_module = importlib.import_module("bake.ui.run.step")
 step_batch_module = importlib.import_module("bake.ui.run.step_batch")
@@ -340,3 +341,22 @@ class TestStepBatch:
         assert running.exists()
         assert len(exit_codes) == 1
         assert exit_codes[0] != 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_sigterm_kills_the_commands_of_a_step_batch(tmp_path: Path) -> None:
+    body = (
+        "import threading\n"
+        "    from bake.ui.run.step_batch import StepBatch\n"
+        "    def work(batch):\n"
+        "        with batch.step('one'):\n"
+        "            run(COMMAND, check=False)\n"
+        "    with StepBatch(['one'], collapse=True) as batch:\n"
+        "        worker = threading.Thread(target=work, args=(batch,))\n"
+        "        worker.start()\n"
+        "        worker.join()"
+    )
+
+    code, ended = sigterm_bake_while_it_runs(body, tmp_path)
+
+    assert (code, ended) == (143, [True, True])

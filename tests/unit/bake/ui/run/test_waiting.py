@@ -19,7 +19,7 @@ from bake.ui.run.main import _sigint_deferred
 from bake.ui.run.step_batch import StepBatch
 from bake.ui.run.waiting import Call, call_together, waiting
 from bake.utils.settings import bake_settings
-from tests.utils.interrupt import interrupt_once_waiting
+from tests.utils.interrupt import interrupt_once_waiting, sigterm_bake_while_it_runs
 
 COMMAND = "fnox get DB_PASSWORD"
 ERASE_LINE, SHOW_CURSOR = "\x1b[2K", "\x1b[?25h"
@@ -444,3 +444,16 @@ def test_off_a_terminal_every_start_row_prints_before_the_first_call_ends(log: i
     rows = f"{MARKS.start} ONE   $ get ONE\n{MARKS.start} TWO   $ get TWO\n"
     assert strip_ansi(at_start[0]) == rows
     assert strip_ansi(log.getvalue()) == rows
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_sigterm_kills_the_commands_of_calls_made_together(tmp_path: Path) -> None:
+    body = (
+        "from bake.ui.run.waiting import Call, call_together\n"
+        "    fetch = lambda: run(COMMAND, stream=False, capture_output=True, check=False)\n"
+        "    call_together([Call('one', 'fetch', fetch)], max_workers=1)"
+    )
+
+    code, ended = sigterm_bake_while_it_runs(body, tmp_path)
+
+    assert (code, ended) == (143, [True, True])
