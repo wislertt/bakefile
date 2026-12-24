@@ -56,6 +56,30 @@ class TestSubfolderProject:
         assert len(runs) == len(_PYTHON_LINT_STEPS)
         assert {run.cwd for run in runs} == {"python"}
 
+    @pytest.mark.parametrize(
+        ("locks", "checked"),
+        [
+            ([], []),
+            (["python"], ["python"]),
+            ([".", "python"], [None, "python"]),
+        ],
+    )
+    def test_lint_checks_each_uv_lock_a_step_can_rewrite(
+        self,
+        project: Path,
+        dry: Context,
+        runs: list[Run],
+        locks: list[str],
+        checked: list[str | None],
+    ) -> None:
+        for folder in locks:
+            (project / folder / "uv.lock").touch()
+
+        with dry:
+            SubfolderSpace().lint(no_tiers=True, include=["uv-lock"])
+
+        assert runs == [Run("uv lock --check", cwd) for cwd in checked]
+
     def test_ty_under_uv_tool_run_points_at_the_project_venv(
         self, dry: Context, runs: list[Run]
     ) -> None:

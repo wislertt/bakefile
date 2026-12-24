@@ -24,7 +24,6 @@ __all__ = [
     "gutter_block",
     "is_lifted_command",
     "print_lines",
-    "rerun_message",
     "result_line",
     "start_line",
     "supports_unicode",
@@ -90,10 +89,6 @@ MARKS = UNICODE_MARKS if supports_unicode() else ASCII_MARKS
 
 # how a row that exited 0 ended: a non-zero exit is always a failure
 RowStatus = Literal["passed", "warned", "skipped"]
-
-
-def rerun_message(failed: str, rerun: str) -> str:
-    return f"{failed} failed, maybe because files were fixed. Running {rerun} once more."
 
 
 def format_duration(seconds: float) -> str:

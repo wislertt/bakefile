@@ -1,4 +1,5 @@
 import io
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -9,10 +10,12 @@ import typer
 from bake import Context
 from bake._typer_compat import ClickException
 from bake.cli.common.context import context
+from bake.manage.tool_pins import TOOL_PINS
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.settings import bake_settings
-from bakelib import BaseSpace, LintStep, LintSteps
+from bakelib import BaseSpace, LintStep, LintSteps, PythonSpace, RustSpace
+from tests.utils.cli import exit_code
 from tests.utils.stepped import (
     SteppedSpace,
     commands_ran,
@@ -24,7 +27,7 @@ from tests.utils.stepped import (
     plain_text,
 )
 
-FORMAT_FAILED_TWICE = ["✗ format-a  exit 3"] * 2
+FORMAT_FAILED = "✗ format-a  exit 3"
 
 
 class FailingSpace(SteppedSpace):
@@ -100,7 +103,7 @@ def test_lint_keeps_going_after_a_failure_and_exits_1_with_the_failed_steps_in_t
     err = capsys.readouterr().err
     assert commands_ran(err) == ["check-b"]
     assert padded_step_rows(err) == [
-        *FORMAT_FAILED_TWICE,
+        FORMAT_FAILED,
         "✗ check-a   exit 1",
         "✓ check-b ",
     ]
@@ -202,7 +205,7 @@ def test_lint_fail_fast_stops_at_the_first_failure_and_counts_the_rest_as_skippe
         FailingSpace().lint(fail_fast=True)
 
     assert exc_info.value.exit_code == 1
-    assert padded_step_rows(capsys.readouterr().err) == FORMAT_FAILED_TWICE
+    assert padded_step_rows(capsys.readouterr().err) == [FORMAT_FAILED]
     [entry] = real_ctx.summary.entries
     first, *rest = plain_text(entry).splitlines()
     assert first.startswith("lint  0 passed, 1 failed, 2 skipped, 1 not run in ")
@@ -393,9 +396,9 @@ def test_lint_cli_rejects_an_unknown_tier(real_ctx: Context) -> None:
 @pytest.mark.parametrize(
     ("flags", "rows"),
     [
-        ([], [*FORMAT_FAILED_TWICE, "✗ check-a   exit 1", "✓ check-b "]),
-        (["--no-fail-fast"], [*FORMAT_FAILED_TWICE, "✗ check-a   exit 1", "✓ check-b "]),
-        (["--fail-fast"], FORMAT_FAILED_TWICE),
+        ([], [FORMAT_FAILED, "✗ check-a   exit 1", "✓ check-b "]),
+        (["--no-fail-fast"], [FORMAT_FAILED, "✗ check-a   exit 1", "✓ check-b "]),
+        (["--fail-fast"], [FORMAT_FAILED]),
     ],
 )
 def test_lint_cli_keeps_going_unless_fail_fast(
@@ -474,3 +477,87 @@ def test_lint_cli_takes_verbose(real_ctx: Context) -> None:
 
     assert result.exit_code == 0
     assert f"{MARKS.cmd} echo fine" in strip_ansi(result.output)
+
+
+OXFMT_FILES = '"**/*.{js,jsx,ts,tsx,css,json,json5,yaml,yml,md,mdx}" "!**/.mise/locks/**"'
+OXFMT = f"oxfmt --no-error-on-unmatched-pattern {OXFMT_FILES}"
+SORT_MISE = "uv run toml-sort --sort-inline-arrays --sort-table-keys"
+SORT_PYPROJECT = "uv run toml-sort --sort-inline-arrays --sort-first=project,dependency-groups"
+RUFF = f"uv tool run ruff@{TOOL_PINS['ruff']}"
+FORMATTERS = pytest.mark.parametrize(
+    ("space", "step", "check_cmd", "fix"),
+    [
+        (BaseSpace, "uv-lock", "uv lock --check", "uv lock"),
+        (BaseSpace, "oxfmt", f"{OXFMT} --check", OXFMT),
+        (
+            BaseSpace,
+            "toml-sort-mise",
+            f"{SORT_MISE} --check .mise.toml mise.toml",
+            f"{SORT_MISE} --in-place .mise.toml mise.toml",
+        ),
+        (
+            PythonSpace,
+            "toml-sort-pyproject",
+            f"{SORT_PYPROJECT} --check pyproject.toml",
+            f"{SORT_PYPROJECT} --in-place pyproject.toml",
+        ),
+        (PythonSpace, "ruff-format", f"{RUFF} format --check .", f"{RUFF} format ."),
+        (
+            PythonSpace,
+            "ruff-check",
+            f"{RUFF} check --no-fix --no-fix-only --extend-select ERA001 .",
+            f"{RUFF} check --fix-only --extend-select ERA001 .",
+        ),
+        (RustSpace, "cargo-sort", "cargo sort --check --check-format", "cargo sort"),
+        (RustSpace, "cargo-fmt", "cargo +nightly fmt -- --check", "cargo +nightly fmt"),
+    ],
+    ids=lambda value: value if isinstance(value, str) and " " not in value else "",
+)
+
+
+AFTER_A_FIX = "If files changed, run `bake lint` again. Fix by hand what the tool could not fix."
+
+
+@FORMATTERS
+@pytest.mark.parametrize(
+    ("check_code", "fix_code", "row"),
+    [(0, 0, "✓ {step} "), (1, 0, "✗ {step} exit 1 "), (1, 2, "✗ {step} exit 2 ")],
+    ids=["clean", "fixed", "fix-fails"],
+)
+def test_a_format_step_fixes_and_fails_only_when_its_check_finds_something(
+    space: type[BaseSpace],
+    step: str,
+    check_cmd: str,
+    fix: str,
+    check_code: int,
+    fix_code: int,
+    row: str,
+    real_ctx: Context,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    for name in (".mise.toml", "mise.toml", "pyproject.toml", "uv.lock"):
+        (tmp_path / name).write_text("", encoding="utf-8")
+    ran: list[str] = []
+
+    def run(
+        _: Context, cmd: str | list[str], *, check: bool = True, **__: object
+    ) -> subprocess.CompletedProcess[str]:
+        ran.append(cmd if isinstance(cmd, str) else " ".join(cmd))
+        code = check_code if ran[-1] == check_cmd else fix_code
+        if check and code:
+            raise typer.Exit(code)
+        return subprocess.CompletedProcess(args=cmd, returncode=code, stdout="", stderr="")
+
+    monkeypatch.setattr(Context, "run", run)
+
+    with real_ctx:
+        code = exit_code(lambda: space().lint(no_tiers=True, include=[step]))
+
+    assert code == check_code
+    assert ran == ([check_cmd, fix] if check_code else [check_cmd])
+    output = " ".join(strip_ansi(capsys.readouterr().err).split())
+    assert row.format(step=step) in output
+    assert (AFTER_A_FIX in output) is bool(check_code)

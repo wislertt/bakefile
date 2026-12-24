@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 import sys
@@ -107,6 +108,9 @@ def clean_machine(
             # `mise lock` asks PyPI for each version, and PyPI has no built wheel's version
             "--env",
             "MISE_LOCKFILE=false",
+            # uv.lock records the cutoff it was made with, and lint's `uv lock --check` compares it
+            "--env",
+            f"UV_EXCLUDE_NEWER={os.environ['UV_EXCLUDE_NEWER']}",
             name,
             "sleep",
             "infinity",

@@ -51,8 +51,8 @@ class TestPythonSpace:
             PythonSpace().lint()
 
         err = strip_ansi(capsys.readouterr().err)
-        assert "uv run ruff format --exit-non-zero-on-format ." in err
-        assert "uv run ruff check --fix --exit-non-zero-on-fix --extend-select ERA001 ." in err
+        assert "uv run ruff format --check ." in err
+        assert "uv run ruff check --no-fix --no-fix-only --extend-select ERA001 ." in err
         assert "uv run ty check --error-on-warning --no-progress ." in err
         assert "uv tool run" not in err
 
@@ -71,8 +71,8 @@ class TestPythonSpace:
         err = strip_ansi(capsys.readouterr().err)
         ruff = f"uv tool run ruff@{TOOL_PINS['ruff']}"
         ty = f"uv tool run ty@{TOOL_PINS['ty']}"
-        assert f"{ruff} format --exit-non-zero-on-format ." in err
-        assert f"{ruff} check --fix --exit-non-zero-on-fix --extend-select ERA001 ." in err
+        assert f"{ruff} format --check ." in err
+        assert f"{ruff} check --no-fix --no-fix-only --extend-select ERA001 ." in err
         # without --python, ty under uv tool run resolves imports against its own tool env
         assert f"{ty} check --python .venv --error-on-warning --no-progress ." in err
 
@@ -136,12 +136,8 @@ class TestPythonSpace:
             'extend-exclude=["./new dir/", "./pkg/[[]new[]].py", "./a,b.py", "./b?sl.py", '
             '"./é.py"]',
         ]
-        assert format_args == ["--exit-non-zero-on-format", *exclude, "."]
-        assert check_args == [
-            *("--fix", "--exit-non-zero-on-fix", "--extend-select", "ERA001"),
-            *exclude,
-            ".",
-        ]
+        assert format_args == [*exclude, "."]
+        assert check_args == ["--extend-select", "ERA001", *exclude, "."]
 
     def test_lint_by_hand_checks_untracked_files_too(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
@@ -152,7 +148,7 @@ class TestPythonSpace:
         err = strip_ansi(capsys.readouterr().err)
         assert "--error-on-warning --no-progress ." in err
         assert "uv run deptry .\n" in err
-        assert "format --exit-non-zero-on-format ." in err
+        assert "format --check ." in err
         assert "--extend-select ERA001 ." in err
 
     def test_lint_turns_on_the_commented_out_code_rule(
@@ -162,16 +158,16 @@ class TestPythonSpace:
             PythonSpace().lint()
 
         err = strip_ansi(capsys.readouterr().err)
-        assert "ruff check --fix --exit-non-zero-on-fix --extend-select ERA001 ." in err
+        assert "ruff check --no-fix --no-fix-only --extend-select ERA001 ." in err
 
     @pytest.mark.parametrize(
         ("rules", "command"),
         [
             (
                 ("ERA001", "T20"),
-                "ruff check --fix --exit-non-zero-on-fix --extend-select ERA001,T20 .",
+                "ruff check --no-fix --no-fix-only --extend-select ERA001,T20 .",
             ),
-            ((), "ruff check --fix --exit-non-zero-on-fix ."),
+            ((), "ruff check --no-fix --no-fix-only ."),
         ],
     )
     def test_a_bakebook_changes_or_empties_the_extra_ruff_rules(

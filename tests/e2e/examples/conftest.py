@@ -7,6 +7,7 @@ import pytest
 from tests.utils.startup_e2e import BuiltBakefile
 
 REPO_ROOT = Path(__file__).parents[3]
+CHECKOUT_SOURCE = 'bakefile = { path = "../../", editable = true }'
 
 
 def copy_python_package(source: Path, dest: Path, wheel: str) -> None:
@@ -18,13 +19,16 @@ def copy_python_package(source: Path, dest: Path, wheel: str) -> None:
         ),
     )
     # the built wheel in place of the editable checkout the example points at
-    subprocess.run(
-        ["uv", "add", "--no-sync", f"bakefile[lib] @ {wheel}"],
-        cwd=dest,
-        capture_output=True,
-        check=True,
+    pyproject = dest / "pyproject.toml"
+    text = pyproject.read_text(encoding="utf-8")
+    assert text.count(CHECKOUT_SOURCE) == 1
+    pyproject.write_text(
+        text.replace(CHECKOUT_SOURCE, f'bakefile = {{ path = "{wheel}" }}'), encoding="utf-8"
     )
-    shutil.copy(REPO_ROOT / ".pre-commit-config.yaml", dest)
+    subprocess.run(["uv", "lock"], cwd=dest, capture_output=True, check=True)
+    # the hook config is formatted by this repo's oxfmt config, so `bake lint` needs both
+    for name in (".pre-commit-config.yaml", "oxfmt.config.ts"):
+        shutil.copy(REPO_ROOT / name, dest)
     subprocess.run(["git", "init", "-q"], cwd=dest, check=True)
 
 
