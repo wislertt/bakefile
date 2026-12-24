@@ -1,3 +1,0 @@
-- **Coding standards**: `tests/unit/bake/ui/test_guarded_prints.py` lists each allowed raw print by its call, so a second raw print in an allowed function now fails too.
-- **Automated checks**: the allowed list trusts its reasons: `src/bake/cli/bakefile/find_python.py` prints its path in colour in GitHub Actions, though its entry says exact.
-- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `src/bake/ui/README.md`

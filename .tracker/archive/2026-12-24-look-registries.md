@@ -1,3 +1,0 @@
-- **Coding standards**: `_fold_into_step` in `src/bake/ui/console.py` turns a `Text` into a plain string, and `gutter_block` adds a second `│` to a line `echo_details` already put behind one. In a step shown as one row, `echo_line` loses its colours and `echo_details` gets two gutters.
-- **Navigation**: `src/bakelib/utils/dry_run.py` prints the "Would remove" and "Would set version" lines of the Python, Node and Rust Spaces, still on stdout with no mark.
-- **Read**: `CODING_STANDARDS.md`, `src/bake/ui/README.md`, `docs/site/usage/output-style.mdx`, `docs/agents/debrief.md`

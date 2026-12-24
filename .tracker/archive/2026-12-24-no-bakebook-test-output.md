@@ -1,2 +1,0 @@
-- **Coding standards**: no rule says a test of printed text captures the output instead of patching a `console` helper. The no-bakebook test in `tests/unit/bake/cli/common/test_obj.py` patched `console.echo` and failed when `console.text` stopped calling it, with the output unchanged.
-- **Read**: `CODING_STANDARDS.md`, `tests/README.md`, `src/bake/ui/README.md`, `docs/agents/debrief.md`

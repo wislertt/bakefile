@@ -1,3 +1,0 @@
-- **Coding standards**: a line that starts with `::` still shows behind two `│` in a failed folded step: `defuse_commands` in `src/bake/ui/look.py` adds one because `gutter_block` lets a bare workflow command out of the gutter. `tests/unit/bake/steps/test_shown_error.py` asserts it.
-- **Navigation**: the `terminal` fixture in `tests/unit/conftest.py` has no colour, because `disable_colors` sets `NO_COLOR`. A test of colours sets `console.err.no_color` to `False`, as `tests/unit/bake/ui/test_rows.py` does; `tests/README.md` does not say so.
-- **Read**: `CODING_STANDARDS.md`, `tests/README.md`, `src/bake/ui/README.md`, `docs/agents/debrief.md`

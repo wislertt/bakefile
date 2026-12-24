@@ -51,39 +51,7 @@ Pick the suite by what the test runs for real, not by the area it covers:
 - All three suites run under pytest-xdist (`-n auto`), so each test works in its own `tmp_path` or sandbox and never in shared state.
 - Moving a test to another suite never drops an assertion: the suites differ in what they run, not in how much they check.
 
-### Unit Tests (`tests/unit/`)
-
-**Characteristics:**
-
-- Use mocks to avoid subprocess calls; some tests still start a local tool, as the table above allows
-- Test logic in isolation
-- No network beyond loopback in the test process, which `no_network` enforces
-
-**When to write unit tests:**
-
-- Testing individual functions or methods
-- Testing class behavior in isolation
-- Testing business logic without external dependencies
-- Default choice for new tests
-
-**Examples:**
-
-```python
-# Unit test with mocked subprocess
-def test_reinvoke_with_detected_python(subprocess_mock, monkeypatch):
-    # Mock subprocess.Popen to prevent real execution
-    monkeypatch.setattr("subprocess.Popen", fake_popen)
-    _reinvoke_with_detected_python(Path("bakefile.py"))
-    assert len(subprocess_mock) == 1
-```
-
 ### Integration Tests (`tests/integration/`)
-
-**Characteristics:**
-
-- Run real subprocess commands
-- Check one feature at a time: how bake starts, finds and reloads a `bakefile.py`, or one bakelib command on a temp project
-- Under 10 seconds per test; the whole suite runs in parallel
 
 **Two categories:**
 
@@ -99,24 +67,6 @@ def test_reinvoke_with_detected_python(subprocess_mock, monkeypatch):
     - A budget for a hand-written cut runs with `EAGER_IMPORTS` (PEP 810 lazy imports off), so it checks on 3.15 what 3.11 to 3.14 get; `test_lazy_imports.py` checks the lazy budget itself, that a `bakefile.py` stays eager with lazy imports on and forced off, the filter's allowlist against the installed dependencies, and the `# pre-3.15-lazy` reminder; `test_lazy_imports_bootstrap.py` runs the bootstrap source with `-c` in a fresh interpreter, as the re-invocation does, and checks its exit codes
 
 If a re-invoked script environment runs old code, uv reused a stale build of the local package: run `uv cache clean bakefile`.
-
-**When to write integration tests:**
-
-- Testing real subprocess behavior
-- Testing a flow that can't be mocked, when it runs in seconds
-- Verifying CLI commands work as expected
-
-**Examples:**
-
-```python
-# Integration test with real subprocess
-def test_reinvocation_actually_switches_python(
-    uv_project_folder_with_deps: Path,
-):
-    # Runs actual bake command via subprocess
-    result = run(["bake", "-vv", "test-dep"], check=False, cwd=uv_project_folder_with_deps)
-    assert result.returncode == 0
-```
 
 ### End-to-end tests (`tests/e2e/`)
 
@@ -173,6 +123,7 @@ The modules of `tests/utils/` whose use the name does not show:
 - `design_doc.py` - `design_doc_differences`: the managed files, Editable blocks and Template hooks that differ between the parts tables of the Factory design doc (`src/bakelib/factories/README.md` and the files it points to) and a set of managed files. A row or a file heading marked "(planned)" is skipped. `list_under`: the items of the list below a heading, which the check of the "Which home for which content" list compares
 - `deploy_events.py` - `older_format`: a deploy event's JSON without its `unit`, the format bake no longer reads
 - `markdown.py` - `section`: the text of one `## ` section of a Markdown file
+- `interrupt.py` - `SecondCtrlC`: sends a second Ctrl-C at a chosen point after the first, so a test of a signal race needs no timing
 - `misc.py` - the `mock_ctx` fixture (a dry-run context), the `flaky_on_macos_ci` and `flaky_on_windows_ci` marks, and `xfail_on_local_failure`
 - `names.py` - `canonical_name`: a distribution name normalised as PEP 503 says
 - `runs.py` - `Run` and `record_runs`: patch `Context.run` to record each command with its `cwd`, which a dry run does not print; the `runs` fixture in `tests/unit/bakelib/spaces/conftest.py` wraps it for the Project folder tests
@@ -190,27 +141,13 @@ The modules of `tests/utils/` whose use the name does not show:
 
 ## Shared Fixtures
 
-Available in `tests/conftest.py`:
+The fixtures are in the `conftest.py` files and the `tests/utils/` modules they load; a comment there gives the reason for most autouse ones. Listed here is what a test must know that the code does not say:
 
-- `run_cli` - Run CLI commands for testing
-- `empty_project_folder` - Empty temporary project folder
-- `uv_project_folder` - UV project with bakefile
-- `uv_project_folder_with_deps` - UV project with dependencies
-- `examples_simple_dir` - Path to examples/simple/
-- `isolate_virtual_env` - Isolate from virtual environment
-- `prevent_reinvocation` - Prevent bake from reinvoking
 - `default_sigint` - Give SIGINT its default handler for the test. A shell starts a background job with SIGINT ignored, and children inherit that, so a test that sends or simulates Ctrl+C uses it
-- `isolate_global_config_dir` (autouse) - Point `BAKE_CONFIG_DIR` and `XDG_CONFIG_HOME` (env vars and the already-loaded `bake_settings` fields) at an empty temp directory
-- `isolate_github_actions` (autouse) - Run every test as outside GitHub Actions, as on a dev machine: unset `GITHUB_ACTIONS` (so a `bake` the test starts prints the local output too), set `bake_settings.github_actions` to False, do the same for `CI` and `PRE_COMMIT`, and undo the terminal that `console.out`, `console.err` and typer's help force in GitHub Actions at import. A test of the GitHub Actions output sets `bake_settings.github_actions` itself
-- `remove_test_script_envs` (autouse) - At teardown, delete the uv script environment of any standalone `bakefile.py` in the test's `tmp_path` (or one level below), so tests do not leak `environments-v2/bakefile-*` folders into the real uv cache
-- `isolate_home` (autouse, unit and integration `conftest.py`) - A new empty `HOME` per test, also behind the default age key path and `BAKE_FNOX_CACHE_FILE`, with every `FNOX_*` and `BWS_*` variable unset, and `FORCE_HYPERLINK`, `NO_GRAPHICS` and `RUST_LOG` too (they change how fnox prints an error, and Orca sets the first), and no keyring for the commands a test starts. The uv, mise, Rust and Cargo folders stay the real ones. A test that sets a key or cache path itself still points it at `tmp_path`
-- `no_fnox_in_the_checkout` (autouse, unit and integration `conftest.py`) - Refuse bake's fnox runner in the test process when it would read this checkout's config (no `-c`, current folder in the checkout), and fail the test at teardown if it was reached. It does not see a command the test starts
-- `isolate_keyring_backend` (autouse, unit and integration `conftest.py`) - An in-memory keyring per test
-- `fresh_secret_run` (autouse, `tests/unit/bakelib/conftest.py`) - Empty the memory cache and the set of store causes already warned about, as in a new run
+- `isolate_home` (autouse, unit and integration `conftest.py`) - A new empty `HOME` per test, with the `FNOX_*` and `BWS_*` variables unset. The uv, mise, Rust and Cargo folders stay the real ones. A test that sets a key or cache path itself still points it at `tmp_path`
+- `no_fnox_in_the_checkout` (autouse, unit and integration `conftest.py`) - Refuse bake's fnox runner in this checkout. It does not see a command the test starts
 - `scratch_machine` (`tests/unit/bakelib/conftest.py`) - A bootstrapped `fnox.local.toml` in `tmp_path`
-- `no_rustup_temp_cleanup` (autouse, `tests/unit/conftest.py`) - Stub `_cleanup_rustup_temp_dirs`, so unit tests that reach `rustup update` never delete the real `~/.rustup/tmp` and `~/.rustup/downloads`
-- `isolate_machine_locks` (autouse, `tests/unit/conftest.py`) - Point `machine_locks_dir()` at a temp folder, so a step with a machine lock never waits on, or blocks, a real bake on this machine
-- `pin_platform` (autouse, `tests/unit/conftest.py`) - Set `bake_settings.platform` to `"macos"`, the one supported platform, so setup-dev and update plans get no unsupported-platform rows on Linux or Windows hosts. A test of another platform patches `bake_settings.platform` itself
+- `pin_platform` (autouse, `tests/unit/conftest.py`) - Set `bake_settings.platform` to `"macos"`. A test of another platform patches `bake_settings.platform` itself
 - `real_ctx`, `log_console`, `terminal` (`tests/unit/conftest.py`), `platform_space` (`tests/unit/bakelib/spaces/base/conftest.py`) - For the stepped command tests: a context that is not dry, a console that is neither interactive nor in GitHub Actions (the log shape, which `real_ctx` and `terminal` build on), an interactive terminal captured in a buffer with no live redraw, and a fresh `PlatformSpace`
     - `context(chdir=...)`, which `real_ctx` and `mock_ctx` use, does not move the process: `ctx.run` and relative paths still start from the current folder. A test that runs git in a repo, or a Migration's `apply`, in `tmp_path` also calls `monkeypatch.chdir`
     - `log_console` sets `bake_settings.github_actions` to False, so a fixture that sets it to True takes `log_console` as a parameter, which makes `log_console` run first
@@ -218,7 +155,6 @@ Available in `tests/conftest.py`:
     - It sees `ctx.run` in the test process only, not a `bake` the test starts or a direct `subprocess` call
     - `--include` on a stepped command adds a step to the selected tiers, unless `no_tiers=True` starts from none. To run one step, call `space._get_setup_dev_steps()["clean"].run()`
     - An integration test whose subject is such a command overrides the `allowed_machine_commands` fixture in its own file, as `test_release_age.py` does. The guard still refuses the command unless the command's folder and mise's data, cache, config and state folders are in `tmp_path`
-- `no_network` (autouse, `tests/unit/conftest.py`) - Refuse a connection or a name lookup beyond loopback, and fail the test at teardown if one was reached. It sees the test process only, not a command the test starts
 - `UV_EXCLUDE_NEWER=1 hour` (set in `pytest_configure`, `tests/conftest.py`) - uv skips files uploaded in the last hour, so a dependency mid-release with wheels for only some platforms cannot fail the suite. The cutoff applies per file, so `UV_NO_BUILD_PACKAGE=zerv-version` stops uv building zerv from an sdist whose wheel is still too new: it takes the previous release instead. Set before any fixture runs, so module and session scoped builds get it too. With it set, any uv command run in the repo rewrites the repo's `uv.lock`, so `pytest_sessionfinish` fails the run if `uv.lock` changed: run uv in a temp project, or keep a test Space's lint and setup-dev to the steps it checks
 
 ## Guidelines

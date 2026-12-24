@@ -1,3 +1,0 @@
-- **Stale steering**: `docs/site/usage/output-style.mdx` keeps the counts of a total line in normal text, but `tally_message()` in `src/bake/steps/runner.py` and the batch summary in `src/bake/ui/run/display.py` colour them. `.tracker/backlog/output-style-every-command.md` holds the change.
-- **Navigation**: the look of bake's output is described in `src/bake/ui/README.md`, `docs/site/usage/logging.mdx`, `docs/site/concepts/context.mdx` and `docs/site/concepts/stepped-commands.mdx`. The rules for colour, weight, marks and the spinner are only in `docs/site/usage/output-style.mdx`.
-- **Read**: `docs/agents/issue-tracker.md`, `docs/agents/triage-labels.md`, `docs/agents/debrief.md`, `docs/site/README.md`, `src/bake/ui/README.md`

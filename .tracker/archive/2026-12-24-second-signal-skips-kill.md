@@ -1,3 +1,0 @@
-- **Coding standards**: no rule says a run keeps one signal handler from before the spawn until the kill is done. `src/bake/ui/run/main.py` handed SIGINT from one handler to another, and a second signal between them left the command running.
-- **Navigation**: `tests/README.md` does not say how to test a signal race without timing. `TestSecondSignal` in `tests/unit/bake/ui/run/test_run.py` sends the second signal from a `sys.setprofile` hook, at each of the first 60 events. A hook that raises removes itself, and a signal raised in a hook carries the hook's frame.
-- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`

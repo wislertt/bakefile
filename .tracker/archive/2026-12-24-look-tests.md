@@ -1,3 +1,0 @@
-- **Navigation**: `docs/site/bakelib/meta-bakebook.mdx`, `docs/site/bakelib/spaces.mdx` and `docs/site/concepts/context.mdx` still show the old total line (`2 passed, 1 failed in 2.4s`). The current one is `✗ 2 passed, 1 failed  2.4s`, from `total_line()` in `src/bake/ui/look.py`.
-- **Repeated work**: the text of the total line is written out in 12 unit and 2 integration test files, so one change of its look edits all of them. A shared helper in `tests/utils/` would hold it once.
-- **Read**: `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`

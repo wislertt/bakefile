@@ -1,3 +1,0 @@
-- **Coding standards**: `console.echo` prints as given, so each new caller in `src/bake` or `src/bakelib` with outside text could start a GitHub command; `tests/unit/bake/ui/test_guarded_prints.py` now fails on one and lists the allowed raw prints.
-- **Navigation**: `src/_bake_launcher/lazy_imports.py` runs with `-c` in a Python that may hold an older bakefile, so its traceback guard repeats `defuse_commands` with the stdlib instead of importing it.
-- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `src/bake/ui/README.md`, `tests/README.md`
