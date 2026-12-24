@@ -5,8 +5,6 @@ import typer
 from bake.cli.common.context import Context
 from bake.manage.find_python import find_python_path, is_standalone_bakefile
 from bake.ui import console, run_uv
-from bake.ui.look import result_line
-from bake.ui.rows import echo_line
 from bake.ui.run.waiting import waiting
 from bake.utils.exceptions import PythonNotFoundError
 
@@ -65,7 +63,7 @@ def venv(
         env_dir = _resolve_python_env(bakefile_path)
         _handle_existing_venv(venv_path, force)
         venv_path.symlink_to(env_dir)
-        echo_line(result_line(_VENV, note=f"linked to {env_dir}"), stderr=True)
+        console.row(_VENV, f"linked to {env_dir}")
     else:
         run_uv(["sync"], check=True, cwd=bakefile_path.parent)
-        echo_line(result_line(_VENV, note=f"ready at {venv_path}"), stderr=True)
+        console.row(_VENV, f"ready at {venv_path}")

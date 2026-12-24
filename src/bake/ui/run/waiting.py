@@ -14,7 +14,6 @@ from typing import Generic, TypeVar
 
 from bake.ui import console
 from bake.ui.look import RowStatus, result_line, start_line
-from bake.ui.rows import echo_line
 from bake.ui.run.display import BatchDisplay, Entry, EntryEnded, EntryStarted, LiveFrame
 from bake.ui.run.main import _kill_all, _sigint_deferred, wait_interruptibly
 from bake.ui.run.step import Window, _current, _make_live, _Step, current_step, exit_code_of
@@ -68,7 +67,7 @@ def waiting(
         if animated and can_animate():
             live.start()
         elif start_row:
-            echo_line(start_line(name, command, name_width=name_width), stderr=True)
+            console.text(start_line(name, command, name_width=name_width))
         yield wait
     except BaseException as exc:
         wait._failed_with(exc)
@@ -86,7 +85,7 @@ def waiting(
                 state=wait.state,
                 note=wait.note,
             )
-            echo_line(row, stderr=True)
+            console.text(row)
 
 
 @dataclass(slots=True)
@@ -260,7 +259,7 @@ def call_together(calls: Sequence[Call[T]], *, max_workers: int, name_width: int
             else:
                 for call in calls:
                     row = start_line(call.name, call.command, name_width=name_width)
-                    echo_line(row, stderr=True)
+                    console.text(row)
             workers.start(min(max_workers, len(calls)))
             for call in calls:
                 wait_interruptibly(partial(wait_for, call))

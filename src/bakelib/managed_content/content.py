@@ -6,8 +6,6 @@ from pathlib import Path
 import typer
 
 from bake.ui import console
-from bake.ui.look import result_line, start_line
-from bake.ui.rows import echo_line
 
 from .engine import (
     LOCK_FILE,
@@ -77,7 +75,7 @@ class ManagedContent:
             if dry_run:
                 return
             if write_lock(self.root, entries):
-                echo_line(result_line(LOCK_FILE, note="written"), stderr=True)
+                console.row(LOCK_FILE, "written")
 
     def sync(self, *, dry_run: bool, force: bool) -> None:
         plan = self._plan(force=force, record_edits=not dry_run)
@@ -86,19 +84,17 @@ class ManagedContent:
         width = max(map(len, (*plan.writes, *plan.deletes)), default=0)
         if dry_run:
             for path in plan.writes:
-                echo_line(start_line(path, None, name_width=width, note="would write"), stderr=True)
+                console.row(path, "would write", status="planned", name_width=width)
             for path in plan.deletes:
-                row = start_line(path, None, name_width=width, note="would delete")
-                echo_line(row, stderr=True)
+                console.row(path, "would delete", status="planned", name_width=width)
             return
         apply_plan(self.root, plan)
         for path in plan.writes:
-            echo_line(result_line(path, name_width=width, note="written"), stderr=True)
+            console.row(path, "written", name_width=width)
         for path in plan.deletes:
-            row = result_line(path, name_width=width, note="deleted, no Space produces it")
-            echo_line(row, stderr=True)
+            console.row(path, "deleted, no Space produces it", name_width=width)
         if write_lock(self.root, plan.lock) and not plan.changes:
-            echo_line(result_line(LOCK_FILE, note="written"), stderr=True)
+            console.row(LOCK_FILE, "written")
         if not plan.changes:
             console.success("managed content up to date")
 
@@ -133,7 +129,7 @@ class ManagedContent:
             else:
                 spans = reading.spans
             for line in draw_blocks(text, spans):
-                echo_line(line)
+                console.text(line, stderr=False)
 
     def _as_bake_writes_it(self, path: str, template: Template, current: str | None) -> WrittenFile:
         entry = read_lock(self.root).get(path)
@@ -167,7 +163,7 @@ class ManagedContent:
             for path in self.managed_files
         }
         for line in draw_index(counts):
-            echo_line(line)
+            console.text(line, stderr=False)
 
     def _managed_path(self, path: str) -> str:
         root, given = self.root.resolve(), (self.root / path).resolve()

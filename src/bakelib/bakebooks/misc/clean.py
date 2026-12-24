@@ -10,8 +10,6 @@ from typing import Annotated
 import typer
 
 from bake import Bakebook, Context, command, console
-from bake.ui.look import result_line, start_line
-from bake.ui.rows import echo_line
 from bake.ui.run.waiting import waiting
 from bakelib.utils.clean_excludes import CleanExcludesHook
 
@@ -37,16 +35,16 @@ for _ in range(300):
 
 def _echo_kept(path: Path, reason: str = "") -> None:
     note = f"kept, {reason}" if reason else "kept"
-    echo_line(result_line(str(path), status="skipped", note=note))
+    console.row(str(path), note, status="skipped", stderr=False)
 
 
 def _echo_removed(path: Path) -> None:
-    echo_line(result_line(str(path), note="removed"))
+    console.row(str(path), "removed", stderr=False)
 
 
 def _should_remove_path(path: Path, dry_run: bool) -> None:
     if dry_run:
-        echo_line(start_line(str(path), None, note="would remove"))
+        console.row(str(path), "would remove", status="planned", stderr=False)
         return
     with waiting(str(path), start_row=False) as wait:
         wait.shows_row = False
@@ -169,7 +167,7 @@ def _remove_running_venv(path: Path, dry_run: bool) -> None:
         return
     # a symlink is unlinked, never followed, so the helper only gets a real venv
     if RUNNING_FILES_ARE_LOCKED and not path.is_symlink():
-        echo_line(start_line(str(path), None, note="removed once bake exits"))
+        console.row(str(path), "removed once bake exits", status="planned", stderr=False)
         _remove_after_exit(path)
         return
     # rendered first: rich may import a module, and those go with the venv
@@ -327,7 +325,7 @@ class CleanUtils(Bakebook, CleanExcludesHook):
         excluded_folders = self._get_excluded_folders() & defaults
 
         patterns = ", ".join(sorted(typed | defaults)) or "none"
-        echo_line(start_line("Exclude patterns", None, note=patterns), stderr=True)
+        console.row("Exclude patterns", patterns, status="planned")
 
         remove_git_clean_candidates(
             candidates=candidates,

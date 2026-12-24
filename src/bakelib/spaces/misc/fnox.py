@@ -11,8 +11,7 @@ from rich.text import Text
 from bake import command
 from bake._params import fast_option
 from bake.ui import console
-from bake.ui.look import GutterLine, result_line, start_line
-from bake.ui.rows import echo_details, echo_line
+from bake.ui.look import GutterLine, result_line
 from bake.ui.run.waiting import waiting
 from bake.utils.exceptions import BakebookError
 from bakelib._settings_sources import ExcludeFieldSource
@@ -109,7 +108,7 @@ def _failed(
 
 
 def _echo_age_key(key_file: Path) -> None:
-    echo_line(result_line("age key", note=str(key_file)), stderr=True)
+    console.row("age key", str(key_file))
 
 
 @dataclass(frozen=True)
@@ -370,7 +369,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
             where = "again" if cache_utils.can_prompt() else "in a terminal"
             advice = f"Run `bake setup-fnox` {where} to paste it."
             self._echo_failed_rows(missing, "not set")
-            echo_details([advice])
+            console.details(advice)
             error = SecretError(f"Not set: {names}. {advice}")
             error.already_shown = True
             raise error
@@ -379,7 +378,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
         if missing := self._seeds_to_export():
             advice = f"Export {', '.join(missing)}."
             self._echo_failed_rows(missing, "not set")
-            echo_details([advice])
+            console.details(advice)
             error = SecretError(f"Not set: {', '.join(missing)}. {advice}")
             error.already_shown = True
             raise error
@@ -421,8 +420,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
 
     def _echo_would(self, name: str, action: str) -> None:
         note = f"would {action} (dry run)"
-        row = start_line(name, None, name_width=self._seed_name_width(), note=note)
-        echo_line(row, stderr=True)
+        console.row(name, note, status="planned", name_width=self._seed_name_width())
 
     def _store_entries_again(self) -> None:
         # an entry saved without `--env false` is handed out by `fnox exec`
@@ -463,7 +461,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
             return None
         label = self.fnox_seed_secrets[name]
         note = f"{label} will be saved age-encrypted"
-        echo_line(start_line(name, None, note=note), stderr=True)
+        console.row(name, note, status="planned")
         try:
             return _Candidate(self._report(UserInputFetchFn(name, label=label)()), "pasted")
         except FetchDeclinedError:
@@ -488,7 +486,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
             value = "rejected value" if len(seeds) == 1 else "old value"
             self._echo_failed_rows(stored, f"not replaced, {value} still saved")
             refused = self._refused_seeds_error(seeds, rejection)
-            echo_details(_details_after(refused, cause))
+            console.details(_details_after(refused, cause))
             echo_commands(refused.debug_commands)
             refused.already_shown = True
             raise refused
@@ -549,8 +547,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
     def _echo_kept(self, kept: _KeptSeed, test: _SeedTest) -> None:
         width = self._seed_name_width()
         if not test.error:
-            row = result_line(kept.name, 0, test.seconds, note=kept.state, name_width=width)
-            echo_line(row, stderr=True)
+            console.row(kept.name, kept.state, seconds=test.seconds, name_width=width)
             return
         rows: list[Text] = [
             result_line(

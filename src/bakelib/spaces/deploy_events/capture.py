@@ -11,8 +11,6 @@ import typer
 
 from bake import Context, Skip, Step, StepOutcome, Steps, Warn, command, console
 from bake.steps.steps import StepFunction
-from bake.ui.look import result_line
-from bake.ui.rows import echo_line
 from bake.ui.run.step import exit_code_of
 from bakelib.spaces.base._versioning import semver_normalize
 from bakelib.spaces.base.ci_context import CiContext
@@ -304,8 +302,7 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
         own = sorted(require_valid_deploy_units(self._get_own_deploy_units()))
         for unit in own:
             if unit in named:
-                row = result_line(unit, note="declared by the root bakebook")
-                echo_line(row, stderr=True)
+                console.row(unit, "declared by the root bakebook")
                 continue
             # plain, since GitHub shows a style's ANSI codes in an annotation
             console.error(

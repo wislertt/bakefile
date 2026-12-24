@@ -18,8 +18,7 @@ from typing_extensions import TypedDict
 from bake import Bakebook, GroupKwargs, command, console
 from bake._typer_compat import Abort, ClickContext, UsageError
 from bake.cli.common.context import BakeCommand
-from bake.ui.look import RowStatus, result_line, start_line
-from bake.ui.rows import echo_details, echo_line, echo_total
+from bake.ui.look import RowStatus, result_line
 from bake.ui.run.step import current_step
 from bake.ui.run.waiting import Call, call_together, waiting
 from bake.utils.exceptions import BakebookError
@@ -75,6 +74,19 @@ _DELETION_COUNTS: dict[_Deletion, str] = {
     _Deletion.WOULD_DELETE: "would delete {}",
     _Deletion.ABSENT: "{} not saved",
 }
+_DELETION_STATUSES: dict[_Deletion, console.LineStatus] = {
+    _Deletion.WOULD_DELETE: "planned",
+    _Deletion.ABSENT: "skipped",
+}
+
+
+def _total_status(*, failed: bool, planned: bool, done: bool) -> console.LineStatus:
+    if failed:
+        return "failed"
+    if planned:
+        return "planned"
+    return "passed" if done else "skipped"
+
 
 MAX_FETCHES_AT_ONCE = 4
 
@@ -183,15 +195,13 @@ class _RefreshReport:
         outcome = _RefreshOutcome.REFRESHED if self.saves else _RefreshOutcome.FETCHED
         self.counts[outcome] += 1
         self._end_key(key)
-        row = result_line(key, seconds=seconds, name_width=self.name_width, note=outcome)
-        echo_line(row, stderr=self.stderr)
+        console.row(key, outcome, seconds=seconds, name_width=self.name_width, stderr=self.stderr)
 
     def echo_would_refresh(self, key: str, store: str) -> None:
         outcome = _RefreshOutcome.WOULD_REFRESH if self.saves else _RefreshOutcome.WOULD_FETCH
         self.counts[outcome] += 1
         note = f"{outcome} in {store}" if self.saves else outcome
-        row = start_line(key, None, name_width=self.name_width, note=note)
-        echo_line(row, stderr=self.stderr)
+        console.row(key, note, status="planned", name_width=self.name_width, stderr=self.stderr)
 
     def echo_error(self, key: str, error: SecretError, seconds: float | None = None) -> None:
         self._end_key(key)
@@ -283,17 +293,19 @@ class _RefreshReport:
                 for outcome, text in _REFRESH_COUNTS.items()
                 if self.counts[outcome]
             ]
-            echo_total(
+            console.total(
                 "refresh",
                 ", ".join([*counted, note] if note else counted),
-                failed=bool(self.failures or self.counts[_RefreshOutcome.INTERRUPTED]),
-                status="passed" if done else "skipped",
-                planned=bool(self.counts[planned]),
+                status=_total_status(
+                    failed=bool(self.failures or self.counts[_RefreshOutcome.INTERRUPTED]),
+                    planned=bool(self.counts[planned]),
+                    done=bool(done),
+                ),
                 seconds=time.monotonic() - self.started if self.stderr else None,
                 stderr=self.stderr,
             )
         if not self.saves:
-            echo_details([f"{MEMORY_MODE}.", HOW_TO_SAVE])
+            console.details([f"{MEMORY_MODE}.", HOW_TO_SAVE])
         echo_commands(c for error in self.failures.values() for c in error.debug_commands)
 
     def raise_failures(self) -> None:
@@ -437,11 +449,11 @@ class SecretUtils(Bakebook):
         unreadable = [key for key, row in rows.items() if row["exit_code"]]
         name_width = max(map(len, keys))
         for key, row in rows.items():
-            echo_line(self._list_line(key, row, name_width))
+            console.text(self._list_line(key, row, name_width), stderr=False)
             if unreadable and key == unreadable[-1]:
-                echo_details(causes)
+                console.details(causes)
         if not causes:
-            echo_details(self._where_values_are_kept(keys[0]))
+            console.details(self._where_values_are_kept(keys[0]))
             return
         if not unreadable:
             key = next(key for key, status in statuses.items() if status.unreadable_causes)
@@ -665,7 +677,7 @@ class SecretUtils(Bakebook):
         self.vault().get_cache(key).check_usable("save")
         if self.ctx.dry_run:
             note = f"would save in {self._store_on_this_machine(key)}"
-            echo_line(start_line(key, None, note=note))
+            console.row(key, note, status="planned", stderr=False)
             return
         value = _read_value(key)
         if not value.strip() and not cache_utils.can_prompt():
@@ -676,8 +688,8 @@ class SecretUtils(Bakebook):
             raise cache_utils.empty_value_error(key, hint=hint)
         self.vault().set(key, value if value.strip() else "")
         saved = f"saved in {self._store_on_this_machine(key)}"
-        echo_line(result_line(key, note=saved), stderr=True)
-        echo_details(self._saved_notes(key))
+        console.row(key, saved)
+        console.details(self._saved_notes(key))
 
     def _store_on_this_machine(self, key: str) -> str:
         return f"{self.vault().get_cache(key).store_name()} on this machine"
@@ -755,16 +767,18 @@ class SecretUtils(Bakebook):
         counts = Counter(deletions.values())
         said = ", ".join(t.format(counts[d]) for d, t in _DELETION_COUNTS.items() if counts[d])
         deleted = counts[_Deletion.DELETED] or counts[_Deletion.MAY_HAVE_BEEN_DELETED]
-        echo_total(
+        console.total(
             "del",
             f"{said} (namespace: {vault.namespace})",
-            failed=bool(reasons),
-            status="passed" if deleted else "skipped",
-            planned=bool(counts[_Deletion.WOULD_DELETE]),
+            status=_total_status(
+                failed=bool(reasons),
+                planned=bool(counts[_Deletion.WOULD_DELETE]),
+                done=bool(deleted),
+            ),
             stderr=stderr,
         )
         if stderr:
-            echo_details(["No remote was changed."])
+            console.details("No remote was changed.")
         if failed:
             failed.already_shown = True
             raise failed
@@ -803,14 +817,13 @@ class SecretUtils(Bakebook):
                     annotation=" ".join([*said, advice]) if is_last else "",
                 )
             else:
-                echo_line(self._deletion_line(key, deletion, name_width=name_width), stderr=stderr)
-
-    def _deletion_line(self, key: str, deletion: _Deletion, *, name_width: int) -> Text:
-        note = self._deletion_note(key, deletion)
-        if deletion == _Deletion.WOULD_DELETE:
-            return start_line(key, None, note=note, name_width=name_width)
-        status: RowStatus = "skipped" if deletion == _Deletion.ABSENT else "passed"
-        return result_line(key, status=status, note=note, name_width=name_width)
+                console.row(
+                    key,
+                    self._deletion_note(key, deletion),
+                    status=_DELETION_STATUSES.get(deletion, "passed"),
+                    name_width=name_width,
+                    stderr=stderr,
+                )
 
     def _deletion_note(self, key: str, deletion: _Deletion) -> str:
         if deletion == _Deletion.ABSENT:

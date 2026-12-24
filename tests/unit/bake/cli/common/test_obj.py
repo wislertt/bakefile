@@ -118,21 +118,23 @@ class TestBakefileObject:
         assert "No module named 'nonexistent_module'" in err
         assert ("run `bakefile lock`" in err) is inline
 
-    @patch("bake.cli.common.obj.console.warning")
-    @patch("bake.cli.common.obj.console.echo")
     def test_bakefile_object_warn_if_no_bakebook(
-        self, mock_info: MagicMock, mock_warning: MagicMock
+        self, tmp_path: Path, capfd: pytest.CaptureFixture[str]
     ) -> None:
         obj = BakefileObject(
-            chdir=Path("."),
+            chdir=tmp_path,
             file_name=DEFAULT_FILE_NAME,
             bakebook_name=DEFAULT_BAKEBOOK_NAME,
         )
         obj.warn_if_no_bakebook()
 
-        mock_warning.assert_called_once()
-        assert mock_info.call_count == 2  # searched-in line + -vvv hint
-        assert "-vvv" in mock_info.call_args_list[1][0][0]
+        said = capfd.readouterr()
+        assert f"Bakebook `{DEFAULT_BAKEBOOK_NAME}` not found in `{DEFAULT_FILE_NAME}`" in said.err
+        assert said.out.splitlines() == [
+            f"Searched in: {obj.search_dir}",
+            "Run `bake -vvv <command>` for details if the bakefile failed to load.",
+            "",
+        ]
 
 
 class TestBakefileObjAppArgs:

@@ -3,8 +3,6 @@ from collections.abc import Iterable
 from rich.text import Text
 
 from bake import console
-from bake.ui.look import result_line
-from bake.ui.rows import echo_details, echo_line
 from bake.utils.settings import bake_settings
 from bakelib.refreshable_cache import SecretError
 from bakelib.refreshable_cache.fnox import SEE_WHY_INTRO
@@ -18,7 +16,7 @@ def error_details(error: SecretError) -> list[str]:
 def echo_commands(commands: Iterable[str]) -> None:
     if unique := list(dict.fromkeys(commands)):
         for line in ("", "To see why, run:", *unique):
-            echo_line(line, stderr=True)
+            console.text(line)
 
 
 def echo_warning(
@@ -34,8 +32,8 @@ def echo_warning(
             console.warning(annotation, **console.VERBATIM)
     else:
         for row in rows:
-            echo_line(row, stderr=True)
-        echo_details(details)
+            console.text(row)
+        console.details(details)
     echo_commands(commands)
 
 
@@ -48,6 +46,6 @@ def echo_failure(
     seconds: float | None = None,
     name_width: int = 0,
 ) -> None:
-    echo_line(result_line(name, 1, seconds, state=state, name_width=name_width), stderr=True)
-    echo_details(details)
+    console.row(name, status="failed", state=state, seconds=seconds, name_width=name_width)
+    console.details(details)
     echo_commands(commands)

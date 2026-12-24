@@ -1,0 +1,2 @@
+- **Stale steering**: `src/bake/ui/README.md` tells the reader to use the `console` module from `bakefile.ui`; the module is `bake.ui`.
+- **Read**: `CODING_STANDARDS.md`, `src/bake/ui/README.md`, `docs/agents/debrief.md`

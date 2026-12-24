@@ -27,8 +27,6 @@ from bake.steps.runner import (
     run_stepped_command,
 )
 from bake.steps.steps import ContextSpan, StepT
-from bake.ui.look import result_line
-from bake.ui.rows import echo_line
 from bake.ui.run.step import interrupted_exit_code
 from bake.utils.json_text import to_json_text
 from bake.utils.settings import (
@@ -274,9 +272,10 @@ class _ToolsSpace(_LintSpace):
             file.add_line_and_relock()
             console.success(f"Added {line} to {path}", markup=False)
             if file.path == mise_config() and needs_trust_only_for_bake_settings(file.path):
-                echo_line(
+                console.text(
                     f"Run `mise trust` to use mise by hand here: it asks for trust now that "
-                    f"{path} has [settings]"
+                    f"{path} has [settings]",
+                    stderr=False,
                 )
 
     def _get_install_commands(self) -> list[str]:
@@ -527,7 +526,7 @@ class _ToolsSpace(_LintSpace):
         if json:
             console.echo(to_json_text(tools, indent=2))
         else:
-            echo_line("\n".join(sorted(tools.keys())))
+            console.text("\n".join(sorted(tools.keys())), stderr=False)
 
     @command(help="Check that the development setup is complete")
     def check_setup_dev(
@@ -545,10 +544,12 @@ class _ToolsSpace(_LintSpace):
                 self.lint(all_tiers=True)
         if fast < 1:
             if "test" in type(self).__exclude_command_methods__:
-                row = result_line(
-                    "Testing", status="skipped", state="skipped", note="`test` is excluded"
+                console.row(
+                    "Testing",
+                    "`test` is excluded",
+                    status="skipped",
+                    state="skipped",
                 )
-                echo_line(row, stderr=True)
             else:
                 with self.ctx.step("Testing"):
                     self.test()
@@ -558,7 +559,7 @@ class _ToolsSpace(_LintSpace):
             if isinstance(step.run, OptIn):
                 said = step.run.status()
                 status = "passed" if said == "ready" else "skipped"
-                echo_line(result_line(name, status=status, note=said), stderr=True)
+                console.row(name, said, status=status)
 
     @command(help="Upgrade all dependencies")
     @stepped_options(fail_fast=True)

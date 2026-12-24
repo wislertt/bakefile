@@ -9,7 +9,7 @@ import bake
 import bakelib
 
 SOURCES = [Path(package.__file__).parent for package in (_bake_launcher, bake, bakelib)]
-GUARDS = {"bake/ui/console.py", "bake/ui/look.py", "bake/ui/rows.py"}
+GUARDS = {"bake/ui/console.py", "bake/ui/look.py"}
 # file and call, without its options -> why that print may stay raw
 ALLOWED = {
     "_bake_launcher/lazy_imports.py::sys.stderr.write(defuse_commands(held.getvalue()))": (
@@ -115,7 +115,7 @@ def test_every_print_of_outside_text_is_guarded() -> None:
         if (name := path.relative_to(source.parent).as_posix()) not in GUARDS
         for call in _raw_prints(path.read_text(encoding="utf-8"))
     }
-    assert found - ALLOWED.keys() == set(), "print it with bake.ui.rows.echo_line"
+    assert found - ALLOWED.keys() == set(), "print it with bake.ui.console.text"
     assert ALLOWED.keys() - found == set(), "no longer prints raw: drop its entry"
 
 
@@ -132,7 +132,7 @@ def test_every_print_of_outside_text_is_guarded() -> None:
         ("typer.secho(text)", True),
         ("click.secho(message=text)", True),
         ("rich_utils.rich_format_error(error)", True),
-        ("echo_line(name)", False),
+        ("console.text(name)", False),
         ("console.info(name)", False),
         ('console.echo("No checks.")', False),
         ("console.echo(NO_CHECKS, stderr=not dry_run)", False),

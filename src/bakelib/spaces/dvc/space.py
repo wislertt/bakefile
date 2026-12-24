@@ -28,7 +28,6 @@ from rich.text import Text
 
 from bake import GroupKwargs, command, console
 from bake._params import fast_option
-from bake.ui.rows import echo_line
 from bake.ui.run.waiting import waiting
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import SecretError
@@ -551,7 +550,7 @@ class DvcSpace(SecretUtils, BaseSpace):
         _emit_report(problems, warnings, required, optional)
         if unstaged:
             gap = "(unstaged meta = pushed-but-uncommitted gap: other machines can't see the bytes)"
-            echo_line(Text(gap, style="dim"))
+            console.text(Text(gap, style="dim"), stderr=False)
         if problems:
             raise typer.Exit(1)
 
