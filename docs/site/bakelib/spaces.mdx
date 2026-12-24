@@ -476,7 +476,7 @@ bakebook = MySpace()
 - `version()` - Show the project version (see [Version](#version))
 - ...and more
 
-`bake check-setup-dev` checks the setup: every required tool must be on `PATH` (it lists all missing tools, then fails; a tool found outside its expected location only warns), then it runs `lint` and `test`.
+`bake check-setup-dev` checks the setup: every required tool must be on `PATH` (it lists all missing tools, then fails; a tool found outside its expected location only warns), then it runs `lint` with every tier, and `test`. It also fails when lint had to fix a file, so run it again.
 
 A repo without tests excludes the test commands instead of writing an empty `test` stub; `check-setup-dev` then skips its test step:
 
@@ -507,7 +507,7 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 
 These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import from `bake`. Each Space extends its parent's collection with `super()`, and the hook is the way a project changes the steps. `lint()`, `test()` and `setup_dev()` are [decorated stepped commands](/concepts/stepped-commands#your-own-stepped-command), so a child overrides one only to add a parameter. `update()` and its hidden `post-update` stay hand-written on the runner's lower pieces, which stay internal: update plans before it runs and runs its `post` phase in a second bake process. A child never overrides `update()`; it changes `_get_update_steps()`.
 
-`bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the `lint` git hook) runs the fast steps; `bake lint --slow` adds the slow ones, and `bake lint --all-tiers` runs every tier, a tier a project [adds](/concepts/stepped-commands#adding-a-tier) included, as CI does. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
+`bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the `lint` git hook) runs the fast steps; `bake lint --slow` adds the slow ones, and `bake lint --all-tiers` runs every tier, a tier a project [adds](/concepts/stepped-commands#adding-a-tier) included, as CI does. Run `bake lint` before you commit and leave `--all-tiers` to the pull request's CI. Run `--all-tiers` yourself only to reproduce a CI failure. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
 
 `_get_lint_steps()` returns the steps as a `LintSteps` collection of name to `LintStep`, and each Space extends its parent's collection with `super()`. Every step also names its phase with `at=`: `pre-format`, `format` or `check`. `bake lint` runs the phases in that order, and the steps of one phase in the collection's order, which is base order. So every Space's formatters run before any Space's checks, whatever the base order.
 
@@ -576,7 +576,9 @@ Each step prints one row, named by its key. On a terminal the row is live while 
 format
 ✓ oxfmt        0.2s
 ✗ ruff-check   exit 1  0.1s
-  │ ❯ uv run ruff check --fix .
+  │ ❯ uv run ruff check .
+  │ ...
+  │ ❯ uv run ruff check --fix-only .
   │ ...
 check
 ✓ ty           0.6s
@@ -585,9 +587,9 @@ check
     ✗ ruff-check (exit 1)
 ```
 
-**A fix does not fail the run.** Several formatters exit non-zero when they fix a file. So when a step of the `format` phase fails, lint prints one line that names it, runs every selected `format` step once more, and counts only that second run. Lint passes when the first run fixed everything, and fails when a step fails again. That second failure can still be a fix. When `ruff-check` removes the only import of a file, `ruff-format` has a blank line left to remove in the second run, so run `bake lint` once more. The `check` steps start after the second run. With `--fail-fast`, every formatter still runs the first time, and the second run stops at its first failure. A dry run repeats nothing, and `--plan` lists each step once, since a rerun depends on the result.
+**A fix fails the run.** When a built-in `format` step finds something wrong, it fixes what its tool can fix, says to run `bake lint` again, and fails. Lint runs no step a second time, so run `bake lint` again until it passes. The format steps do the same on your machine, under pre-commit and in CI, so an unformatted file fails in all three. The next run can find something new to fix: when `ruff-check` removes the only import of a file, `ruff-format` then has a blank line to remove. A dry run prints each step's check and not its fix.
 
-Lint never runs the phase again under pre-commit (`PRE_COMMIT` set), where the commit must stop so you can stage the fix, or in CI (`CI` or `GITHUB_ACTIONS` set), where unformatted code must fail. On a CI service that sets neither variable, set `CI=true` yourself.
+**Two kinds of write still pass.** `lint-script` and a formatter step you add yourself run your own command, so they pass when it fixes files and exits 0. Make the command exit non-zero on a fix if you want the run to fail. `managed-content-drift` passes after it rewrites `bake.lock` to match the files, so commit the new lock.
 
 **Python lint steps skip untracked files in a commit.** Under pre-commit, `PythonSpace` passes each untracked file and folder (`git ls-files --others --exclude-standard`) to `ruff format` and `ruff check` as `--config extend-exclude=[...]`, to `ty` as `--exclude` and to `deptry` as `--extend-exclude`, so you can commit part of your work while the rest is not yet added. `ruff` adds the list to `exclude` and `extend-exclude` in your ruff config, and leaves the untracked files unformatted. `deptry` also gets the `extend_exclude` list of `[tool.deptry]` in `pyproject.toml` again, since a command-line `--extend-exclude` replaces it. `oxfmt` still reads untracked files under pre-commit. It formats them, and one with a syntax error fails the commit. A lint step you add yourself also reads untracked files, unless you give the paths from `self._untracked_paths()` to its tool's exclude option. That list is empty outside pre-commit. Run by hand or in CI, lint checks untracked files too.
 

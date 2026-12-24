@@ -15,7 +15,7 @@
 - Install [mise](https://mise.jdx.dev/installing-mise.html), then the `bake` CLI: `mise trust` and `mise install` when the repo's mise config lists bakefile, else `mise use -g uv 'pipx:bakefile[extras=locked]'`. The alternative is `uv tool install "bakefile[locked]"`. [Set up a fresh clone](https://bakefile.wisl.dev/getting-started/installation#set-up-a-fresh-clone) has the details.
 - Set up the repo: `bake setup-dev`, which needs only mise. `-s` also updates the machine's own packages (macOS only for now), and `-f` runs only the project steps, once the tools are installed.
 - Quick automated checks (before you commit): `bake lint`.
-- Automated checks (before you open a pull request): `bake lint --all-tiers`, then `bake test`.
+- Automated checks (before you open a pull request): `bake test`. Leave `bake lint --all-tiers` to the pull request's CI, and run it locally only to reproduce a CI failure.
 - Integration tests (before you open a pull request): `bake test-integration`.
 - Update tools and dependencies: `bake update`.
 - Every other command: `bake --help`.
@@ -39,7 +39,7 @@ Work is tracked as markdown files under `.tracker/`, committed to git. Read `doc
 - Before writing tests, read [tests/README.md](./tests/README.md).
 - After changing a managed template, run `bake update-expected`. It rewrites the `.expected` snapshots and runs `bake mc sync`, in place of `BAKE_UPDATE_EXPECTED=1` by hand.
 - To show what a change does to a command's output (`--help`, `--plan`, `-n`), run `bake cli-diff <ref> -- <args>`.
-- `bake lint` runs the formatters once more when one of them fixes a file, so one run is usually enough. Run it again when ruff check removed the only import of a file, which leaves ruff format a second fix. Under pre-commit and in CI a fix fails the run.
+- `bake lint` fails when it had to fix a file. Run it again until it passes.
 - To run CI's full OS matrix on a pushed branch before its pull request, run `gh workflow run ci.yml --ref <branch>`. It tags and uploads nothing.
 - Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.
 - How a beta or a release candidate is published (maintainers): [docs/reference/releasing.md](./docs/reference/releasing.md).
