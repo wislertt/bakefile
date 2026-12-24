@@ -28,7 +28,7 @@ from bake.ui.run.batch import (
 )
 from bake.ui.run.display import BatchDisplay, Entry, EntryStarted
 from bake.ui.run.step_batch import StepBatch
-from tests.utils.interrupt import sigterm_bake_while_it_runs
+from tests.utils.interrupt import SecondCtrlC, sigterm_bake_while_it_runs
 
 # Import the module (not the re-exported classes) so monkeypatch can patch its globals.
 rc = importlib.import_module("bake.ui.run.batch")
@@ -772,6 +772,34 @@ class TestSequentialCaptured:
     def test_output_flags_need_stream_false(self, flag: str) -> None:
         with pytest.raises(ValueError, match="stream=False"):
             SequentialCliTaskRunner([task("a")], **{flag: True})
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize(
+    ("runner_cls", "options"),
+    [
+        pytest.param(ParallelCliTaskRunner, {}, id="parallel"),
+        pytest.param(SequentialCliTaskRunner, {"stream": False}, id="captured"),
+    ],
+)
+def test_a_second_ctrl_c_at_any_point_after_the_first_cannot_skip_the_kill(
+    runner_cls: type[CliTaskRunner], options: dict[str, bool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    count = 2 if runner_cls is ParallelCliTaskRunner else 1
+    interrupts = SecondCtrlC(monkeypatch, rc, count)
+
+    def _run_lines(cmd, *, on_start, **kwargs):
+        def started(proc: subprocess.Popen[bytes]) -> None:
+            on_start(proc)
+            interrupts.started(proc)
+
+        return main_module.run_lines(cmd, on_start=started, **kwargs)
+
+    monkeypatch.setattr(rc, "run_lines", _run_lines)
+    tasks = [CliTask(str(index), ["sleep", "20"]) for index in range(count)]
+
+    interrupts.check(lambda: runner_cls(tasks, **options).run())
 
 
 class TestDryRun:

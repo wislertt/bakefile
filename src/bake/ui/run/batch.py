@@ -37,6 +37,7 @@ from bake.ui.run.main import (
     _kill_all,
     _kill_process_tree,
     _make_live,
+    _sigint_guard,
     run,
     run_lines,
     run_relayed,
@@ -249,24 +250,26 @@ class CliTaskRunner:
 
         executor = ThreadPoolExecutor(max_workers=workers)
         running: list[subprocess.Popen[bytes]] = []
-        try:
-            with self._live(state_lock):
-                try:
-                    futures = [executor.submit(_run, *item) for item in enumerate(self.tasks)]
-                    _wait_for_all(futures, is_interrupted)
-                except KeyboardInterrupt:
-                    # silence the workers before the live area is erased
-                    stop.set()
-                    with print_lock, state_lock:
-                        interrupted.set()
-                        running = list(procs)
-                    raise
-        except KeyboardInterrupt:
-            executor.shutdown(wait=False, cancel_futures=True)
-            _kill_all(running)
-            raise
-        finally:
-            self.completed = [item for _, item in sorted(done, key=lambda d: d[0])]
+        with _sigint_guard() as once:
+            try:
+                with self._live(state_lock):
+                    try:
+                        once.release()
+                        futures = [executor.submit(_run, *item) for item in enumerate(self.tasks)]
+                        _wait_for_all(futures, is_interrupted)
+                    except KeyboardInterrupt:
+                        # silence the workers before the live area is erased
+                        stop.set()
+                        with print_lock, state_lock:
+                            interrupted.set()
+                            running = list(procs)
+                        raise
+            except KeyboardInterrupt:
+                executor.shutdown(wait=False, cancel_futures=True)
+                _kill_all(running)
+                raise
+            finally:
+                self.completed = [item for _, item in sorted(done, key=lambda d: d[0])]
         executor.shutdown()
 
     def _print_skip_rows(
@@ -347,8 +350,9 @@ class ParallelCliTaskRunner(CliTaskRunner):
 
         executor = ThreadPoolExecutor(max_workers=workers)
         try:
-            with batch:
+            with _sigint_guard() as once, batch:
                 try:
+                    once.release()
                     futures = [executor.submit(work, *item) for item in enumerate(self.tasks)]
                     for future in futures:
                         wait_interruptibly(future.result)

@@ -34,7 +34,7 @@ from bake.ui.look import (
     total_line,
 )
 from bake.ui.rows import echo_line
-from bake.ui.run.main import wait_interruptibly
+from bake.ui.run.main import _sigint_guard, wait_interruptibly
 from bake.ui.run.step import (
     ROW_INDENT,
     Window,
@@ -674,8 +674,12 @@ def _run_together(
     names = [item.name for item in batch]
     codes_at_interrupt: dict[str, int | None] | None = None
     try:
-        with StepBatch(names, collapse=not ctx.show_output, name_width=name_width) as display:
+        with (
+            _sigint_guard() as once,
+            StepBatch(names, collapse=not ctx.show_output, name_width=name_width) as display,
+        ):
             try:
+                once.release()
                 for future in [executor.submit(together.work, display, item) for item in batch]:
                     wait_interruptibly(future.result)
             except KeyboardInterrupt:

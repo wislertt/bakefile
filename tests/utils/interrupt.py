@@ -7,6 +7,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -37,6 +38,48 @@ def wait_until(is_true: Callable[[], bool], *, timeout: float = 20) -> bool:
             return False
         time.sleep(0.02)
     return True
+
+
+class SecondCtrlC:
+    # sends the first Ctrl-C while `module` waits for its commands, the second a few events later
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, module: ModuleType, commands: int) -> None:
+        self._commands = commands
+        self._started: list[subprocess.Popen[bytes]] = []
+        self._events_left = 0
+        monkeypatch.setattr(module, "wait_interruptibly", self._interrupt)
+
+    def started(self, proc: subprocess.Popen[bytes]) -> None:
+        self._started.append(proc)
+
+    def _interrupt(self, _wait: object) -> None:
+        assert wait_until(lambda: len(self._started) == self._commands)
+        try:
+            signal.raise_signal(signal.SIGINT)
+        finally:
+            sys.setprofile(self._signal_again)
+
+    def _signal_again(self, _frame: object, _event: str, _arg: object) -> None:
+        self._events_left -= 1
+        if self._events_left == 0:
+            signal.raise_signal(signal.SIGINT)
+
+    def check(self, run: Callable[[], object]) -> None:
+        for events_before_second in range(1, 62, 5):
+            self._events_left = events_before_second
+            self._started.clear()
+            try:
+                with pytest.raises(KeyboardInterrupt):
+                    run()
+            finally:
+                sys.setprofile(None)
+                returncodes = [proc.returncode for proc in self._started]
+                for proc in self._started:
+                    proc.kill()
+                    proc.wait()
+
+            assert self._events_left <= 0
+            expected = [-signal.SIGTERM] * self._commands
+            assert returncodes == expected, events_before_second
 
 
 def _has_ended(pid: int) -> bool:
