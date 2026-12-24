@@ -121,6 +121,11 @@ class CallableFetchFn(FetchFn[T_co]):
         return self.fetch()
 
 
+def exported_value(name: str) -> str | None:
+    value = os.environ.get(name, "")
+    return value if value.strip() else None
+
+
 def can_prompt() -> bool:
     return sys.stdin is not None and sys.stdin.isatty()
 
@@ -216,7 +221,7 @@ class UserInputFetchFn(FetchFn[str]):
     """FetchFn whose source is the env var named ``key`` when it is set,
     otherwise the user typing the value (hidden input).
 
-    With no env value, blank input or no terminal declines, so refresh keeps
+    A blank env value counts as not set. Blank input or no terminal declines, so refresh keeps
     the stored value. ``label`` defaults to the ``key``.
     """
 
@@ -226,10 +231,10 @@ class UserInputFetchFn(FetchFn[str]):
         return "run this command in an interactive terminal to set it"
 
     def can_answer(self) -> bool:
-        return bool(os.environ.get(self.key)) or can_prompt()
+        return exported_value(self.key) is not None or can_prompt()
 
     def __call__(self) -> str:
-        if value := os.environ.get(self.key):
+        if value := exported_value(self.key):
             return value
         label = self.label or self.key
         if not can_prompt():

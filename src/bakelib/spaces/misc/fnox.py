@@ -38,6 +38,7 @@ from bakelib.refreshable_cache.utils import (
     NullFetchFn,
     SecretError,
     UserInputFetchFn,
+    exported_value,
 )
 from bakelib.spaces.base import BaseSpace, OptIn, SetupDevStep, SetupDevSteps
 from bakelib.spaces.base.steps import FNOX_MACHINE_LOCK
@@ -284,7 +285,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
 
     def _report_seed_secrets_dry_run(self) -> None:
         for name in self.fnox_seed_secrets:
-            if os.environ.get(name):
+            if exported_value(name):
                 action = f"test and store {name} from env"
             elif self._file_cache(name).has_value():
                 action = f"test {name} from the store"
@@ -306,7 +307,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
                 cache.store_again()
 
     def _find_seed_secret(self, name: str) -> _Candidate | None:
-        if exported := os.environ.get(name):
+        if exported := exported_value(name):
             return _Candidate(self._report(exported), "exported")
         if stored := self._stored_seed(name):
             return _Candidate(stored, "stored")

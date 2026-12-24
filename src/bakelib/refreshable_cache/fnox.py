@@ -26,7 +26,13 @@ from bakelib.refreshable_cache.cache import (
     RefreshableCache,
     StoreAction,
 )
-from bakelib.refreshable_cache.utils import FetchDeclinedError, FetchFn, NullFetchFn, SecretError
+from bakelib.refreshable_cache.utils import (
+    FetchDeclinedError,
+    FetchFn,
+    NullFetchFn,
+    SecretError,
+    exported_value,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -275,7 +281,7 @@ NO_SEEDS_PASSED_HINT = (
 
 def seed_secret_env_var(name: str) -> str | None:
     names = (name, *FNOX_ENV_FALLBACKS.get(name, ()))
-    return next((each for each in names if os.environ.get(each)), None)
+    return next((each for each in names if exported_value(each)), None)
 
 
 def seed_secret_in_env(name: str) -> bool:

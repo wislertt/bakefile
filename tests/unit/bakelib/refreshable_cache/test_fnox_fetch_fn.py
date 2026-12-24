@@ -206,10 +206,11 @@ class TestUserInputFetchFn:
         monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", no_prompt)
         assert UserInputFetchFn(key="DB_PASSWORD")() == "from-env"
 
-    def test_empty_env_value_falls_back_to_the_prompt(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("blank", ["", " \t\n"], ids=["empty", "whitespace"])
+    def test_blank_env_value_falls_back_to_the_prompt(
+        self, blank: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv("DB_PASSWORD", "")
+        monkeypatch.setenv("DB_PASSWORD", blank)
         monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
         monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", lambda *_a, **_k: "v")
         assert UserInputFetchFn(key="DB_PASSWORD")() == "v"

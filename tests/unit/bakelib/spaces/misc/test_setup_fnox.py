@@ -129,6 +129,35 @@ def test_an_exported_seed_is_tested_then_stored_without_a_question(
     assert _in_file(fnox, tmp_path) == GOOD
 
 
+BLANK = " \t\n"
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["real", "dry-run"])
+@pytest.mark.parametrize("book", [Book, NothingToFetch], ids=["tested", "untested"])
+@pytest.mark.parametrize("stored", [None, GOOD], ids=["missing", "stored"])
+def test_a_blank_exported_seed_counts_as_not_set(
+    stored: str | None,
+    book: type[FnoxSpace],
+    dry_run: bool,
+    fnox: FakeFnox,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if stored:
+        _store(tmp_path, **{SEED: stored})
+    monkeypatch.setenv(SEED, BLANK)
+
+    result = _setup_fnox(tmp_path, book, dry_run=dry_run)
+
+    if dry_run:
+        action = f"test {SEED} from the store" if stored else f"prompt for {SEED}"
+        assert f"Would {action} (dry run)" in _text(result)
+    else:
+        assert result.exit_code == (0 if stored else 1), result.output
+        assert (f"Not set: {SEED}." in _text(result)) == (stored is None)
+    assert _in_file(fnox, tmp_path) == stored
+
+
 @pytest.mark.parametrize("stored", [None, OLD])
 def test_a_rejected_exported_seed_is_not_stored(
     stored: str | None,
