@@ -277,13 +277,11 @@ def _fold_into_step(
         return False
     # a step that shows as one row keeps its messages with its output: gone on a pass
     if isinstance(message, GutterLine):
-        # the window adds the gutter
         text = message.body()
     elif isinstance(message, Text):
         text = message.copy()
     else:
         text = _rendered(console, str(message), kwargs)
-    # the style passed in is the base, under the text's own
     text.stylize_before(text.style)
     text.style = kwargs.get("style") or ""
     said = Text(" ").join([*chrome, text])
@@ -513,7 +511,10 @@ def script_block(
     print_kwargs: PrintKwargs = {**VERBATIM, "soft_wrap": True}
     print_kwargs.update(kwargs)
     console = _get_console(stderr, no_color=no_color)
-    script_text = defuse_commands(_rendered(console, formatted.strip("\n"), print_kwargs))
+    script_text = _rendered(console, formatted.strip("\n"), print_kwargs)
+    # not github_actions_workflow_commands(): a nested bake's output can reach the log too
+    if bake_settings.github_actions:
+        script_text = defuse_commands(script_text)
     if bake_settings.github_actions_workflow_commands() and not _in_step():
         # GitHub folds the group into one row; groups cannot nest, so block() keeps its rules.
         console.print(f"::group::{escape_command_data(title)}", **print_kwargs)

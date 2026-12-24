@@ -1,7 +1,5 @@
 from typing import Any
 
-from rich.text import Text
-
 from bake._typer_compat import (
     ClickContext,
     ClickException,
@@ -9,7 +7,6 @@ from bake._typer_compat import (
     TyperGroup,
     uses_rich_help,
 )
-from bake.ui.look import defuse_commands
 from bake.ui.rows import echo_line
 
 
@@ -41,4 +38,4 @@ def _show_commands_below_the_panel(error: DebugCommandError) -> None:
     told = "\n".join(line for line in lines if line not in error.debug_commands)
     rich_utils.rich_format_error(ClickException(told))
     for command in dict.fromkeys(error.debug_commands):
-        echo_line(defuse_commands(Text(command)), stderr=True)
+        echo_line(command, stderr=True)

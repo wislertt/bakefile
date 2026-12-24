@@ -546,6 +546,13 @@ class TestScriptBlock:
         console.script_block("Script: deploy", SCRIPT)
         assert capsys.readouterr().err == (f"::group::Script: deploy\n{SCRIPT}\n::endgroup::\n")
 
+    def test_a_line_that_reads_as_a_command_is_raw_outside_github_actions(
+        self, local_run: BakeSettings, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert not local_run.github_actions
+        console.script_block("deploy", "::error::x", no_color=True)
+        assert capsys.readouterr().err.splitlines()[3] == "::error::x"
+
     def test_dedents_when_formatter_fails(self, capsys: pytest.CaptureFixture[str]) -> None:
         with mock.patch("beautysh.BashFormatter") as mock_formatter:
             mock_formatter.return_value.beautify_string.return_value = ("", "error message")

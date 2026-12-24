@@ -5,8 +5,9 @@ from rich.text import Text
 
 from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
-from bake.ui.look import MARKS, RowStatus, result_line
+from bake.ui.look import MARKS, RowStatus, result_line, start_line
 from bake.ui.rows import echo_details, echo_line, echo_total
+from bake.utils.settings import bake_settings
 
 Capture = pytest.CaptureFixture[str]
 
@@ -24,6 +25,41 @@ def test_line_goes_out_whole_and_as_written(capsys: Capture) -> None:
 
     out, err = capsys.readouterr()
     assert (strip_ansi(out), err) == (f"{text}\n", "")
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize(
+    "row",
+    [
+        "a\n::error::x",
+        "  ::error::x",
+        Text("a\n::error::x"),
+        result_line("a\n::error::x"),
+        result_line("a", note="b\n  ::error::x"),
+        start_line("a\n::error::x", None),
+        start_line("a", None, note="b\n::error::x"),
+    ],
+)
+def test_no_line_of_a_row_is_a_live_command(
+    capsys: Capture, monkeypatch: pytest.MonkeyPatch, row: str | Text, nested: bool
+) -> None:
+    settings = bake_settings.model_copy(update={"github_actions": True, "bake_nested": nested})
+    monkeypatch.setattr(console, "bake_settings", settings)
+
+    echo_line(row, stderr=True)
+
+    shown = _err(capsys)
+    assert "::error::x" in shown
+    assert not [line for line in shown.splitlines() if line.lstrip().startswith("::")]
+
+
+def test_no_line_of_a_total_is_a_live_command(capsys: Capture) -> None:
+    echo_total("check\n::error::x", "2 checked\n::error::y")
+
+    gutter = MARKS.gutter
+    assert _err(capsys) == (
+        f"\n{MARKS.ok} check\n{gutter} ::error::x  2 checked\n{gutter} ::error::y\n"
+    )
 
 
 def test_line_can_go_to_stderr(capsys: Capture) -> None:
@@ -118,3 +154,17 @@ def test_a_workflow_command_in_the_details_stays_dead_in_a_failed_folded_step(
     (shown,) = _shown_by_a_failed_step(colour_terminal, details=["::error::x"])
 
     assert strip_ansi(shown) == f"  {MARKS.gutter} {MARKS.gutter} ::error::x"
+
+
+def test_a_workflow_command_in_a_row_stays_dead_in_a_failed_folded_step(
+    colour_terminal: io.StringIO,
+) -> None:
+    row = result_line("a\n::error::x")
+
+    shown = _shown_by_a_failed_step(colour_terminal, row, details=[])
+
+    gutter = f"  {MARKS.gutter} "
+    assert [strip_ansi(line) for line in shown] == [
+        f"{gutter}{MARKS.ok} a",
+        f"{gutter}{MARKS.gutter} ::error::x",
+    ]

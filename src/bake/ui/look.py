@@ -20,6 +20,7 @@ __all__ = [
     "RowName",
     "RowStatus",
     "cmd_line",
+    "counts_text",
     "defuse_commands",
     "escape_command_data",
     "format_duration",
@@ -165,6 +166,13 @@ def result_line(
             line.append(text, style=style)
             gap = "  "
     return line
+
+
+def counts_text(
+    passed: int, *, warned: int = 0, failed: int = 0, skipped: int = 0, not_run: int = 0
+) -> str:
+    others = ((warned, "warned"), (failed, "failed"), (skipped, "skipped"), (not_run, "not run"))
+    return ", ".join([f"{passed} passed", *(f"{count} {said}" for count, said in others if count)])
 
 
 def total_line(

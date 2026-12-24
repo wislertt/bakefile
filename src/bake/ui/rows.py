@@ -3,13 +3,14 @@ from collections.abc import Iterable
 from rich.text import Text
 
 from bake.ui import console
-from bake.ui.look import GutterLine, RowStatus, start_line, total_line
+from bake.ui.look import GutterLine, RowStatus, defuse_commands, start_line, total_line
 
 __all__ = ["echo_details", "echo_line", "echo_total"]
 
 
 def echo_line(text: str | Text, *, stderr: bool = False) -> None:
-    console.echo(text, stderr=stderr, soft_wrap=True, **console.VERBATIM)
+    row = defuse_commands(Text(text) if isinstance(text, str) else text)
+    console.echo(row, stderr=stderr, soft_wrap=True, **console.VERBATIM)
 
 
 def echo_details(lines: Iterable[str]) -> None:

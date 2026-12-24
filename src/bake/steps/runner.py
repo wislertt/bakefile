@@ -27,6 +27,7 @@ from bake.ui.look import (
     GutterLine,
     RowName,
     RowStatus,
+    counts_text,
     defuse_commands,
     print_lines,
     supports_unicode,
@@ -865,16 +866,14 @@ def run_steps(
 
 
 def tally_message(command: str, result: StepsResult, *, name_warned: bool = False) -> str:
-    counts = [f"{len(result.passed)} passed"]
-    for names, said in (
-        (result.warned, "warned"),
-        (result.failed, "failed"),
-        (result.skipped, "skipped"),
-        (result.not_run, "not run"),
-    ):
-        if names:
-            counts.append(f"{len(names)} {said}")
-    total = total_line(command, ", ".join(counts), seconds=result.seconds)
+    counts = counts_text(
+        len(result.passed),
+        warned=len(result.warned),
+        failed=len(result.failed),
+        skipped=len(result.skipped),
+        not_run=len(result.not_run),
+    )
+    total = total_line(command, counts, seconds=result.seconds)
     # the summary prints the mark, or an annotation in its place
     first = total[len(MARKS.ok) + 1 :].markup
     if result.interrupted:

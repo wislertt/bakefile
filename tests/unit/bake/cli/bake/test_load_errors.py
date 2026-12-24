@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.constants import CMD_BAKE
 from tests.utils.cli import RunCli
@@ -76,6 +77,18 @@ class TestBakebookConstructorRaises:
             f"  {MARKS.gutter} first [bold]line[/bold]",
             f"  {MARKS.gutter} ::error::second",
         ]
+
+    def test_no_line_of_a_verbose_traceback_is_a_live_command(
+        self, tmp_path: Path, run_cli: RunCli
+    ) -> None:
+        (tmp_path / "bakefile.py").write_text('raise ValueError("first\\n::error::second")\n')
+        captured = run_cli(command=CMD_BAKE, dir_path=tmp_path, args=["-v", "hello"])
+
+        assert captured.exit_code == 1
+        lines = strip_ansi(captured.err).splitlines()
+        assert "ValueError: first" in lines
+        assert f"{MARKS.gutter} ::error::second" in lines
+        assert not [line for line in lines if line.lstrip().startswith("::")]
 
     def test_shows_traceback_when_verbose(
         self, raising_bakebook_dir: Path, run_cli: RunCli

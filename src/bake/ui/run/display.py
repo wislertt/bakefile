@@ -9,6 +9,7 @@ from bake.ui.look import (
     MARKS,
     Marks,
     RowStatus,
+    counts_text,
     escape_command_data,
     format_duration,
     gutter_block,
@@ -170,12 +171,8 @@ class BatchDisplay:
         passed = sum(1 for s in states if s.exit_code == 0)
         not_started = [s for s in states if s.started_at is None]
         skipped += len(not_started)
-        counts = [f"{passed} passed"]
-        if failed:
-            counts.append(f"{len(failed)} failed")
-        if skipped:
-            counts.append(f"{skipped} skipped")
-        total = total_line("", ", ".join(counts), int(bool(failed)), now, marks=self.marks)
+        counts = counts_text(passed, failed=len(failed), skipped=skipped)
+        total = total_line("", counts, int(bool(failed)), now, marks=self.marks)
         lines = [Text(), total]
         for state in failed:
             row = Text("  ")

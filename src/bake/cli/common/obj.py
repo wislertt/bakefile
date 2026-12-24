@@ -191,11 +191,17 @@ class BakefileObject:
             echo_line("Run with -v for the traceback.", stderr=True)
         else:
             # pre-3.15-lazy
+            from rich.text import Text
             from rich.traceback import Traceback
 
-            console.err.print(
-                Traceback.from_exception(type(exc_to_show), exc_to_show, exc_to_show.__traceback__)
-            )
+            # rendered first: a wrap can also put a command at the start of a line
+            with console.err.capture() as rendered:
+                console.err.print(
+                    Traceback.from_exception(
+                        type(exc_to_show), exc_to_show, exc_to_show.__traceback__
+                    )
+                )
+            echo_line(Text.from_ansi(rendered.get()), stderr=True)
 
     def warn_if_no_bakebook(self):
         if self.bakebook is None:
