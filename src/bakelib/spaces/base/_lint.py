@@ -4,12 +4,11 @@ from typing import ClassVar, Unpack
 
 import typer
 
-from bake import SteppedOptions, console, stepped_command
-from bake.utils.settings import bake_settings
+from bake import CmdType, SteppedOptions, console, stepped_command
 from bakelib.utils._release_age import ReleaseAgeFile
 
 from ._migrations import _MigrationsSpace
-from .steps import FORMAT_PHASE, LINT_DEFAULT_TIER, LINT_PHASES, LINT_TIERS, LintStep, LintSteps
+from .steps import LINT_DEFAULT_TIER, LINT_PHASES, LINT_TIERS, LintStep, LintSteps
 
 OXFMT_SUFFIXES = ("js", "jsx", "ts", "tsx", "css", "json", "json5", "yaml", "yml", "md", "mdx")
 
@@ -58,15 +57,19 @@ class _LintSpace(_MigrationsSpace):
     ) -> LintStep:
         return LintStep(lambda: self.ctx.run(command, cwd=cwd), at=at, tier=tier, parallel=parallel)
 
+    def _check_or_fix(self, check: CmdType, fix: CmdType, cwd: str | None = None) -> None:
+        if self.ctx.run(check, cwd=cwd, check=False).returncode == 0:
+            return
+        self.ctx.run(fix, cwd=cwd)
+        console.error("Fixed what the tool can fix in the files above. Run `bake lint` again.")
+        raise typer.Exit(1)
+
     def _lint_standalone_bakefile(self) -> None:
         self.ctx.run("bakefile lint")
 
     @stepped_command(help="Run linters and formatters")
     def lint(self, **_: Unpack[SteppedOptions]) -> LintSteps:
-        steps = self._get_lint_steps()
-        if bake_settings.reruns_formatters() and FORMAT_PHASE in steps.phases:
-            steps.rerun_on_failure(FORMAT_PHASE)
-        return steps
+        return self._get_lint_steps()
 
     def _get_lint_steps(self) -> LintSteps:
         pre_format = partial(LintStep, tier="fast", at="pre-format", parallel=True)
@@ -109,15 +112,14 @@ class _LintSpace(_MigrationsSpace):
 
     def _oxfmt(self) -> None:
         # oxfmt rewrites the dependency locks there and mise then rejects their digests
-        self.ctx.run(
+        oxfmt = (
             "oxfmt --no-error-on-unmatched-pattern "
             f'"**/*.{{{",".join(OXFMT_SUFFIXES)}}}" "!**/.mise/locks/**"'
         )
+        self._check_or_fix(f"{oxfmt} --check", oxfmt)
 
     def _toml_sort_mise(self) -> None:
-        for mise_toml in (Path(".mise.toml"), Path("mise.toml")):
-            if not mise_toml.exists():
-                continue
-            self.ctx.run(
-                f"uv run toml-sort --sort-inline-arrays --in-place --sort-table-keys {mise_toml}"
-            )
+        files = " ".join(name for name in (".mise.toml", "mise.toml") if Path(name).exists())
+        if files:
+            sort = "uv run toml-sort --sort-inline-arrays --sort-table-keys"
+            self._check_or_fix(f"{sort} --check {files}", f"{sort} --in-place {files}")

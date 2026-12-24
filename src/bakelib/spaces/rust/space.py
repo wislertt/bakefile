@@ -13,6 +13,7 @@ from bake import Context, Step, Steps, StrOrNoneCompletedProcess, console, style
 from bakelib.spaces.base import (
     BaseSpace,
     CiStep,
+    LintStep,
     LintSteps,
     Migration,
     UpdateStep,
@@ -413,15 +414,19 @@ class RustSpace(BaseSpace):
 
     def _get_lint_steps(self, **options: object) -> LintSteps:
         cwd = project_cwd(self.rust_project_dir)
-        formatter = partial(self._command_lint_step, tier="fast", at="format", cwd=cwd)
+        formatter = partial(LintStep, tier="fast", at="format")
         return (
             super()
             ._get_lint_steps(**options)
             .add(
                 {
-                    "cargo-sort": formatter("cargo sort"),
+                    "cargo-sort": formatter(
+                        lambda: self._check_or_fix("cargo sort --check", "cargo sort", cwd=cwd)
+                    ),
                     "cargo-fmt": formatter(
-                        "cargo +nightly fmt -- --check || (cargo +nightly fmt && exit 1)"
+                        lambda: self._check_or_fix(
+                            "cargo +nightly fmt -- --check", "cargo +nightly fmt", cwd=cwd
+                        )
                     ),
                     "clippy": self._command_lint_step(
                         "cargo +nightly clippy --all-targets --all-features -- -D warnings",
