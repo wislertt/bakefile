@@ -1,4 +1,0 @@
-- **Navigation**: `docs/site/bakelib/spaces.mdx` holds the `GitHubActionsSpace` settings (`arbitre_profile`, `arbitre_online_strict`), all in one long list item.
-- **Information access**: `GITHUB_API_URL=http://127.0.0.1:9 CI=true bake lint --no-tiers --include arbitre-online` reproduces skipped lookups. An unreachable `HTTPS_PROXY` run right after a good run still passed.
-- **Information access**: `docs/online.md` in `jdx/arbitre` names the token permission each online lookup needs, such as `actions: read` for environments in a private repository.
-- **Read**: `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `tests/README.md`, `docs/agents/debrief.md`, `docs/agents/pstack/comment-sicko.md`, `.agents/skills/verify-bakefile/SKILL.md`

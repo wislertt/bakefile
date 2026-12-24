@@ -1,3 +1,0 @@
-- **Stale steering**: `.agents/skills/verify-bakefile/features/lint.md` gave `15 passed` for leetcode-py, whose `bake lint` now selects 20 steps, `uv-lock` included. Fixed in this change from a run without `bake setup-dev`, where 14 passed and 6 failed: `oxfmt` and `arbitre` were not installed, and four steps met the `CONTRIBUTING_SETUP` drift.
-- **Stale steering**: the drift gotcha in `.agents/skills/verify-bakefile/features/lint.md` names `release-age`, but the message `update CONTRIBUTING_SETUP in bakefile.py` came from `expired-migrations`, `pending-migrations`, `managed-content-drift` and `steering`. Not fixed here.
-- **Read**: `docs/agents/debrief.md`, `.agents/skills/verify-bakefile/SKILL.md`

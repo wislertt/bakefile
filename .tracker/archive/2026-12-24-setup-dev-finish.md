@@ -1,4 +1,0 @@
-- **Information access**: `mise install rust` in the `rust_project_dir` subfolder puts `rust` back in `mise.lock` when Rust is already installed, while a plain `mise install` there does not (mise 2026.12.15). `_lock_subfolder_pin` in `src/bakelib/spaces/rust/space.py` now runs it after `mise-tools`, `mise-upgrade` and update's `apply-migrations`. In fresh containers `MISE_LOCKED=1 mise install rust` then passes in the subfolder, and fails with the entry removed.
-- **Navigation**: `bake update` runs its `post` steps in a second process, the hidden `post-update` command, so a unit test that fakes `Context.run` sees `apply-migrations` only by calling `post_update()` (`src/bakelib/spaces/base/_tools.py`).
-- **Automated checks**: a module that imports `local_mise_tools` by name needs an entry in `no_local_mise_tools` in `tests/unit/conftest.py`, or its unit tests read this checkout's mise config.
-- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`

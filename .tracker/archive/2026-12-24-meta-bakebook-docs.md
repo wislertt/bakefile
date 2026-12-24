@@ -1,3 +1,0 @@
-- **Navigation**: on a terminal, `bake foreach update --plan` shows only a result line per SubBakebook, because foreach hides the output of a SubBakebook that passes. The plans need `bake foreach -v update --plan` or `-c 1`; piped, they always print. `docs/site/bakelib/meta-bakebook.mdx` now says so, but the `--plan` line in its "Foreach commands" example still shows the command without `-v`.
-- **Navigation**: "In a scratch or downstream repo" in `tests/_docs/try-a-space.md` covers one bakebook. Trying a MetaBakebook this way took a `.venv` with this checkout installed in the root and in each SubBakebook.
-- **Read**: `docs/agents/debrief.md`, `tests/_docs/try-a-space.md`

@@ -1,4 +1,0 @@
-- **Automated checks**: no clean test ran where a contents pattern (`w/*`, or `*` alone) ignores the project's untracked bakefile and source, and clean deleted both. `src/bakelib/bakebooks/misc/clean.py` now asks git about the loaded bakefile first, and `tests/integration/fixtures/bakelib/test_clean.py` covers it.
-- **Navigation**: `git ls-files -- <path>` reads `[x]` in the path as a glob and refuses a path through a symlinked folder with exit code 128. `_is_ignored_bakefile` in `src/bakelib/bakebooks/misc/clean.py` passes `--literal-pathspecs` and resolves the bakefile's folder.
-- **Navigation**: a set union keeps one of two equal strings, so a `str` subclass that marks an exclude is lost when the user types the same text. `_get_excluded_folders()` in `src/bakelib/utils/clean_excludes.py` now holds those folders apart from the patterns.
-- **Read**: `docs/agents/debrief.md`, `CODING_STANDARDS.md`, `.agents/skills/verify-bakefile/features/clean.md`

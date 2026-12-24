@@ -1,3 +1,0 @@
-- **Automated checks**: `bake docs-check` runs `mint broken-links` without `--check-anchors` (`src/bakelib/spaces/misc/mintlify.py`), so a link to a missing heading in `docs/site` passes lint.
-- **Coding standards**: the `_get_default_exclude_patterns()` example in `docs/site/bakelib/meta-bakebook.mdx` returned its own list and lost the default excludes. No test ran it. It now starts from `super()`.
-- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `docs/agents/pstack/unslop.md`

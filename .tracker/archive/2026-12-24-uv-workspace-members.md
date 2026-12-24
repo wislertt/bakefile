@@ -1,2 +1,0 @@
-- **Navigation**: `context(chdir=...)` from `src/bake/cli/common/context.py` only records the folder, it does not change directory, as `tests/README.md` says. A test of a bakebook in a subfolder also needs `monkeypatch.chdir`.
-- **Read**: `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `tests/README.md`, `docs/agents/debrief.md`

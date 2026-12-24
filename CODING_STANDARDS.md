@@ -18,7 +18,7 @@ Mechanical rules live in the automated checks (`bake lint --all-tiers`). This fi
 
 ## Startup
 
-- Mark hand-written laziness for startup (an import moved into a function, a module `__getattr__`, a lazy export table) with `# pre-3.15-lazy`. PEP 810 lazy imports make it redundant on 3.15+, and a startup test lists every marked place once `requires-python` reaches 3.15.
+- Mark hand-written laziness for startup (an import moved into a function, a module `__getattr__`, a lazy export table) with `# pre-3.15-lazy`. PEP 810 lazy imports make it redundant on 3.15+.
 
 ## Naming
 
@@ -29,13 +29,17 @@ Mechanical rules live in the automated checks (`bake lint --all-tiers`). This fi
 
 - A hook that two Spaces define takes its default from a base both share, as `SubDeployUnitsHook` does, with a test in both base orders. Otherwise the Space listed first in a bakebook's bases can hide the other's override.
 
+## Tool output
+
+- Read a tool's output in its machine form (`-z`, `--json`), and pass `color=False` to `ctx.run` when code parses it. Parsing the text of `git clean -n` once deleted a tracked file.
+
 ## Type checking
 
 - A `# ty: ignore` in `src/` needs a reason ty cannot see. An `incompatible-method-override`, or a `missing-attribute` on a `super()` call, usually means the class tree is wrong: an override that adds a required parameter, or a mixin calling a method its bases lack. Fix the design first.
 
 ## Coverage
 
-- Unit tests cover every line by design, and only they run under coverage and upload to Codecov. A `codecov/patch` failure means a missing unit test: add one, and do not add coverage to integration or e2e tests.
+- A `codecov/patch` failure means a missing unit test: add one, and do not add coverage to integration or e2e tests.
 
 ## Comments
 
