@@ -8,6 +8,7 @@ HARMLESS_BUT_GUARDED = [
     "rustup --version",
     "mise upgrade --help",
     "mise install --help",
+    "mise trust --help",
     "uv tool upgrade --help",
     "uv python install --help",
     "uv python upgrade --help",
