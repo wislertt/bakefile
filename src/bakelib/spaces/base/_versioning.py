@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 
-from bake import command, console
+from bake import command
 
 from ._core import _CoreSpace
 
@@ -101,7 +101,7 @@ class _VersioningSpace(_CoreSpace):
         ] = None,
     ) -> None:
         if version is None:
-            console.text(str(self._version), stderr=False)
+            typer.echo(str(self._version))
         else:
             self._version = version
 

@@ -93,6 +93,25 @@ def test_github_actions_prints_dim_off_a_terminal(monkeypatch: pytest.MonkeyPatc
     assert f"Using: {PATH}" in out
 
 
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("##[error]x", "Using: ## [error]x"),
+        ("#\a#[error]x", "Using: ## [error]x"),
+        ("a\n::error::x", "Using: a\n| ::error::x"),
+        ("a\n\a::error::x", "Using: a\n| ::error::x"),
+    ],
+)
+def test_a_path_cannot_act_as_a_github_command(
+    name: str, shown: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = _printed(
+        monkeypatch, tty=False, path=Path(name), github_actions=True, colors_enabled=False
+    )
+
+    assert out == f"{shown}\n"
+
+
 def test_an_emoji_code_in_the_path_renders_as_bake_prints_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

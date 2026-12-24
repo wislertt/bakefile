@@ -1,0 +1,4 @@
+- **Automated checks**: `main` in `src/_bake_launcher/lazy_imports.py` ends a Ctrl-C with exit 130 and no traceback while the re-invoked process imports bake. A Ctrl-C while the launcher imports its own modules (`src/_bake_launcher/cli.py`, about the first 80 ms) comes before any handler: it ends by SIGINT and can still print a traceback.
+- **Automated checks**: Sonar's S5709 flags `SigtermInterrupt` in `src/bake/utils/_sigterm.py`, which derives from `KeyboardInterrupt` on purpose, so its line has `# NOSONAR`.
+- **Stale steering**: `.agents/skills/verify-bakefile/features/deploy-events.md` had an upload stub that `bake lint` reformats once pasted; its methods now sit inside the class, since the formatter puts two blank lines between top-level ones, and `.agents/skills/verify-bakefile/features/setup-dev.md` named a call leetcode-py no longer has. Both are fixed.
+- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `.agents/skills/verify-bakefile/SKILL.md`

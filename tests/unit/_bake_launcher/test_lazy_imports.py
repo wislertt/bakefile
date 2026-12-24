@@ -166,3 +166,23 @@ def test_main_passes_a_task_exit_code_through(run_main: Callable[[str], None]) -
         run_main("raise SystemExit(3)\n")
 
     assert exit_info.value.code == 3
+
+
+@pytest.mark.parametrize(
+    "cli_source",
+    [
+        "raise KeyboardInterrupt\n",
+        "raise ImportError('lazy import of x') from KeyboardInterrupt()\n",
+        "raise ImportError('x') from ImportError('y')\n",
+    ],
+    ids=["ctrl-c", "ctrl-c in a lazy import", "a real import error"],
+)
+def test_main_ends_quietly_only_on_ctrl_c(
+    run_main: Callable[[str], None], capsys: pytest.CaptureFixture[str], cli_source: str
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        run_main(cli_source)
+
+    interrupted = "KeyboardInterrupt" in cli_source
+    assert exit_info.value.code == (130 if interrupted else lazy_imports.EXIT_BAKEFILE_NOT_LOADED)
+    assert ("Traceback" in capsys.readouterr().err) is not interrupted

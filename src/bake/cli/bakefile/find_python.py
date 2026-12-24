@@ -15,7 +15,7 @@ def find_python(
     """
     try:
         python_path = find_python_path(ctx.obj.bakefile_path)
-        console.echo(python_path.as_posix())
+        typer.echo(python_path.as_posix())
         console.err.print(
             "This is the reinvoked Python. Run `bakefile which` to see the invoked one too.",
             style="dim",

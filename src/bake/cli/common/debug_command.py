@@ -36,6 +36,7 @@ def _show_commands_below_the_panel(error: DebugCommandError) -> None:
     # typer's panel breaks a long line, so a command inside it cannot be copied
     lines = error.format_message().splitlines()
     told = "\n".join(line for line in lines if line not in error.debug_commands)
-    rich_utils.rich_format_error(ClickException(told))
+    with console.guarded_stderr():
+        rich_utils.rich_format_error(ClickException(told))
     for command in dict.fromkeys(error.debug_commands):
         console.text(command)
