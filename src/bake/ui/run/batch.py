@@ -319,7 +319,6 @@ class ParallelCliTaskRunner(CliTaskRunner):
         self._print(self._skip_rows_before(len(self.tasks)))
         if not self.tasks:
             return
-        workers = min(self.max_workers or (os.cpu_count() or 4), len(self.tasks))
         batch = StepBatch(
             [task.name for task in self.tasks],
             collapse=not self.show_success_output,
@@ -356,7 +355,7 @@ class ParallelCliTaskRunner(CliTaskRunner):
                     with batch:
                         try:
                             once.release()
-                            _start_workers(workers, work, self.tasks, futures)
+                            _start_workers(self._worker_count(), work, self.tasks, futures)
                             for future in futures:
                                 wait_interruptibly(future.result)
                         except BaseException:
@@ -370,6 +369,9 @@ class ParallelCliTaskRunner(CliTaskRunner):
                     raise
         finally:
             self.completed = [item for _, item in sorted(done, key=lambda d: d[0])]
+
+    def _worker_count(self) -> int:
+        return min(self.max_workers or (os.cpu_count() or 4), len(self.tasks))
 
     @staticmethod
     def _run_in_row(task: CliTask, window: Window) -> tuple[int, str]:
@@ -517,7 +519,7 @@ def _start_workers(
                 continue
             try:
                 work(index, task)
-            except BaseException as exc:
+            except BaseException as exc:  # NOSONAR the caller raises it from the future
                 future.set_exception(exc)
             else:
                 future.set_result(None)
