@@ -27,6 +27,8 @@ from bake.steps.runner import (
     run_stepped_command,
 )
 from bake.steps.steps import ContextSpan, StepT
+from bake.ui.look import result_line
+from bake.ui.rows import echo_line
 from bake.ui.run.step import INTERRUPTED_EXIT_CODE
 from bake.utils.json_text import to_json_text
 from bake.utils.settings import (
@@ -168,7 +170,7 @@ class _ToolsSpace(_LintSpace):
         pass
 
     def _unsupported_platform(self) -> AbstractContextManager[None]:
-        console.echo(f"Detected platform: {self.ctx.platform}")
+        console.info(f"Detected platform: {self.ctx.platform}", stderr=False)
         self.ctx.summary.warning(
             f"Platform {self.ctx.platform!r} is not officially supported, "
             "so the platform phase runs as a dry run."
@@ -266,7 +268,7 @@ class _ToolsSpace(_LintSpace):
                 )
                 continue
             if self.ctx.dry_run:
-                console.echo(f"Would add {line} to {path}", highlight=False, markup=False)
+                console.info(f"Would add {line} to {path}", stderr=False, **console.VERBATIM)
                 file.relock()
                 continue
             file.add_line_and_relock()
@@ -545,7 +547,10 @@ class _ToolsSpace(_LintSpace):
                 self.lint(all_tiers=True)
         if fast < 1:
             if "test" in type(self).__exclude_command_methods__:
-                console.info("Skipping tests: `test` is excluded")
+                row = result_line(
+                    "Testing", status="skipped", state="skipped", note="`test` is excluded"
+                )
+                echo_line(row, stderr=True)
             else:
                 with self.ctx.step("Testing"):
                     self.test()
@@ -553,7 +558,9 @@ class _ToolsSpace(_LintSpace):
     def _report_opt_in_steps(self) -> None:
         for name, step in self._get_setup_dev_steps().items():
             if isinstance(step.run, OptIn):
-                console.info(f"{name}: {step.run.status()}", markup=False)
+                said = step.run.status()
+                status = "passed" if said == "ready" else "skipped"
+                echo_line(result_line(name, status=status, note=said), stderr=True)
 
     @command(help="Upgrade all dependencies")
     @stepped_options(fail_fast=True)

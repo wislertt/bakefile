@@ -122,7 +122,7 @@ def test_replacing_an_opt_in_steps_run_with_a_function_makes_it_a_normal_step(
 
 @pytest.mark.parametrize(
     ("access", "line"),
-    [(True, "● access-a: ready"), (False, "● access-a: not set up, run `bake setup-access`")],
+    [(True, "✓ access-a  ready"), (False, "- access-a  not set up, run `bake setup-access`")],
     ids=["present", "missing"],
 )
 def test_check_setup_dev_reports_an_opt_in_step_without_failing(

@@ -321,9 +321,9 @@ class TestCheckSetupDevSeedSecrets:
     @pytest.mark.parametrize(
         ("source", "line"),
         [
-            ("env", "● fnox-seed-secrets: ready"),
-            ("cache", "● fnox-seed-secrets: ready"),
-            ("missing", "● fnox-seed-secrets: not set up, run `bake setup-fnox`"),
+            ("env", "✓ fnox-seed-secrets  ready"),
+            ("cache", "✓ fnox-seed-secrets  ready"),
+            ("missing", "- fnox-seed-secrets  not set up, run `bake setup-fnox`"),
         ],
         ids=["env", "cache", "missing"],
     )
