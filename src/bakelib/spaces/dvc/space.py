@@ -17,14 +17,19 @@ never a deletion signal.
 import configparser
 import json
 import os
+from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, ClassVar
 
 import typer
+from rich.text import Text
 
-from bake import GroupKwargs, command, console, style
+from bake import GroupKwargs, command, console
 from bake._params import fast_option
+from bake.ui.rows import echo_line
+from bake.ui.run.waiting import waiting
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import SecretError
 from bakelib.spaces.base import (
@@ -218,7 +223,7 @@ class DvcSpace(SecretUtils, BaseSpace):
         ]
         if missing:
             raise ValueError(
-                f"{type(self).__name__}: {' and '.join(missing)} empty — set "
+                f"{type(self).__name__}: {' and '.join(missing)} empty. Set "
                 "them on the bakebook. Nothing is guessed."
             )
 
@@ -231,12 +236,19 @@ class DvcSpace(SecretUtils, BaseSpace):
 
     # ── Plumbing ──
 
+    def _read_secret(self, key: str, *, shows_rows: bool = True) -> str | None:
+        self._require_tracked_key(key)
+        command = self._fnox_command(key)
+        spinner = partial(waiting, key, command, start_row=shows_rows, result_row=shows_rows)
+        with self._while_fetching(key, spinner if command else nullcontext):
+            return self.get_secret(key)
+
     def _dvc_env(self) -> dict[str, str]:
         """Full child env plus remote creds (never written to disk)."""
         env = dict(os.environ)
         missing: list[str] = []
         for key in self.dvc_secret_keys:
-            value = self.get_secret(key)
+            value = self._read_secret(key)
             if value:
                 env[key] = value
             else:
@@ -269,7 +281,7 @@ class DvcSpace(SecretUtils, BaseSpace):
         env = dict(os.environ)
         for key in self.dvc_secret_keys:
             try:
-                value = self.get_secret(key)
+                value = self._read_secret(key, shows_rows=False)
             except typer.Abort:
                 raise
             except Exception:
@@ -321,7 +333,7 @@ class DvcSpace(SecretUtils, BaseSpace):
         """Converge `.dvc/config` to the attrs — idempotent, no creds."""
         if not self.dvc_remote_url:
             console.error(
-                "dvc_remote_url is empty — set it on the bakebook. No remote location is guessed."
+                "dvc_remote_url is empty: set it on the bakebook. No remote location is guessed."
             )
             raise typer.Exit(1)
         if not Path(".dvc").is_dir():
@@ -390,7 +402,7 @@ class DvcSpace(SecretUtils, BaseSpace):
     ) -> None:
         targets = [path] if path else self._glob_targets()
         if not targets:
-            console.echo("Nothing to add: no data dirs match dvc_track_globs.")
+            console.skip("Nothing to add: no data dirs match dvc_track_globs.")
             return
         for target in targets:
             self._dvc_run("add", target)
@@ -431,9 +443,9 @@ class DvcSpace(SecretUtils, BaseSpace):
         result = self.ctx.run(["git", "fetch", "--prune"], check=False)
         if result.returncode != 0:
             if cloud:
-                console.error("git fetch failed — gc --cloud needs every origin branch")
+                console.error("git fetch failed: gc --cloud needs every origin branch")
                 raise typer.Exit(1)
-            console.warning("git fetch failed — keeping local branches only")
+            console.warning("git fetch failed: keeping local branches only")
 
     def _mirror_origin_branches(self) -> None:
         """Local branch per origin branch that has none — dvc
@@ -501,7 +513,7 @@ class DvcSpace(SecretUtils, BaseSpace):
             with self.ctx.step(f"Running dvc gc ({scope}; {keep})"):
                 self._dvc_run(*args, env=env)
         if dry:
-            console.success("dry run — nothing removed")
+            console.info("dry run: nothing removed")
         else:
             console.success("cache now holds only keep-set objects")
 
@@ -519,7 +531,7 @@ class DvcSpace(SecretUtils, BaseSpace):
         remote pass (``data status --not-in-remote``) soft-skips without
         creds; the local report still runs."""
         if not Path(".dvc").is_dir():
-            console.echo("No dvc repo — nothing to check.")
+            console.skip("No dvc repo: nothing to check.")
             return
         problems: list[tuple[str, str]] = []
         warnings: list[tuple[str, str]] = []
@@ -538,12 +550,8 @@ class DvcSpace(SecretUtils, BaseSpace):
         required, optional = _remedies(needs_add, has_metas, needs_pull, needs_push)
         _emit_report(problems, warnings, required, optional)
         if unstaged:
-            console.echo(
-                style.dim(
-                    "(unstaged meta = pushed-but-uncommitted gap: "
-                    "other machines can't see the bytes)"
-                )
-            )
+            gap = "(unstaged meta = pushed-but-uncommitted gap: other machines can't see the bytes)"
+            echo_line(Text(gap, style="dim"))
         if problems:
             raise typer.Exit(1)
 
@@ -584,9 +592,7 @@ class DvcSpace(SecretUtils, BaseSpace):
             return False
         env = self._remote_env()
         if env is None:
-            console.echo(
-                style.dim("(remote check skipped: missing creds, run `bake secret set KEY`)")
-            )
+            console.skip("remote check skipped: missing creds, run `bake secret set KEY`")
             return False
         result = self.ctx.run(
             ["dvc", "data", "status", "--json", "--not-in-remote"],
@@ -596,7 +602,7 @@ class DvcSpace(SecretUtils, BaseSpace):
             env=env,
         )
         if result.returncode != 0:
-            console.warning("remote check failed — un-pushed state unknown")
+            console.warning("remote check failed: un-pushed state unknown")
             return False
         needs_push = False
         not_in_remote = set(json.loads(result.stdout or "{}").get("not_in_remote", []))
