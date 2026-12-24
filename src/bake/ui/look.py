@@ -264,6 +264,9 @@ class GutterLine(Text):
     def plain_copy(self) -> "GutterLine":
         return GutterLine(self._raw, marks=self._marks, styled=False, gutter=self._gutter)
 
+    def body(self) -> Text:
+        return self.divide([self._prefix_len])[1]
+
     def __rich__(self) -> "_GutterRender":
         # console.print joins Text objects into one before rendering; this keeps the line apart.
         return _GutterRender(self)

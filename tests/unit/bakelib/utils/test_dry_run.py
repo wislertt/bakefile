@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib.utils.dry_run import echo_would_remove, echo_would_set_version
 
 
@@ -15,7 +16,7 @@ class TestEchoWouldRemove:
 
         echo_would_remove(Path("target") / "package")
 
-        assert strip_ansi(capsys.readouterr().out) == "Would remove target/package\n"
+        assert strip_ansi(capsys.readouterr().out) == f"{MARKS.start} Would remove target/package\n"
 
     def test_says_nothing_for_a_missing_path(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -26,6 +27,7 @@ class TestEchoWouldRemove:
 
 
 def test_echo_would_set_version_names_the_file(capsys: pytest.CaptureFixture) -> None:
-    echo_would_set_version("1.2.3", Path("rust") / "Cargo.toml")
+    echo_would_set_version("1.2.3", Path("[bold]") / "Cargo.toml")
 
-    assert strip_ansi(capsys.readouterr().out) == "Would set version 1.2.3 in rust/Cargo.toml\n"
+    said = f"{MARKS.start} Would set version 1.2.3 in [bold]/Cargo.toml\n"
+    assert strip_ansi(capsys.readouterr().out) == said
