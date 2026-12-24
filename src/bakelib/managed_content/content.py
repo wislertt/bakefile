@@ -6,6 +6,8 @@ from pathlib import Path
 import typer
 
 from bake.ui import console
+from bake.ui.look import result_line, start_line
+from bake.ui.rows import echo_line
 
 from .engine import (
     LOCK_FILE,
@@ -75,25 +77,28 @@ class ManagedContent:
             if dry_run:
                 return
             if write_lock(self.root, entries):
-                console.success(f"{LOCK_FILE}: written", markup=False)
+                echo_line(result_line(LOCK_FILE, note="written"), stderr=True)
 
     def sync(self, *, dry_run: bool, force: bool) -> None:
         plan = self._plan(force=force, record_edits=not dry_run)
         for note in plan.notes:
             console.warning(note, markup=False)
+        width = max(map(len, (*plan.writes, *plan.deletes)), default=0)
         if dry_run:
             for path in plan.writes:
-                console.info(f"would write {path}", markup=False)
+                echo_line(start_line(path, None, name_width=width, note="would write"), stderr=True)
             for path in plan.deletes:
-                console.info(f"would delete {path}", markup=False)
+                row = start_line(path, None, name_width=width, note="would delete")
+                echo_line(row, stderr=True)
             return
         apply_plan(self.root, plan)
         for path in plan.writes:
-            console.success(f"{path}: written", markup=False)
+            echo_line(result_line(path, name_width=width, note="written"), stderr=True)
         for path in plan.deletes:
-            console.success(f"{path}: deleted, no Space produces it", markup=False)
+            row = result_line(path, name_width=width, note="deleted, no Space produces it")
+            echo_line(row, stderr=True)
         if write_lock(self.root, plan.lock) and not plan.changes:
-            console.success(f"{LOCK_FILE}: written", markup=False)
+            echo_line(result_line(LOCK_FILE, note="written"), stderr=True)
         if not plan.changes:
             console.success("managed content up to date")
 

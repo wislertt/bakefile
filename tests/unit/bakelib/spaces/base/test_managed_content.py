@@ -14,7 +14,7 @@ import typer
 from typer.testing import CliRunner
 from typing_extensions import override
 
-from bake import Context
+from bake import Context, console
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import ASCII_MARKS, MARKS
@@ -398,7 +398,22 @@ class TestSyncErrors:
             ManagedSpace().managed_content_sync(dry_run=True)
 
         assert list(project.iterdir()) == []
-        assert "would write oxfmt.config.ts" in strip_ansi(capsys.readouterr().err)
+        rows = strip_ansi(capsys.readouterr().err).splitlines()
+        assert f"{MARKS.start} oxfmt.config.ts   would write" in rows
+        assert f"{MARKS.start} .worktreeinclude  would write" in rows
+
+    @pytest.mark.usefixtures("project")
+    def test_written_and_deleted_files_print_one_row_each(
+        self, ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            TwoFileSpace().managed_content_sync()
+            written = strip_ansi(capsys.readouterr().err).splitlines()
+            ManagedSpace().managed_content_sync()
+            deleted = strip_ansi(capsys.readouterr().err).splitlines()
+
+        assert f"{MARKS.ok} notes.md          written" in written
+        assert deleted == [f"{MARKS.ok} notes.md  deleted, no Space produces it"]
 
 
 class TestSyncLockOnly:
@@ -414,7 +429,7 @@ class TestSyncLockOnly:
         assert config.stat().st_mtime_ns == before
         assert "oxfmt.config.ts" in (project / "bake.lock").read_text()
         err = strip_ansi(capsys.readouterr().err)
-        assert "bake.lock: written" in err
+        assert f"{MARKS.ok} bake.lock  written" in err
         assert "managed content up to date" in err
 
 
@@ -520,7 +535,7 @@ class TestDroppedFile:
             ManagedSpace().managed_content_sync(dry_run=True)
 
         assert (project / "notes.md").exists()
-        assert "would delete notes.md" in strip_ansi(capsys.readouterr().err)
+        assert f"{MARKS.start} notes.md  would delete" in strip_ansi(capsys.readouterr().err)
 
     def test_lint_reports_it_as_drift(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
@@ -847,7 +862,7 @@ class TestSetupDev:
             ManagedSpace().setup_dev(fast=2)
 
         err = strip_ansi(capsys.readouterr().err)
-        assert err.index("would write oxfmt.config.ts") < err.index("git ls-files --others")
+        assert err.index("oxfmt.config.ts   would write") < err.index("git ls-files --others")
         assert list(project.iterdir()) == []
 
     def test_writes_managed_files(self, ctx: Context, project: Path) -> None:
@@ -3819,6 +3834,43 @@ class TestGitignoreTemplates:
             "Global/macOS@1",
             "Python@1",
         ]
+
+    @pytest.mark.usefixtures("project", "github")
+    def test_only_a_sync_that_fetches_shows_the_wait(
+        self, ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            ManagedSpace().managed_content_sync()
+            fetched = strip_ansi(capsys.readouterr().err).splitlines()
+            ManagedSpace().managed_content_sync()
+            cached = strip_ansi(capsys.readouterr().err)
+
+        assert fetched[0] == f"{MARKS.start} github/gitignore"
+        assert fetched[1].startswith(f"{MARKS.ok} github/gitignore  ")
+        assert "github/gitignore" not in cached
+
+    @pytest.mark.usefixtures("project")
+    def test_fetch_inside_a_step_shows_no_wait_of_its_own(
+        self, ctx: Context, capsys: pytest.CaptureFixture, github: FakeGitHub
+    ) -> None:
+        with ctx, console.step("sync"):
+            ManagedSpace().managed_content_sync()
+
+        assert github.calls
+        assert "github/gitignore" not in strip_ansi(capsys.readouterr().err)
+
+    @pytest.mark.usefixtures("project")
+    def test_failed_fetch_ends_the_wait_as_failed(
+        self, ctx: Context, capsys: pytest.CaptureFixture, github: FakeGitHub
+    ) -> None:
+        github.offline = True
+        with ctx:
+            code = _sync_exit_code(ManagedSpace())
+
+        assert code == 2
+        err = strip_ansi(capsys.readouterr().err)
+        assert f"{MARKS.fail} github/gitignore  failed" in err
+        assert "could not read the latest commit: offline" in err
 
     def test_same_templates_never_fetch_again_from_sync_setup_dev_or_lint(
         self, ctx: Context, project: Path, github: FakeGitHub

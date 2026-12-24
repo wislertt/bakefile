@@ -737,7 +737,7 @@ Step 3 rewrites every managed file. For a repo with an edit in each block that n
 ! .github/workflows/lint.yml: editable block 'concurrency' is no longer in the template, its content is dropped (git diff shows it)
 ! .github/workflows/security.yml: editable block 'trivy_scan_with' is no longer in the template, its content is dropped (git diff shows it)
 ! oxfmt.config.ts: editable block 'ignore' is no longer in the template, its content is dropped (git diff shows it)
-✓ .github/workflows/ci.yml: written
+✓ .github/workflows/ci.yml  written
 ```
 
 and one `written` line for each other managed file. A dropped edit is not in `bake.lock` any more: the file has the block's default in its place, and `git diff` shows your lines as removed.
