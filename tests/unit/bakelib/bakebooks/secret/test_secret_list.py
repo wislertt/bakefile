@@ -346,3 +346,11 @@ def test_a_python_caller_of_list_catches_a_secret_error_on_an_unreadable_store()
         KeyringBook().secret_list()
 
     assert raised.value.already_shown
+
+
+def test_list_shows_the_type_of_a_store_error_without_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    def locked(*_: str) -> None:
+        raise KeyringLocked(" ")
+
+    monkeypatch.setattr(keyring.get_keyring(), "get_password", locked)
+    _assert_unreadable(KeyringBook(), "KeyringCache: KeyringLocked")

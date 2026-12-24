@@ -21,7 +21,7 @@ from bakelib.refreshable_cache import (
 )
 from tests.utils.bake_group import invoke_in_bake
 from tests.utils.cli import flat
-from tests.utils.fake_fnox import LOST_KEY, FakeFnox
+from tests.utils.fake_fnox import AUTH_FAILED, LOST_KEY, FakeFnox
 
 pytestmark = pytest.mark.usefixtures("scratch_machine")
 
@@ -272,6 +272,24 @@ def test_a_bare_refresh_gives_the_stores_cause_under_each_key_that_failed(
     output = _failure(_run(Book(fnox_age_key_file=tmp_path / "age.txt"), "refresh"))
 
     assert output.count("The store also failed:") == 2
+
+
+def test_two_keys_that_fail_through_a_stored_seed_share_its_advice(
+    fnox: FakeFnox, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Book(SeededBook):
+        fnox_secrets = ("REMOTE_KEY", "OTHER_KEY")
+
+    monkeypatch.delenv(SEED, raising=False)
+    book = Book(fnox_age_key_file=tmp_path / "age.txt")
+    book.vault().set(SEED, "fake-seed")
+
+    output = _failure(_run(book, "refresh"))
+
+    assert fnox.envs[-1][SEED] == "fake-seed"
+    assert output.count(AUTH_FAILED) == 2
+    advice = f"{SEED} was passed from the store. To replace it, run `bake secret set {SEED}`."
+    assert output.count(advice) == 1
 
 
 def _get_remote_key_from_an_unreadable_store(fnox: FakeFnox, tmp_path: Path) -> str:

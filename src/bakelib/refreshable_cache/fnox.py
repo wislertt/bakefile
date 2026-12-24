@@ -442,7 +442,8 @@ def _fetch_failure(
     see_why = _how_to_see_why(f"fnox {option}get {shlex.quote(key)}", passed)
     error = ProviderRejectedError if rejected else SecretError
     return error(
-        "\n".join([f"fnox get {key} failed: {reason}", *_seed_lines(passed)]),
+        f"fnox get {key} failed: {reason}",
+        advice="\n".join(_seed_lines(passed)),
         # bake drops the hint when the store cannot be read, since the seed may be in it
         hint="\n".join(f"{name} is not set. To store it, run `bake setup-fnox`." for name in unset),
         how_to_see_why="\n".join([*checks, see_why]),

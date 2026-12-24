@@ -1089,3 +1089,18 @@ def test_a_python_caller_still_gets_the_whole_error(
     with context(chdir=tmp_path), pytest.raises(SecretError, match=CAUSE) as raised:
         space.setup_fnox()
     assert "No new seed secret was stored." in raised.value.message
+
+
+def test_a_seed_test_whose_error_has_no_text_shows_the_errors_type(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_: object) -> str:
+        raise SecretError("")
+
+    _store(tmp_path, **{SEED: GOOD})
+    monkeypatch.setattr("bakelib.spaces.misc.fnox.fetch_from_fnox", fail)
+
+    assert _rows(_setup_fnox(tmp_path))[-2:] == [
+        f"{MARKS.warn} {SEED}  kept, not tested  TIME",
+        f"  {MARKS.gutter} SecretError",
+    ]

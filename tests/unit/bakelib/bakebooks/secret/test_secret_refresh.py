@@ -194,6 +194,7 @@ def test_a_dry_run_that_fails_puts_every_row_on_stderr() -> None:
         "",
         f"{MARKS.fail} refresh  would refresh 1, 1 failed  TIME",
     ]
+    assert "$ fnox get" not in result.stderr
     dry = _refresh(book, "OFFLINE", dry_run=True)
     real = _refresh(book, "OFFLINE")
     assert (dry.exit_code, dry.stdout, dry.stderr) == (real.exit_code, real.stdout, real.stderr)
@@ -480,3 +481,31 @@ def test_different_errors_in_the_same_words_each_show_under_their_key() -> None:
         "THREE": "the vault is sealed",
         "FOUR": "FileNotFoundError",
     }
+
+
+@pytest.mark.parametrize("args", [(), ("BLANK",)], ids=["bare", "one-key"])
+@pytest.mark.parametrize("text", ["", " \n"], ids=["empty", "blank"])
+def test_a_failed_key_whose_error_has_no_text_shows_the_errors_type(
+    text: str, args: tuple[str, ...]
+) -> None:
+    book = _book(CallableFetchFn("BLANK", fetch=_raises(SecretError(text))))
+
+    assert _lines(_refresh(book, *args).stderr)[1:3] == [
+        f"{MARKS.fail} BLANK  failed",
+        f"  {MARKS.gutter} SecretError",
+    ]
+
+
+def test_a_dry_run_that_fails_on_a_fnox_key_prints_no_start_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(_: object) -> None:
+        raise SecretError("a config file is broken")
+
+    monkeypatch.setattr(FnoxFetchFn, "check_fetch", refuse)
+    result = _refresh(_book(FnoxFetchFn("API_KEY")), dry_run=True)
+
+    assert (result.exit_code, result.stdout) == (1, "")
+    assert _lines(result.stderr)[0] == f"{MARKS.fail} API_KEY  failed"
+    assert MARKS.start not in result.stderr
+    assert "$ fnox get" not in result.stderr

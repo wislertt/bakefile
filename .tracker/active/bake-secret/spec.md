@@ -208,7 +208,7 @@ class MyBakebook(FnoxSpace):
 - OTHER_TOKEN            not cached  fetched
 ```
 
-- **`list` states**: a fetched key is `cached` or `not cached`. A typed key is `stored` or `not set`, a stored seed included. `list` makes no network call, so it never vouches for a seed, and the docs say so. A seed set in the environment is shown as coming from there, with the variable's name. A key in an unreadable store is `cannot be read`. An unreadable store also gets a separate `✗` row, each cause and the file are named once, and `list` exits 1.
+- **`list` states**: a fetched key is `cached` or `not cached`. A typed key is `stored` or `not set`, a stored seed included. `list` makes no network call, so it never vouches for a seed, and the docs say so. A seed set in the environment is shown as coming from there, with the variable's name. A key in an unreadable store is `cannot be read`. The causes of an unreadable store go under the last `✗` key. When no key row is `✗`, the store gets its own `✗` row with the causes under it. Each cause and the file are named once, and `list` exits 1.
 - **Names and help**: the names `set`, `del` and `refresh` stay, and the wording says that they act on this machine. A name with "cache" in it was rejected: a typed key has no other copy, and `del` and `refresh` are just as local as `set`. The help texts are:
     - group: "Secrets stored on this machine. bake never changes a remote."
     - `set`: "Save a value on this machine only. The remote is never changed."
@@ -224,7 +224,7 @@ class MyBakebook(FnoxSpace):
 - **Old `set` form**: the refusal says to run `bake secret set KEY` or to pipe the value in. It holds for a value that starts with a dash too, which the parser would otherwise quote as an unknown option.
 
 - **Exact value**: the fnox fetch function drops only the one newline `fnox get` adds. Today it strips all surrounding whitespace.
-- **Masking**: in GitHub Actions, a value is masked whenever a tracked secret or a seed is read or fetched, by a command or by `get_secret()`. The mask command goes to **stderr**. The existing console helper writes it to stdout, where `$(bake secret get KEY)` would capture it as part of the value. Each non-empty line of a value gets its own mask, and `%` is written as `%25`, because the runner decodes it.
+- **Masking**: in GitHub Actions, a value is masked whenever a tracked secret or a seed is read or fetched, by a command or by `get_secret()`. `del` is the exception: it only checks that the entry exists and never prints the value. The mask command goes to **stderr**. The existing console helper writes it to stdout, where `$(bake secret get KEY)` would capture it as part of the value. Each non-empty line of a value gets its own mask, and `%` is written as `%25`, because the runner decodes it.
 - **Hints**: every bakelib text that says `bake secret set KEY <value>` changes to `bake secret set KEY`, DvcSpace's included.
 
 ### The seed secret and the fnox boundary

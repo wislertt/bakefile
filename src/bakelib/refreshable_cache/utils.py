@@ -39,12 +39,17 @@ class SecretError(DebugCommandError):
         self,
         message: str,
         *,
+        advice: str | None = None,
         hint: str | None = None,
         how_to_see_why: str | None = None,
         store_causes: Iterable[str] = (),
     ) -> None:
-        super().__init__("\n".join(part for part in (message, hint, how_to_see_why) if part))
-        self.reason = message
+        reason = message if message.strip() else type(self).__name__
+        parts = (reason, advice, hint, how_to_see_why)
+        super().__init__("\n".join(part for part in parts if part))
+        self.reason = reason
+        # unlike the hint, it still holds when the store cannot be read
+        self.advice = advice
         self.hint = hint
         self.how_to_see_why = how_to_see_why
         self.debug_commands = tuple(how_to_see_why.splitlines()[-1:]) if how_to_see_why else ()
@@ -54,7 +59,10 @@ class SecretError(DebugCommandError):
         if not self.hint:
             return self
         return SecretError(
-            self.reason, how_to_see_why=self.how_to_see_why, store_causes=self.store_causes
+            self.reason,
+            advice=self.advice,
+            how_to_see_why=self.how_to_see_why,
+            store_causes=self.store_causes,
         )
 
 

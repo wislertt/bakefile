@@ -300,3 +300,16 @@ def test_a_python_caller_of_a_failed_del_all_catches_a_secret_error(
         bakebook.secret_del(delete_all=True)
 
     assert raised.value.already_shown
+
+
+@pytest.mark.parametrize("target", [FETCHED, "--all"])
+def test_a_failed_del_whose_error_has_no_text_shows_the_errors_type(
+    target: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bakebook = _fill(_Book(), FETCHED)
+    _refuse_deletes(monkeypatch, lambda _: " ")
+
+    result = _del(bakebook, target)
+
+    assert result.exit_code == 1
+    assert "KeyringCache: PasswordDeleteError" in _text(result.output)

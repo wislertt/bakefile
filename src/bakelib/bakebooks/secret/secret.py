@@ -60,6 +60,8 @@ _DELETION_COUNTS: dict[_Deletion, str] = {
     "not stored": "{} not stored",
 }
 
+STORE_ALSO_FAILED = "The store also failed: "
+
 _RefreshOutcome = Literal["refreshed", "would refresh", "kept", "not refreshed", "failed"]
 _REFRESH_COUNTS: dict[_RefreshOutcome, str] = {
     "refreshed": "{} refreshed",
@@ -156,7 +158,11 @@ class _RefreshReport:
         return reason
 
     def _untold(self, lines: Iterable[str]) -> list[str]:
-        new = [line for line in dict.fromkeys(lines) if line not in self.told_advice]
+        new = [
+            line
+            for line in dict.fromkeys(lines)
+            if line not in self.told_advice or line.startswith(STORE_ALSO_FAILED)
+        ]
         self.told_advice.update(new)
         return new
 
@@ -389,9 +395,10 @@ class SecretUtils(Bakebook):
         store_causes = [*error.store_causes, *unnamed]
         if isinstance(error, FetchDeclinedError):
             return SecretError(reason, store_causes=store_causes)
-        told = f"{error.reason}\n{error.hint}" if error.hint else error.reason
+        advice = [part for part in (error.advice, error.hint) if part]
         with_cause = SecretError(
-            f"{told}\nThe store also failed: {reason}",
+            error.reason,
+            advice="\n".join([*advice, f"{STORE_ALSO_FAILED}{reason}"]),
             how_to_see_why=error.how_to_see_why,
             store_causes=store_causes,
         )

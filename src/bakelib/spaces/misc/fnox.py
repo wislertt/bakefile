@@ -473,7 +473,9 @@ class FnoxSpace(SecretUtils, BaseSpace):
     def _refused_seeds_error(
         self, seeds: Mapping[str, _Candidate], error: ProviderRejectedError
     ) -> SecretError:
-        told = f"{error.reason}\nNo new seed secret was stored."
+        told = "\n".join(
+            part for part in (error.reason, error.advice, "No new seed secret was stored.") if part
+        )
         sources = {seed.source for seed in seeds.values()}
         if "pasted" in sources:
             # the debug command reads the store, which does not hold a pasted seed

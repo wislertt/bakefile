@@ -64,7 +64,7 @@ def _safe_reason(error: Exception) -> str:
 
     # any other exception's text may hold a secret value
     text = str(error) if isinstance(error, SecretError | KeyringError | OSError) else ""
-    return text or type(error).__name__
+    return text if text.strip() else type(error).__name__
 
 
 def _is_empty(value: Any) -> bool:

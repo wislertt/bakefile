@@ -176,3 +176,21 @@ def test_a_bare_declined_fetch_shows_one_error() -> None:
 def test_untracked_key_shows_one_error_with_its_brackets(args: list[str]) -> None:
     output = _error_shown([*args, "a[/x]b"])
     assert "Secret key 'a[/x]b' not tracked." in output
+
+
+@pytest.mark.parametrize("text", ["", " \n"])
+def test_an_error_without_text_gives_its_type_as_the_reason(text: str) -> None:
+    class VaultSealedError(SecretError):
+        pass
+
+    error = VaultSealedError(text, hint="Unseal it.")
+
+    assert error.reason == "VaultSealedError"
+    assert str(error) == "VaultSealedError\nUnseal it."
+
+
+def test_advice_outlives_the_hint() -> None:
+    error = SecretError("failed", advice="advice", hint="hint", how_to_see_why="Run this:\nls")
+
+    assert str(error).splitlines() == ["failed", "advice", "hint", "Run this:", "ls"]
+    assert str(error.without_hint()).splitlines() == ["failed", "advice", "Run this:", "ls"]
