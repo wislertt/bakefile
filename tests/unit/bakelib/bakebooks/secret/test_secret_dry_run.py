@@ -59,7 +59,7 @@ def _dry_run(bakebook: SecretUtils, *args: str) -> Result:
                 f"{MARKS.start} del  would delete 2 (namespace: bakebook)",
             ],
         ),
-        (("refresh", FETCHED), [f"Would refresh {FETCHED} in the system keyring"]),
+        (("refresh", FETCHED), [f"{MARKS.start} {FETCHED}  would refresh in {STORE}"]),
     ],
     ids=["set", "del", "del-all", "refresh"],
 )
@@ -269,7 +269,7 @@ def test_dry_run_refresh_of_a_key_that_would_be_asked_for_asks_nothing(
     result = _dry_run(bakebook, "refresh", ASKED)
 
     assert result.exit_code == 0, result.output
-    assert strip_ansi(result.stdout) == f"Would refresh {ASKED} in the system keyring\n"
+    assert strip_ansi(result.stdout) == f"{MARKS.start} {ASKED}  would refresh in {STORE}\n"
     assert bakebook.vault().get(ASKED) == "fake-old"
 
 
@@ -277,7 +277,10 @@ def test_dry_run_bare_refresh_warns_of_each_key_with_nothing_to_fetch() -> None:
     result = _dry_run(_SeedAndAsked(), "refresh")
 
     assert result.exit_code == 0, result.output
-    assert strip_ansi(result.stdout) == f"Would refresh {FETCHED} in the system keyring\n"
+    assert strip_ansi(result.stdout).splitlines() == [
+        f"{MARKS.start} {FETCHED}  would refresh in {STORE}",
+        f"{MARKS.start} refresh  would refresh 1, 3 kept",
+    ]
     warnings = " ".join(strip_ansi(result.stderr).split())
     for key in (TYPED, SEED, ASKED):
-        assert f"Secret '{key}' not refreshed: nothing was fetched" in warnings
+        assert f"{MARKS.warn} {key} nothing was fetched" in warnings

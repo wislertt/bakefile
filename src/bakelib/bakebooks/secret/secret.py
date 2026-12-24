@@ -1,6 +1,9 @@
 import sys
+import time
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from functools import partial
 from itertools import takewhile
 from typing import Annotated, Any, Literal
 
@@ -13,6 +16,7 @@ from bake import Bakebook, GroupKwargs, command, console
 from bake._typer_compat import Abort, ClickContext, Exit, UsageError
 from bake.cli.common.context import BakeCommand
 from bake.ui.look import GutterLine, RowStatus, result_line, start_line
+from bake.ui.run.waiting import waiting
 from bake.utils.exceptions import BakebookError
 from bake.utils.settings import bake_settings
 from bakelib.refreshable_cache import (
@@ -20,14 +24,21 @@ from bakelib.refreshable_cache import (
     FetchFn,
     KeyringCache,
     MemoryCache,
+    NullFetchFn,
     RefreshableCache,
     RefreshableCacheRegistry,
     SecretError,
+    UserInputFetchFn,
 )
 from bakelib.refreshable_cache import utils as cache_utils
 from bakelib.refreshable_cache.cache import EntryStatus
-from bakelib.refreshable_cache.fnox import SeedSecretFetchFn
-from bakelib.refreshable_cache.registry import KeysFailedError
+from bakelib.refreshable_cache.fnox import (
+    SEE_WHY_INTRO,
+    DeclaredFnoxFetchFn,
+    FnoxFetchFn,
+    SeedSecretFetchFn,
+)
+from bakelib.refreshable_cache.registry import KeysFailedError, _name_causes_once
 
 SECRET_GROUP = "secret"
 REMOVED_REGISTRY_ATTRIBUTE = "_cache_registry_cls"
@@ -39,6 +50,14 @@ _DELETION_COUNTS: dict[_Deletion, str] = {
     "may have been deleted": "{} may have been deleted",
     "would delete": "would delete {}",
     "not stored": "{} not stored",
+}
+
+_RefreshOutcome = Literal["refreshed", "would refresh", "kept", "failed"]
+_REFRESH_COUNTS: dict[_RefreshOutcome, str] = {
+    "refreshed": "{} refreshed",
+    "would refresh": "would refresh {}",
+    "kept": "{} kept",
+    "failed": "{} failed",
 }
 
 
@@ -64,6 +83,99 @@ def _echo_details(lines: Iterable[str]) -> None:
         for line in text.splitlines():
             # these go out in the gutter, even one that reads as a GitHub workflow command
             _echo_line(GutterLine(line, gutter=True), stderr=True)
+
+
+@dataclass(slots=True)
+class _RefreshReport:
+    name_width: int
+    is_bare: bool
+    stderr: bool = True
+    counts: Counter[_RefreshOutcome] = field(default_factory=Counter)
+    failures: list[SecretError] = field(default_factory=list)
+    told_lines: set[str] = field(default_factory=set)
+    told_causes: set[str] = field(default_factory=set)
+
+    def is_failure(self, error: SecretError) -> bool:
+        return not (self.is_bare and isinstance(error, FetchDeclinedError))
+
+    def echo_refreshed(self, key: str, seconds: float | None) -> None:
+        self.counts["refreshed"] += 1
+        row = result_line(key, seconds=seconds, name_width=self.name_width, note="refreshed")
+        _echo_line(row, stderr=self.stderr)
+
+    def echo_would_refresh(self, key: str, store: str) -> None:
+        self.counts["would refresh"] += 1
+        row = start_line(key, None, name_width=self.name_width, note=f"would refresh in {store}")
+        _echo_line(row, stderr=self.stderr)
+
+    def echo_error(self, key: str, error: SecretError) -> None:
+        if not self.is_failure(error):
+            self._echo_kept(key, error)
+            return
+        self.counts["failed"] += 1
+        self.failures.append(error)
+        state = "failed"
+        text = error.format_message().removeprefix(f"fnox get {key} failed: ")
+        if isinstance(error, FetchDeclinedError):
+            state = "not refreshed"
+            text = text.removeprefix(_not_refreshed(key))
+        _echo_line(result_line(key, 1, name_width=self.name_width, state=state), stderr=True)
+        # the commands come last, where they can be copied
+        shown_last = {SEE_WHY_INTRO, *error.debug_commands}
+        lines = [line for line in text.splitlines() if line not in shown_last]
+        _echo_details(self._untold(lines, error))
+
+    def _echo_kept(self, key: str, error: SecretError) -> None:
+        self.counts["kept"] += 1
+        reason = self._with_untold_causes(error.reason, error)
+        hints = self._untold((error.hint or "").splitlines(), error)
+        if bake_settings.github_actions_workflow_commands():
+            console.warning("\n".join([reason, *hints]), **console.VERBATIM)
+            return
+        note, *more = reason.removeprefix(_not_refreshed(key)).splitlines() or [""]
+        row = result_line(key, name_width=self.name_width, status="warned", note=note)
+        _echo_line(row, stderr=True)
+        _echo_details([*more, *hints])
+
+    def _untold(self, lines: Iterable[str], error: SecretError) -> list[str]:
+        new = [line for line in dict.fromkeys(lines) if line not in self.told_lines]
+        self.told_lines.update(new)
+        return self._with_untold_causes("\n".join(new), error).splitlines()
+
+    def _with_untold_causes(self, text: str, error: SecretError) -> str:
+        return _name_causes_once(
+            SecretError(text, store_causes=error.store_causes), self.told_causes
+        )
+
+    def echo_end(self, seconds: float) -> None:
+        if self.is_bare:
+            _echo_line(self._total(seconds), stderr=self.stderr)
+        commands = dict.fromkeys(c for error in self.failures for c in error.debug_commands)
+        if commands:
+            for line in ("", "To see why, run:", *commands):
+                _echo_line(line, stderr=True)
+
+    def _total(self, seconds: float) -> Text:
+        said = ", ".join(
+            text.format(self.counts[outcome])
+            for outcome, text in _REFRESH_COUNTS.items()
+            if self.counts[outcome]
+        )
+        if self.counts["would refresh"] and not self.failures:
+            return start_line("refresh", None).append(f"  {said}")
+        return result_line(
+            "refresh",
+            1 if self.failures else 0,
+            seconds if self.stderr else None,
+            status="passed" if self.counts["refreshed"] else "skipped",
+            state="failed" if self.failures else "",
+            note=said,
+            note_style="",
+        )
+
+
+def _not_refreshed(key: str) -> str:
+    return f"Secret '{key}' not refreshed: "
 
 
 class _ListRow(TypedDict):
@@ -357,11 +469,6 @@ class SecretUtils(Bakebook):
     def _store_on_this_machine(self, key: str) -> str:
         return f"{self.vault().get_cache(key).store_name()} on this machine"
 
-    def _echo_would(self, verb: str, keys: Iterable[str]) -> None:
-        for key in keys:
-            store = self.vault().get_cache(key).store_name()
-            _echo_line(f"Would {verb} {key} in {store}")
-
     def _saved_notes(self, key: str) -> list[str]:
         if not self.vault().get_cache(key).status().typed:
             return [
@@ -507,35 +614,72 @@ class SecretUtils(Bakebook):
         self,
         key: Annotated[str | None, typer.Argument(help="Secret key")] = None,
     ) -> None:
-        if key is None:
-            self._refresh_all()
-            return
-        self._require_tracked_key(key)
-        vault = self.vault()
-        refresh = vault.check_refresh if self.ctx.dry_run else vault.refresh
+        if key is not None:
+            self._require_tracked_key(key)
+            self._refresh_keys([key], is_bare=False)
+        elif keys := list(self.vault().list_cache_keys()):
+            self._refresh_keys(keys, is_bare=True)
+        else:
+            console.echo("No tracked secrets.", stderr=not self.ctx.dry_run)
+
+    def _refresh_keys(self, keys: list[str], *, is_bare: bool) -> None:
+        started = time.monotonic()
+        report = _RefreshReport(name_width=max(map(len, keys)), is_bare=is_bare)
+        if self.ctx.dry_run:
+            self._check_refresh_of(keys, report)
+        else:
+            for key in keys:
+                attempt = partial(self._refresh_error, key, self.vault().refresh)
+                error, seconds = self._wait_for_refresh(key, attempt, report.name_width)
+                if error is None:
+                    report.echo_refreshed(key, seconds)
+                else:
+                    report.echo_error(key, error)
+        report.echo_end(time.monotonic() - started)
+        if report.failures:
+            raise Exit(1)
+
+    def _check_refresh_of(self, keys: list[str], report: "_RefreshReport") -> None:
+        errors = {key: self._refresh_error(key, self.vault().check_refresh) for key in keys}
+        # a dry run that fails ends as the real run does
+        report.stderr = any(error and report.is_failure(error) for error in errors.values())
+        for key, error in errors.items():
+            if error is None:
+                report.echo_would_refresh(key, self._store_on_this_machine(key))
+                continue
+            if report.stderr:
+                # prints the start row of the real run, and checks nothing again
+                self._wait_for_refresh(key, partial(errors.get, key), report.name_width)
+            report.echo_error(key, error)
+
+    def _refresh_error(self, key: str, refresh: Callable[[str], object]) -> SecretError | None:
         try:
             refresh(key)
-        except (FetchDeclinedError, Abort):
+        except FetchDeclinedError as e:
+            return e
+        except Abort:
             raise
         except SecretError as e:
-            raise self._with_store_cause(e, self._keys_a_fetch_needs()) from None
+            error = e
         except Exception as e:
-            raise _error_without_text("refresh", key, e) from None
-        if self.ctx.dry_run:
-            self._echo_would("refresh", [key])
+            # the text of a foreign error may hold a secret value
+            error = SecretError(type(e).__name__)
         else:
-            console.success(f"Secret '{key}' refreshed.")
+            return None
+        return self._with_store_cause(error, self._keys_a_fetch_needs())
 
-    def _refresh_all(self) -> None:
-        vault = self.vault()
-        refresh_all = vault.check_refresh_all if self.ctx.dry_run else vault.refresh_all
-        try:
-            refreshed = refresh_all()
-        except KeysFailedError as e:
-            raise self._with_store_cause(e, self._keys_a_fetch_needs()) from None
-        if self.ctx.dry_run:
-            self._echo_would("refresh", refreshed)
-        elif len(refreshed) == len(vault.list_cache_keys()):
-            console.success("All tracked secrets refreshed.")
-        elif refreshed:
-            console.success(f"Refreshed: {', '.join(refreshed)}.")
+    def _wait_for_refresh(
+        self, key: str, attempt: Callable[[], SecretError | None], name_width: int
+    ) -> tuple[SecretError | None, float | None]:
+        fetch_fn = next((fn for fn in self.get_secret_fetch_fns() if fn.key == key), None)
+        if isinstance(fetch_fn, NullFetchFn | UserInputFetchFn):
+            return attempt(), None
+        # any other fetch function may ask for input, which a spinner would draw over
+        runs_fnox = type(fetch_fn) in (FnoxFetchFn, DeclaredFnoxFetchFn)
+        command = f"fnox get {key}" if runs_fnox else None
+        with waiting(key, command, name_width=name_width, animated=runs_fnox) as wait:
+            # for a wait that is interrupted, which always prints its row
+            wait.state = "interrupted"
+            error = attempt()
+            wait.shows_row = False
+        return error, wait.seconds

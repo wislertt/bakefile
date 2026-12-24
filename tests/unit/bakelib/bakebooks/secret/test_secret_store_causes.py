@@ -322,9 +322,9 @@ def test_a_bare_refresh_gives_a_shared_cause_once(
     output = _failure(_run(store.book, "refresh"))
 
     assert output.count(cause) == 1
-    assert "'TYPED' not refreshed" in output
+    assert "TYPED nothing was fetched, and the store cannot be read" in output
     for key in ("API_KEY", "DB_KEY"):
-        assert f"{key}: Could not save '{key}'." in output
+        assert f"{key} failed Could not save '{key}'." in output
 
 
 @pytest.mark.parametrize("args", [["refresh"], ["refresh", "API_KEY"], ["get", "API_KEY"]])

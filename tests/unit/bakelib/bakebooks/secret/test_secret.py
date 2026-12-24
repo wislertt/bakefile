@@ -246,7 +246,7 @@ class TestSecretRefresh:
 
         result = runner.invoke(bakebook._app, ["secret", "refresh"], obj=context().obj)
         assert result.exit_code == 0
-        assert "All tracked secrets refreshed." in strip_ansi(result.output)
+        assert "refresh  2 refreshed" in strip_ansi(result.output)
         assert bakebook.get_secret(KEY_1) == f"proj-bake/{KEY_1}"
         assert bakebook.get_secret(KEY_2) == f"proj-bake/{KEY_2}"
 

@@ -8,6 +8,7 @@ from bake import command
 from bake._typer_compat import ClickException
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import (
     FetchDeclinedError,
@@ -53,7 +54,11 @@ def _error_shown(args: list[str]) -> str:
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert "Traceback" not in output
-    assert output.count("Error") == 1
+    if args in (["secret", "refresh", "REMOTE_KEY"], ["secret", "refresh", "TYPED_KEY"]):
+        assert output.count(f"{MARKS.fail} {args[2]}") == 1
+        assert "Error" not in output
+    else:
+        assert output.count("Error") == 1
     return output
 
 
@@ -120,7 +125,8 @@ def test_failed_fetch_shows_one_error_without_fnoxs_text(
 ) -> None:
     _fail_fnox(monkeypatch, _not_found("no entry fake-value"))
     output = _error_shown([*args, "REMOTE_KEY"])
-    assert "fnox get REMOTE_KEY failed: the active fnox profile does not declare" in output
+    assert "the active fnox profile does not declare" in output
+    assert ("fnox get REMOTE_KEY failed: " in output) is (args != ["secret", "refresh"])
     assert "fake-value" not in output
 
 
@@ -131,7 +137,7 @@ NOT_SET = "Secret 'TYPED_KEY' not set: no value given and none stored."
     ("args", "error"),
     [
         (["secret", "get"], NOT_SET),
-        (["secret", "refresh"], "Secret 'TYPED_KEY' not refreshed: nothing was fetched"),
+        (["secret", "refresh"], "TYPED_KEY  not refreshed"),
         (["deploy"], NOT_SET),
     ],
 )
