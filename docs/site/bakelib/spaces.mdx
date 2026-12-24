@@ -583,7 +583,7 @@ format
 check
 ✓ ty           0.6s
 
-✗ lint  2 passed, 1 failed in 0.9s
+✗ lint  2 passed, 1 failed  0.9s
     ✗ ruff-check (exit 1)
 ```
 
@@ -872,7 +872,7 @@ The flags behave as in [lint](#running-lint), with one difference: setup-dev sto
   │ ❯ uv sync --all-extras --all-groups --frozen
   │ ...
 
-✗ setup-dev  4 passed, 1 failed in 1.4s
+✗ setup-dev  4 passed, 1 failed  1.4s
     ✗ install-dependencies (exit 1)
 ```
 
@@ -961,7 +961,7 @@ class MySpace(PythonSpace):
 `bake update` takes the flags of [setup-dev](#running-setup-dev) and stops at the first failure by default too. The tier flags, `--no-tiers`, `--include`, `--exclude`, `--fail-fast`, `--concurrency` and `-v` are passed on to `bake post-update`, so a selection covers the steps of both processes, and `--plan` lists them all.
 
 - After a fail-fast stop, `post-update` does not start. With `--no-fail-fast` it starts whatever failed before it, and `bake update` still exits 1.
-- The two processes end with one run summary and one tally (`update  14 passed in 41s`), printed by `bake update`, and `post-update` has no row of its own: the entries of `post-update` come after its own, and a step failed, or skipped after a fail-fast stop, counts in that tally whichever process it belongs to.
+- The two processes end with one run summary and one tally (`✓ update  14 passed  41.0s`), printed by `bake update`, and `post-update` has no row of its own: the entries of `post-update` come after its own, and a step failed, or skipped after a fail-fast stop, counts in that tally whichever process it belongs to.
 - If `post-update` ends without reporting its steps, the tally counts only the steps before `post` and an error entry says so and names the command that was started.
 - `bake --dry-run update` prints the `bake post-update` command and does not start it.
 - In older versions of bakefile, plain `bake update` ran the platform tier too, and `-f` the tools tier. In the one run where such a version upgrades itself, the new `post-update` already selects by the table above. bakelib has no `post` step in those tiers, but a repo's own can be skipped:

@@ -124,12 +124,12 @@ A line printed in the middle of a long command is easy to miss. `self.ctx.summar
 def update(self) -> None:
     self.ctx.run("uv lock --upgrade")
     self.ctx.summary.warning("uv-upgrade: 2 packages held back by constraints")
-    self.ctx.summary.success("update  14 passed in 41s")
+    self.ctx.summary.success("update  14 passed  41.0s")
 ```
 
 ```
 ! uv-upgrade: 2 packages held back by constraints
-✓ update  14 passed in 41s
+✓ update  14 passed  41.0s
 ```
 
 - The four severities are `success`, `info`, `warning` and `error`, with the marks and colours of the `console` helpers. In GitHub Actions a warning or error entry prints as an annotation carrying its first line.
