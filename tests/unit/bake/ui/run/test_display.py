@@ -1,7 +1,14 @@
 import pytest
 
 from bake.ui.look import UNICODE_MARKS
-from bake.ui.run.display import BatchDisplay, Entry, EntryEnded, EntryStarted, EntryWrote
+from bake.ui.run.display import (
+    ECHO_WIDTH,
+    BatchDisplay,
+    Entry,
+    EntryEnded,
+    EntryStarted,
+    EntryWrote,
+)
 
 
 def display(*names: str, command: str = "bake update -ff") -> BatchDisplay:
@@ -65,7 +72,7 @@ def test_line_wider_than_the_terminal_is_cut_with_an_ellipsis() -> None:
 
     (line,) = frame(d, width=50, now=1.0)
 
-    assert len(line) == 50
+    assert len(line) == 50 - ECHO_WIDTH
     assert line.startswith(f"{line[0]} simple          lorem ipsum")
     assert "… " in line
     assert line.endswith(" 1.0s")
@@ -188,7 +195,7 @@ class TestWindow:
 
         _, line = frame(d, width=40)
 
-        assert len(line) == 40
+        assert len(line) == 40 - ECHO_WIDTH
         assert line.endswith(UNICODE_MARKS.ellipsis)
 
     @pytest.mark.parametrize(("height", "rows"), [(24, 3), (4, 2), (2, 0)])

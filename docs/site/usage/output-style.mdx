@@ -60,7 +60,7 @@ A command run through [`ctx.run`](/concepts/context#output) is the exception: it
 
 ### While bake fetches a secret
 
-`bake secret refresh` shows the spinner while it waits on a fetch, and `bake setup-fnox` while it tests a seed secret. `bake secret get` shows it while it fetches from fnox, and prints no `●` or result row, since scripts read its output. In `refresh`, the fetch function decides what you see:
+`bake secret refresh` shows the spinner while it waits on a fetch, and `bake setup-fnox` while it tests a seed secret. `bake secret get` shows it while it fetches from fnox, and prints no `●` or result row, since scripts read its output. Only Ctrl-C leaves a row there, `interrupted`, on stderr. In `refresh`, the fetch function decides what you see:
 
 | Fetch function                       | While it runs                                                       |
 | ------------------------------------ | ------------------------------------------------------------------- |

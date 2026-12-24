@@ -402,10 +402,12 @@ def test_ctrl_c_at_a_keyrings_question_marks_every_key_interrupted(
     result = _refresh(_book(NullFetchFn("TYPED"), FnoxFetchFn("API_KEY"), FnoxFetchFn("DB_KEY")))
 
     assert result.exit_code == 130
-    assert _lines(result.stderr)[:3] == [
+    assert _lines(result.stderr) == [
         f"{MARKS.fail} TYPED    interrupted",
-        f"{MARKS.fail} API_KEY  interrupted  TIME",
+        f"{MARKS.fail} API_KEY  interrupted",
         f"{MARKS.fail} DB_KEY   interrupted",
+        "",
+        f"{MARKS.fail} refresh  3 interrupted, nothing saved  TIME",
     ]
     assert "$ fnox get" not in result.stderr
 

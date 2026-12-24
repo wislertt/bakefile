@@ -13,6 +13,7 @@ from bakelib.refreshable_cache.fnox import (
     FNOX_DOES_NOT_RUN,
     FNOX_ERROR_CODES,
     FNOX_NEXT_STEPS,
+    PROVIDER_SECRET_NOT_FOUND,
     ProviderRejectedError,
     SeedSecretFetchFn,
     SeedSource,
@@ -516,6 +517,15 @@ class TestFailedFetchMessage:
         assert lines[1:-2] == [*extra, *FETCH_CHECKS.splitlines()]
         assert "fake-" not in str(lines)
 
+    def test_a_missing_secret_gets_only_the_advice_for_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        code = "fnox::provider::secret_not_found"
+        seeds = {"FNOX_A_TOKEN": "fake-a", "FNOX_B_TOKEN": None}
+        error = _failed_get(monkeypatch, _explained("x", code), seeds)
+        assert error.message.splitlines()[1:-2] == [FNOX_NEXT_STEPS[code]]
+        assert not error.hint
+
     def test_no_config_file_is_told_without_the_folder_fnox_names(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -562,7 +572,7 @@ class TestFailedFetchMessage:
         message = _failed_get(monkeypatch, stderr, seeds).message
         seed = 'FNOX_A_TOKEN="$(bake secret get FNOX_A_TOKEN)" ' if seeds else ""
         assert message.startswith(f"fnox get MY_KEY failed: {PROVIDER_SENTENCES.get(code, code)}\n")
-        assert "\nCheck " in message
+        assert FNOX_NEXT_STEPS.get(code, "\nCheck ") in message
         assert message.endswith(f"\n{seed}fnox --if-missing error get MY_KEY >/dev/null")
         assert "fake-" not in message
 
@@ -705,8 +715,8 @@ class _Passed:
     ],
     ids=["stored", "stored-equals-exported", "exported", "fallback", "unset", "no-seed"],
 )
-@pytest.mark.parametrize("code", sorted(FNOX_ERROR_CODES))
-def test_every_failed_fetch_tells_where_the_seed_came_from_and_ends_with_the_command(
+@pytest.mark.parametrize("code", sorted(FNOX_ERROR_CODES - {PROVIDER_SECRET_NOT_FOUND}))
+def test_every_unclear_failed_fetch_tells_where_the_seed_came_from_and_ends_with_the_command(
     code: str, case: _Passed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for name in (BWS_SEED, "BWS_ACCESS_TOKEN"):

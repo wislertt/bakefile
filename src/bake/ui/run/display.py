@@ -18,6 +18,8 @@ from bake.ui.look import (
 )
 
 MAX_LIVE_WIDTH = 100
+# the terminal echoes `^C` after the last row, and a wrap there would leave a row behind
+ECHO_WIDTH = 2
 TIME_WIDTH = 6
 SPINNER_FPS = 10
 
@@ -133,7 +135,7 @@ class BatchDisplay:
 
     def frame(self, width: int, height: int, now: float) -> list[Text]:
         running = [s for s in self._states if s.started_at is not None and s.ended_at is None]
-        width = min(width, MAX_LIVE_WIDTH)
+        width = min(width - ECHO_WIDTH, MAX_LIVE_WIDTH)
         cap = max(1, height - 1)
         if self.keep_ended:
             running = self._with_ended(running, cap)

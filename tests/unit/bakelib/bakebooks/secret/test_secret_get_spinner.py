@@ -1,4 +1,5 @@
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -199,13 +200,15 @@ def test_a_failed_fetch_leaves_only_the_error_box(app: _App) -> None:
 
 
 @needs_pty
-def test_ctrl_c_during_the_fetch_restores_the_cursor_and_leaves_no_row(app: _App) -> None:
+def test_ctrl_c_during_the_fetch_restores_the_cursor_and_leaves_an_interrupted_row(
+    app: _App,
+) -> None:
     shown = app.on_terminal("interrupted")
 
     assert (shown.exit_code, shown.stdout) == (130, b"")
     assert shown.spun()
     assert shown.terminal.rindex(SHOW_CURSOR) > shown.terminal.rindex(HIDE_CURSOR)
-    assert "API_KEY" not in shown.left()
+    assert re.fullmatch(rf"{MARKS.fail} API_KEY  interrupted  \d+\.\ds\n", shown.left())
 
 
 @needs_pty

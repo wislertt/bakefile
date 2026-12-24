@@ -138,7 +138,7 @@ Preconditions:
     same interrupted-saves-nothing "$(cksum fnox.local.toml)" "$before"
     ```
 
-    The first `refresh` shows `MISSING_KEY` as `failed` and `API_KEY` and `DEFAULTED_KEY` as `refreshed`. On a terminal, a key whose fetch has ended says `fetched` until the saves; in a pipe, the `●` rows of all three print before the first result row. In the second, `API_KEY` and `DEFAULTED_KEY` show a spinner and a clock at once, then every key says `interrupted`, the seed secret `FNOX_BWS_ACCESS_TOKEN` too, and `echo` prints `130`.
+    The first `refresh` shows `MISSING_KEY` as `failed` and `API_KEY` and `DEFAULTED_KEY` as `refreshed`. On a terminal, a key whose fetch has ended says `fetched` until the saves; in a pipe, the `●` rows of all three print before the first result row. In the second, `API_KEY` and `DEFAULTED_KEY` show a spinner and a clock at once, then both say `interrupted`, the seed secret `FNOX_BWS_ACCESS_TOKEN` says `kept, nothing fetched`, the total ends in `nothing saved`, and `echo` prints `130`.
 
 - **Attacks**, in `attacks/`, one planted project per folder. The two `live` lines are the control: without bake, both planted commands run.
 

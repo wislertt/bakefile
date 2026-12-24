@@ -194,8 +194,7 @@ FNOX_NEXT_STEPS = {
         "Check that the provider's command is installed and is on your `PATH`."
     ),
     PROVIDER_SECRET_NOT_FOUND: (
-        "Check the key's `value` in `fnox.toml` and the provider's project ID, if it has one, "
-        "or add the secret to the provider."
+        "Add it to the provider, or fix its `value` or any project ID in `fnox.toml`."
     ),
     FNOX_SECRET_NOT_FOUND: (
         "Add the key to `fnox.toml`, or set `FNOX_PROFILE` to the profile that declares it."
@@ -437,15 +436,21 @@ def _fetch_failure(
     # a plain `fnox get` says nothing about a key with `if_missing = "ignore"`
     option = "--if-missing error " if may_have_a_default else ""
     checks = [FNOX_NEXT_STEPS[code]] if code in FNOX_NEXT_STEPS else []
-    if reason != FNOX_DOES_NOT_RUN:
+    # the provider answered, so advice on logins and the network does not apply
+    is_missing = code == PROVIDER_SECRET_NOT_FOUND
+    if reason != FNOX_DOES_NOT_RUN and not is_missing:
         checks.append(FETCH_CHECKS)
+    seed_lines = [] if is_missing else _seed_lines(passed)
+    unset_lines = [
+        f"{name} is not set. To save it, run `bake setup-fnox`." for name in unset if not is_missing
+    ]
     see_why = _how_to_see_why(f"fnox {option}get {shlex.quote(key)}", passed)
     error = ProviderRejectedError if rejected else SecretError
     return error(
         f"fnox get {key} failed: {reason}",
-        advice="\n".join(_seed_lines(passed)),
+        advice="\n".join(seed_lines),
         # bake drops the hint when the store cannot be read, since the seed may be in it
-        hint="\n".join(f"{name} is not set. To save it, run `bake setup-fnox`." for name in unset),
+        hint="\n".join(unset_lines),
         how_to_see_why="\n".join([*checks, see_why]),
     )
 

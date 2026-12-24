@@ -20,6 +20,8 @@ from bakelib.refreshable_cache import CallableFetchFn, FnoxFetchFn, NullFetchFn,
 from bakelib.refreshable_cache.fnox import DeclaredFnoxFetchFn
 from tests.unit.bakelib.bakebooks.secret.test_secret_refresh import (
     ERASE_LINE,
+    KEPT_ROW,
+    NOT_STORED_ROW,
     SPINNER,
     VALUE,
     _book,
@@ -194,7 +196,10 @@ def test_an_abort_while_reading_the_seeds_stops_the_refresh(events: _Events) -> 
     assert result.exit_code != 0
     assert events.names() == []
     rows = [line for line in _lines(result.stderr) if line.startswith(MARKS.fail)]
-    assert rows == [f"{MARKS.fail} KEY_{number}  interrupted  TIME" for number in range(2)]
+    assert rows == [
+        *(f"{MARKS.fail} KEY_{number}  interrupted  TIME" for number in range(2)),
+        f"{MARKS.fail} refresh  2 interrupted, nothing saved  TIME",
+    ]
 
 
 @pytest.mark.usefixtures("default_sigint")
@@ -225,16 +230,20 @@ def test_ctrl_c_while_fetching_saves_nothing_and_marks_every_key(
     book = _book(*map(FnoxFetchFn, ("KEY_0", "BAD", "KEY_1")), NullFetchFn("TYPED"))
     for key in ("KEY_0", "BAD", "KEY_1"):
         monkeypatch.setattr(book.vault().get_cache(key), "check_refresh", check(key))
+    book.vault().set("TYPED", VALUE)
+    events.seen.clear()
     result = _refresh(book)
 
     assert result.exit_code == 130
-    assert events.names() == []
-    assert _lines(shown.getvalue().rpartition(SHOW_CURSOR)[2])[-5:] == [
+    assert "save" not in events.names()
+    assert _lines(shown.getvalue().rpartition(SHOW_CURSOR)[2])[-7:] == [
         f"{MARKS.fail} KEY_0  interrupted  TIME",
         f"{MARKS.fail} BAD    failed",
         f"  {MARKS.gutter} the store is locked",
         f"{MARKS.fail} KEY_1  interrupted  TIME",
-        f"{MARKS.fail} TYPED  interrupted",
+        f"{MARKS.warn} TYPED  {KEPT_ROW}",
+        "",
+        f"{MARKS.fail} refresh  1 kept, 1 failed, 2 interrupted, nothing saved  TIME",
     ]
 
 
@@ -253,14 +262,31 @@ def test_ctrl_c_while_saving_keeps_the_keys_already_saved(
 
     monkeypatch.setattr(keyring, "set_password", interrupted_at_the_second)
 
-    result = _refresh(_book(*map(FnoxFetchFn, KEYS[:3])))
+    result = _refresh(_book(*map(FnoxFetchFn, KEYS[:3]), NullFetchFn("TYPED")))
 
     assert result.exit_code == 130
     assert len(saved) == 1
     assert [line for line in _lines(result.stderr) if not line.startswith(MARKS.start)] == [
         f"{MARKS.ok} KEY_0  refreshed  TIME",
         f"{MARKS.fail} KEY_1  interrupted  TIME",
+        f"{MARKS.fail} KEY_2  interrupted  TIME",
+        f"{MARKS.skip} TYPED  {NOT_STORED_ROW}",
+        f"  {MARKS.gutter} Run `bake secret set TYPED` to save a value.",
+        "",
+        f"{MARKS.fail} refresh  1 refreshed, 1 not refreshed, 2 interrupted, "
+        "KEY_1 may have been saved  TIME",
     ]
+
+
+@pytest.mark.usefixtures("events")
+def test_ctrl_c_in_a_later_fetch_tells_only_what_was_saved() -> None:
+    def stop() -> str:
+        raise KeyboardInterrupt
+
+    result = _refresh(_book(FnoxFetchFn("KEY_0"), CallableFetchFn("ASKS", fetch=stop)))
+
+    assert result.exit_code == 130
+    assert _lines(result.stderr)[-1] == (f"{MARKS.fail} refresh  1 refreshed, 1 interrupted  TIME")
 
 
 FAKE_FNOX = f"""#!/bin/sh
@@ -434,8 +460,10 @@ def test_ctrl_c_on_a_terminal_ends_every_child_and_saves_nothing(
     )
 
     assert exit_code == 130
-    assert _lines(terminal.rpartition(SHOW_CURSOR)[2])[-3:] == [
-        f"{MARKS.fail} KEY_{name}  interrupted  TIME" for name in "ABC"
+    assert _lines(terminal.rpartition(SHOW_CURSOR)[2])[-5:] == [
+        *(f"{MARKS.fail} KEY_{name}  interrupted  TIME" for name in "ABC"),
+        "",
+        f"{MARKS.fail} refresh  3 interrupted, nothing saved  TIME",
     ]
     assert app.running_children() == []
     assert not any(line.startswith("end") for line in app.log())
