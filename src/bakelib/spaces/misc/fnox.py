@@ -12,15 +12,14 @@ from bake import command
 from bake._params import fast_option
 from bake.ui import console
 from bake.ui.look import GutterLine, result_line, start_line
+from bake.ui.rows import echo_details, echo_line
 from bake.ui.run.waiting import waiting
 from bake.utils.exceptions import BakebookError
 from bakelib._settings_sources import ExcludeFieldSource
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.bakebooks.secret._output import (
     echo_commands,
-    echo_details,
     echo_failure,
-    echo_line,
     echo_warning,
     error_details,
 )
@@ -169,10 +168,14 @@ class FnoxSpace(SecretUtils, BaseSpace):
         return expand_home(self.fnox_age_key_file or DEFAULT_AGE_KEY_FILE)
 
     def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
+        saves = self._saves_secrets()
         return (
             *super().get_secret_fetch_fns(),
-            *(DeclaredFnoxFetchFn(key, read_seeds=self._read_seeds) for key in self.fnox_secrets),
-            *(SeedSecretFetchFn(name) for name in self.fnox_seed_secrets),
+            *(
+                DeclaredFnoxFetchFn(key, read_seeds=self._read_seeds, saves=saves)
+                for key in self.fnox_secrets
+            ),
+            *(SeedSecretFetchFn(name, saves=saves) for name in self.fnox_seed_secrets),
         )
 
     def _build_registry(self) -> RefreshableCacheRegistry[str | None]:
@@ -219,7 +222,9 @@ class FnoxSpace(SecretUtils, BaseSpace):
 
     def resolve_secret(self, key: str) -> str:
         try:
-            value = self._report(fetch_from_fnox(key, self._read_seeds()))
+            value = self._report(
+                fetch_from_fnox(key, self._read_seeds(), saves=self._saves_secrets())
+            )
             if not value:
                 raise SecretError(f"Secret '{key}' not found: fnox returned an empty value.")
             return value
@@ -295,7 +300,10 @@ class FnoxSpace(SecretUtils, BaseSpace):
         if self._saves_secrets():
             self._assert_age_key()
 
-    @command(help="Create the age key, test each seed secret, ask for a missing or rejected one")
+    @command(
+        help="Create the age key, test each seed secret, ask for a missing or rejected one.\n\n"
+        "With BAKE_SECRET_CACHE_MODE=memory, it only tests the exported seed secrets."
+    )
     def setup_fnox(self) -> None:
         self._ensure_age_key()
         steps = self._get_setup_dev_steps()
@@ -512,9 +520,8 @@ class FnoxSpace(SecretUtils, BaseSpace):
     def _refused_seeds_error(
         self, seeds: Mapping[str, _Candidate], error: ProviderRejectedError
     ) -> SecretError:
-        told = "\n".join(
-            part for part in (error.reason, error.advice, "No new seed secret was saved.") if part
-        )
+        outcome = "No new seed secret was saved." if self._saves_secrets() else ""
+        told = "\n".join(part for part in (error.reason, error.advice, outcome) if part)
         sources = {seed.source for seed in seeds.values()}
         if "pasted" in sources:
             # the debug command reads the store, which does not hold a pasted seed

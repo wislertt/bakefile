@@ -8,6 +8,7 @@
 - `secret-cache-mode` drives the same commands with `BAKE_SECRET_CACHE_MODE` set to `memory` and to an invalid value.
 - `secret-fnox` drives the same commands with `FnoxSpace`, the real `fnox` and a fake `bws`.
 - `secret-setup-fnox` drives `bake setup-fnox` with a missing, good, rejected, untestable and exported seed secret.
+- `secret-fnox-memory` drives `bake setup-fnox` and `get` with `BAKE_SECRET_CACHE_MODE=memory` and an exported, missing, rejected and untestable seed secret.
 - `secret-errors` reads each error as a user: it says what went wrong and what to do next.
 - `secret-attacks` runs bake in projects with planted files: it runs nothing from them, uses no planted key and writes nothing outside the project.
 - `secret-no-leak` looks for a value in the command lines, output, debug log, files and git.
@@ -126,6 +127,30 @@ Preconditions:
     ```
 
     The good seed reads `tested, saved`, then `tested, kept` with no prompt. Offline reads `kept, not tested`, and for the exported one `kept the saved one`. Neither `get DEFAULTED_KEY` prints `the-fallback`: fnox exits `0` with the default and a warning, so bake refuses the value.
+
+- **fnox in memory mode**, in `fnox/`, after the step above, whose store still holds `$NEW_TOKEN`:
+
+    ```sh
+    before=$(cksum fnox.local.toml)
+    export BAKE_SECRET_CACHE_MODE=memory
+    WANT="Export FNOX_BWS_ACCESS_TOKEN" try 1 bake setup-fnox
+    WANT="Export FNOX_BWS_ACCESS_TOKEN" try 1 bake secret get FNOX_BWS_ACCESS_TOKEN
+    WANT="FNOX_BWS_ACCESS_TOKEN is not set" try 1 bake secret get API_KEY
+    WANT="export FNOX_BWS_ACCESS_TOKEN" try 0 bake secret list
+    FNOX_BWS_ACCESS_TOKEN=$NEW_TOKEN WANT="would test it from the environment" try 0 bake -n setup-fnox
+    FNOX_BWS_ACCESS_TOKEN=$NEW_TOKEN WANT="FNOX_BWS_ACCESS_TOKEN  tested" try 0 bake setup-fnox
+    BWS_ACCESS_TOKEN=$NEW_TOKEN WANT="FNOX_BWS_ACCESS_TOKEN  tested" try 0 bake setup-fnox
+    FNOX_BWS_ACCESS_TOKEN=$BAD_TOKEN WANT="rejected" try 1 bake setup-fnox
+    same memory-fetches "$(FNOX_BWS_ACCESS_TOKEN=$NEW_TOKEN bake secret get API_KEY)" "$(cat "$RUN/secrets/stand-in/API_KEY")"
+    touch "$RUN/secrets/stand-in/offline"
+    FNOX_BWS_ACCESS_TOKEN=$NEW_TOKEN WANT="FNOX_BWS_ACCESS_TOKEN  not tested" try 0 bake setup-fnox
+    rm "$RUN/secrets/stand-in/offline"
+    unset BAKE_SECRET_CACHE_MODE
+    same memory-saves-nothing "$(cksum fnox.local.toml)" "$before"
+    same memory-keeps-the-seed "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"
+    ```
+
+    No command asks for a value. No error names `bake setup-fnox` or says that a seed secret was or was not saved: a missing one is to be exported.
 
 - **fnox store**, in `fnox/`, after the step above:
 
