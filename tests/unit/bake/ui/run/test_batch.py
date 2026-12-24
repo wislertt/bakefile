@@ -9,9 +9,8 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 from unittest.mock import Mock
 
 import pytest
@@ -114,12 +113,16 @@ def kill_with(monkeypatch: pytest.MonkeyPatch, kill: object) -> None:
     monkeypatch.setattr(step_batch_module, "_kill_process_tree", kill)
 
 
-class _SpyExecutor(ThreadPoolExecutor):
-    _captured_max_workers: int | None = None
+def worker_counts(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    counts: list[int] = []
+    start_workers = rc._start_workers
 
-    def __init__(self, max_workers=None):
-        type(self)._captured_max_workers = max_workers
-        super().__init__(max_workers=max_workers)
+    def _start_workers(count: int, *args: Any) -> None:
+        counts.append(count)
+        start_workers(count, *args)
+
+    monkeypatch.setattr(rc, "_start_workers", _start_workers)
+    return counts
 
 
 class TestParallelResultLines:
@@ -491,21 +494,21 @@ class TestParallelRun:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         fake_commands(monkeypatch)
-        monkeypatch.setattr(rc, "ThreadPoolExecutor", _SpyExecutor)
+        counts = worker_counts(monkeypatch)
 
         ParallelCliTaskRunner([task("a"), task("b")]).run()
 
-        assert _SpyExecutor._captured_max_workers == 2
+        assert counts == [2]
 
     def test_explicit_max_workers_clamped_to_task_count(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         fake_commands(monkeypatch)
-        monkeypatch.setattr(rc, "ThreadPoolExecutor", _SpyExecutor)
+        counts = worker_counts(monkeypatch)
 
         ParallelCliTaskRunner([task("a"), task("b"), task("c")], max_workers=10).run()
 
-        assert _SpyExecutor._captured_max_workers == 3
+        assert counts == [3]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGINT to self is POSIX only")
@@ -857,6 +860,74 @@ def test_a_command_that_cannot_start_ends_the_others_before_the_run_raises(
             proc.wait()
 
     assert returncodes == [-signal.SIGTERM]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_a_helper_that_holds_the_output_delays_neither_the_error_nor_the_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready = tmp_path / "ready"
+    procs: list[subprocess.Popen[bytes]] = []
+
+    def _run_lines(cmd, *, on_start, **kwargs):
+        def on_started(proc: subprocess.Popen[bytes]) -> None:
+            procs.append(proc)
+            on_start(proc)
+
+        if cmd == ["no-such-cmd"]:
+            wait_until(ready.exists, timeout=5)
+        return main_module.run_lines(cmd, on_start=on_started, **kwargs)
+
+    monkeypatch.setattr(rc, "run_lines", _run_lines)
+    helper = f"(trap '' TERM; touch '{ready}'; exec sleep 3) & wait"
+    tasks = [CliTask("bad", ["no-such-cmd"]), CliTask("live", ["sh", "-c", helper])]
+    threads = set(threading.enumerate())
+
+    try:
+        started = time.monotonic()
+        with pytest.raises(FileNotFoundError):
+            ParallelCliTaskRunner(tasks, max_workers=2).run()
+        seconds = time.monotonic() - started
+        joined_at_exit = [t for t in set(threading.enumerate()) - threads if not t.daemon]
+    finally:
+        for proc in procs:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
+
+    assert seconds < 1.9
+    assert joined_at_exit == []
+
+
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+def test_the_kill_of_a_command_still_starting_may_outlast_the_wait_limit(
+    error: type[BaseException], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    starting, killed = threading.Event(), threading.Event()
+
+    def _kill(_proc: object) -> None:
+        time.sleep(0.5)
+        killed.set()
+
+    def _run_lines(cmd, *, on_start, **_):
+        row = step_batch_module.current_step()
+        assert row is not None and row.window is not None
+        window = row.window
+        if cmd == ["bad"]:
+            starting.wait(5)
+            raise error
+        starting.set()
+        wait_until(lambda: window.interrupted, timeout=5)
+        on_start(Mock())
+        return -15
+
+    monkeypatch.setattr(step_batch_module, "_WAIT_LIMIT", 0.2)
+    kill_with(monkeypatch, _kill)
+    monkeypatch.setattr(rc, "run_lines", _run_lines)
+
+    with pytest.raises(error):
+        ParallelCliTaskRunner([task("bad"), task("late")], max_workers=2).run()
+
+    assert killed.is_set()
 
 
 class TestDryRun:

@@ -192,8 +192,8 @@ While the `bake` or `bakefile` CLI runs, SIGTERM raises a `KeyboardInterrupt` su
 - Inside a collapsing step the rows draw in the step's live area, each with up to 3 of its latest output lines under it (`ROW_LINES`), shared as a step batch's are; the line then keeps the command.
 - With more running entries than terminal rows, the live lines end in `… N more running`; finished lines scroll away above.
 - Redrawing is decided by `console.err.is_interactive`, not by whether it is a terminal: GitHub Actions forces a terminal for colour but is never interactive, and neither is a pipe or a file that `FORCE_COLOR` makes rich read as a terminal (a bake started by `ctx.run` or foreach with its output captured). `TTY_INTERACTIVE=0` turns redrawing off, and `TTY_INTERACTIVE=1` turns it on where the stream is not a terminal.
-- Ctrl-C kills the running entries' process trees, clears the live lines, shows the cursor and exits 130 without waiting. SIGTERM does the same and exits 143.
-- A command of a parallel batch that cannot start (`FileNotFoundError`) ends the batch: the other commands are killed before the error is raised.
+- Ctrl-C kills the running entries' process trees, clears the live lines, shows the cursor and exits 130. A parallel batch waits up to 1 second after the kill for its commands to end, then exits even if some still run. SIGTERM does the same and exits 143.
+- A command of a parallel batch that cannot start (`FileNotFoundError`) ends the batch: the other commands are killed before the error is raised. The batch waits for its commands in order, so it notices this only once every earlier command has ended.
 
 What is printed, the same on a terminal and piped:
 

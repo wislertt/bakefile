@@ -4,6 +4,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, nullcontext
@@ -348,32 +349,27 @@ class ParallelCliTaskRunner(CliTaskRunner):
                 if code:
                     raise typer.Exit(code)
 
-        executor = ThreadPoolExecutor(max_workers=workers)
-        futures: list[Future[None]] = []
+        futures: list[Future[None]] = [Future() for _ in self.tasks]
         try:
             with _sigint_guard() as once:
                 try:
                     with batch:
                         try:
                             once.release()
-                            tasks = enumerate(self.tasks)
-                            futures.extend(executor.submit(work, *item) for item in tasks)
+                            _start_workers(workers, work, self.tasks, futures)
                             for future in futures:
                                 wait_interruptibly(future.result)
                         except BaseException:
                             # a signal must not cut short the kill as the batch ends
                             once.hold()
                             stop.set()
-                            executor.shutdown(wait=False, cancel_futures=True)
                             raise
-                except Exception:
+                except BaseException:
                     # the worker of a command still starting kills it, and no signal cuts that short
-                    once.release()
-                    _wait_for_started(futures)
+                    batch.wait_for_workers([future for future in futures if not future.cancel()])
                     raise
         finally:
             self.completed = [item for _, item in sorted(done, key=lambda d: d[0])]
-        executor.shutdown()
 
     @staticmethod
     def _run_in_row(task: CliTask, window: Window) -> tuple[int, str]:
@@ -503,10 +499,32 @@ def _wait_for_all(futures: list[Future[None]], is_interrupted: Callable[[], bool
     check_interrupt()
 
 
-def _wait_for_started(futures: list[Future[None]]) -> None:
-    for future in futures:
-        if not future.cancelled():
-            wait_interruptibly(future.exception)
+def _start_workers(
+    count: int,
+    work: Callable[[int, CliTask], None],
+    tasks: list[CliTask],
+    futures: list[Future[None]],
+) -> None:
+    pending = deque(enumerate(zip(tasks, futures, strict=True)))
+
+    def run_pending() -> None:
+        while True:
+            try:
+                index, (task, future) = pending.popleft()
+            except IndexError:
+                return
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                work(index, task)
+            except BaseException as exc:
+                future.set_exception(exc)
+            else:
+                future.set_result(None)
+
+    for _ in range(count):
+        # daemon, since Python joins an executor's threads at exit without a limit
+        threading.Thread(target=run_pending, daemon=True).start()
 
 
 def _skips_with_started_count(tasks: list[CliTask]) -> list[tuple[int, CliTask]]:
