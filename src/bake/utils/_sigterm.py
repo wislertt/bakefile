@@ -26,7 +26,7 @@ class InterruptOnce:
             self._recorded = self._recorded or kind
             return
         self._held = True
-        raise kind
+        raise kind  # NOSONAR raising an exception class is valid
 
     def hold(self) -> None:
         self._held = True

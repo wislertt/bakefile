@@ -1536,7 +1536,7 @@ def _sigint_guard() -> Generator[InterruptOnce]:
             sigterm.once = once
         with _sigint_handled_by(_on_sigint):
             try:
-                yield once
+                yield once  # NOSONAR an error or Ctrl-C in the body is handled below
             finally:
                 once.hold()
     except KeyboardInterrupt:
