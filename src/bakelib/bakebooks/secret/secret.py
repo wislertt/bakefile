@@ -19,6 +19,7 @@ from bake import Bakebook, GroupKwargs, command, console
 from bake._typer_compat import Abort, ClickContext, UsageError
 from bake.cli.common.context import BakeCommand
 from bake.ui.look import RowStatus, result_line, start_line
+from bake.ui.run.step import current_step
 from bake.ui.run.waiting import Call, call_together, waiting
 from bake.utils.exceptions import BakebookError
 from bakelib.bakebooks.secret._output import (
@@ -116,6 +117,13 @@ def _error_without_text(action: str, key: str, error: Exception) -> SecretError:
     return SecretError(f"{_could_not(action, key)}{type(error).__name__}")
 
 
+def _stop_if_interrupted() -> None:
+    # a parallel step runs in a thread, which gets no KeyboardInterrupt of its own
+    step = current_step()
+    if step is not None and step.window is not None and step.window.interrupted:
+        raise KeyboardInterrupt
+
+
 _Seeds = Mapping[str, str | None]
 
 
@@ -140,8 +148,10 @@ class _RefreshReport:
     told_advice: set[str] = field(default_factory=set)
     started: float = field(default_factory=time.monotonic)
     ended_keys: set[str] = field(default_factory=set)
-    # the key whose save may have started
+    # the key whose save has started and not ended
     saving: str | None = None
+    # one of several stores may have taken the value
+    has_failed_save: bool = False
 
     def is_failure(self, error: SecretError) -> bool:
         return self._as_declined(error) is None
@@ -154,9 +164,14 @@ class _RefreshReport:
         self.saving = None
 
     @contextmanager
-    def fetching(self, key: str) -> Generator[None]:
-        yield
+    def while_saving(self, key: str) -> Generator[None]:
+        _stop_if_interrupted()
         self.saving = key
+        try:
+            yield
+        except Exception:
+            self.has_failed_save = True
+            raise
 
     def echo_refreshed(self, key: str, seconds: float | None) -> None:
         self.counts[_RefreshOutcome.REFRESHED] += 1
@@ -209,8 +224,10 @@ class _RefreshReport:
                 self.echo_interrupted(key, calls[key].seconds if key in calls else None)
         if saving:
             self.echo_end(f"{saving} may have been saved")
+        elif self.counts[_RefreshOutcome.REFRESHED] or self.has_failed_save:
+            self.echo_end()
         else:
-            self.echo_end("" if self.counts[_RefreshOutcome.REFRESHED] else "nothing saved")
+            self.echo_end("nothing saved")
 
     def _echo_declined(self, key: str, error: FetchDeclinedError) -> None:
         self.counts[_RefreshOutcome.KEPT if error.stored else _RefreshOutcome.NOT_REFRESHED] += 1
@@ -783,13 +800,15 @@ class SecretUtils(Bakebook):
             if len(keys) > 1:
                 self._fetch_together(keys, calls, refused, report.name_width)
             for key in keys:
-                if key in refused:
-                    error, seconds = refused[key], None
-                elif key in calls:
-                    error, seconds = self._save_fetched(calls[key], report)
-                else:
-                    attempt = partial(self._refresh_error, key, self.vault().refresh)
-                    error, seconds = self._wait_for_refresh(key, attempt, report)
+                _stop_if_interrupted()
+                with self._while_saving(key, report):
+                    if key in refused:
+                        error, seconds = refused[key], None
+                    elif key in calls:
+                        error, seconds = self._save_fetched(calls[key], report)
+                    else:
+                        attempt = partial(self._refresh_error, key, self.vault().refresh)
+                        error, seconds = self._wait_for_refresh(key, attempt, report)
                 if error is None:
                     report.echo_refreshed(key, seconds)
                 else:
@@ -843,14 +862,11 @@ class SecretUtils(Bakebook):
         self, call: Call[str | None], report: "_RefreshReport"
     ) -> tuple[SecretError | None, float]:
         cache = self.vault().get_cache(call.name)
-
-        def fetched() -> str | None:
-            with report.fetching(call.name):
-                return call.future.result()
-
         try:
             with call.timed():
-                error = self._refresh_error(call.name, lambda _: cache._finish_refresh(fetched))
+                error = self._refresh_error(
+                    call.name, lambda _: cache._finish_refresh(call.future.result)
+                )
         except BaseException:
             report.echo_interrupted(call.name, call.seconds)
             raise
@@ -884,9 +900,7 @@ class SecretUtils(Bakebook):
     def _wait_for_refresh(
         self, key: str, attempt: Callable[[], SecretError | None], report: "_RefreshReport"
     ) -> tuple[SecretError | None, float | None]:
-        if isinstance(self._fetch_fn_of(key), NullFetchFn | UserInputFetchFn):
-            with self._while_fetching(key, partial(report.fetching, key)):
-                return attempt(), None
+        is_typed = isinstance(self._fetch_fn_of(key), NullFetchFn | UserInputFetchFn)
         command = self._fnox_command(key)
         has_fetched = False
 
@@ -895,15 +909,12 @@ class SecretUtils(Bakebook):
             nonlocal has_fetched
             has_fetched = True
             animated, width = command is not None, report.name_width
-            with (
-                report.fetching(key),
-                waiting(key, command, name_width=width, animated=animated, result_row=False),
-            ):
+            with waiting(key, command, name_width=width, animated=animated, result_row=False):
                 yield
 
         started = time.monotonic()
         try:
-            with self._while_fetching(key, wait_for_fetch):
+            with self._while_fetching(key, nullcontext if is_typed else wait_for_fetch):
                 error = attempt()
         except BaseException:
             report.echo_interrupted(key, time.monotonic() - started)
@@ -929,3 +940,12 @@ class SecretUtils(Bakebook):
             yield
         finally:
             cache._while_fetching = nullcontext
+
+    @contextmanager
+    def _while_saving(self, key: str, report: "_RefreshReport") -> Generator[None]:
+        cache = self.vault().get_cache(key)
+        cache._while_saving = partial(report.while_saving, key)
+        try:
+            yield
+        finally:
+            cache._while_saving = nullcontext

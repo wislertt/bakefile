@@ -436,19 +436,15 @@ def _fetch_failure(
     # a plain `fnox get` says nothing about a key with `if_missing = "ignore"`
     option = "--if-missing error " if may_have_a_default else ""
     checks = [FNOX_NEXT_STEPS[code]] if code in FNOX_NEXT_STEPS else []
-    # the provider answered, so advice on logins and the network does not apply
-    is_missing = code == PROVIDER_SECRET_NOT_FOUND
-    if reason != FNOX_DOES_NOT_RUN and not is_missing:
+    # the provider answered; a token without access may get this code too, so the seed lines stay
+    if reason != FNOX_DOES_NOT_RUN and code != PROVIDER_SECRET_NOT_FOUND:
         checks.append(FETCH_CHECKS)
-    seed_lines = [] if is_missing else _seed_lines(passed)
-    unset_lines = [
-        f"{name} is not set. To save it, run `bake setup-fnox`." for name in unset if not is_missing
-    ]
+    unset_lines = [f"{name} is not set. To save it, run `bake setup-fnox`." for name in unset]
     see_why = _how_to_see_why(f"fnox {option}get {shlex.quote(key)}", passed)
     error = ProviderRejectedError if rejected else SecretError
     return error(
         f"fnox get {key} failed: {reason}",
-        advice="\n".join(seed_lines),
+        advice="\n".join(_seed_lines(passed)),
         # bake drops the hint when the store cannot be read, since the seed may be in it
         hint="\n".join(unset_lines),
         how_to_see_why="\n".join([*checks, see_why]),

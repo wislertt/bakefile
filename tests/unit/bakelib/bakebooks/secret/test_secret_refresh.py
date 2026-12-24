@@ -12,6 +12,7 @@ from keyring.errors import KeyringError
 from pydantic import PrivateAttr
 from typer.testing import Result
 
+from bake._typer_compat import Abort
 from bake.cli.common.context import context
 from bake.ui import console
 from bake.ui.logger import strip_ansi
@@ -24,6 +25,7 @@ from bakelib.refreshable_cache import (
     FnoxFetchFn,
     KeyringCache,
     NullFetchFn,
+    RefreshableCacheRegistry,
     SecretError,
     UserInputFetchFn,
 )
@@ -417,6 +419,60 @@ def _raises(error: BaseException) -> Callable[..., str]:
         raise error
 
     return fetch
+
+
+@pytest.mark.parametrize(("stop", "code"), [(KeyboardInterrupt(), 130), (Abort(), 1)])
+def test_ctrl_c_at_the_prompt_of_one_key_leaves_an_interrupted_row(
+    monkeypatch: pytest.MonkeyPatch, stop: BaseException, code: int
+) -> None:
+    monkeypatch.delenv("ASKED", raising=False)
+    monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
+    monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", _raises(stop))
+
+    result = _refresh(_book(UserInputFetchFn("ASKED")), "ASKED")
+
+    assert result.exit_code == code
+    assert f"{MARKS.fail} ASKED  interrupted  TIME" in _lines(result.stderr)
+    assert "refresh" not in result.stderr
+
+
+def test_ctrl_c_after_a_fetch_without_a_value_says_nothing_was_saved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fetch_nothing() -> None:
+        # the store is read next, to tell whether a value is kept
+        monkeypatch.setattr(keyring, "get_password", _raises(KeyboardInterrupt()))
+
+    result = _refresh(_book(CallableFetchFn("EMPTY", fetch=fetch_nothing)))
+
+    assert result.exit_code == 130
+    assert _lines(result.stderr)[-1] == (
+        f"{MARKS.fail} refresh  1 interrupted, nothing saved  TIME"
+    )
+
+
+class _LockedCache(KeyringCache[str | None]):
+    def set(self, value: str | None) -> None:
+        _ = value
+        raise SecretError("locked")
+
+
+class _TwoStoresBook(_Book):
+    def _build_registry(self) -> RefreshableCacheRegistry[str | None]:
+        return RefreshableCacheRegistry(backends=[KeyringCache, _LockedCache])
+
+
+def test_ctrl_c_after_a_save_that_failed_in_one_store_does_not_say_nothing_saved() -> None:
+    book = _TwoStoresBook()
+    book._fetch_fns = (
+        CallableFetchFn("HALF", fetch=lambda: VALUE),
+        CallableFetchFn("LATER", fetch=_raises(KeyboardInterrupt())),
+    )
+
+    result = _refresh(book)
+
+    assert result.exit_code == 130
+    assert _lines(result.stderr)[-1] == f"{MARKS.fail} refresh  1 failed, 1 interrupted  TIME"
 
 
 def test_ctrl_c_during_fnox_leaves_an_interrupted_row_and_no_total(

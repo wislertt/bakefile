@@ -7,6 +7,7 @@ import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import keyring
@@ -15,6 +16,8 @@ import pytest
 from bake._typer_compat import Abort
 from bake.ui.look import MARKS
 from bake.ui.run import run
+from bake.ui.run.step import current_step
+from bake.ui.run.step_batch import StepBatch
 from bake.utils.settings import bake_settings
 from bakelib.refreshable_cache import CallableFetchFn, FnoxFetchFn, NullFetchFn, SecretError
 from bakelib.refreshable_cache.fnox import DeclaredFnoxFetchFn
@@ -287,6 +290,77 @@ def test_ctrl_c_in_a_later_fetch_tells_only_what_was_saved() -> None:
 
     assert result.exit_code == 130
     assert _lines(result.stderr)[-1] == (f"{MARKS.fail} refresh  1 refreshed, 1 interrupted  TIME")
+
+
+@pytest.mark.usefixtures("events")
+@pytest.mark.parametrize("stop_at", ["save", "fetch"])
+def test_ctrl_c_on_a_parallel_step_ends_the_running_save_and_starts_no_other(
+    monkeypatch: pytest.MonkeyPatch, stop_at: str
+) -> None:
+    reached, interrupted = threading.Event(), threading.Event()
+    save = keyring.set_password
+    saved: list[str] = []
+    fetched: list[str] = []
+
+    def wait_for_ctrl_c(at: str) -> None:
+        if at == stop_at:
+            reached.set()
+            assert interrupted.wait(timeout=20)
+
+    def set_password(service: str, username: str, password: str) -> None:
+        wait_for_ctrl_c("save")
+        save(service, username, password)
+        saved.append(username)
+
+    def fetch() -> str:
+        fetched.append("ASKS")
+        wait_for_ctrl_c("fetch")
+        return VALUE
+
+    monkeypatch.setattr(keyring, "set_password", set_password)
+    book = _book(FnoxFetchFn("KEY_0"), CallableFetchFn("ASKS", fetch=fetch), FnoxFetchFn("KEY_1"))
+    monkeypatch.setattr(type(book), "ctx", SimpleNamespace(dry_run=False))
+    rows: list[str] = []
+    ended_with: list[BaseException] = []
+
+    def refresh(batch: StepBatch) -> None:
+        try:
+            with batch.step("secrets"):
+                step = current_step()
+                assert step is not None
+                assert step.window is not None
+                rows_of_step = step.window.record
+                try:
+                    book.secret_refresh()
+                finally:
+                    rows.extend(_lines("\n".join(rows_of_step)))
+        except BaseException as e:
+            ended_with.append(e)
+
+    def interrupt_the_batch() -> None:
+        with StepBatch(["secrets"]) as batch:
+            worker.append(threading.Thread(target=refresh, args=(batch,), daemon=True))
+            worker[0].start()
+            assert reached.wait(timeout=20)
+            raise KeyboardInterrupt
+
+    worker: list[threading.Thread] = []
+    with pytest.raises(KeyboardInterrupt):
+        interrupt_the_batch()
+    interrupted.set()
+    worker[0].join(timeout=20)
+
+    assert [type(e) for e in ended_with] == [KeyboardInterrupt]
+    assert saved == ["KEY_0"]
+    assert fetched == ([] if stop_at == "save" else ["ASKS"])
+    ended = [re.sub(r"  TIME$", "", row) for row in rows if row[:1] in (MARKS.ok, MARKS.fail)]
+    assert ended == [
+        f"{MARKS.ok} KEY_0  refreshed",
+        f"{MARKS.fail} ASKS   interrupted",
+        f"{MARKS.fail} KEY_1  interrupted",
+        f"{MARKS.fail} refresh  1 refreshed, 2 interrupted",
+    ]
+    assert VALUE not in "".join(rows)
 
 
 FAKE_FNOX = f"""#!/bin/sh

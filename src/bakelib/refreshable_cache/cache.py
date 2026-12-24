@@ -138,6 +138,7 @@ class RefreshableCache(ABC, Generic[CachedT]):
         self._adapter = TypeAdapter(CacheEntry[return_type])
         self.on_value: Callable[[CachedT], None] | None = None
         self._while_fetching: Callable[[], AbstractContextManager[object]] = nullcontext
+        self._while_saving: Callable[[], AbstractContextManager[object]] = nullcontext
 
     def _report_value(self, value: CachedT) -> None:
         if self.on_value is not None and not _is_empty(value):
@@ -300,7 +301,8 @@ class RefreshableCache(ABC, Generic[CachedT]):
 
     def _finish_refresh(self, fetched: Callable[[], CachedT] | None = None) -> CachedT:
         value = self._fetch_for_refresh(fetched)
-        self.set(value)
+        with self._while_saving():
+            self.set(value)
         return value
 
     def check_refresh(self) -> None:

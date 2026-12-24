@@ -517,14 +517,19 @@ class TestFailedFetchMessage:
         assert lines[1:-2] == [*extra, *FETCH_CHECKS.splitlines()]
         assert "fake-" not in str(lines)
 
-    def test_a_missing_secret_gets_only_the_advice_for_it(
+    def test_a_missing_secret_gets_the_seed_lines_and_no_general_checks(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         code = "fnox::provider::secret_not_found"
+        for name in ("FNOX_A_TOKEN", "FNOX_B_TOKEN"):
+            monkeypatch.delenv(name, raising=False)
         seeds = {"FNOX_A_TOKEN": "fake-a", "FNOX_B_TOKEN": None}
         error = _failed_get(monkeypatch, _explained("x", code), seeds)
-        assert error.message.splitlines()[1:-2] == [FNOX_NEXT_STEPS[code]]
-        assert not error.hint
+        assert error.message.splitlines()[1:-2] == [
+            FROM_STORE.replace(BWS_SEED, "FNOX_A_TOKEN"),
+            NOT_SET.replace(BWS_SEED, "FNOX_B_TOKEN"),
+            FNOX_NEXT_STEPS[code],
+        ]
 
     def test_no_config_file_is_told_without_the_folder_fnox_names(
         self, monkeypatch: pytest.MonkeyPatch

@@ -282,7 +282,10 @@ def test_ctrl_c_stops_a_refresh(stop: BaseException, code: int, args: list[str])
     assert fetched == []
     output = strip_ansi(result.output)
     assert f"{MARKS.fail} K  interrupted" in output
-    assert "refresh" not in output
+    if args == ["refresh"]:
+        assert f"{MARKS.fail} refresh  2 interrupted, nothing saved" in output
+    else:
+        assert "refresh" not in output
 
 
 @pytest.mark.parametrize(
