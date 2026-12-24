@@ -15,7 +15,9 @@ from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bakelib.bakebooks.secret.secret import SecretUtils
 from bakelib.refreshable_cache import FetchFn, NullFetchFn, SecretError, UserInputFetchFn
+from bakelib.refreshable_cache.fnox import DeclaredFnoxFetchFn
 from bakelib.refreshable_cache.utils import _read_some
+from tests.utils.fake_fnox import FakeFnox
 
 if sys.platform == "win32":
     pytest.skip("no pty on Windows", allow_module_level=True)
@@ -37,6 +39,14 @@ class _Typed(SecretUtils):
 class _Asked(SecretUtils):
     def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
         return (UserInputFetchFn(KEY, label="demo token"),)
+
+
+class _AskedSeed(SecretUtils):
+    def _ask_for_the_seed(self) -> dict[str, str | None]:
+        return {KEY: UserInputFetchFn(KEY)()}
+
+    def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
+        return tuple(DeclaredFnoxFetchFn(key, self._ask_for_the_seed) for key in ("ONE", "TWO"))
 
 
 class Terminal:
@@ -262,6 +272,13 @@ def test_get_asks_on_the_terminal_and_gives_a_command_substitution_only_the_valu
     assert b"Paste your demo token" in terminal.screen
 
 
+@pytest.fixture
+def fake_fnox(monkeypatch: pytest.MonkeyPatch) -> FakeFnox:
+    fake = FakeFnox()
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake)
+    return fake
+
+
 def _press_ctrl_c(_fd: int) -> bytes:
     raise KeyboardInterrupt
 
@@ -305,15 +322,69 @@ def test_only_ctrl_c_at_the_prompt_is_called_an_interrupt(
     assert len(rows) == is_interrupted
 
 
+@pytest.mark.usefixtures("fake_fnox")
+@pytest.mark.parametrize(
+    ("read", "code"),
+    [(_press_ctrl_c, 130), (lambda _fd: b"\x04", 1), (_lose_the_terminal, 1)],
+    ids=["ctrl-c", "ctrl-d", "terminal-gone"],
+)
+def test_a_stopped_set_keeps_the_old_value_and_only_ctrl_c_exits_130(
+    terminal: Terminal,
+    monkeypatch: pytest.MonkeyPatch,
+    read: Callable[[int], bytes],
+    code: int,
+) -> None:
+    bakebook = _Typed()
+    bakebook.vault().set(KEY, "kept-old")
+    monkeypatch.setattr("bakelib.refreshable_cache.utils._read_some", read)
+    terminal.answer()
+
+    assert _set(bakebook, terminal) == code
+
+    _assert_nothing_escaped(terminal)
+    assert "saved" not in strip_ansi(terminal.screen.decode())
+    is_kept = bakebook.get_secret(KEY) == "kept-old"
+    assert is_kept
+
+
+@pytest.mark.parametrize(
+    ("args", "interrupted"),
+    [
+        (("get", "ONE"), ["ONE"]),
+        (("refresh", "ONE"), ["ONE"]),
+        (("refresh",), ["ONE", "TWO"]),
+    ],
+    ids=["get", "refresh-one", "refresh-all"],
+)
+def test_ctrl_c_at_a_seed_prompt_exits_130_with_one_row_for_each_key(
+    terminal: Terminal,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_fnox: FakeFnox,
+    args: tuple[str, ...],
+    interrupted: list[str],
+) -> None:
+    monkeypatch.delenv(KEY, raising=False)
+    monkeypatch.setattr("bakelib.refreshable_cache.utils._read_some", _press_ctrl_c)
+    terminal.answer()
+
+    with _attached(terminal), pytest.raises(SystemExit) as stopped:
+        _AskedSeed()._app(["secret", *args], obj=context().obj)
+
+    terminal.stop()
+    assert stopped.value.code == 130
+    assert not any("get" in call for call in fake_fnox.calls)
+    shown = strip_ansi(terminal.screen.decode())
+    assert re.findall(rf"{MARKS.fail} (\w+)  interrupted", shown) == interrupted
+
+
 ASK_ON_A_CONTROLLING_TERMINAL = """
 import fcntl, sys, termios
-import typer
 from bakelib.refreshable_cache.utils import ask_hidden
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 before = termios.tcgetattr(0)
 try:
     ask_hidden("DEMO_TOKEN", "Value of DEMO_TOKEN")
-except typer.Abort:
+except KeyboardInterrupt:
     sys.exit(7 if termios.tcgetattr(0) == before else 8)
 """
 

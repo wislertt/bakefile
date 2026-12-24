@@ -1,0 +1,2 @@
+- **Navigation**: Typer's `CliRunner` replaces the hidden prompt with one that reads the runner's input, so a fake `getpass.getpass` never runs under it. `tests/README.md` does not say so. A test of a secret prompt uses the `Terminal` helper in `tests/unit/bakelib/bakebooks/secret/test_secret_prompt.py`.
+- **Read**: `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`, `.agents/skills/verify-bakefile/SKILL.md`

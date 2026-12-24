@@ -940,11 +940,6 @@ class SecretUtils(Bakebook):
         cache._while_fetching = wait
         try:
             yield
-        except Abort as e:
-            # a prompt raises Abort for Ctrl-C and for the end of input
-            if isinstance(e.__context__, KeyboardInterrupt):
-                raise KeyboardInterrupt from None
-            raise
         finally:
             cache._while_fetching = nullcontext
 
