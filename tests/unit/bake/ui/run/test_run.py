@@ -2454,6 +2454,32 @@ class TestIgnoredSigint:
         with pytest.raises(ProcessLookupError):
             os.kill(int(pid.read_text()), 0)
 
+    def test_sigterm_during_the_spawn_ends_the_command(
+        self, start: Callable[[list[str]], object], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        spawned: list[subprocess.Popen[Any]] = []
+        popen = subprocess.Popen
+
+        def spawn(*args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
+            spawned.append(popen(*args, **kwargs))
+            signal.raise_signal(signal.SIGTERM)
+            return spawned[0]
+
+        monkeypatch.setattr(main.subprocess, "Popen", spawn)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+        try:
+            with pytest.raises(SystemExit) as raised, sigterm_interrupts():
+                start(["sleep", "20"])
+        finally:
+            [proc] = spawned
+            returncode = proc.returncode
+            proc.kill()
+            proc.wait()
+
+        assert raised.value.code == 143
+        assert returncode == -signal.SIGTERM
+
 
 def _signal_held_then_raise(error: Exception) -> None:
     signal.raise_signal(signal.SIGINT)

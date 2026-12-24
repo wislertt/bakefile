@@ -985,17 +985,18 @@ def _run_interactive(
 ) -> subprocess.CompletedProcess[None]:
     env = _prepare_subprocess_env(env, color=color)
     # no new session: the command keeps bake's controlling terminal, so /dev/tty prompts work
-    with _sigint_deferred() as interrupted:
+    with _sigint_guard() as once, _sigint_deferred() as interrupted:
         with _subprocess_create_lock:
             proc = subprocess.Popen(cmd, cwd=cwd, shell=shell, env=env, **kwargs)
         try:
+            once.release()
             _wait_proc(proc, timeout)
         except subprocess.TimeoutExpired:
             # killpg would hit bake's own process group
             proc.kill()
             proc.wait()
             raise
-        except SigtermInterrupt:
+        except KeyboardInterrupt:
             proc.terminate()
             try:
                 proc.wait(timeout=5)
