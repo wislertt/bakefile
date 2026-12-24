@@ -1,10 +1,29 @@
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
 
 from _bake_launcher.inline import read_inline
+from bake.cli.bakefile.find_python import find_python
 from bake.ui import run_uv
 from bake.utils.constants import CMD_BAKEFILE, DEFAULT_FILE_NAME
 from tests.conftest import RunCli
-from tests.utils.cli import get_error_label
+from tests.utils.cli import get_error_label, record_terminal
+
+
+def test_a_script_reads_the_path_as_given(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GitHub Actions gets a coloured console though stdout is a pipe
+    _shown, terminal = record_terminal(coloured=True)
+    monkeypatch.setattr("bake.ui.console.out", terminal)
+    monkeypatch.setattr(
+        "bake.cli.bakefile.find_python.find_python_path", lambda _: Path("/work/##[x]/python")
+    )
+    ctx: Any = SimpleNamespace(obj=SimpleNamespace(bakefile_path=None))
+    find_python(ctx)
+    assert capsys.readouterr().out == "/work/##[x]/python\n"
 
 
 def test_find_python_cli_error_no_bakefile(

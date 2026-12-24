@@ -29,21 +29,20 @@ Preconditions:
 - **Upload stub.** Put `RootDeployEventsSpace` and `UnitDeployEventsSpace` back in `MyBakebook`'s bases where they were, add `Step` and `Steps` to its `from bake import` line, and add these overrides to the class. The `# noqa: ARG002` keeps leetcode-py's ruff from failing the unused arguments. The check-deploy stub passes only 9.0.1, so 9.0.0's check still asks pypi.org and fails. Keep `dist/` empty and never run `bake build` or `bake bd`. With no wheel, an unstubbed upload stops before `uv publish`.
 
     ```python
-    def _upload_dist(self, registry: str, token: str | None, *, check: bool) -> None:  # noqa: ARG002
-        console.echo("STUB upload")
+    class MyBakebook(...):
+        def _upload_dist(self, registry: str, token: str | None, *, check: bool) -> None:  # noqa: ARG002
+            console.echo("STUB upload")
 
+        def _wait_for_registry(self, registry: str, version: str | None) -> None:  # noqa: ARG002
+            console.echo("STUB wait")
 
-    def _wait_for_registry(self, registry: str, version: str | None) -> None:  # noqa: ARG002
-        console.echo("STUB wait")
-
-
-    def _get_check_deploy_steps(
-        self, version: str, *, registry: str | None = None, **options: object
-    ) -> Steps[Step]:
-        steps = super()._get_check_deploy_steps(version, registry=registry, **options)
-        if version != "9.0.1":
-            return steps
-        return steps.replace("registry-has-version", run=lambda: console.echo("STUB check"))
+        def _get_check_deploy_steps(
+            self, version: str, *, registry: str | None = None, **options: object
+        ) -> Steps[Step]:
+            steps = super()._get_check_deploy_steps(version, registry=registry, **options)
+            if version != "9.0.1":
+                return steps
+            return steps.replace("registry-has-version", run=lambda: console.echo("STUB check"))
     ```
 
 - **Fake CI.** Write `$RUN/gh-fake.sh` with these exports: `GITHUB_ACTIONS=true`, `GITHUB_REPOSITORY=wislertt/leetcode-py`, `GITHUB_REF=refs/heads/main`, `GITHUB_EVENT_NAME=push`, `GITHUB_RUN_ATTEMPT=1`, `GITHUB_SERVER_URL=https://github.com`, `UV_PUBLISH_URL=http://127.0.0.1:9/`, and `unset GITHUB_TOKEN GH_TOKEN UV_PUBLISH_TOKEN GITHUB_STEP_SUMMARY`. Run each command that needs CI in a subshell that sources it, such as `( . "$RUN/gh-fake.sh"; GITHUB_RUN_ID=101 bake deploy --registry pypi --version 9.0.0 )`, so the exports end with that command. Set `GITHUB_RUN_ID` per run on the command line.

@@ -10,7 +10,8 @@ from typing import Any
 SIGTERM_EXIT_CODE = 128 + signal.SIGTERM
 
 
-class SigtermInterrupt(KeyboardInterrupt):
+# a KeyboardInterrupt so that every Ctrl-C cleanup also runs on SIGTERM
+class SigtermInterrupt(KeyboardInterrupt):  # NOSONAR
     pass
 
 
