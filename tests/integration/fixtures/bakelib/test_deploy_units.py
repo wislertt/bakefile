@@ -54,8 +54,8 @@ def test_foreach_check_deploy_units_fails_only_the_sub_bakebook_naming_its_own_u
     output = strip_ansi(" ".join(((result.stdout or "") + (result.stderr or "")).split()))
 
     assert result.returncode == 1
-    assert "The root bakebook declares this bakebook's Deploy units: services/api" in output
+    assert "✓ services/api declared by the root bakebook" in output
     assert (
-        "Deploy unit 'web' is not declared by the root bakebook, which check-regressed-in reads "
+        "web not declared by the root bakebook, which check-regressed-in reads "
         "(it declares: services/web)"
     ) in output
