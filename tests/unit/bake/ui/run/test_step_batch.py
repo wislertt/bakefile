@@ -14,6 +14,7 @@ from bake.ui import console, run
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
 from bake.ui.run.batch import CliTask, ParallelCliTaskRunner
+from bake.ui.run.main import run_relayed
 from bake.ui.run.step import Window, current_step
 from bake.ui.run.step_batch import StepBatch
 
@@ -311,6 +312,30 @@ class TestStepBatch:
                 time.sleep(0.05)
             raise KeyboardInterrupt
         outermost.join(timeout=30)
+
+        assert running.exists()
+        assert len(exit_codes) == 1
+        assert exit_codes[0] != 0
+
+    @pytest.mark.usefixtures("err")
+    def test_ctrl_c_kills_a_relayed_command_in_a_parallel_step(self, tmp_path: Path) -> None:
+        running = tmp_path / "running"
+        script = f"import pathlib, time; pathlib.Path({str(running)!r}).touch(); time.sleep(10)"
+        exit_codes: list[int] = []
+
+        def in_step(batch: StepBatch) -> None:
+            with batch.step("row"):
+                command = [sys.executable, "-c", script]
+                exit_codes.append(run_relayed(command, on_first_output=lambda: None))
+
+        with pytest.raises(KeyboardInterrupt), StepBatch(["row"], collapse=True) as batch:
+            worker = threading.Thread(target=in_step, args=(batch,))
+            worker.start()
+            deadline = time.monotonic() + 30
+            while not running.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            raise KeyboardInterrupt
+        worker.join(timeout=30)
 
         assert running.exists()
         assert len(exit_codes) == 1

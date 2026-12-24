@@ -1317,6 +1317,7 @@ def _run_with_split(
         on_first_output=on_first_output,
         **kwargs,
     )
+    _register_with_step(setup.proc)
 
     # Slaves stay open until the capture is drained (PTYCaptureHold); closing
     # them lets macOS start the ~0.65s unread-data decay. The list makes the
