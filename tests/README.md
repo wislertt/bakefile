@@ -71,8 +71,8 @@ Pick the suite by what the test runs for real, not by the area it covers:
 ```python
 # Unit test with mocked subprocess
 def test_reinvoke_with_detected_python(subprocess_mock, monkeypatch):
-    # Mock subprocess.run to prevent real execution
-    monkeypatch.setattr("subprocess.run", fake_run)
+    # Mock subprocess.Popen to prevent real execution
+    monkeypatch.setattr("subprocess.Popen", fake_popen)
     _reinvoke_with_detected_python(Path("bakefile.py"))
     assert len(subprocess_mock) == 1
 ```
