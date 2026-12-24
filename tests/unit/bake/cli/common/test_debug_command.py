@@ -6,6 +6,7 @@ from bake._typer_compat import ClickException, MarkupMode
 from bake.cli.common.debug_command import DebugCommandError, DebugCommandGroup
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
+from bake.utils.settings import bake_settings
 
 COMMAND = (
     'DEMO_SEED="$(env -u OTHER_SEED bake secret get DEMO_SEED)" '
@@ -70,6 +71,17 @@ def test_a_command_that_github_would_run_is_marked_as_outside_text(
     *_, command = _fail(_error("::error::pwned"), monkeypatch)
 
     assert command == f"{MARKS.gutter} ::error::pwned"
+
+
+def test_the_panel_cannot_act_as_a_github_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    error = DebugCommandError(f"##[error]pwned\n{COMMAND}")
+    error.debug_commands = (COMMAND,)
+
+    shown = "\n".join(_fail(error, monkeypatch))
+
+    assert "## [error]pwned" in shown
+    assert "##[" not in shown
 
 
 def test_each_command_is_one_line_below_the_panel(

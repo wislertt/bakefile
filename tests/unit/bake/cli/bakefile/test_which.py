@@ -124,6 +124,24 @@ def test_print_which_no_bakefile(
     assert "Reinvokes under a different Python" not in out
 
 
+def test_a_script_reads_the_paths_as_given(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(which_mod, "detect_target_python", _detect("unified"))
+    monkeypatch.setattr(which_mod.sys, "executable", "/work/##[x]/python")
+    _print_which(Path("bakefile.py"))
+    assert " from /work/##[x]/python (python " in capsys.readouterr().out
+
+
+def test_a_terminal_gets_the_paths_styled(monkeypatch: pytest.MonkeyPatch) -> None:
+    shown, terminal = record_terminal(coloured=True)
+    monkeypatch.setattr("bake.ui.console.out", terminal)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    monkeypatch.setattr(which_mod, "detect_target_python", _detect("unified"))
+    _print_which(Path("bakefile.py"))
+    assert "\x1b[1m" in shown.getvalue()
+
+
 def test_print_which_no_project_python(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

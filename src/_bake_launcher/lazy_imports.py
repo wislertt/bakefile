@@ -86,12 +86,19 @@ def enable() -> None:
             sys.set_lazy_imports("all")
 
 
+def defuse_commands(text: str) -> str:
+    import re
+
+    # as bake.ui.look.defuse_commands does: bake itself may be what failed to load
+    text = re.sub(r"(?m)(^|\r)(?=[^\S\r\n]*::.*?::)", r"\1| ", text)
+    return text.replace("##[", "## [")
+
+
 def _guard_traceback() -> None:
     if os.environ.get("GITHUB_ACTIONS") != "true":
         return
     import contextlib
     import io
-    import re
     import types
 
     hook = sys.excepthook
@@ -101,9 +108,7 @@ def _guard_traceback() -> None:
     ) -> None:
         with contextlib.redirect_stderr(io.StringIO()) as held:
             hook(kind, error, trace)
-        # as bake.ui.look.defuse_commands does: bake itself may be what failed to load
-        said = re.sub(r"(?m)(^|\r)(?=[^\S\r\n]*::.*?::)", r"\1| ", held.getvalue())
-        sys.stderr.write(said.replace("##[", "## ["))
+        sys.stderr.write(defuse_commands(held.getvalue()))
 
     sys.excepthook = guarded
 

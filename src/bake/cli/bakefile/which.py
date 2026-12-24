@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
+import typer
 from rich.text import Text
 
 from bake.cli.common.context import Context
@@ -250,7 +251,10 @@ def _emit(parts: list[Text | str]) -> None:
         if len(acc):
             acc.append("\n")
         acc.append(part)
-    echo_line(acc)
+    if sys.stdout.isatty():
+        echo_line(acc)
+    else:
+        typer.echo(acc.plain)
 
 
 def _print_which(bakefile_path: Path | None) -> None:
