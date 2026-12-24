@@ -85,20 +85,20 @@ Preconditions:
     ANSWER="  " try 1 bake setup-fnox
     ANSWER=$BAD_TOKEN try 1 bake setup-fnox
     same rejected-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$TOKEN"
-    try 1 bake secret get DEFAULTED_KEY
+    WANT="fnox warned, so bake cannot tell the value" try 1 bake secret get DEFAULTED_KEY
     ANSWER=$NEW_TOKEN try 0 bake setup-fnox
     same replaced "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"
     touch "$RUN/secrets/stand-in/offline"
     try 0 bake setup-fnox
     FNOX_BWS_ACCESS_TOKEN=$TOKEN try 0 bake setup-fnox
     same untested-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"
-    WANT="the provider's command failed" try 1 bake secret get DEFAULTED_KEY
+    WANT="fnox warned, so bake cannot tell the value" try 1 bake secret get DEFAULTED_KEY
     rm "$RUN/secrets/stand-in/offline"
     FNOX_BWS_ACCESS_TOKEN=$BAD_TOKEN try 1 bake setup-fnox
     same exported-bad-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"
     ```
 
-    The good seed reads `tested, saved`, then `tested, kept` with no prompt. Offline reads `kept, not tested`, and for the exported one `kept the saved one`. Neither `get DEFAULTED_KEY` prints `the-fallback`.
+    The good seed reads `tested, saved`, then `tested, kept` with no prompt. Offline reads `kept, not tested`, and for the exported one `kept the saved one`. Neither `get DEFAULTED_KEY` prints `the-fallback`: fnox exits `0` with the default and a warning, so bake refuses the value.
 
 - **fnox store**, in `fnox/`, after the step above:
 
