@@ -49,11 +49,11 @@ def lint(
     """
     bakefile_path = ctx.obj.bakefile_path
     if bakefile_path is None or not bakefile_path.exists():
-        console.error("Bakefile not found. Run 'bakefile init' first.")
+        console.error("Bakefile not found. Run `bakefile init` first.")
         raise typer.Exit(code=1)
 
     if not any([ruff_format, ruff_check, ty_check]):
-        console.warning("All linters disabled. Nothing to do.")
+        console.skip("All linters disabled. Nothing to run.")
         raise typer.Exit(code=0)
 
     dry_run = ctx.obj.dry_run

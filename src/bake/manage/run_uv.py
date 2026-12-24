@@ -3,6 +3,7 @@ from pathlib import Path
 
 from bake.manage.find_python import find_python_path, is_standalone_bakefile
 from bake.ui import console, style
+from bake.ui.rows import echo_line
 from bake.ui.run import StrOrNoneCompletedProcess, run, run_uv
 from bake.utils import BakebookError
 from bake.utils.exceptions import PythonNotFoundError
@@ -63,9 +64,10 @@ def run_uv_pip(
 
     is_standalone = is_standalone_bakefile(bakefile_path)
     if not is_standalone:
-        console.warning(
-            "No PEP 723 inline metadata found. Using project-level Python.\n"
-            f"For project-level dependencies, consider using {style.code('uv pip')} directly.\n"
+        console.warning("No PEP 723 inline metadata found. Using project-level Python.")
+        echo_line(
+            f"For project-level dependencies, consider using {style.code('uv pip')} directly.",
+            stderr=True,
         )
 
     python_path = find_python_path(bakefile_path)
@@ -74,7 +76,7 @@ def run_uv_pip(
         [str(python_path), "--version"], capture_output=True, stream=False, echo=False
     )
     version = version_result.stdout.strip() or version_result.stderr.strip()
-    console.err.print(f"Using {version}\n")
+    console.info(f"Using {version}", markup=False)
 
     logger.debug(f"Running uv pip with cmd: {cmd}")
     return run_uv(

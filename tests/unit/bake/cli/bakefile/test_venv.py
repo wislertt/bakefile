@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from bake.ui import run_uv
+from bake.ui.look import MARKS
 from bake.utils.constants import CMD_BAKEFILE, DEFAULT_FILE_NAME
 from bake.utils.exceptions import PythonNotFoundError
 from tests.conftest import RunCli
@@ -22,7 +23,7 @@ def test_venv_creates_symlink_for_pep723(
     venv_path = empty_project_folder / ".venv"
     assert result.exit_code == 0
     assert venv_path.is_symlink()
-    assert "Linked .venv ->" in result.err
+    assert f"{MARKS.ok} .venv  linked to " in result.err
 
 
 def test_venv_fails_when_venv_directory_exists(
@@ -85,7 +86,7 @@ def test_venv_force_overwrites_symlink(
 
     assert result.exit_code == 0
     assert venv_path.is_symlink()
-    assert "Linked .venv ->" in result.err
+    assert f"{MARKS.ok} .venv  linked to " in result.err
 
 
 def test_venv_force_does_not_remove_real_directory(
@@ -119,7 +120,7 @@ def test_venv_runs_sync_for_pyproject(
     venv_path = uv_project_folder_without_dep / ".venv"
     assert result.exit_code == 0
     assert venv_path.exists()
-    assert ".venv created at" in result.err
+    assert f"{MARKS.ok} .venv  ready at {venv_path}" in result.err
 
 
 def test_venv_fails_when_no_bakefile(

@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from bake.ui.look import MARKS
 from bake.utils.constants import CMD_BAKE
 from tests.utils.cli import RunCli
 
@@ -52,13 +53,29 @@ class TestBakebookConstructorRaises:
         assert "boom" in captured.err
         assert "not found" not in captured.err
 
-    def test_shows_one_line_without_traceback_by_default(
+    def test_shows_the_message_without_traceback_by_default(
         self, raising_bakebook_dir: Path, run_cli: RunCli
     ) -> None:
         captured = run_cli(command=CMD_BAKE, dir_path=raising_bakebook_dir, args=["hello"])
 
-        assert "ValueError: boom" in captured.err
+        failure = f"{MARKS.fail} ValueError  the bakebook did not load\n  {MARKS.gutter} boom\n"
+        assert failure in captured.err
         assert "Traceback" not in captured.err
+
+    def test_every_line_of_the_message_is_marked_as_outside_text(
+        self, tmp_path: Path, run_cli: RunCli
+    ) -> None:
+        (tmp_path / "bakefile.py").write_text(
+            'raise ValueError("first [bold]line[/bold]\\n::error::second")\n'
+        )
+        captured = run_cli(command=CMD_BAKE, dir_path=tmp_path, args=["hello"])
+
+        assert captured.exit_code == 1
+        assert captured.err.splitlines()[:3] == [
+            f"{MARKS.fail} ValueError  the bakebook did not load",
+            f"  {MARKS.gutter} first [bold]line[/bold]",
+            f"  {MARKS.gutter} ::error::second",
+        ]
 
     def test_shows_traceback_when_verbose(
         self, raising_bakebook_dir: Path, run_cli: RunCli

@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 def run(ctx: Context) -> None:
     """
-    This runs `[bold cyan]python <args>[/bold cyan]` using bakefile's Python environment.
+    This runs `[bold]python <args>[/bold]` using bakefile's Python environment.
 
     Execute commands using the bakefile's Python environment.
 

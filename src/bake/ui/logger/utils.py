@@ -146,9 +146,9 @@ class PrettyLogFormatter:
         return (
             "<green>{time:YYYY-MM-DD HH:mm:ss.SSS Z}</green> | "
             "<level>{level: <8}</level> | "
-            "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - "
+            "<dim>{name}:{function}:{line}</dim> - "
             "<level>{message}</level> - "
-            "<cyan>{extra_json}</cyan> - "
+            "<dim>{extra_json}</dim> - "
             "<light-black>{default_extra_json}</light-black>\n"
         ) + ("\n{exception}\n\n" if record["exception"] else "")
 

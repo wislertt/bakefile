@@ -5,6 +5,7 @@ import pytest
 import typer
 
 from bake import Bakebook
+from bake.ui.look import MARKS
 from bake.utils.constants import (
     CMD_BAKEFILE,
     CMD_INIT,
@@ -24,22 +25,22 @@ from tests.utils.cli import get_error_label
             [],
             DEFAULT_FILE_NAME,
             DEFAULT_BAKEBOOK_NAME,
-            "Successfully created bakefile",
+            "created at",
         ),
-        (["-b", "my_tasks"], [], DEFAULT_FILE_NAME, "my_tasks", "Successfully created bakefile"),
+        (["-b", "my_tasks"], [], DEFAULT_FILE_NAME, "my_tasks", "created at"),
         (
             ["-f", "MyBakefile.py"],
             [],
             "MyBakefile.py",
             DEFAULT_BAKEBOOK_NAME,
-            "Successfully created bakefile",
+            "created at",
         ),
         (
             [],
             ["--inline"],
             DEFAULT_FILE_NAME,
             DEFAULT_BAKEBOOK_NAME,
-            "Successfully created bakefile with PEP 723 metadata",
+            "created with PEP 723 metadata at",
         ),
     ],
 )
@@ -57,9 +58,10 @@ def test_init_creates_bakefile(
     )
 
     assert captured.exit_code == 0
-    assert expected_success_message in captured.err
-
     bakefile = tmp_path / expected_file
+    row = f"{MARKS.ok} {expected_file}  {expected_success_message} {bakefile}"
+    assert row in captured.err.splitlines()
+
     assert bakefile.exists()
 
     content = bakefile.read_text()

@@ -2,6 +2,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from _bake_launcher.inline import read_inline
+from bake.ui.look import MARKS
 from bake.utils.constants import CMD_ADD_INLINE, CMD_BAKEFILE, DEFAULT_FILE_NAME
 from bake.utils.exceptions import BakebookError
 from tests.conftest import RunCli
@@ -23,7 +24,8 @@ def test_add_inline_cli(
     )
 
     assert result.exit_code == 0
-    assert "Successfully added PEP 723 inline metadata" in result.err
+    row = f"{MARKS.ok} {DEFAULT_FILE_NAME}  PEP 723 metadata added to {bakefile_path}"
+    assert row in result.err.splitlines()
 
     metadata = read_inline(bakefile_path)
     assert metadata is not None
