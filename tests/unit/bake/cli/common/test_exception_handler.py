@@ -1,5 +1,6 @@
 import errno
 import importlib
+import os
 import signal
 import sys
 import threading
@@ -210,6 +211,31 @@ class TestSigterm:
             raise KeyboardInterrupt
 
         assert exc_info.value.code == 130
+
+    @pytest.mark.parametrize("current", [signal.SIG_IGN, None], ids=["ignored", "not python's"])
+    def test_a_sigterm_bake_must_not_touch_keeps_its_handler(
+        self, current: signal.Handlers | None
+    ) -> None:
+        with (
+            patch("bake.utils._sigterm.signal.getsignal", return_value=current),
+            patch("bake.utils._sigterm.signal.signal") as install,
+            sigterm_interrupts(),
+        ):
+            pass
+
+        install.assert_not_called()
+
+    def test_a_forked_child_gets_the_handler_from_before_bake(self) -> None:
+        received: list[int] = []
+        before = signal.signal(signal.SIGTERM, lambda signum, _frame: received.append(signum))
+        try:
+            with sigterm_interrupts(), patch("os.getpid", return_value=os.getpid() + 1):
+                signal.raise_signal(signal.SIGTERM)
+                signal.raise_signal(signal.SIGTERM)
+        finally:
+            signal.signal(signal.SIGTERM, before)
+
+        assert received == [signal.SIGTERM, signal.SIGTERM]
 
     def test_off_the_main_thread_no_handler_is_installed(self) -> None:
         before = signal.getsignal(signal.SIGTERM)

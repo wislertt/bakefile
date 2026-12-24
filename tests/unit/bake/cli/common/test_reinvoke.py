@@ -210,6 +210,15 @@ def test_ctrl_c_exits_with_the_code_of_the_child(child_code: int, exit_code: int
     assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
 
 
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize("child_code", [-15, 143, 0])
+def test_ctrl_c_before_the_child_started_stops_it_and_exits_130(child_code: int) -> None:
+    child = FakeChild(child_code)
+
+    assert _reinvoke_exit_code(child, signal_before_start=signal.SIGINT) == 130
+    assert child.terminate_calls == 1
+
+
 @pytest.mark.usefixtures("default_sigterm")
 def test_sigterm_is_forwarded_once_and_exits_143() -> None:
     child = FakeChild(0, [signal.SIGTERM, signal.SIGTERM])

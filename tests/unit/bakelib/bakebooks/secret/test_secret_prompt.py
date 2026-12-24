@@ -13,10 +13,11 @@ import pytest
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
+from bake.utils._sigterm import SigtermInterrupt
 from bakelib.bakebooks.secret.secret import SecretUtils
 from bakelib.refreshable_cache import FetchFn, NullFetchFn, SecretError, UserInputFetchFn
 from bakelib.refreshable_cache.fnox import DeclaredFnoxFetchFn
-from bakelib.refreshable_cache.utils import _read_some
+from bakelib.refreshable_cache.utils import _read_some, ask_hidden
 from tests.utils.fake_fnox import FakeFnox
 
 if sys.platform == "win32":
@@ -405,6 +406,26 @@ def test_ctrl_c_gives_the_terminal_its_settings_back(terminal: Terminal) -> None
     terminal.stop()
     assert result.returncode == 7, terminal.screen
     assert b"fake" not in terminal.screen
+
+
+def test_sigterm_gives_the_terminal_its_settings_back(
+    terminal: Terminal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    echo_while_asking: list[int] = []
+
+    def _receive_sigterm(fd: int) -> bytes:
+        echo_while_asking.append(termios.tcgetattr(fd)[3] & termios.ECHO)
+        raise SigtermInterrupt
+
+    monkeypatch.setattr("bakelib.refreshable_cache.utils._read_some", _receive_sigterm)
+    terminal.answer()
+
+    with _attached(terminal), pytest.raises(SigtermInterrupt):
+        ask_hidden(KEY, f"Value of {KEY}")
+
+    terminal.stop()
+    assert echo_while_asking == [0]
+    assert termios.tcgetattr(terminal.program_end) == terminal.modes
 
 
 ASK_AS_A_SHELL_JOB = """

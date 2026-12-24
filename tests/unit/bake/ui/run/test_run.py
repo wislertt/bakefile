@@ -16,6 +16,7 @@ import sys
 import termios
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar, get_args
 from unittest import mock
@@ -2096,10 +2097,7 @@ class TestKeyboardInterrupt:
             with pytest.raises(KeyboardInterrupt):
                 run(["echo", "test"], stream=False, capture_output=True, echo=False)
 
-            # _kill_process_tree is called by _sigint_guard's signal handler,
-            # not by the except block (which expects the guard to have done it).
-            # With passthrough guard, only proc.wait is called.
-            mock_kill.assert_not_called()
+            mock_kill.assert_called_once_with(mock_proc)
             mock_proc.wait.assert_called_once()
 
 
@@ -2139,6 +2137,61 @@ class TestSigterm:
             run(["echo", "test"], stream=False, capture_output=True, echo=False)
 
         mock_kill.assert_called_once_with(mock_proc)
+
+    @pytest.mark.parametrize(
+        ("target", "start"),
+        [
+            pytest.param(
+                "_register_with_step",
+                lambda cmd: run(cmd, capture_output=True, echo=False),
+                id="split",
+            ),
+            pytest.param(
+                "_register_with_step",
+                lambda cmd: run(cmd, stream=False, capture_output=True, echo=False),
+                id="unsplit",
+            ),
+            pytest.param(
+                "_register_with_step",
+                lambda cmd: main._run_collapsed(cmd, False, None, True, on_line=lambda _: None),
+                id="collapsed",
+            ),
+            pytest.param(
+                "OutputSplitter.attach",
+                lambda cmd: main._setup_pty_stream(cmd, False, None, True),
+                id="pty readers",
+            ),
+            pytest.param(
+                "OutputSplitter.attach",
+                lambda cmd: main._setup_pipe_stream(cmd, False, None, True),
+                id="pipe readers",
+            ),
+        ],
+    )
+    def test_sigterm_right_after_the_spawn_kills_the_command(
+        self,
+        target: str,
+        start: Callable[[list[str]], object],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        spawned: list[subprocess.Popen[bytes]] = []
+
+        def _receive_sigterm(*args: subprocess.Popen[bytes]) -> None:
+            spawned.append(args[-1])
+            raise SigtermInterrupt
+
+        owner, _, name = target.rpartition(".")
+        monkeypatch.setattr(getattr(main, owner) if owner else main, name, _receive_sigterm)
+
+        with pytest.raises(SigtermInterrupt):
+            start(["sleep", "20"])
+
+        [proc] = spawned
+        try:
+            assert proc.returncode == -signal.SIGTERM
+        finally:
+            proc.kill()
+            proc.wait()
 
     def test_an_interactive_command_that_ignores_sigterm_is_killed(self) -> None:
         mock_proc = mock.Mock(spec=subprocess.Popen, pid=12345, returncode=None)

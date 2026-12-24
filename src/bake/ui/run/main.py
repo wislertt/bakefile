@@ -851,6 +851,16 @@ def _register_with_step(proc: subprocess.Popen) -> None:
         step.window.process_started(proc)
 
 
+@contextlib.contextmanager
+def _killed_on_interrupt(proc: subprocess.Popen) -> Generator[None]:
+    try:
+        yield
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        _kill_process_tree(proc)
+        proc.wait()
+        raise
+
+
 def _ignore_line(_line: str) -> None:
     pass  # redacted output must not reach the step's window or its failure record
 
@@ -870,6 +880,16 @@ def _run_collapsed(
 ) -> StrOrNoneCompletedProcess:
     encoding = _encoding or "utf-8"
     env = _prepare_subprocess_env(env, color=color, held=True)
+    chunks: tuple[bytearray, bytearray] = (bytearray(), bytearray())
+    readers: list[threading.Thread] = []
+
+    def _read(pipe: IO[bytes], chunk: bytearray) -> None:
+        # a pipe closed under the reader after a kill ends the loop
+        with contextlib.suppress(OSError, ValueError):
+            for raw in pipe:
+                chunk.extend(raw)
+                on_line(raw.decode(encoding, errors="replace").rstrip("\n").removesuffix("\r"))
+
     with _subprocess_create_lock:
         proc = subprocess.Popen(
             cmd,
@@ -881,37 +901,23 @@ def _run_collapsed(
             start_new_session=True,
             **kwargs,
         )
-    _register_with_step(proc)
-    chunks: tuple[bytearray, bytearray] = (bytearray(), bytearray())
-
-    def _read(pipe: IO[bytes], chunk: bytearray) -> None:
-        # a pipe closed under the reader after a kill ends the loop
-        with contextlib.suppress(OSError, ValueError):
-            for raw in pipe:
-                chunk.extend(raw)
-                on_line(raw.decode(encoding, errors="replace").rstrip("\n").removesuffix("\r"))
-
     assert proc.stdout is not None and proc.stderr is not None
-    readers = [
-        threading.Thread(target=_read, args=(pipe, chunk), daemon=True)
-        for pipe, chunk in zip((proc.stdout, proc.stderr), chunks, strict=True)
-    ]
-    for reader in readers:
-        reader.start()
-    with _sigint_guard(proc):
-        try:
-            _wait_proc(proc, timeout)
-            for reader in readers:
-                _join(reader)
-        except (subprocess.TimeoutExpired, KeyboardInterrupt):
-            _kill_process_tree(proc)
-            proc.wait()
-            raise
-        finally:
-            for reader in readers:
-                reader.join(timeout=1)
-            proc.stdout.close()
-            proc.stderr.close()
+    try:
+        with _killed_on_interrupt(proc):
+            _register_with_step(proc)
+            for pipe, chunk in zip((proc.stdout, proc.stderr), chunks, strict=True):
+                reader = threading.Thread(target=_read, args=(pipe, chunk), daemon=True)
+                reader.start()
+                readers.append(reader)
+            with _sigint_guard(proc):
+                _wait_proc(proc, timeout)
+                for reader in readers:
+                    _join(reader)
+    finally:
+        for reader in readers:
+            reader.join(timeout=1)
+        proc.stdout.close()
+        proc.stderr.close()
 
     stdout, stderr = (bytes(c).decode(encoding, errors=decode_errors) for c in chunks)
     return subprocess.CompletedProcess(
@@ -1209,16 +1215,17 @@ def _setup_pty_stream(
 
     # Attach threads BEFORE releasing lock to ensure reader is ready
     # when fast-exiting processes complete
-    splitter = OutputSplitter(
-        stream=True,
-        capture=capture_output,
-        pty_fd=stdout_fd,
-        stderr_pty_fd=stderr_fd,
-        encoding=_encoding,
-        drain_timeout=drain_timeout,
-        on_first_output=on_first_output,
-    )
-    threads = splitter.attach(proc)
+    with _killed_on_interrupt(proc):
+        splitter = OutputSplitter(
+            stream=True,
+            capture=capture_output,
+            pty_fd=stdout_fd,
+            stderr_pty_fd=stderr_fd,
+            encoding=_encoding,
+            drain_timeout=drain_timeout,
+            on_first_output=on_first_output,
+        )
+        threads = splitter.attach(proc)
 
     return StreamSetup(
         proc=proc,
@@ -1259,13 +1266,14 @@ def _setup_pipe_stream(
         )
         # Attach threads BEFORE releasing lock to ensure reader is ready
         # when fast-exiting processes complete
-        splitter = OutputSplitter(
-            stream=True,
-            capture=capture_output,
-            encoding=_encoding,
-            on_first_output=on_first_output,
-        )
-        threads = splitter.attach(proc)
+        with _killed_on_interrupt(proc):
+            splitter = OutputSplitter(
+                stream=True,
+                capture=capture_output,
+                encoding=_encoding,
+                on_first_output=on_first_output,
+            )
+            threads = splitter.attach(proc)
 
     return StreamSetup(proc=proc, splitter=splitter, threads=threads)
 
@@ -1326,7 +1334,6 @@ def _run_with_split(
         on_first_output=on_first_output,
         **kwargs,
     )
-    _register_with_step(setup.proc)
 
     # Slaves stay open until the capture is drained (PTYCaptureHold); closing
     # them lets macOS start the ~0.65s unread-data decay. The list makes the
@@ -1338,8 +1345,9 @@ def _run_with_split(
             with contextlib.suppress(OSError):
                 os.close(slave_fds.pop())
 
-    with _sigint_guard(setup.proc), _sigwinch_forwarder(setup.master_fds, setup.proc):
-        try:
+    try:
+        _register_with_step(setup.proc)
+        with _sigint_guard(setup.proc), _sigwinch_forwarder(setup.master_fds, setup.proc):
             _wait_no_reap(setup.proc, timeout)
 
             # macOS discards unread PTY master data once the child is reaped,
@@ -1355,25 +1363,25 @@ def _run_with_split(
             setup.splitter.finalize(setup.threads)
 
             setup.proc.wait()
-        except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
-            _kill_process_tree(setup.proc)
-            setup.proc.wait()
-            _release_slave_fds()
-            setup.splitter.finalize(setup.threads)
-            if isinstance(exc, subprocess.TimeoutExpired):
-                # Parity with subprocess.run: attach the partial capture
-                partial = _process_stream_output(
-                    splitter=setup.splitter,
-                    proc=setup.proc,
-                    cmd=cmd,
-                    clean_output=use_pty and clean_capture_output,
-                    decode_errors=decode_errors,
-                )
-                exc.output = partial.stdout
-                exc.stderr = partial.stderr  # ty: ignore[invalid-assignment]
-            raise
-        finally:
-            _release_slave_fds()
+    except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+        _kill_process_tree(setup.proc)
+        setup.proc.wait()
+        _release_slave_fds()
+        setup.splitter.finalize(setup.threads)
+        if isinstance(exc, subprocess.TimeoutExpired):
+            # Parity with subprocess.run: attach the partial capture
+            partial = _process_stream_output(
+                splitter=setup.splitter,
+                proc=setup.proc,
+                cmd=cmd,
+                clean_output=use_pty and clean_capture_output,
+                decode_errors=decode_errors,
+            )
+            exc.output = partial.stdout
+            exc.stderr = partial.stderr  # ty: ignore[invalid-assignment]
+        raise
+    finally:
+        _release_slave_fds()
 
     return _process_stream_output(
         splitter=setup.splitter,
@@ -1550,26 +1558,13 @@ def _run_without_split(
             start_new_session=True,
             **kwargs,
         )
-    _register_with_step(proc)
-
-    with (
-        _sigint_guard(proc),
-        contextlib.nullcontext() if capture_output else _pipe_sigwinch_forwarder(proc),
-    ):
-        try:
+    with _killed_on_interrupt(proc):
+        _register_with_step(proc)
+        with (
+            _sigint_guard(proc),
+            contextlib.nullcontext() if capture_output else _pipe_sigwinch_forwarder(proc),
+        ):
             stdout_bytes, stderr_bytes = proc.communicate(input_bytes, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            _kill_process_tree(proc)
-            proc.wait()
-            raise
-        except SigtermInterrupt:
-            _kill_process_tree(proc)
-            proc.wait()
-            raise
-        except KeyboardInterrupt:
-            # SIGINT handler already called _kill_process_tree, just wait for proc.
-            proc.wait()
-            raise
 
     # Handle output based on capture_output and encoding
     if capture_output:
