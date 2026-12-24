@@ -251,6 +251,39 @@ def test_clean_removes_nothing_when_git_ignores_the_bakefile(
     assert f"git ignores {bakefile}" in strip_ansi(capsys.readouterr().out)
 
 
+@pytest.mark.parametrize(
+    ("stored", "typed"),
+    [("bakefile.py", "Bakefile.py"), ("caf\u00e9.py", "cafe\u0301.py")],
+    ids=["letter-case", "unicode-form"],
+)
+def test_clean_finds_an_ignored_bakefile_typed_in_another_form_of_its_name(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, stored: str, typed: str
+) -> None:
+    (repo / ".gitignore").write_text("w/*\n", encoding="utf-8")
+    _write(repo, f"w/{stored}", "w/main.py")
+    if not (repo / "w" / typed).exists():
+        pytest.skip("this file system tells the two names apart")
+    monkeypatch.chdir(repo / "w")
+
+    _clean(repo / "w", file_name=typed)
+
+    assert _files(repo) == {f"w/{stored}", "w/main.py"}
+
+
+def test_clean_keeps_the_source_beside_an_ignored_symlinked_bakefile(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / ".gitignore").write_text("w/*\n", encoding="utf-8")
+    _write(repo, "w/main.py")
+    _write(tmp_path, "shared.py")
+    (repo / "w/bakefile.py").symlink_to(tmp_path / "shared.py")
+    monkeypatch.chdir(repo / "w")
+
+    _clean(repo / "w")
+
+    assert _files(repo) == {"w/bakefile.py", "w/main.py"}
+
+
 def test_clean_finds_an_ignored_bakefile_through_a_symlinked_folder(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

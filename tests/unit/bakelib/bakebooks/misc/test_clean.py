@@ -547,11 +547,17 @@ class TestListGitCleanCandidates:
     def test_clean_with_an_ignored_bakefile_lists_nothing(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
+        bakefile = mock_ctx.obj.resolve_bakefile_path()
+        assert bakefile is not None
+        bakefile.touch()
+        (bakefile.parent / "main.py").touch()
         result = MagicMock(stdout="bakefile.py\n")
         with mock_ctx, patch.object(mock_ctx, "run", return_value=result) as run:
             assert list_git_clean_candidates(mock_ctx) == []
 
         run.assert_called_once()
+        asked = run.call_args.args[0]
+        assert asked[asked.index("--") + 1 :] == [str(bakefile.resolve())]
         assert "git ignores bakefile.py" in strip_ansi(capsys.readouterr().out)
 
 
