@@ -12,6 +12,7 @@ import typer
 from bake import Bakebook, Context, command, console
 from bake.ui.look import result_line, start_line
 from bake.ui.rows import echo_line
+from bake.ui.run.waiting import waiting
 from bakelib.utils.clean_excludes import CleanExcludesHook
 
 RUNNING_FILES_ARE_LOCKED = sys.platform == "win32"
@@ -47,7 +48,9 @@ def _should_remove_path(path: Path, dry_run: bool) -> None:
     if dry_run:
         echo_line(start_line(str(path), None, note="would remove"))
         return
-    _remove(path)
+    with waiting(str(path), start_row=False) as wait:
+        wait.shows_row = False
+        _remove(path)
     _echo_removed(path)
 
 

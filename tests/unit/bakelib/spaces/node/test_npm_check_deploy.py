@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import typer
 
 from bake import Context
 from bake.ui.logger import strip_ansi
@@ -121,6 +122,30 @@ def test_a_lookup_that_keeps_failing_fails_with_its_error_after_three_minutes(
     row = lines.index(f"✗ {MAIN}@1.2.3  lookup failed")
     assert lines[row + 1] == f"│ {error}"
     assert npm.slept == [15] * 12
+
+
+def test_the_rows_are_the_answer_on_stdout_and_the_rest_goes_to_stderr(
+    real_ctx: Context, npm: FakeRegistry, capsys: pytest.CaptureFixture[str]
+) -> None:
+    publish(npm, "1.2.3", [MAIN])
+    npm.failures[PLATFORMS[0]] = 2
+
+    with pytest.raises(typer.Exit):
+        registry.check_registry_has_packages(
+            real_ctx, "npm", PACKAGES, "1.2.3", retry=registry.Retry(15, 15)
+        )
+
+    captured = capsys.readouterr()
+    assert strip_ansi(captured.out).splitlines() == [
+        f"✗ {PLATFORMS[0]}@1.2.3  lookup failed",
+        "  │ connection reset",
+        f"✗ {PLATFORMS[1]}@1.2.3  missing",
+        f"✓ {MAIN}@1.2.3  present",
+    ]
+    assert strip_ansi(captured.err).splitlines() == [
+        "● Not on npm yet: 2 of 3 packages. Retrying in 15s.",
+        "✗ 2 of 3 packages are unconfirmed on npm at 1.2.3.",
+    ]
 
 
 def test_checks_the_semver_version_npm_publishes(real_ctx: Context, npm: FakeRegistry) -> None:

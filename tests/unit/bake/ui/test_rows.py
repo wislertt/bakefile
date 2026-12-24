@@ -6,7 +6,8 @@ from rich.text import Text
 from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS, RowStatus, result_line
-from bake.ui.rows import echo_details, echo_line, echo_total
+from bake.ui.rows import echo_details, echo_error, echo_line, echo_total
+from bake.utils.settings import bake_settings
 
 Capture = pytest.CaptureFixture[str]
 
@@ -118,3 +119,29 @@ def test_a_workflow_command_in_the_details_stays_dead_in_a_failed_folded_step(
     (shown,) = _shown_by_a_failed_step(colour_terminal, details=["::error::x"])
 
     assert strip_ansi(shown) == f"  {MARKS.gutter} {MARKS.gutter} ::error::x"
+
+
+@pytest.mark.parametrize(
+    ("cause", "shown"),
+    [
+        ("", "✗ it failed\n"),
+        ("[b]no[/b] :x:\n", "✗ it failed: [b]no[/b] :x:\n"),
+        ("one\ntwo", "✗ it failed: one\n  │ one\n  │ two\n"),
+    ],
+)
+def test_an_error_names_the_first_line_of_its_cause(
+    cause: str, shown: str, capsys: Capture
+) -> None:
+    echo_error("it failed", cause)
+
+    assert _err(capsys) == shown
+
+
+def test_a_github_annotation_holds_the_first_line_of_the_cause(
+    monkeypatch: pytest.MonkeyPatch, capsys: Capture
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+
+    echo_error("it failed", "50% of\nthe rest")
+
+    assert _err(capsys) == "::error::it failed: 50%25 of\n  │ 50% of\n  │ the rest\n"

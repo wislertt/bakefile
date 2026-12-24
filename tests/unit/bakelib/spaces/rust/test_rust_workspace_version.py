@@ -104,7 +104,7 @@ class TestCrateInheritingTheWorkspaceVersion:
 
         assert (inheriting / "rust" / "Cargo.toml").read_text() == _INHERITING_MEMBER_CARGO_TOML
         assert (inheriting / "Cargo.toml").read_text() == _WORKSPACE_CARGO_TOML
-        assert "Would set version 9.9.9 in Cargo.toml" in strip_ansi(capsys.readouterr().out)
+        assert "Would set version 9.9.9 in Cargo.toml" in strip_ansi(capsys.readouterr().err)
 
     def test_a_root_package_inherits_from_its_own_workspace(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -129,7 +129,7 @@ class TestCrateInheritingTheWorkspaceVersion:
             RustSpace().version("9.9.9")
 
         manifest = (inheriting / "Cargo.toml").resolve().as_posix()
-        assert f"Would set version 9.9.9 in {manifest}" in strip_ansi(capsys.readouterr().out)
+        assert f"Would set version 9.9.9 in {manifest}" in strip_ansi(capsys.readouterr().err)
 
 
 class TestNoVersion:

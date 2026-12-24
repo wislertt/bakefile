@@ -119,7 +119,9 @@ def test_a_lookup_that_keeps_failing_fails_with_its_last_error_after_three_minut
 
     assert result.exit_code == 1
     text = output(result)
-    assert text.count(f"Lookup of {package} 1.2.3 on {name} failed.") == 13
+    assert text.count(f"Lookup of {package} 1.2.3 on {name} failed. Retrying") == 12
+    said = f"✗ Lookup of {package} 1.2.3 on {name} failed: HTTP Error 503: Unavailable"
+    assert text.count(said) == 1
     assert f"is not on {name}" not in text
     assert fake_registry.slept == [15] * 12
 
@@ -135,7 +137,8 @@ def test_another_4xx_fails_after_one_lookup(
 
     assert result.exit_code == 1
     text = output(result)
-    assert text.count(f"✗ Lookup of demo 1.2.3 on pypi failed. │ HTTP Error {code}: Refused") == 1
+    assert text.count(f"✗ Lookup of demo 1.2.3 on pypi failed: HTTP Error {code}: Refused") == 1
+    assert "│ HTTP Error" not in text
     assert "Retrying" not in text
     assert fake_registry.slept == []
 

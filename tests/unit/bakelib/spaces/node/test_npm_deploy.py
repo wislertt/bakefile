@@ -476,7 +476,12 @@ def test_a_failed_lookup_fails_the_upload_instead_of_reading_as_absent(
 
     assert code == 1
     assert npm.attempts == []
+    assert (
+        f"::error::Looking up {PLATFORMS[0]}@1.2.3 on npm failed, so whether to upload it is "
+        "unknown: npm error code E503\n"
+    ) in output
     assert "│ npm error code E503" in output
+    assert "│ npm error 503 Service Unavailable" in output
 
 
 @pytest.mark.usefixtures("in_github_actions")

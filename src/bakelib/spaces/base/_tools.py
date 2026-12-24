@@ -170,7 +170,7 @@ class _ToolsSpace(_LintSpace):
         pass
 
     def _unsupported_platform(self) -> AbstractContextManager[None]:
-        console.info(f"Detected platform: {self.ctx.platform}", stderr=False)
+        console.info(f"Detected platform: {self.ctx.platform}")
         self.ctx.summary.warning(
             f"Platform {self.ctx.platform!r} is not officially supported, "
             "so the platform phase runs as a dry run."
@@ -268,7 +268,7 @@ class _ToolsSpace(_LintSpace):
                 )
                 continue
             if self.ctx.dry_run:
-                console.info(f"Would add {line} to {path}", stderr=False, **console.VERBATIM)
+                console.info(f"Would add {line} to {path}", **console.VERBATIM)
                 file.relock()
                 continue
             file.add_line_and_relock()

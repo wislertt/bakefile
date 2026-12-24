@@ -1015,7 +1015,7 @@ def test_an_unsupported_platform_runs_the_platform_phase_dry_inside_open_and_clo
     captured = capsys.readouterr()
     assert step_rows(captured.err) == ["✓ pre", "! open unsupported-platform", "✓ tools-a"]
     assert "close unsupported-platform" in strip_ansi(captured.err)
-    assert strip_ansi(captured.out).splitlines().count("● Detected platform: linux") == 1
+    assert strip_ansi(captured.err).splitlines().count("● Detected platform: linux") == 1
     warning, tally = real_ctx.summary.entries
     assert plain_text(warning) == (
         "Platform 'linux' is not officially supported, so the platform phase runs as a dry run."
@@ -1040,7 +1040,7 @@ def test_no_platform_rows_print_on_a_supported_platform_or_without_a_platform_st
         platform_space.update(**kwargs)
 
     captured = capsys.readouterr()
-    assert "Detected platform" not in captured.out
+    assert "Detected platform" not in captured.out + captured.err
     assert "unsupported-platform" not in strip_ansi(captured.err)
     assert [entry.severity for entry in real_ctx.summary.entries] == ["success"]
 

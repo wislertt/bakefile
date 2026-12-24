@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, ClassVar, Literal, get_args
 import typer
 
 from bake import console
-from bake.ui.rows import echo_details
+from bake.ui.rows import echo_error
 from bake.utils.settings import bake_settings
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.registry import Retry
@@ -146,12 +146,11 @@ class NpmPublisher(Publisher):
         stderr = (result.stderr or "").strip()
         if NOT_FOUND in stderr:
             return False
-        console.error(
+        echo_error(
             f"Looking up {name}@{version} on {self.registry} failed, so whether to upload it is "
-            "unknown.",
-            markup=False,
+            "unknown",
+            stderr or f"npm view exited {result.returncode}",
         )
-        echo_details([stderr or f"npm view exited {result.returncode}"])
         raise typer.Exit(1)
 
     def publish_phases(
