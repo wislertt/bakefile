@@ -92,8 +92,8 @@ class TestCrateInheritingTheWorkspaceVersion:
         assert (inheriting / "Cargo.toml").read_text() == _WORKSPACE_CARGO_TOML.replace(
             'version = "2.0.0"', 'version = "9.9.9"'
         )
-        assert "Cargo.toml: update member version 2.0.0 => 9.9.9" in strip_ansi(
-            capsys.readouterr().out
+        assert "✓ Cargo.toml: update member version 2.0.0 => 9.9.9" in strip_ansi(
+            capsys.readouterr().err
         )
 
     def test_dry_run_leaves_the_manifests_unchanged(

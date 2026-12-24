@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import typer
 
 from bake import Context, Step, Steps, StrOrNoneCompletedProcess, console, style
+from bake.ui.rows import echo_details
 from bakelib.spaces.base import (
     BaseSpace,
     CiStep,
@@ -115,7 +116,7 @@ def _cleanup_rustup_temp_dirs(*, dry_run: bool = False) -> None:
             # another xdist worker's rmtree won the race between
             # exists() and ours on the same real dirs (CI flake)
             continue
-        console.echo(f"Removed {dir_path}", highlight=False)
+        console.success(f"Removed {dir_path}", markup=False)
 
 
 def _cleanup_rustup_temp(retry_state: "RetryCallState") -> None:
@@ -212,8 +213,7 @@ def run_rustup_update(
         f"{style.code('rustup update')} failed with exit code {result.returncode}",
         highlight=False,
     )
-    if stderr:
-        console.echo(stderr, highlight=False)
+    echo_details([stderr])
     raise typer.Exit(result.returncode)
 
 
@@ -557,8 +557,8 @@ class RustSpace(BaseSpace):
             echo_would_set_version(version, cargo_toml)
             return
         cargo_toml.write_text(content, encoding="utf-8")
-        console.echo(
-            f"{cargo_toml.as_posix()}: update [bold cyan]{self._package_name}[/bold cyan] "
+        console.success(
+            f"{cargo_toml.as_posix()}: update [bold]{self._package_name}[/bold] "
             f"version {original_version} => {version}",
             highlight=False,
         )

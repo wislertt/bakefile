@@ -187,7 +187,7 @@ class TestGitHubActionsSpace:
             RepoPinSources().update(fast=2)
 
         err = strip_ansi(capsys.readouterr().err)
-        assert "Would bump action pins in jobs, bakefile.py (dry run)" in err
+        assert "● Would bump action pins in jobs, bakefile.py (dry run)" in err
         assert Path("bakefile.py").read_text() == OLD_JOB
 
     @pytest.mark.parametrize(("release_age_days", "min_age"), [(None, 3), (0, 0), (1, 1), (7, 7)])

@@ -96,7 +96,7 @@ class Verdaccio:
                 ["npm", "ping", *self.npm_args], check=False, capture_output=True, stream=False
             )
             if ping.returncode == 0:
-                console.echo(f"Verdaccio is up at {self.url}", highlight=False)
+                console.success(f"Verdaccio is up at {self.url}", markup=False)
                 return
             _sleep(1)
         console.error(f"Verdaccio did not answer at {self.url} in {READY_ATTEMPTS}s.", markup=False)

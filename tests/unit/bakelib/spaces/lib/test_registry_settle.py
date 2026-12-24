@@ -93,7 +93,7 @@ def test_a_registry_that_fails_for_a_while_passes_the_deploy_after_retries(
     result = pypi_deploy(real_ctx, "--version", "1.2.3")
 
     assert result.exit_code == 0, result.output
-    notice = "Lookup of demo 1.2.3 on pypi failed: connection reset. Retrying in 15s."
+    notice = "● Lookup of demo 1.2.3 on pypi failed. Retrying in 15s. │ connection reset"
     assert output(result).count(notice) == 2
     assert fake_registry.slept == [15, 15]
 
@@ -108,7 +108,8 @@ def test_a_registry_that_keeps_failing_fails_the_deploy_with_its_error(
 
     assert result.exit_code == 1
     text = output(result)
-    assert text.count("Lookup of demo-crate 1.2.3 on crates failed: connection reset.") == 13
+    assert text.count("Lookup of demo-crate 1.2.3 on crates failed.") == 13
+    assert "✗ Lookup of demo-crate 1.2.3 on crates failed. │ connection reset" in text
     assert "is not on crates" not in text
     assert fake_registry.slept == [15] * 12
 
@@ -269,7 +270,7 @@ def test_bake_n_without_a_version_names_the_version_in_dist(
     result = pypi_deploy(mock_ctx)
 
     assert result.exit_code == 0, result.output
-    assert "Would check pypi for demo at the version in dist/" in output(result)
+    assert "● Would check pypi for demo at the version in dist/" in output(result)
     assert fake_registry.asked == []
 
 

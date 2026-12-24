@@ -48,6 +48,10 @@ def check(ctx: Context, version: str) -> tuple[int, list[str]]:
     return result.exit_code, [line.strip() for line in strip_ansi(result.output).splitlines()]
 
 
+def ending(lines: list[str], suffix: str) -> list[str]:
+    return [line for line in lines if line.endswith(suffix)]
+
+
 def starting(lines: list[str], prefix: str) -> list[str]:
     return [line for line in lines if line.startswith(prefix)]
 
@@ -60,7 +64,7 @@ def test_every_package_present_passes_without_packing_or_waiting(
     code, lines = check(real_ctx, "1.2.3")
 
     assert code == 0, lines
-    assert starting(lines, "Present ") == [f"Present {name}@1.2.3" for name in PACKAGES]
+    assert ending(lines, "  present") == [f"✓ {name}@1.2.3  present" for name in PACKAGES]
     assert npm.slept == []
 
 
@@ -73,7 +77,7 @@ def test_a_package_npm_serves_late_passes_after_a_retry(
     code, lines = check(real_ctx, "1.2.3")
 
     assert code == 0, lines
-    assert starting(lines, "Present ") == [f"Present {name}@1.2.3" for name in PACKAGES]
+    assert ending(lines, "  present") == [f"✓ {name}@1.2.3  present" for name in PACKAGES]
     assert npm.asked.count(("npm", MAIN, "1.2.3")) == 2
     assert npm.slept == [15]
 
@@ -86,8 +90,8 @@ def test_missing_packages_are_reported_and_fail_after_three_minutes_of_retries(
     code, lines = check(real_ctx, "1.2.3")
 
     assert code == 1
-    assert starting(lines, "Present ") == [f"Present {MAIN}@1.2.3"]
-    assert starting(lines, "Missing ") == [f"Missing {name}@1.2.3" for name in PLATFORMS]
+    assert ending(lines, "  present") == [f"✓ {MAIN}@1.2.3  present"]
+    assert ending(lines, "  missing") == [f"✗ {name}@1.2.3  missing" for name in PLATFORMS]
     assert npm.asked.count(("npm", MAIN, "1.2.3")) == 1
     assert [npm.asked.count(("npm", name, "1.2.3")) for name in PLATFORMS] == [13, 13]
     assert npm.slept == [15] * 12
@@ -113,8 +117,9 @@ def test_a_lookup_that_keeps_failing_fails_with_its_error_after_three_minutes(
     code, lines = check(real_ctx, "1.2.3")
 
     assert code == 1
-    assert len(starting(lines, "Present ")) == 2
-    assert starting(lines, "Lookup failed ") == [f"Lookup failed {MAIN}@1.2.3: {error}"]
+    assert len(ending(lines, "  present")) == 2
+    row = lines.index(f"✗ {MAIN}@1.2.3  lookup failed")
+    assert lines[row + 1] == f"│ {error}"
     assert npm.slept == [15] * 12
 
 
@@ -135,8 +140,8 @@ def test_a_dry_run_prints_each_package_it_would_check_and_asks_nothing(
     code, lines = check(mock_ctx, "1.2.3")
 
     assert code == 0, lines
-    assert starting(lines, "Would check ") == [
-        f"Would check npm for {name} 1.2.3" for name in PACKAGES
+    assert starting(lines, "● Would check ") == [
+        f"● Would check npm for {name} 1.2.3" for name in PACKAGES
     ]
     assert npm.asked == []
 

@@ -226,7 +226,7 @@ def _deploy(ctx: Context, version: str, registry: str = "npm", *extra: str) -> t
 
 def _publishes(output: str) -> list[str]:
     return [
-        line.strip() for line in output.splitlines() if line.strip().startswith("Would publish")
+        line.strip() for line in output.splitlines() if line.strip().startswith("● Would publish")
     ]
 
 
@@ -238,7 +238,7 @@ def test_a_dry_run_prints_every_publish_in_phase_order_and_uploads_nothing(
 
     assert code == 0, output
     assert _publishes(output) == [
-        f"Would publish {name}@1.2.3-rc.1 under pre-release" for name in [*PLATFORMS, MAIN]
+        f"● Would publish {name}@1.2.3-rc.1 under pre-release" for name in [*PLATFORMS, MAIN]
     ]
     assert npm.ran("npm", "publish") == []
 
@@ -283,7 +283,7 @@ def test_accepts_npm_from_11_5_1(npm: FakeNpm, real_ctx: Context, cli_version: s
     code, output = _deploy(real_ctx, "1.2.3", "npm", "--dry-run")
 
     assert code == 0, output
-    assert f"npm {cli_version} (>= 11.5.1)" in output
+    assert f"✓ npm {cli_version} (>= 11.5.1)" in output
 
 
 @pytest.mark.parametrize("registry", ["npm", "local-npm"])
@@ -294,7 +294,7 @@ def test_bake_n_reads_the_npm_cli_version_and_uploads_nothing(
     code, output = _deploy(context(chdir=tmp_path, dry_run=True), "1.2.3", registry)
 
     assert code == 0, output
-    assert "npm 11.21.3 (>= 11.5.1)" in output
+    assert "✓ npm 11.21.3 (>= 11.5.1)" in output
     assert "Uploaded" not in output
     assert npm.commands == [["npm", "--version"]]
 
@@ -459,8 +459,8 @@ def test_skips_the_packages_npm_already_has_looking_them_up_past_its_cache(
     assert code == 0, output
     assert npm.uploaded == [f"{PLATFORMS[1]}@1.2.3", f"{MAIN}@1.2.3"]
     assert f"{PLATFORMS[0]}@1.2.3" not in npm.attempts
-    assert f"Skipped {PLATFORMS[0]}@1.2.3: already on npm" in output
-    assert "npm-publish: 2 uploaded, 1 skipped" in output
+    assert f"- Skipped {PLATFORMS[0]}@1.2.3: already on npm" in output
+    assert "✓ npm-publish: 2 uploaded, 1 skipped" in output
     views = npm.ran("npm", "view")
     assert len(views) >= 3
     assert all("--prefer-online" in cmd for cmd in views)
@@ -476,7 +476,7 @@ def test_a_failed_lookup_fails_the_upload_instead_of_reading_as_absent(
 
     assert code == 1
     assert npm.attempts == []
-    assert "E503" in output
+    assert "│ npm error code E503" in output
 
 
 @pytest.mark.usefixtures("in_github_actions")
@@ -493,7 +493,7 @@ def test_a_rerun_racing_npm_lag_skips_a_package_npm_refuses_as_already_published
     assert spec in npm.attempts
     assert spec not in npm.uploaded
     assert len(npm.uploads) == 2
-    assert f"Skipped {spec}: already on npm" in output
+    assert f"- Skipped {spec}: already on npm" in output
 
 
 @pytest.mark.usefixtures("in_github_actions")
@@ -523,7 +523,7 @@ def test_waits_until_npm_serves_every_package_of_a_phase_before_the_next(
     assert npm.hidden_at_main_publish == []
     assert npm.uploaded[-1] == f"{MAIN}@1.2.3-rc.1"
     assert npm.sleeps == [10, 10]
-    assert "Waiting for 2 packages at 1.2.3-rc.1 to show on npm" in output
+    assert "● Waiting for 2 packages at 1.2.3-rc.1 to show on npm" in output
 
 
 @pytest.mark.usefixtures("in_github_actions")
@@ -629,7 +629,7 @@ def test_verdaccio_is_pinged_until_it_answers(npm: FakeNpm, real_ctx: Context) -
     assert code == 0, output
     assert len(npm.ran("npm", "ping")) == 3
     assert npm.sleeps == [1, 1]
-    assert f"Verdaccio is up at {VERDACCIO_URL}" in output
+    assert f"✓ Verdaccio is up at {VERDACCIO_URL}" in output
 
 
 def test_a_verdaccio_that_never_answers_fails_and_is_removed(
@@ -698,8 +698,9 @@ REHEARSAL_STEPS = [
 
 
 def _row_names(output: str) -> list[str]:
-    rows = [line for line in output.splitlines() if line.startswith(f"{MARKS.start} ")]
-    return [" ".join(row.split()[1:3]) for row in rows or step_rows(output)]
+    # a step's name ends the line or has two spaces after it, unlike a sentence
+    names = re.findall(rf"^{re.escape(MARKS.start)} (\S+(?: \S+)?)(?:  .*)?$", output, re.MULTILINE)
+    return names or [" ".join(row.split()[1:3]) for row in step_rows(output)]
 
 
 def test_bake_n_lists_the_rehearsal_steps_in_order_and_runs_nothing(
@@ -757,11 +758,7 @@ def test_a_subclass_adds_a_step_before_and_after_the_rehearsal_publish(
         "npm-rehearse",
         "close verdaccio",
     ]
-    reports = [
-        line.split(": ", 1)[1]
-        for line in output.splitlines()
-        if line.startswith(("npm-publish-partial: ", "npm-publish: ", "npm-publish-again: "))
-    ]
+    reports = re.findall(r"^✓ npm-publish\S*: (.+)$", output, re.MULTILINE)
     assert reports == ["1 uploaded, 0 skipped", "2 uploaded, 1 skipped", "0 uploaded, 3 skipped"]
     assert npm.containers == set()
 
@@ -800,7 +797,7 @@ def test_settle_looks_up_only_the_last_publish_phase(npm: FakeNpm, real_ctx: Con
 
     assert code == 0, output
     assert npm.looked_up == [f"{MAIN}@1.2.3-rc.1"]
-    assert f"Present {MAIN}@1.2.3-rc.1" in output
+    assert f"✓ {MAIN}@1.2.3-rc.1  present" in output
 
 
 @pytest.mark.usefixtures("in_github_actions")
@@ -811,7 +808,7 @@ def test_settle_waits_until_npm_serves_the_last_phase(npm: FakeNpm, real_ctx: Co
 
     assert code == 0, output
     assert npm.sleeps == [10] * 24
-    assert output.count("Not on npm yet: 1 of 1 packages. Retrying in 10s.") == 24
+    assert output.count("● Not on npm yet: 1 of 1 packages. Retrying in 10s.") == 24
 
 
 @pytest.mark.usefixtures("in_github_actions")
@@ -824,7 +821,7 @@ def test_settle_fails_after_ten_minutes_when_npm_never_serves_the_last_phase(
 
     assert code == 1
     assert npm.sleeps == [10] * 60
-    assert f"Missing {MAIN}@1.2.3" in output
+    assert f"✗ {MAIN}@1.2.3  missing" in output
 
 
 @pytest.mark.usefixtures("in_github_actions")
@@ -839,7 +836,7 @@ def test_the_waits_of_every_phase_and_settle_share_ten_minutes(
     assert code == 1
     assert npm.uploaded[-1] == f"{MAIN}@1.2.3"
     assert sum(npm.sleeps) == 600
-    assert f"Missing {MAIN}@1.2.3" in output
+    assert f"✗ {MAIN}@1.2.3  missing" in output
 
 
 @pytest.mark.usefixtures("in_github_actions")
@@ -960,7 +957,8 @@ def test_settle_reports_a_lookup_that_keeps_failing_with_its_error(
 
     assert code == 1
     assert sum(npm.sleeps) == 600
-    assert f"Lookup failed {MAIN}@1.2.3: connection reset" in output
+    assert f"✗ {MAIN}@1.2.3  lookup failed" in output
+    assert "│ connection reset" in output
 
 
 def test_bake_n_passes_when_there_are_no_npm_packages(
@@ -990,6 +988,6 @@ def test_bake_n_prints_what_settle_would_check_and_asks_nothing(
     code, output = _deploy(context(chdir=tmp_path, dry_run=True), "1.2.3", "npm")
 
     assert code == 0, output
-    assert f"Would check npm for {MAIN} 1.2.3" in output
+    assert f"● Would check npm for {MAIN} 1.2.3" in output
     assert f"Would check npm for {PLATFORMS[0]} 1.2.3" not in output
     assert npm.looked_up == []
