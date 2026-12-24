@@ -1,4 +1,0 @@
-- **Navigation**: `echo_line` in `src/bake/ui/rows.py` now guards its text, so a caller passes outside text as it is. `console.echo` still prints as given, and `.tracker/backlog/workflow-command-guard.md` lists bake's own prints that use it unguarded.
-- **Navigation**: `guarded_stderr` in `src/bake/ui/rows.py` holds what other code writes to stderr, such as a traceback, and guards it in GitHub Actions. Outside GitHub Actions it changes nothing.
-- **Navigation**: `counts_text` in `src/bake/ui/look.py` builds the "N passed, N failed" text of both a steps run and a batch.
-- **Read**: `docs/agents/issue-tracker.md`, `docs/agents/debrief.md`, `src/bake/ui/README.md`

@@ -6,7 +6,7 @@ Coding rules live in `CODING_STANDARDS.md`. Read `docs/site/usage/output-style.m
 
 ### Console Output Pattern
 
-**Use the `console` module from `bakefile.ui` for all user-facing output:**
+**Use the `console` module from `bake.ui` for all user-facing output:**
 
 ```python
 from bake.ui import console
@@ -38,7 +38,7 @@ You can use Rich's `[tag]text[/tag]` markup syntax for emphasis:
 
 ```python
 # Highlight paths or commands
-console.error(f"File [bold]{path}[/bold] already exists")
+console.error(f"File {path} already exists")
 console.info(f"Run [code]bakefile init --inline[/code] to create one")
 
 # Common markup tags

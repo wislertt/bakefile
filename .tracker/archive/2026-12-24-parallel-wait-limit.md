@@ -1,2 +1,0 @@
-- **Navigation**: Python joins a `ThreadPoolExecutor`'s threads at exit without a limit, so `ParallelCliTaskRunner` in `src/bake/ui/run/batch.py` runs its commands on daemon threads. `_run_captured` in the same file and `_run_together` in `src/bake/steps/runner.py` still use an executor, so a command that outlives its kill can still delay their exit.
-- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`

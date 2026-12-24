@@ -34,3 +34,9 @@ A module that imports `local_mise_tools` or `mise_file_listing` by name needs an
 Sighting: 2026-12-24. Wrong result, confirmed by reading the code.
 
 `isolate_github_actions` (`tests/utils/fixtures.py`) sets `bake_settings.ci` to False in every test. The wrapper of `flaky_on_macos_ci` and `flaky_on_windows_ci` (`tests/utils/misc.py`) reads it when the test runs, so neither mark retries in CI. `tests/e2e/examples/test_clean_machine.py` reads it at import for that reason.
+
+## Text of the total line
+
+Sighting: 2026-12-24.
+
+12 unit and 2 integration test files write out the text of the total line (`✗ 2 passed, 1 failed  2.4s`), so one change of its look edits them all. Hold it once in a helper in `tests/utils/`. A test that reads a child `bake` picks the marks from the child's output, since the child can print `ASCII_MARKS` on Windows.

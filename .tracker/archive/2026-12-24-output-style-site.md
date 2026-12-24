@@ -1,2 +1,0 @@
-- **Navigation**: `console.echo` and `echo_line` (`src/bake/ui/rows.py`) do not call `defuse_commands`; `.tracker/backlog/workflow-command-guard.md` holds what is left.
-- **Read**: `docs/agents/issue-tracker.md`, `docs/agents/debrief.md`

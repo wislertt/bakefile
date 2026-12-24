@@ -1,2 +1,0 @@
-- **Coding standards**: no rule says a signal handler may only raise or set a flag. The SIGINT handler in `src/bake/ui/run/main.py` waited for the command, which hung bake on Python 3.15 and cost 5 seconds on 3.13, because it ran inside a `Popen.wait` that holds a lock.
-- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`

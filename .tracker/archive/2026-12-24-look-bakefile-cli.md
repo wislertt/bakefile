@@ -1,3 +1,0 @@
-- **Stale steering**: the dim `Using: <path>` line has no `●` mark. `src/_bake_launcher/output.py` and `src/bake/cli/bakefile/main.py` print the same bytes, and `tests/integration/startup/test_launcher_output.py` compares them, so both must change together.
-- **Navigation**: the `bakefile lock`, `add`, `sync` and `pip` messages are in `src/bake/manage/run_uv.py`, not in `src/bake/cli/bakefile/uv.py`.
-- **Read**: `docs/agents/debrief.md`, `docs/site/usage/output-style.mdx`, `src/bake/ui/README.md`

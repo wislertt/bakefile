@@ -1,2 +1,0 @@
-- **Automated checks**: `tests/unit/_bake_launcher/test_cli.py` depends on order. `test_bake_leaves_options_it_does_not_parse_to_bake` and `test_bake_leaves_a_dotenv_setting_to_bake` fail when any `importlib.reload(reinvocation)` test of `tests/unit/bake/cli/common/test_reinvoke.py` runs first in the same process.
-- **Read**: `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`

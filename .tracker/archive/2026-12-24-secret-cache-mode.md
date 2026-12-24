@@ -1,2 +1,0 @@
-- **Navigation**: `auto_cleanup_keyring` in `tests/utils/misc.py` calls `keyring.delete_password` at teardown, so a test that makes the keyring refuse every call must undo that patch first (`monkeypatch.context()` in a fixture, as in `tests/unit/bakelib/bakebooks/secret/test_secret_cache_mode.py`). `tests/README.md` does not say so.
-- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `tests/README.md`

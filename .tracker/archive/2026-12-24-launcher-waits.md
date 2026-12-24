@@ -1,3 +1,0 @@
-- **Automated checks**: `tests/unit/_bake_launcher/test_cli.py` has two tests (`test_bake_leaves_options_it_does_not_parse_to_bake`, `test_bake_leaves_a_dotenv_setting_to_bake`) that fail when `tests/unit/bake/cli/common/test_reinvoke.py` runs before them in one process. They passed in the reverse order.
-- **Coding standards**: patching `<module>.subprocess.Popen` replaces it for the whole process, so an inline-header test in `tests/unit/bake/cli/common/test_reinvoke.py` failed at teardown, where a fixture starts a real process. Patching the module's `subprocess` name avoids it.
-- **Read**: `CODING_STANDARDS.md`, `docs/reference/architecture.md`, `docs/agents/debrief.md`, `tests/README.md`

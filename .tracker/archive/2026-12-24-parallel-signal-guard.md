@@ -1,3 +1,0 @@
-- **Coding standards**: no rule says that a function running commands from worker threads holds `_sigint_guard` (`src/bake/ui/run/main.py`) around its wait and its kill. `src/bake/steps/runner.py` and both runners in `src/bake/ui/run/batch.py` lacked it.
-- **Navigation**: `tests/README.md` does not name `SecondCtrlC` in `tests/utils/interrupt.py`, which sends a second Ctrl-C at a chosen point after the first without timing.
-- **Read**: `CODING_STANDARDS.md`, `docs/reference/design-principles.md`, `tests/README.md`, `docs/agents/debrief.md`

@@ -1,3 +1,0 @@
-- **Coding standards**: no rule says code that installs a signal handler first checks for an ignored signal. `src/_bake_launcher/reinvoke.py` and `src/bake/utils/_sigterm.py` checked, `src/bake/ui/run/main.py` did not.
-- **Navigation**: `tests/README.md` does not say that a test sending SIGINT needs the `default_sigint` fixture of `tests/utils/fixtures.py`. Without it, the test fails when the test run itself starts with SIGINT ignored.
-- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`
