@@ -1,4 +1,5 @@
 import io
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -148,8 +149,9 @@ def test_the_report_is_coloured_on_a_terminal(monkeypatch: pytest.MonkeyPatch) -
 
     out = buf.getvalue()
     assert "\x1b[33mEarly figures\x1b[0m\x1b[2m (can change until 2027-01-15)\x1b[0m" in out
-    assert "\x1b[1;36m25%\x1b[0m\x1b[2m (1 of 4)\x1b[0m" in out
-    assert "\x1b[1;34mapi / prod\x1b[0m\x1b[35m  production\x1b[0m" in out
+    assert "\x1b[1m25%\x1b[0m\x1b[2m (1 of 4)\x1b[0m" in out
+    assert "\x1b[1mapi / prod\x1b[0m\x1b[2m  production\x1b[0m" in out
+    assert not re.search(r"\x1b\[[\d;]*3[456]m", out)
 
 
 @pytest.mark.parametrize(
@@ -171,7 +173,7 @@ def test_each_non_production_label_is_dim_on_a_terminal(
     print_report(build_report(events, DECEMBER, WINDOW, NOW))
 
     env = events[-1].env
-    assert f"\x1b[1;34mdefault / {env}\x1b[0m\x1b[2m  {label}\x1b[0m" in buf.getvalue()
+    assert f"\x1b[1mdefault / {env}\x1b[0m\x1b[2m  {label}\x1b[0m" in buf.getvalue()
 
 
 def test_the_report_has_no_colour_under_no_color_on_a_terminal(

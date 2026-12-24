@@ -6,13 +6,12 @@ from rich.text import Text
 
 from bake import console
 from bake.ui.look import supports_unicode
-from bake.ui.style import BOLD_BLUE, BOLD_GREEN
 from bakelib.utils.data_branch import shown_path
 
 from .record import STORAGE_FOLDER
 from .report import Metric, MetricsTable, Note, Report, pruned_head
 
-_FIGURE = "bold cyan"
+_FIGURE = "bold"
 _INDENT = (0, 0, 0, 2)
 _BULLET = "  - "
 
@@ -31,7 +30,7 @@ def _echo(renderable: Text | Table) -> None:
 def _title(report: Report) -> Text:
     title = Text.assemble(("Deploy report", "bold"), f" {report.period.label}: ")
     if not report.early:
-        return Text.assemble(title, (report.figures, BOLD_GREEN))
+        return Text.assemble(title, report.figures)
     early, _, until = report.figures.partition(" (")
     return Text.assemble(title, (early, "yellow"), (f" ({until}", "dim"))
 
@@ -43,9 +42,7 @@ def _value(metric: Metric) -> Text:
 
 
 def _heading(table: MetricsTable) -> Text:
-    if table.production:
-        return Text.assemble((table.heading, BOLD_BLUE), ("  production", "magenta"))
-    return Text.assemble((table.heading, BOLD_BLUE), (f"  {table.label}", "dim"))
+    return Text.assemble((table.heading, "bold"), (f"  {table.label}", "dim"))
 
 
 def _metrics(table: MetricsTable) -> None:
@@ -72,8 +69,8 @@ def _note(note: str) -> None:
 def _breakdown(report: Report) -> None:
     per_env = Table(box=None, padding=(0, 2), header_style="dim", pad_edge=False)
     if report.several_units:
-        per_env.add_column("Deploy unit", style="blue")
-    per_env.add_column("Env", style="blue")
+        per_env.add_column("Deploy unit", style="bold")
+    per_env.add_column("Env", style="bold")
     per_env.add_column("From default branch", justify="right")
     per_env.add_column("From PRs", justify="right")
     for pair, row in report.per_env.items():

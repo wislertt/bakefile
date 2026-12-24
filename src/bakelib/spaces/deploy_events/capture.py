@@ -11,6 +11,8 @@ import typer
 
 from bake import Context, Skip, Step, StepOutcome, Steps, Warn, command, console
 from bake.steps.steps import StepFunction
+from bake.ui.look import result_line
+from bake.ui.rows import echo_line
 from bake.ui.run.step import exit_code_of
 from bakelib.spaces.base._versioning import semver_normalize
 from bakelib.spaces.base.ci_context import CiContext
@@ -300,19 +302,21 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
             raise typer.Exit(1)
         named = [unit for unit in declared.split(",") if unit]
         own = sorted(require_valid_deploy_units(self._get_own_deploy_units()))
-        missing = [unit for unit in own if unit not in named]
-        for unit in missing:
+        for unit in own:
+            if unit in named:
+                row = result_line(unit, note="declared by the root bakebook")
+                echo_line(row, stderr=True)
+                continue
+            # plain, since GitHub shows a style's ANSI codes in an annotation
             console.error(
-                f"Deploy unit {unit!r} is not declared by the root bakebook, "
-                f"which check-regressed-in reads (it declares: {', '.join(named) or 'none'}): "
+                f"{unit}  not declared by the root bakebook, "
+                "which check-regressed-in reads "
+                f"(it declares: {', '.join(named) or 'none'}): "
                 "add it to deploy_units= of this bakebook's SubBakebook entry",
-                markup=False,
+                **console.VERBATIM,
             )
-        if missing:
+        if not set(own) <= set(named):
             raise typer.Exit(1)
-        console.success(
-            f"The root bakebook declares this bakebook's Deploy units: {', '.join(own)}"
-        )
 
     def _with_deploy_event(
         self,
