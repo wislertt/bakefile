@@ -1,3 +1,5 @@
+import importlib
+import io
 import subprocess
 from collections.abc import Callable
 from datetime import date
@@ -15,6 +17,8 @@ from bakelib import PreCommitSpace
 from bakelib.refreshable_cache import (
     CallableFetchFn,
     FetchFn,
+    FnoxFetchFn,
+    KeyringCache,
     MemoryCache,
     NullFetchFn,
     SecretError,
@@ -220,7 +224,7 @@ class TestDvcAdd:
             space.dvc_add()
         captured = capsys.readouterr()
         output = strip_ansi(captured.out + captured.err)
-        assert "Nothing to add" in output
+        assert f"{MARKS.skip} Nothing to add" in output
 
 
 class TestDvcRemoteVerbs:
@@ -256,7 +260,10 @@ class TestDvcRemoteVerbs:
 
 class TestDvcGc:
     def test_local_gc_runs_real_pipeline_with_dry_flag(
-        self, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
+        self,
+        mock_ctx: Context,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
     ) -> None:
         calls: list = []
         space = DvcSpaceImpl()
@@ -283,6 +290,8 @@ class TestDvcGc:
             "--dry",
         ]
         assert "--cloud" not in gc_call
+        err = strip_ansi(capsys.readouterr().err)
+        assert f"{MARKS.start} dry run: nothing removed" in err
 
     def test_cloud_gc_mirrors_origin_branches(
         self, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
@@ -336,7 +345,7 @@ class TestDvcCheck:
             space.dvc_check()
         captured = capsys.readouterr()
         output = strip_ansi(captured.out + captured.err)
-        assert "No dvc repo" in output
+        assert f"{MARKS.skip} No dvc repo: nothing to check." in output
 
     def test_clean_state_reports_clean(
         self,
@@ -426,10 +435,12 @@ class TestDvcCheck:
         # data/gone: not_in_cache -> un-materialized warning, not drift
         assert "4 problem(s)" in output
         assert "1 warning(s)" in output
-        assert "drift" in output
-        assert "untracked meta" in output
-        assert "unstaged meta" in output
-        assert "remote check failed" in output
+        assert f"  {MARKS.fail} data/drift  drift\n" in output
+        assert f"  {MARKS.fail} new.dvc     untracked meta\n" in output
+        assert f"  {MARKS.fail} dirty.dvc   unstaged meta\n" in output
+        assert f"  {MARKS.fail} data        untracked data\n" in output
+        assert f"  {MARKS.warn} data/gone  un-materialized\n" in output
+        assert "remote check failed: un-pushed state unknown" in output
         assert "required:" in output
         assert "git add '*.dvc'" in output
         assert "bake dvc pull" in output  # un-materialized warning -> optional
@@ -633,8 +644,74 @@ class TestDvcEnv:
             space.dvc_check()
         captured = capsys.readouterr()
         output = strip_ansi(captured.out + captured.err)
-        assert "remote check skipped: missing creds, run `bake secret set KEY`" in output
+        assert (
+            f"{MARKS.skip} remote check skipped: missing creds, run `bake secret set KEY`" in output
+        )
         assert "dvc state clean" in output
+
+    @staticmethod
+    def _fnox_space(
+        monkeypatch: pytest.MonkeyPatch, fetch: Callable[[str], str]
+    ) -> tuple[DvcSpace, list[str]]:
+        class Fnox(DvcSpaceImpl):
+            dvc_secret_keys = ("FNOX_KEY",)
+
+            def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
+                return (FnoxFetchFn("FNOX_KEY"),)
+
+        spinners = TestDvcEnv._record_spinners(monkeypatch)
+        monkeypatch.setattr(MemoryCache, "_storage", {})
+        # an empty store, so the test never opens the real keyring
+        monkeypatch.setattr(KeyringCache, "_get_entry", lambda _: None)
+        monkeypatch.setattr(KeyringCache, "set", lambda *_: None)
+        monkeypatch.setattr("bakelib.refreshable_cache.fnox.fetch_from_fnox", fetch)
+        return Fnox(), spinners
+
+    @staticmethod
+    def _record_spinners(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        spinners: list[str] = []
+
+        class Live:
+            def __init__(self, _frame: object) -> None: ...
+
+            def start(self) -> None:
+                spinners.append("start")
+
+            def stop(self) -> None:
+                spinners.append("stop")
+
+        monkeypatch.setattr(importlib.import_module("bake.ui.run.waiting"), "_make_live", Live)
+        return spinners
+
+    def test_remote_verb_shows_a_spinner_then_a_row_for_a_fetched_secret(
+        self, terminal: io.StringIO, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        space, spinners = self._fnox_space(monkeypatch, lambda _key: "s3cr3t")
+        assert space._dvc_env()["FNOX_KEY"] == "s3cr3t"
+        output = strip_ansi(terminal.getvalue())
+        assert spinners == ["start", "stop"]
+        assert output.startswith(f"{MARKS.ok} FNOX_KEY")
+        assert "s3cr3t" not in output
+
+    def test_check_shows_a_spinner_but_no_failed_row(
+        self, terminal: io.StringIO, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def failing(_key: str) -> str:
+            raise SecretError("fnox failed")
+
+        space, spinners = self._fnox_space(monkeypatch, failing)
+        assert space._remote_env() is None
+        assert spinners == ["start", "stop"]
+        assert "failed" not in terminal.getvalue()
+
+    def test_no_spinner_for_a_fetch_that_may_prompt(
+        self, terminal: io.StringIO, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        spinners = self._record_spinners(monkeypatch)
+        space = self._tracking(monkeypatch, FIRST=lambda: "one", SECOND=lambda: "two")
+        assert space._dvc_env()["FIRST"] == "one"
+        assert spinners == []
+        assert terminal.getvalue() == ""
 
     def test_cloud_gc_passes_creds_env(
         self, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
@@ -784,7 +861,7 @@ class TestLifecycleHooks:
             space.lint()
         captured = capsys.readouterr()
         output = strip_ansi(captured.out + captured.err)
-        assert "No dvc repo" in output
+        assert f"{MARKS.skip} No dvc repo: nothing to check." in output
 
     @pytest.mark.usefixtures("synced")
     def test_check_setup_dev_probes_remote(
@@ -814,4 +891,4 @@ class TestFetchDegradation:
             monkeypatch.setattr(mock_ctx, "run", fake_run)
             space.dvc_gc()
         err = strip_ansi(capsys.readouterr().err)
-        assert "git fetch failed — keeping local branches only" in err
+        assert "git fetch failed: keeping local branches only" in err
