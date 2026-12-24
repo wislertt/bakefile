@@ -40,9 +40,15 @@ class _Row(Window):
         *,
         trim: bool,
         on_process_started: Callable[[subprocess.Popen], None],
+        is_interrupted: Callable[[], bool],
     ) -> None:
         super().__init__(display, index, lock, trim=trim)
         self._on_process_started = on_process_started
+        self._is_interrupted = is_interrupted
+
+    @property
+    def interrupted(self) -> bool:
+        return self._is_interrupted()
 
     def process_started(self, proc: subprocess.Popen) -> None:
         self._on_process_started(proc)
@@ -153,6 +159,7 @@ class StepBatch:
             self._lock,
             trim=self._drawn is not None and fold,
             on_process_started=self._process_started,
+            is_interrupted=lambda: self._interrupted,
         )
         started = self._now()
         with self._lock:

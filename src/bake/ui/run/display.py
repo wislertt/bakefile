@@ -87,8 +87,10 @@ class BatchDisplay:
         name_style: str = "bold",
         name_width: int = 0,
         indent: int = 0,
+        keep_ended: bool = False,
         marks: Marks = MARKS,
     ) -> None:
+        self.keep_ended = keep_ended
         self.name_style = name_style
         # rows inside a step sit under it
         self.indent = indent
@@ -133,6 +135,8 @@ class BatchDisplay:
         running = [s for s in self._states if s.started_at is not None and s.ended_at is None]
         width = min(width, MAX_LIVE_WIDTH)
         cap = max(1, height - 1)
+        if self.keep_ended:
+            running = self._with_ended(running, cap)
         shown = running if len(running) <= cap else running[: cap - 1]
         hidden = len(running) - len(shown)
         # the output under each row shrinks so that every running row stays on screen
@@ -145,6 +149,16 @@ class BatchDisplay:
         if hidden:
             lines.append(Text(f"  {self.marks.ellipsis} {hidden} more running", style="dim"))
         return lines
+
+    def _with_ended(self, running: list[_State], room: int) -> list[_State]:
+        ended = [i for i, s in enumerate(self._states) if s.ended_at is not None]
+        # on a short terminal the running rows come first
+        kept = set(ended[max(0, len(running) + len(ended) - room) :])
+        return [
+            state
+            for index, state in enumerate(self._states)
+            if index in kept or (state.started_at is not None and state.ended_at is None)
+        ]
 
     def summary(self, now: float, *, skipped: int = 0) -> list[Text]:
         states = self._states
@@ -221,7 +235,11 @@ class BatchDisplay:
         name_width = min(self._name_width, avail)
         detail_width = avail - name_width - 2
         line = Text(" " * self.indent)
-        line.append(spinner[int(now * SPINNER_FPS) % len(spinner)], style="blue")
+        if state.ended_at is None:
+            line.append(spinner[int(now * SPINNER_FPS) % len(spinner)], style="blue")
+        else:
+            now = state.ended_at
+            line.append(self.marks.fail if state.exit_code else self.marks.ok, style="dim")
         line.append(" ")
         name = self._fit(Text(state.entry.name, style="bold"), name_width)
         line.append_text(name)
@@ -231,6 +249,8 @@ class BatchDisplay:
             # with a window the output shows below, so the line keeps the command
             last = "" if windowed else _last_visible(state.lines)
             detail = last or (f"$ {command}" if command else "")
+            if state.ended_at is not None:
+                detail = state.note
             fitted = self._fit(Text(detail, style="dim"), detail_width)
             line.append("  ")
             line.append_text(fitted)

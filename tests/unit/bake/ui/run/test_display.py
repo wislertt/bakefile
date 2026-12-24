@@ -92,6 +92,35 @@ def test_finished_and_unstarted_entries_are_not_in_the_frame() -> None:
     assert [line.split()[1] for line in lines] == ["docs"]
 
 
+def _kept() -> BatchDisplay:
+    entries = [Entry(name, f"get {name}") for name in ("ONE", "TWO", "THREE")]
+    d = BatchDisplay(entries, keep_ended=True, marks=UNICODE_MARKS)
+    for index in range(3):
+        d.apply(EntryStarted(index, at=0.0))
+    d.apply(EntryEnded(0, 0, at=1.0, note="fetched"))
+    d.apply(EntryEnded(1, 1, at=1.5, note="failed"))
+    return d
+
+
+def test_a_kept_entry_shows_its_dim_note_and_a_stopped_time() -> None:
+    lines = frame(_kept(), now=9.0)
+
+    assert [line.split() for line in lines[:2]] == [
+        ["✓", "ONE", "fetched", "1.0s"],
+        ["✗", "TWO", "failed", "1.5s"],
+    ]
+    assert lines[2].endswith("9.0s")
+    note = next(s for s in _kept().frame(80, 24, 9.0)[0].spans if s.style == "dim" and s.start > 2)
+    assert _kept().frame(80, 24, 9.0)[0].plain[note.start : note.end] == "fetched"
+
+
+@pytest.mark.parametrize(("height", "names"), [(3, ["TWO", "THREE"]), (2, ["THREE"])])
+def test_on_a_short_terminal_a_running_entry_goes_before_an_ended_one(
+    height: int, names: list[str]
+) -> None:
+    assert [line.split()[1] for line in frame(_kept(), height=height)] == names
+
+
 def test_no_frame_when_nothing_runs() -> None:
     assert frame(display("simple")) == []
 

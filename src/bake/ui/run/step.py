@@ -110,6 +110,10 @@ class Window:
     def live(self) -> bool:
         return self._display is not None
 
+    @property
+    def interrupted(self) -> bool:
+        return False
+
     def wrote(self, line: str) -> None:
         with self._lock:
             self.record.append(line)
