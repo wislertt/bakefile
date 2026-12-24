@@ -7,7 +7,7 @@ Say what this repo is in one to three sentences, with the fact a newcomer gets w
 ## Commands
 
 - Quick automated checks (before you commit): `bake lint`.
-- Automated checks (before you open a pull request): `bake lint --all-tiers`, then `bake test`.
+- Automated checks (before you open a pull request): `bake test`. Leave `bake lint --all-tiers` to the pull request's CI, and run it locally only to reproduce a CI failure.
 - Read `CONTRIBUTING.md` before running any other command.
 
 ## Read before

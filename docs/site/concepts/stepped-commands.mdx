@@ -227,8 +227,6 @@ A builder returns a `Steps` collection. It reads like a mapping (`steps["ty"]`, 
 
 `set_default_tier(name)` changes which tiers a plain run selects, for a child that wants `bake lint` to run its slow steps too: `return super()._get_lint_steps().set_default_tier("slow")`. An unknown tier is an error.
 
-`rerun_on_failure("format")` runs a phase once more when one of its steps fails, and counts only that second run. Use it for a phase of formatters that exit non-zero when they fix a file. The steps after it wait for the second run. `bake lint` sets it for its `format` phase outside pre-commit and CI ([Running lint](/bakelib/spaces#running-lint)). An unknown phase is an error.
-
 ```python
 from bakelib import LintStep, LintSteps, PythonSpace
 
