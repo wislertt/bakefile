@@ -263,7 +263,7 @@ def test_set_del_and_refresh_without_a_keyring_show_one_error(args: list[str]) -
     assert isinstance(result.exception, SystemExit)
     assert "KeyringCache: No recommended backend was available." in output
     assert f"Secret 'K' {args[0]}" not in output
-    assert "Saved" not in output
+    assert "saved in" not in output
     assert "deleted." not in output
     assert result.stdout == ""
     assert FAKE_VALUE not in output

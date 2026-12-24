@@ -141,7 +141,7 @@ def test_set_refuses_a_multi_line_paste_and_leaves_the_shell_none_of_it(
     _assert_nothing_escaped(terminal)
     message = " ".join(strip_ansi(terminal.screen.decode()).replace("│", " ").split())
     assert PIPE_FORM in message
-    assert "Saved" not in message
+    assert "saved" not in message
     assert bakebook.get_secret(KEY) == "kept-old"
 
 

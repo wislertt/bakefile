@@ -2,9 +2,12 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from bake.cli.common.context import context
+from bake.ui import console
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib.bakebooks.secret.secret import SecretUtils
 from bakelib.refreshable_cache import CallableFetchFn, FetchFn, NullFetchFn, UserInputFetchFn
+from tests.utils.cli import record_terminal
 
 KEY = "DEMO_TOKEN"
 
@@ -79,7 +82,7 @@ def test_set_refuses_a_blank_value_and_keeps_the_old_one(
     assert "the value is empty" in _text(result.stderr)
     advice = f"Pipe the value in, as in `some-command | bake secret set {KEY}`, or run this command"
     assert (advice in _text(result.stderr)) == (not terminal)
-    assert "Saved" not in result.output
+    assert "saved" not in result.output
     assert bakebook.get_secret(KEY) == "fake-old"
 
 
@@ -192,7 +195,28 @@ def test_set_names_the_store_and_what_else_holds_the_value(
     result = _set(Book(), KEY, stdin="fake-one")
 
     assert result.exit_code == 0, result.output
-    message = _text(result.output)
-    assert f"Saved {KEY} in the system keyring on this machine. {note}" in message
-    assert "not tested" not in message
-    assert "fake" not in message
+    assert result.stdout == ""
+    assert strip_ansi(result.stderr).splitlines() == [
+        f"{MARKS.ok} {KEY}  saved in the system keyring on this machine",
+        f"  {MARKS.gutter} {note}",
+    ]
+
+
+@pytest.mark.parametrize("coloured", [True, False])
+def test_only_the_mark_of_a_saved_key_has_colour(
+    monkeypatch: pytest.MonkeyPatch, coloured: bool
+) -> None:
+    shown, terminal = record_terminal(coloured=coloured)
+    monkeypatch.setattr(console, "err", terminal)
+
+    _set(_Typed(), KEY, stdin="fake-one")
+
+    def sgr(code: int, text: str) -> str:
+        return f"\x1b[{code}m{text}\x1b[0m" if coloured else text
+
+    bold, dim, green = 1, 2, 32
+    assert shown.getvalue().splitlines() == [
+        f"{sgr(green, MARKS.ok)} {sgr(bold, KEY)}  "
+        f"{sgr(dim, 'saved in the system keyring on this machine')}",
+        f"  {sgr(dim, MARKS.gutter)} {ONLY_COPY_NOTE}",
+    ]

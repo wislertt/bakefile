@@ -338,25 +338,25 @@ class SecretUtils(Bakebook):
             )
             raise cache_utils.empty_value_error(key, hint=hint)
         self.vault().set(key, value if value.strip() else "")
-        console.success(self._saved_message(key), **console.VERBATIM)
+        saved = f"saved in {self.vault().get_cache(key).store_name()} on this machine"
+        _echo_line(result_line(key, note=saved), stderr=True)
+        _echo_details(self._saved_notes(key))
 
     def _echo_would(self, verb: str, keys: Iterable[str], preposition: str = "in") -> None:
         for key in keys:
             store = self.vault().get_cache(key).store_name()
             _echo_line(f"Would {verb} {key} {preposition} {store}")
 
-    def _saved_message(self, key: str) -> str:
-        cache = self.vault().get_cache(key)
-        saved = f"Saved {key} in {cache.store_name()} on this machine."
-        if not cache.status().typed:
-            return (
-                f"{saved} The remote is unchanged; "
-                f"`bake secret refresh {key}` replaces this value with the remote one."
-            )
-        saved = f"{saved} bake keeps no other copy."
+    def _saved_notes(self, key: str) -> list[str]:
+        if not self.vault().get_cache(key).status().typed:
+            return [
+                f"The remote is unchanged; `bake secret refresh {key}` "
+                "replaces this value with the remote one."
+            ]
+        notes = ["bake keeps no other copy."]
         if key in self._seed_keys():
-            return f"{saved} It is saved, not tested: `bake setup-fnox` tests it."
-        return saved
+            notes.append("It is saved, not tested: `bake setup-fnox` tests it.")
+        return notes
 
     @command(
         name="del",

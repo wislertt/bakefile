@@ -11,6 +11,7 @@ from typer.testing import CliRunner, Result
 
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib import FnoxSpace
 from bakelib.refreshable_cache import (
     FetchFn,
@@ -20,6 +21,7 @@ from bakelib.refreshable_cache import (
     RefreshableCacheRegistry,
     SecretError,
 )
+from tests.utils.cli import flat
 from tests.utils.fake_fnox import LOST_KEY, FakeFnox
 
 SEED = "FNOX_X_TOKEN"
@@ -86,7 +88,7 @@ def test_set_exits_1_when_the_file_did_not_take_the_value(
     fnox.fails[verb] = code
     output = _error(_invoke(space, "secret", "set", "API_KEY", stdin="fake-new"))
     assert code in output
-    assert "Saved" not in output
+    assert "saved in" not in output
 
 
 @pytest.mark.parametrize(("verb", "code"), FAILED_SAVES)
@@ -315,9 +317,9 @@ def test_set_names_the_cache_file_and_what_else_holds_the_value(
 ) -> None:
     result = _invoke(space, "secret", "set", key, stdin="fake-one")
 
-    output = " ".join(strip_ansi(result.output).split())
+    output = flat(result.stderr)
     assert result.exit_code == 0, output
-    assert f"Saved {key} in fnox.local.toml on this machine. {note}" in output
+    assert f"{MARKS.ok} {key} saved in fnox.local.toml on this machine {note}" in output
     assert ("not tested" in output) is (key == SEED)
 
 
