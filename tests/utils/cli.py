@@ -1,5 +1,8 @@
 import io
+import os
+import select
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
@@ -114,3 +117,19 @@ def exit_code(run: Callable[[], object]) -> int:
     except typer.Exit as e:
         return e.exit_code
     return 0
+
+
+def read_terminal(fd: int, *, until: bytes = b"", seconds: float = 30) -> bytes:
+    shown = b""
+    deadline = time.monotonic() + seconds
+    while not (until and until in shown):
+        if not select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
+            break
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        shown += chunk
+    return shown

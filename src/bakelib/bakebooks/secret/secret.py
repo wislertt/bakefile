@@ -1,8 +1,8 @@
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
-from contextlib import nullcontext
+from collections.abc import Callable, Generator, Iterable, Mapping
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import takewhile
@@ -114,17 +114,19 @@ class _RefreshReport:
         row = start_line(key, None, name_width=self.name_width, note=f"would refresh in {store}")
         echo_line(row, stderr=self.stderr)
 
-    def echo_error(self, key: str, error: SecretError) -> None:
+    def echo_error(self, key: str, error: SecretError, seconds: float | None = None) -> None:
         if declined := self._as_declined(error):
             self._echo_declined(key, declined)
             return
         self.counts["failed"] += 1
         self.failures[key] = error
         advice = error_details(error)[len(error.reason.splitlines()) :]
+        declined_by_name = isinstance(error, FetchDeclinedError)
         echo_failure(
             key,
-            "not refreshed" if isinstance(error, FetchDeclinedError) else "failed",
+            "not refreshed" if declined_by_name else "failed",
             [self._reason(key, error), *self._untold(advice)],
+            seconds=None if declined_by_name else seconds,
             name_width=self.name_width,
         )
 
@@ -431,8 +433,12 @@ class SecretUtils(Bakebook):
                 # stdout is for the value alone
                 echo_line(would, stderr=True)
             return
+        command = self._fnox_command(key)
+        spinner = partial(waiting, key, command, start_row=False, result_row=False)
+        with self._while_fetching(key, spinner if command else nullcontext):
+            value = self._value_or_error(key)
         # bytes, since text loses its colour codes in a pipe and gets \r\n line ends on Windows
-        typer.echo(self._value_or_error(key).encode())
+        typer.echo(value.encode())
 
     def _what_get_would_do(self, key: str) -> str | None:
         cache = self.vault().get_cache(key)
@@ -664,7 +670,7 @@ class SecretUtils(Bakebook):
                 if error is None:
                     report.echo_refreshed(key, seconds)
                 else:
-                    report.echo_error(key, error)
+                    report.echo_error(key, error, seconds)
         report.echo_end(time.monotonic() - started)
         report.raise_failures()
 
@@ -696,24 +702,43 @@ class SecretUtils(Bakebook):
     def _wait_for_refresh(
         self, key: str, attempt: Callable[[], SecretError | None], name_width: int
     ) -> tuple[SecretError | None, float | None]:
-        fetch_fn = next((fn for fn in self.get_secret_fetch_fns() if fn.key == key), None)
-        if isinstance(fetch_fn, NullFetchFn | UserInputFetchFn):
+        if isinstance(self._fetch_fn_of(key), NullFetchFn | UserInputFetchFn):
             return attempt(), None
-        # any other fetch function may ask for input, which a spinner would draw over
-        runs_fnox = type(fetch_fn) in (FnoxFetchFn, DeclaredFnoxFetchFn)
-        command = f"fnox get {key}" if runs_fnox else None
-        cache = self.vault().get_cache(key)
-        # only around the fetch, since a keyring may ask for its password before and after it
-        cache._while_fetching = partial(
-            waiting, key, command, name_width=name_width, animated=runs_fnox, result_row=False
-        )
+        command = self._fnox_command(key)
+        has_fetched = False
+
+        def wait_for_fetch() -> AbstractContextManager[object]:
+            nonlocal has_fetched
+            has_fetched = True
+            animated = command is not None
+            return waiting(key, command, name_width=name_width, animated=animated, result_row=False)
+
         started = time.monotonic()
         try:
-            error = attempt()
+            with self._while_fetching(key, wait_for_fetch):
+                error = attempt()
         except BaseException:
             seconds = time.monotonic() - started
             echo_failure(key, "interrupted", seconds=seconds, name_width=name_width)
             raise
+        return error, time.monotonic() - started if has_fetched else None
+
+    def _fetch_fn_of(self, key: str) -> FetchFn[str | None] | None:
+        return next((fn for fn in self.get_secret_fetch_fns() if fn.key == key), None)
+
+    def _fnox_command(self, key: str) -> str | None:
+        # any other fetch function may ask for input, which a spinner would draw over
+        runs_fnox = type(self._fetch_fn_of(key)) in (FnoxFetchFn, DeclaredFnoxFetchFn)
+        return f"fnox get {key}" if runs_fnox else None
+
+    @contextmanager
+    def _while_fetching(
+        self, key: str, wait: Callable[[], AbstractContextManager[object]]
+    ) -> Generator[None]:
+        # only around the fetch, since a keyring may ask for its password before and after it
+        cache = self.vault().get_cache(key)
+        cache._while_fetching = wait
+        try:
+            yield
         finally:
             cache._while_fetching = nullcontext
-        return error, time.monotonic() - started

@@ -44,6 +44,7 @@ def waiting(
     *,
     name_width: int = 0,
     animated: bool = True,
+    start_row: bool = True,
     result_row: bool = True,
 ) -> Generator[Wait]:
     display = BatchDisplay([Entry(name, command)], name_width=name_width)
@@ -56,7 +57,7 @@ def waiting(
         # a collapsing step owns the live area, so the rows fold into its window
         if animated and console.err.is_interactive and (step is None or step.window is None):
             live.start()
-        else:
+        elif start_row:
             _print(start_line(name, command, name_width=name_width))
         yield wait
     except BaseException as exc:

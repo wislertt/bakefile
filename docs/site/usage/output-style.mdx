@@ -54,13 +54,13 @@ Show a spinner while bake waits on something slow, such as the network or anothe
 - **Where**: only on a live terminal, and only on stderr. In CI, a pipe or a log, print plain lines instead: `●` at the start, then the result.
 - **Questions**: it stops before bake or another tool asks the user for something. Work that may ask at any moment gets the plain `●` row instead.
 - **Secrets**: it never shows a secret, or any text from a tool that handles secrets. Show only the command, which holds names and no values.
-- **Data**: commands that print data, such as `bake secret get`, `bakefile env` and `bakefile export`, have none.
+- **Data**: commands that print data, such as `bakefile env` and `bakefile export`, have none. `bake secret get` is the exception, [as below](#while-bake-fetches-a-secret).
 
 A command run through [`ctx.run`](/concepts/context#output) is the exception: it shows its own output as it comes, so its spinner lasts only until the first output.
 
 ### While bake fetches a secret
 
-`bake secret refresh` shows the spinner while it waits on a fetch, and `bake setup-fnox` while it tests a seed secret. In `refresh`, the fetch function decides what you see:
+`bake secret refresh` shows the spinner while it waits on a fetch, and `bake setup-fnox` while it tests a seed secret. `bake secret get` shows it while it waits on fnox, and prints no `●` or result row, since scripts read its output. In `refresh`, the fetch function decides what you see:
 
 | Fetch function                       | While it runs                                                       |
 | ------------------------------------ | ------------------------------------------------------------------- |

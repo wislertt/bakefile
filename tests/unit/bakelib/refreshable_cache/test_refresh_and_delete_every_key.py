@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 
 import keyring
@@ -42,7 +43,8 @@ class _TypedBook(SecretUtils):
 def _run(book: SecretUtils, *args: str) -> tuple[int, str]:
     result = runner.invoke(book._app, ["secret", *args], obj=context().obj)
     assert result.exception is None or isinstance(result.exception, SystemExit)
-    return result.exit_code, " ".join(strip_ansi(result.output).replace("│", " ").split())
+    output = " ".join(strip_ansi(result.output).replace("│", " ").split())
+    return result.exit_code, re.sub(r"\d+\.\ds", "TIME", output)
 
 
 def _run_with_debug_log(book: SecretUtils, *args: str) -> tuple[int, str]:
@@ -222,9 +224,9 @@ def test_refresh_names_each_failure_by_type_and_goes_on() -> None:
     code, output = _run_with_debug_log(book, "refresh")
     assert code == 1
     assert f"{MARKS.fail} refresh 1 refreshed, 1 kept, 3 failed" in output
-    assert "A failed RuntimeError" in output
-    assert "B failed source [/x] is offline" in output
-    assert "C failed ConnectionError" in output
+    assert "A failed TIME RuntimeError" in output
+    assert "B failed TIME source [/x] is offline" in output
+    assert "C failed TIME ConnectionError" in output
     assert f"{MARKS.warn} D {KEPT}" in output
     assert f"{MARKS.ok} refresh" not in output
     assert [book.get_secret(key) for key in "ABCDZ"] == ["old", "old", "old", "old", "new"]
@@ -238,7 +240,7 @@ def test_refresh_of_one_key_shows_only_the_type_of_a_foreign_error(error: Except
     book = _book(K=_raises(error))
     code, output = _run_with_debug_log(book, "refresh", "K")
     assert code == 1
-    assert f"{MARKS.fail} K failed {type(error).__name__}" in output
+    assert f"{MARKS.fail} K failed TIME {type(error).__name__}" in output
     assert "ChainedCache: initializing with 2 backends for key='K'" in output
     assert book.get_secret("K") == "old"
     assert FAKE_VALUE not in output
@@ -258,7 +260,7 @@ def test_refresh_reports_a_failed_save_and_goes_on(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(keyring.get_keyring(), "set_password", locked)
     code, output = _run(book, "refresh")
     assert code == 1
-    assert "A failed Could not save 'A'. KeyringCache: locked" in output
+    assert "A failed TIME Could not save 'A'. KeyringCache: locked" in output
     assert keyring.get_password("bakebook", "A") == stored
     assert book.vault().get("Z") == "new"
     assert FAKE_VALUE not in output
@@ -295,7 +297,7 @@ def test_a_fetch_that_exits_is_a_failure_of_its_key(stop: BaseException) -> None
 
     code, output = _run(book, "refresh")
     assert code == 1
-    assert f"K failed {failure}" in output
+    assert f"K failed TIME {failure}" in output
     assert book.get_secret("Z") == "new"
     assert FAKE_VALUE not in output
 
