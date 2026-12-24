@@ -9,6 +9,7 @@ import pytest
 from bake.ui.logger import strip_ansi
 from bakelib.refreshable_cache import FetchDeclinedError, FnoxFetchFn, SecretError
 from bakelib.refreshable_cache.fnox import (
+    FNOX_DOES_NOT_RUN,
     ProviderRejectedError,
     SeedSecretFetchFn,
     fetch_from_fnox,
@@ -659,8 +660,8 @@ class TestFailedFetchMessage:
 
     @pytest.mark.parametrize(
         "stderr",
-        [_explained("fake-value"), "Error: fake-value", "fake-value", ""],
-        ids=["explained", "plain", "no-error", "empty"],
+        [_explained("fake-value"), "Error: fake-value", "fake-value"],
+        ids=["explained", "plain", "no-error"],
     )
     def test_an_error_without_a_code_is_not_shown(
         self, stderr: str, monkeypatch: pytest.MonkeyPatch
@@ -668,6 +669,12 @@ class TestFailedFetchMessage:
         message = _failed_get(monkeypatch, stderr).message
         assert message.startswith("fnox get MY_KEY failed: fnox gave no error code\nTo see why, ")
         assert "fake-" not in message
+
+    def test_a_failure_with_no_output_says_that_fnox_does_not_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        message = _failed_get(monkeypatch, "").message
+        assert message.startswith(f"fnox get MY_KEY failed: {FNOX_DOES_NOT_RUN}\nTo see why, ")
 
     def test_a_providers_error_line_above_fnoxs_own_error_is_not_shown(
         self, monkeypatch: pytest.MonkeyPatch

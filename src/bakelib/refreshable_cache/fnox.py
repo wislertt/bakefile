@@ -323,12 +323,22 @@ def _error_code(stderr: str | None) -> str | None:
     return next((code for code in codes if code in FNOX_ERROR_CODES), None)
 
 
+def _why_no_output() -> str:
+    try:
+        check_fnox_runs()
+    except SecretError as e:
+        return e.message
+    return "fnox exited without printing an error"
+
+
 def _failure_reason(stderr: str | None) -> str:
     code = _error_code(stderr)
     if code is None:
         text = _plain(stderr)
         if FNOX_NO_CONFIG.search(text):
             return NO_CONFIG_REASON
+        if not text.strip():
+            return _why_no_output()
         unknown = FNOX_ERROR_CODE.search(text)
         return "an unknown fnox error" if unknown else "fnox gave no error code"
     reason = FNOX_REASONS.get(code)
