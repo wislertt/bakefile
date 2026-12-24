@@ -54,6 +54,16 @@ class MyBakebook(Bakebook):
     api_key: SecretStr = SecretStr("hunter2")
 ```
 
+### Keep fetched secrets off the disk
+
+Set `BAKE_SECRET_CACHE_MODE=memory` on a machine that must not keep secrets, such as a CI runner or a server. `bake secret` then fetches a value when it needs one and forgets it when the run ends. The default, `persistent`, saves fetched values in the store.
+
+- The variable sets the `bake_secret_cache_mode` field of a bakebook with `SecretUtils`. A real environment variable wins over `.env`, and both win over a default in the class.
+- In `memory`, `bake secret set` and `bake secret del` exit 1 and change nothing. `bake secret refresh` fetches and says that the value was not saved. `bake secret list` says which mode is on and never reads the store.
+- Any other value, an empty one included, stops every command of the bakebook. bake never falls back to the store.
+- Values already saved on the machine stay there. To delete them, run `bake secret del --all` in `persistent` mode.
+- With `env_prefix` in the `model_config` of your bakebook, the variable needs that prefix too. Run `bake secret list` to check the mode.
+
 ## Getting settings out
 
 `bakefile env` prints values or injects them into a command's environment, and `bakefile export` writes them to shell, dotenv, JSON, or YAML. See the [bakefile CLI](/cli/bakefile).
