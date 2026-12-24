@@ -1,4 +1,3 @@
-import importlib
 import signal
 import venv
 from collections.abc import Generator, Sequence
@@ -11,10 +10,9 @@ import pytest
 
 from _bake_launcher.lazy_imports import EXIT_BAKEFILE_NOT_LOADED as NOT_LOADED
 from _bake_launcher.reinvoke import reinvoke, run_cli
-from bake.cli.common import reinvocation
 from bake.cli.common.reinvocation import _reinvoke_with_detected_python, detect_target_python
 from bake.ui.logger.capsys import strip_ansi
-from bake.utils import ENV__BAKE_REINVOKED, settings
+from bake.utils import ENV__BAKE_REINVOKED, bake_settings
 from tests.utils.startup_trace import venv_python
 
 
@@ -72,12 +70,7 @@ def test_reinvoke_with_detected_python(
     subprocess_mock: list[SubprocessCall],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    if marker_set:
-        monkeypatch.setenv(ENV__BAKE_REINVOKED, "1")
-    else:
-        monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
-    importlib.reload(settings)
-    importlib.reload(reinvocation)
+    monkeypatch.setattr(bake_settings, "bake_reinvoked", marker_set)
 
     with (
         patch("bake.manage.find_python.find_python_path", return_value=detected_python),
@@ -105,9 +98,7 @@ def test_reinvoke_graceful_degradation_on_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test that errors in find_python_path don't crash the process."""
-    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
-    importlib.reload(settings)
-    importlib.reload(reinvocation)
+    monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
 
     with patch("bake.manage.find_python.find_python_path", side_effect=Exception("Failed")):
         _reinvoke_with_detected_python(Path("bakefile.py"), cli_module="bake.cli.bake")
@@ -122,18 +113,16 @@ def test_an_unexpected_error_stops_bake_only_for_an_inline_bakefile(
     subprocess_mock: list[SubprocessCall],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
-    importlib.reload(settings)
-    importlib.reload(reinvocation)
+    monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
     bakefile = tmp_path / "bakefile.py"
     bakefile.write_text('# /// script\n# dependencies = ["bakefile"]\n# ///\n' if inline else "")
 
     with patch("bake.manage.find_python.find_python_path", side_effect=FileNotFoundError("uv")):
         if inline:
             with pytest.raises(FileNotFoundError):
-                reinvocation._reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
+                _reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
         else:
-            reinvocation._reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
+            _reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
 
     assert len(subprocess_mock) == 0
 
@@ -144,14 +133,12 @@ def test_an_inline_header_without_bakefile_stops_bake(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
-    importlib.reload(settings)
-    importlib.reload(reinvocation)
+    monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
     bakefile = tmp_path / "bakefile.py"
     bakefile.write_text('# /// script\n# dependencies = ["rich"]\n# ///\n')
 
     with pytest.raises(SystemExit) as exc_info:
-        reinvocation._reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
+        _reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
 
     assert exc_info.value.code == 1
     assert len(subprocess_mock) == 0
@@ -257,9 +244,7 @@ def test_reinvoke_failed_child_with_broken_env_prints_hint(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Child re-invoke fails AND env cannot import CLI module -> actionable hint on stderr."""
-    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
-    importlib.reload(settings)
-    importlib.reload(reinvocation)
+    monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
 
     def fake_popen_fails(args, env=None, cwd=None):
         _ = args, env, cwd
@@ -316,9 +301,7 @@ def test_reinvoke_failed_child_with_healthy_env_no_hint(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Child re-invoke fails but env is healthy -> no remediation hint, exit code preserved."""
-    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
-    importlib.reload(settings)
-    importlib.reload(reinvocation)
+    monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
 
     def fake_popen_fails(args, env=None, cwd=None):
         _ = args, env, cwd
@@ -354,9 +337,7 @@ def test_reinvoke_resyncs_a_broken_env_and_runs_once_more(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
-    importlib.reload(settings)
-    importlib.reload(reinvocation)
+    monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
     pythons, fake_popen = _run_cli_returning(NOT_LOADED, 0)
 
     with (
@@ -382,9 +363,7 @@ def test_reinvoke_prints_the_hint_when_the_resync_fails(
     capsys: pytest.CaptureFixture[str],
     inline_bakefile: Path,
 ) -> None:
-    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
-    importlib.reload(settings)
-    importlib.reload(reinvocation)
+    monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
     pythons, fake_popen = _run_cli_returning(NOT_LOADED)
 
     with (
@@ -405,9 +384,7 @@ def test_reinvoke_prints_the_hint_when_the_resync_fails(
 def test_reinvoke_never_reruns_a_failed_task_in_a_healthy_env(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
-    importlib.reload(settings)
-    importlib.reload(reinvocation)
+    monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
     pythons, fake_popen = _run_cli_returning(2)
 
     with (
@@ -430,9 +407,7 @@ def test_reinvoke_never_reruns_a_task_that_failed_in_a_broken_env(
     capsys: pytest.CaptureFixture[str],
     inline_bakefile: Path,
 ) -> None:
-    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
-    importlib.reload(settings)
-    importlib.reload(reinvocation)
+    monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
     pythons, fake_popen = _run_cli_returning(1)
 
     with (
@@ -454,9 +429,7 @@ def test_reinvoke_never_reruns_a_task_that_failed_in_a_broken_env(
 def test_reinvoke_reports_a_cli_failure_in_a_healthy_env_as_exit_code_1(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
-    importlib.reload(settings)
-    importlib.reload(reinvocation)
+    monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
     pythons, fake_popen = _run_cli_returning(NOT_LOADED)
 
     with (

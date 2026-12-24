@@ -1,6 +1,6 @@
-import importlib
 import logging
 import os
+import runpy
 from unittest.mock import patch
 
 import pytest
@@ -20,14 +20,12 @@ class TestReinvokedMarker:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv(ENV__BAKE_REINVOKED, "1")
-        try:
-            importlib.reload(settings_module)
 
-            assert settings_module.bake_settings.bake_reinvoked is True
-            assert ENV__BAKE_REINVOKED not in os.environ
-        finally:
-            monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
-            importlib.reload(settings_module)
+        # a fresh copy: a reload would give later tests a second settings object
+        fresh = runpy.run_path(settings_module.__file__)
+
+        assert fresh["bake_settings"].bake_reinvoked is True
+        assert ENV__BAKE_REINVOKED not in os.environ
 
 
 class TestSetupBakeLogging:
