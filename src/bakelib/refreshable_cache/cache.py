@@ -236,15 +236,18 @@ class RefreshableCache(ABC, Generic[CachedT]):
         # an older bake stored empty values
         return None if entry is None or _is_empty(entry.value) else entry
 
-    def _call_fetch_fn(self) -> CachedT:
+    def _only_fetch(self, fetch: Callable[[], T]) -> T:
         try:
             with self._while_fetching():
-                value = self._fetch_fn()
+                return fetch()
         except (SystemExit, Exit) as e:
             # sys.exit(0) would pass for success, and an exit message may hold a value
             stop = type(e).__name__
             msg = f"Could not fetch '{self._key}': its fetch function raised {stop}"
             raise SecretError(msg) from None
+
+    def _call_fetch_fn(self, fetched: Callable[[], CachedT] | None = None) -> CachedT:
+        value = fetched() if fetched else self._only_fetch(self._fetch_fn)
         self._report_value(value)
         return value
 
@@ -293,7 +296,10 @@ class RefreshableCache(ABC, Generic[CachedT]):
     def refresh(self) -> CachedT:
         """Force refresh: fetch fresh value, then replace the cached one."""
         self.check_refresh()
-        value = self._fetch_for_refresh()
+        return self._finish_refresh()
+
+    def _finish_refresh(self, fetched: Callable[[], CachedT] | None = None) -> CachedT:
+        value = self._fetch_for_refresh(fetched)
         self.set(value)
         return value
 
@@ -312,11 +318,11 @@ class RefreshableCache(ABC, Generic[CachedT]):
         # a damaged entry must pass, since a save or a delete repairs it
         pass
 
-    def _fetch_for_refresh(self) -> CachedT:
+    def _fetch_for_refresh(self, fetched: Callable[[], CachedT] | None = None) -> CachedT:
         hint = None
         hint_when_stored = None
         try:
-            value = self._call_fetch_fn()
+            value = self._call_fetch_fn(fetched)
         except FetchDeclinedError as e:
             value = None
             hint, hint_when_stored = e.hint, e.hint_when_stored
