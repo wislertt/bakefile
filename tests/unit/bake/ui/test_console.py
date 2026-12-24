@@ -1037,6 +1037,39 @@ def test_the_cause_of_an_error_goes_where_the_message_goes_in_a_step_that_passes
     assert shown == ([] if fold else whole)
 
 
+def test_an_error_names_the_type_of_an_exception_with_no_text(capsys: Capture) -> None:
+    console.error("it failed", cause=ValueError())
+
+    assert _err(capsys) == f"{MARKS.fail} it failed: ValueError\n"
+
+
+def test_a_cause_is_guarded_as_details_are(
+    monkeypatch: pytest.MonkeyPatch, capsys: Capture
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    cause = "one\n::add-mask::abc ##[error]x"
+
+    console.details(cause)
+    in_details = _err(capsys)
+    console.error("it failed", cause=cause)
+
+    assert "##[" not in in_details
+    assert _err(capsys) == f"::error::it failed: one\n{in_details}"
+
+
+def test_a_plain_error_on_stdout_has_a_plain_cause_in_a_live_step(
+    colour_terminal: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(console.plain_out, "_force_terminal", True)
+
+    with console.step("deploy", collapse=True):
+        console.error("it failed", cause="a\nb", stderr=False, no_color=True)
+
+    gutter = f"  {MARKS.gutter} "
+    shown = f"{MARKS.fail} it failed: a\n{gutter}a\n{gutter}b\n"
+    assert shown in colour_terminal.getvalue()
+
+
 def test_the_cause_of_an_error_can_be_an_exception(capsys: Capture) -> None:
     console.error("it failed", cause=ValueError("one\ntwo"))
 
@@ -1093,3 +1126,16 @@ def test_guarded_stderr_prints_nothing_for_an_error_before_any_output(
         raise ValueError("stop")
 
     assert _err(capsys) == ""
+
+
+def test_guarded_stderr_prints_directly_in_a_step_that_passes(
+    terminal: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a nested bake opens no group, so its step has a window
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    monkeypatch.setattr(bake_settings, "bake_nested", True)
+
+    with console.step("deploy", collapse=True), console.guarded_stderr():
+        sys.stderr.write("a\n::error::x")
+
+    assert strip_ansi(terminal.getvalue()).startswith(f"a\n{MARKS.gutter} ::error::x\n")

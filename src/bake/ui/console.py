@@ -419,9 +419,19 @@ def echo(
     console.print(message, **kwargs)
 
 
+def _print_guarded(message: Text, *, fold: bool, stderr: bool, no_color: bool) -> None:
+    console = _get_console(stderr, no_color=no_color)
+    said = defuse_commands(message)
+    if fold and _fold_into_step(console, [], said, {}):
+        return
+    # a plain print can go out through err, which has colours
+    shown = to_plain(said) if no_color else said
+    _loose_target(console).print(shown, soft_wrap=True, **VERBATIM)
+
+
 def text(message: str | Text, *, stderr: bool = True, no_color: bool = False) -> None:
-    said = defuse_commands(Text(message) if isinstance(message, str) else message)
-    echo(said, stderr=stderr, no_color=no_color, soft_wrap=True, **VERBATIM)
+    said = Text(message) if isinstance(message, str) else message
+    _print_guarded(said, fold=True, stderr=stderr, no_color=no_color)
 
 
 def row(
@@ -500,7 +510,7 @@ def guarded_stderr() -> Generator[None]:
             yield
     finally:
         if said := held.getvalue():
-            text(Text.from_ansi(said))
+            _print_guarded(Text.from_ansi(said), fold=False, stderr=True, no_color=False)
 
 
 def cmd(
@@ -669,6 +679,8 @@ def error(
 ) -> None:
     rest: list[str] = []
     reason = "" if cause is None else str(cause)
+    if isinstance(cause, BaseException) and not reason.strip():
+        reason = type(cause).__name__
     if cause is not None:
         # a GitHub annotation shows only the error itself, so it names the cause too
         first, *rest = reason.strip().splitlines() or [""]
@@ -689,12 +701,8 @@ def error(
         )
     if not rest:
         return
-    if fold:
-        details(reason, stderr=stderr, no_color=no_color)
-        return
-    target = _loose_target(_get_console(stderr, no_color=no_color))
     for said in _gutter_lines([reason]):
-        target.print(said, soft_wrap=True, **VERBATIM)
+        _print_guarded(said, fold=fold, stderr=stderr, no_color=no_color)
 
 
 def flush() -> None:
