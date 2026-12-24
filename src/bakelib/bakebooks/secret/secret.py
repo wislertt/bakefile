@@ -5,6 +5,7 @@ from typing import Annotated, Any
 
 import typer
 from pydantic import PrivateAttr
+from rich.text import Text
 
 from bake import Bakebook, GroupKwargs, command, console
 from bake._typer_compat import Abort, ClickContext, UsageError
@@ -41,7 +42,7 @@ def _error_without_text(action: str, key: str, error: Exception) -> SecretError:
     return SecretError(f"Could not {action} '{key}': {type(error).__name__}")
 
 
-def _echo_line(text: str, *, stderr: bool = False) -> None:
+def _echo_line(text: str | Text, *, stderr: bool = False) -> None:
     console.echo(text, stderr=stderr, soft_wrap=True, **console.VERBATIM)
 
 
@@ -151,19 +152,19 @@ class SecretUtils(Bakebook):
         for key in keys:
             status = vault.get_cache(key).status()
             source = "typed" if status.typed else "fetched"
-            _echo_line(f"  {key} ({source}): {self._secret_state(key, status)}")
+            _echo_line(Text(f"  {key} ({source}): ").append_text(self._secret_state(key, status)))
             causes |= dict.fromkeys(status.unreadable_causes)
         if causes:
             lines = _name_shared_place_once(list(causes))
             raise SecretError("\n".join(["The store cannot be read.", *lines]))
 
-    def _secret_state(self, key: str, status: EntryStatus) -> str:
+    def _secret_state(self, key: str, status: EntryStatus) -> Text:
         _ = key
-        if not status.stored and status.unreadable_causes:
-            return "cannot be read"
-        if status.typed:
-            return "stored" if status.stored else "not set"
-        return "cached" if status.stored else "not cached"
+        if status.stored:
+            return Text("stored" if status.typed else "cached", style="green")
+        if status.unreadable_causes:
+            return Text("cannot be read")
+        return Text("not set" if status.typed else "not cached", style="dim")
 
     def get_secret(self, key: str) -> str | None:
         self._require_tracked_key(key)

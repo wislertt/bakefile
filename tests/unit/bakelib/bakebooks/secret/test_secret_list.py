@@ -1,3 +1,4 @@
+import io
 import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -9,6 +10,7 @@ from keyring.backends.fail import Keyring as NoKeyring
 from keyring.errors import KeyringLocked
 from typer.testing import CliRunner
 
+from bake.ui import console
 from bake.ui.logger import strip_ansi
 from bakelib import FnoxSpace
 from bakelib.bakebooks.secret import SecretUtils
@@ -89,6 +91,40 @@ def test_keyring_list_prints_one_unwrapped_line_per_secret(monkeypatch: pytest.M
         "  ASKED (typed): not set",
         f"  {LONG_KEY} (fetched): not cached",
         "  TYPED (typed): stored",
+    ]
+
+
+@pytest.mark.parametrize("coloured", [True, False])
+def test_only_the_state_of_a_secret_has_colour(
+    monkeypatch: pytest.MonkeyPatch, coloured: bool
+) -> None:
+    class Book(SecretUtils):
+        def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
+            return (*_fetch_fns(), RemoteFetchFn("KEY_[bold]:key:_1"))
+
+    shown = io.StringIO()
+    terminal = console.Console(
+        file=shown,
+        force_terminal=True,
+        color_system="standard" if coloured else None,
+        no_color=not coloured,
+        width=20,
+        legacy_windows=False,
+    )
+    monkeypatch.setattr(console, "out", terminal)
+    for key in ("API_KEY", "TYPED"):
+        keyring.set_password("bakebook", key, _entry("fake-value"))
+
+    _list(Book())
+
+    green, dim, reset = ("\x1b[32m", "\x1b[2m", "\x1b[0m") if coloured else ("", "", "")
+    assert shown.getvalue().splitlines() == [
+        "Secrets (namespace: bakebook):",
+        f"  API_KEY (fetched): {green}cached{reset}",
+        f"  ASKED (typed): {dim}not set{reset}",
+        f"  {LONG_KEY} (fetched): {dim}not cached{reset}",
+        f"  KEY_[bold]:key:_1 (fetched): {dim}not cached{reset}",
+        f"  TYPED (typed): {green}stored{reset}",
     ]
 
 
