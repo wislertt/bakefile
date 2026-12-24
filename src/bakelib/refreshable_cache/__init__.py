@@ -4,21 +4,17 @@ from bakelib.refreshable_cache.cache import (
     ChainedCacheKwargs,
     KeyringCache,
     MemoryCache,
-    NullCache,
     RefreshableCache,
 )
 from bakelib.refreshable_cache.fnox import FnoxCache, FnoxFetchFn, run_fnox
-from bakelib.refreshable_cache.registry import (
-    RefreshableCacheRegistry,
-    SecretUtilsFnoxCacheRegistry,
-    SecretUtilsKeyringCacheRegistry,
-)
+from bakelib.refreshable_cache.registry import RefreshableCacheRegistry
 from bakelib.refreshable_cache.utils import (
     CallableFetchFn,
     FetchDeclinedError,
     FetchFn,
     NullFetchFn,
     RefreshNeededError,
+    SecretError,
     UserInputFetchFn,
 )
 
@@ -33,13 +29,11 @@ __all__ = [
     "FnoxFetchFn",
     "KeyringCache",
     "MemoryCache",
-    "NullCache",
     "NullFetchFn",
     "RefreshNeededError",
     "RefreshableCache",
     "RefreshableCacheRegistry",
-    "SecretUtilsFnoxCacheRegistry",
-    "SecretUtilsKeyringCacheRegistry",
+    "SecretError",
     "UserInputFetchFn",
     "run_fnox",
 ]

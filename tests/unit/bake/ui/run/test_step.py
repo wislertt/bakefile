@@ -514,3 +514,8 @@ class TestWindow:
 
         assert window.record == ["kept"]
         assert err.getvalue() == ""
+
+    def test_a_plain_window_is_never_interrupted(self) -> None:
+        window = step_module.Window(None, 0, threading.Lock())
+
+        assert window.interrupted is False

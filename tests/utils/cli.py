@@ -1,4 +1,8 @@
+import io
+import os
+import select
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
@@ -9,6 +13,7 @@ from _pytest.capture import CaptureFixture
 
 from bake.cli.bake.main import main as bake_main
 from bake.cli.bakefile.main import main as bakefile_main
+from bake.ui import console
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.constants import CMD_BAKE, CMD_BAKEFILE
@@ -18,6 +23,24 @@ COMMANDS: dict[str, Callable[[], None]] = {
     CMD_BAKE: bake_main,
     CMD_BAKEFILE: bakefile_main,
 }
+
+
+def flat(text: str) -> str:
+    # the error box wraps a sentence at any space, by how long the test's own paths are
+    return " ".join(strip_ansi(text).replace("│", " ").split())
+
+
+def record_terminal(*, coloured: bool) -> tuple[io.StringIO, console.Console]:
+    shown = io.StringIO()
+    return shown, console.Console(
+        file=shown,
+        force_terminal=True,
+        force_interactive=False,
+        color_system="standard" if coloured else None,
+        no_color=not coloured,
+        width=20,
+        legacy_windows=False,
+    )
 
 
 class CaptureOutput(NamedTuple):
@@ -94,3 +117,19 @@ def exit_code(run: Callable[[], object]) -> int:
     except typer.Exit as e:
         return e.exit_code
     return 0
+
+
+def read_terminal(fd: int, *, until: bytes = b"", seconds: float = 30) -> bytes:
+    shown = b""
+    deadline = time.monotonic() + seconds
+    while not (until and until in shown):
+        if not select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
+            break
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        shown += chunk
+    return shown

@@ -8,6 +8,7 @@ import pytest
 import typer
 
 from bake import Context
+from bake._typer_compat import ClickException
 from bake.cli.common.context import context
 from bake.manage.tool_pins import TOOL_PINS
 from bake.ui.logger import strip_ansi
@@ -322,6 +323,25 @@ def test_lint_on_a_terminal_shows_the_error_of_a_step_that_raises_under_its_row(
     under = [line.strip() for line in lines[at + 1 :] if line.strip().startswith(MARKS.gutter)]
     assert under[0] == f"{MARKS.gutter} Traceback (most recent call last):"
     assert f"{MARKS.gutter} RuntimeError: no [config] found" in under
+
+
+def test_lint_shows_a_click_error_of_a_step_without_a_traceback(
+    real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    def broken() -> None:
+        raise ClickException("no [config] found")
+
+    class Broken(SteppedSpace):
+        def _get_lint_steps(self, **options: object) -> LintSteps:
+            return super()._get_lint_steps(**options).replace("format-a", run=broken)
+
+    with real_ctx, pytest.raises(typer.Exit) as exc_info:
+        Broken().lint()
+
+    assert exc_info.value.exit_code == 1
+    err = strip_ansi(capsys.readouterr().err)
+    assert "Error: no [config] found" in err.splitlines()
+    assert "Traceback" not in err
 
 
 def test_lint_opens_a_group_per_step_in_github_actions(

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Literal, NotRequired, TextIO
 
 import rich
 import rich.style
+import typer
 from rich.console import Console as RichConsole
 from rich.console import JustifyMethod, OverflowMethod
 from rich.emoji import Emoji
@@ -467,7 +468,9 @@ def _annotation(
 ) -> None:
     # The highlighter would colour numbers inside a path, and GitHub shows the codes raw.
     kwargs.setdefault("highlight", False)
-    _get_console(stderr, no_color=no_color).print(f"::{kind}::{message}", **kwargs)
+    # GitHub ends a workflow command at a raw line break
+    escaped = str(message).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    _get_console(stderr, no_color=no_color).print(f"::{kind}::{escaped}", **kwargs)
 
 
 def warning(
@@ -518,9 +521,14 @@ def flush() -> None:
     err.file.flush()
 
 
-def github_action_add_mask(value: str, **kwargs: Unpack[PrintKwargs]) -> None:
+def github_action_add_mask(value: str) -> None:
     # not github_actions_workflow_commands(): a nested bake masks too, or its secret reaches the log
-    if bake_settings.github_actions:
-        # any change Rich makes to the value (markup, emoji, highlight, wrap) masks another string
-        print_kwargs: PrintKwargs = {**kwargs, **VERBATIM, "soft_wrap": True}
-        out.print(f"::add-mask::{value}", **print_kwargs)
+    if not bake_settings.github_actions:
+        return
+    lines = value.replace("\r\n", "\n").split("\n")
+    # a log may show a bare \r as a line break, so its parts are masked too
+    parts = dict.fromkeys(part for line in lines for part in (line, *line.split("\r")))
+    escaped = [part.replace("%", "%25").replace("\r", "%0D") for part in parts if part.strip()]
+    masks = "".join(f"::add-mask::{part}\n" for part in escaped)
+    # past Rich and as bytes: any change to the value (markup, tab, encoding) masks another string
+    typer.echo(masks.encode(), nl=False, err=True)

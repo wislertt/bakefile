@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 from contextlib import nullcontext
+from pathlib import Path
 
 import pytest
 import typer
@@ -12,6 +13,7 @@ import typer
 from bake.ui import console, run
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
+from bake.ui.run.batch import CliTask, ParallelCliTaskRunner
 from bake.ui.run.step import Window, current_step
 from bake.ui.run.step_batch import StepBatch
 
@@ -260,3 +262,56 @@ class TestStepBatch:
         assert exit_codes and exit_codes[0] != 0
         assert "slept" not in err.getvalue()
         assert "late" not in _lines(err)
+
+    @pytest.mark.usefixtures("err")
+    def test_a_parallel_run_inside_a_step_does_not_pass_after_ctrl_c(self) -> None:
+        interrupted = threading.Event()
+        raised: list[BaseException] = []
+
+        def late_tasks(batch: StepBatch) -> None:
+            with batch.step("outer"):
+                assert interrupted.wait(5)
+                with pytest.raises(KeyboardInterrupt) as stopped:
+                    ParallelCliTaskRunner([CliTask("late", _SLEEP_THEN_SAY_SLEPT)]).run()
+                raised.append(stopped.value)
+
+        with pytest.raises(KeyboardInterrupt), StepBatch(["outer"], collapse=True) as batch:
+            worker = threading.Thread(target=late_tasks, args=(batch,))
+            worker.start()
+            raise KeyboardInterrupt
+        interrupted.set()
+        worker.join(timeout=20)
+
+        assert len(raised) == 1
+
+    @pytest.mark.usefixtures("err")
+    @pytest.mark.parametrize("levels", [2, 3])
+    def test_ctrl_c_kills_a_command_already_running_in_nested_parallel_steps(
+        self, tmp_path: Path, levels: int
+    ) -> None:
+        running = tmp_path / "running"
+        script = f"import pathlib, time; pathlib.Path({str(running)!r}).touch(); time.sleep(10)"
+        exit_codes: list[int] = []
+
+        def in_step(batch: StepBatch, inner_levels: int) -> None:
+            with batch.step("row"):
+                if inner_levels == 0:
+                    exit_codes.append(run([sys.executable, "-c", script], check=False).returncode)
+                    return
+                with StepBatch(["row"], collapse=True) as inner:
+                    worker = threading.Thread(target=in_step, args=(inner, inner_levels - 1))
+                    worker.start()
+                    worker.join()
+
+        with pytest.raises(KeyboardInterrupt), StepBatch(["row"], collapse=True) as batch:
+            outermost = threading.Thread(target=in_step, args=(batch, levels - 1))
+            outermost.start()
+            deadline = time.monotonic() + 30
+            while not running.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            raise KeyboardInterrupt
+        outermost.join(timeout=30)
+
+        assert running.exists()
+        assert len(exit_codes) == 1
+        assert exit_codes[0] != 0

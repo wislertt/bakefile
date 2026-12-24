@@ -6,6 +6,7 @@ from rich.text import Text
 
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import (
+    MARKS,
     UNICODE_MARKS,
     RowName,
     format_duration,
@@ -13,6 +14,7 @@ from bake.ui.look import (
     print_lines,
     result_line,
     start_line,
+    total_line,
 )
 
 
@@ -91,3 +93,67 @@ def test_a_step_row_named_like_a_context_row_stays_bold() -> None:
     line = result_line("open warm-marker", 0, 0.1)
 
     assert _styles(line)["open warm-marker"] == "bold"
+
+
+@pytest.mark.parametrize(
+    ("line", "plain", "styles"),
+    [
+        (
+            result_line("KEY", state="cached", note="fetched", name_width=5),
+            f"{MARKS.ok} KEY    cached  fetched",
+            {MARKS.ok: "green", "cached": "green", "fetched": "dim"},
+        ),
+        (
+            result_line("KEY", status="skipped", state="not set", note="typed"),
+            f"{MARKS.skip} KEY  not set  typed",
+            {MARKS.skip: "dim", "not set": "dim", "typed": "dim"},
+        ),
+        (
+            result_line("KEY", 1, state="failed", note="fetched"),
+            f"{MARKS.fail} KEY  failed  fetched",
+            {MARKS.fail: "red", "failed": "red", "fetched": "dim"},
+        ),
+        (
+            result_line("KEY", note="refreshed"),
+            f"{MARKS.ok} KEY  refreshed",
+            {MARKS.ok: "green", "refreshed": "dim"},
+        ),
+        (
+            result_line("KEY", status="warned", note="expires tomorrow"),
+            f"{MARKS.warn} KEY  expires tomorrow",
+            {MARKS.warn: "yellow", "expires tomorrow": "yellow"},
+        ),
+        (
+            result_line("refresh", 1, state="1 failed", name_width=9),
+            f"{MARKS.fail} refresh    1 failed",
+            {MARKS.fail: "red", "1 failed": "red"},
+        ),
+        (
+            result_line("del", note="all deleted", note_style=""),
+            f"{MARKS.ok} del  all deleted",
+            {MARKS.ok: "green"},
+        ),
+        (
+            total_line("refresh", "1 kept, 1 failed", 1, 0.7),
+            f"{MARKS.fail} refresh  1 kept, 1 failed  0.7s",
+            {MARKS.fail: "red", "  0.7s": "dim"},
+        ),
+        (result_line("KEY", name_width=9), f"{MARKS.ok} KEY", {MARKS.ok: "green"}),
+        (
+            result_line("ruff", 2, 0.4, status="warned", note="hidden", name_width=5),
+            f"{MARKS.fail} ruff   exit 2  0.4s",
+            {MARKS.fail: "red", "exit 2": "red", "0.4s": "dim"},
+        ),
+        (
+            start_line("KEY", None, note="would save", name_width=5),
+            f"{MARKS.start} KEY    would save",
+            {MARKS.start: "blue", "  would save": "dim"},
+        ),
+    ],
+)
+def test_a_row_colours_its_mark_and_state_and_leaves_out_what_it_lacks(
+    line: Text, plain: str, styles: dict[str, str]
+) -> None:
+    assert line.plain == plain
+    shown = {text: style for text, style in _styles(line).items() if style != "bold"}
+    assert {text: style for text, style in shown.items() if style} == styles

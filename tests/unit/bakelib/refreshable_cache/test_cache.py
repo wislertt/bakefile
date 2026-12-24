@@ -22,8 +22,8 @@ from bakelib.refreshable_cache import (
     FetchFn,
     KeyringCache,
     MemoryCache,
-    NullCache,
     RefreshableCache,
+    SecretError,
 )
 from tests.utils.misc import flaky_on_macos_ci, flaky_on_windows_ci
 
@@ -76,11 +76,6 @@ KEY_CUSTOM = "test-custom"
 KEY_CHAINED_A = "test-chained-a"
 KEY_CHAINED_B = "test-chained-b"
 KEY_CHAINED_FALLBACK = "test-chained-fallback"
-
-
-# Keys for NullCache tests
-KEY_NULL_A = "test-null-a"
-KEY_NULL_B = "test-null-b"
 
 
 # Keys for faulty backend tests
@@ -546,7 +541,8 @@ class TestRefresh:
             "refresh-declined", _DecliningFetch(key="refresh-declined"), cached_type=str
         )
         cache.set("stored")
-        assert cache.refresh() == "stored"
+        with pytest.raises(FetchDeclinedError, match="any saved value is kept"):
+            cache.refresh()
         assert cache.get() == "stored"
 
     def test_declined_fetch_without_cached_value_raises(self):
@@ -754,84 +750,6 @@ class TestChainedCache:
             assert entry.value == "written-to-all"
 
 
-class TestNullCache:
-    """Tests for NullCache."""
-
-    def test_null_cache_never_returns_cached_value(self):
-        fetch_count = 0
-
-        def fetch_value() -> str:
-            nonlocal fetch_count
-            fetch_count += 1
-            return "fetched-value"
-
-        cache = NullCache(KEY_NULL_A, fetch_value)
-
-        # First call - fetches
-        result1 = cache.get()
-        assert result1 == "fetched-value"
-        assert fetch_count == 1
-
-        # Second call - fetches again (no caching)
-        result2 = cache.get()
-        assert result2 == "fetched-value"
-        assert fetch_count == 2
-
-    def test_null_cache_set_does_nothing(self):
-        fetch_count = 0
-
-        def fetch_value() -> str:
-            nonlocal fetch_count
-            fetch_count += 1
-            return "value"
-
-        cache = NullCache(KEY_NULL_B, fetch_value)
-
-        cache.set("cached-value")
-        cache.get()
-
-        # Should still fetch (set did nothing)
-        assert fetch_count == 1
-
-    def test_null_cache_delete_does_nothing(self):
-        fetch_count = 0
-
-        def fetch_value() -> str:
-            nonlocal fetch_count
-            fetch_count += 1
-            return "value"
-
-        cache = NullCache(KEY_NULL_A, fetch_value)
-
-        cache.delete()
-        cache.get()
-
-        # Should still work (delete did nothing)
-        assert fetch_count == 1
-
-    def test_null_cache_with_chained_cache(self):
-        fetch_count = 0
-
-        def fetch_value() -> str:
-            nonlocal fetch_count
-            fetch_count += 1
-            return "chained-value"
-
-        backends: list[type[RefreshableCache[str]]] = [NullCache]
-        cache = ChainedCache(
-            backends=backends,
-            key="test-null-chained",
-            fetch_fn=fetch_value,
-        )
-
-        # Should always fetch
-        cache.get()
-        assert fetch_count == 1
-
-        cache.get()
-        assert fetch_count == 2
-
-
 class TestFetchFnAsCache:
     """Tests for using FetchFn instances directly as fetch_fn."""
 
@@ -941,13 +859,11 @@ class TestChainedCacheFaultyBackends:
             fetch_fn=fetch_value,
         )
 
-        # FaultyCache raises on set, MemoryCache should succeed
-        cache.set("test-value")
-
-        # Value should be in MemoryCache
+        # FaultyCache raises on set, so a fetched value stays in MemoryCache only
+        assert cache.get() == "set-value"
         entry = cache._backends[1]._get_entry()
         assert entry is not None
-        assert entry.value == "test-value"
+        assert entry.value == "set-value"
 
     def test_chained_cache_continues_on_delete_exception(self):
         def fetch_value() -> str:
@@ -964,7 +880,8 @@ class TestChainedCacheFaultyBackends:
         cache._backends[1].set("to-delete")
 
         # Delete should continue even though FaultyCache raises
-        cache.delete()
+        with pytest.raises(SecretError):
+            cache.delete()
 
         # MemoryCache should be deleted
         entry = cache._backends[1]._get_entry()
@@ -981,5 +898,5 @@ class TestChainedCacheFaultyBackends:
             fetch_fn=fetch_value,
         )
 
-        # All backends fail - should log and complete without error
-        cache.set("test-value")
+        with pytest.raises(SecretError):
+            cache.set("test-value")

@@ -1,17 +1,18 @@
 from collections.abc import Callable, KeysView
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar
 
+from bake._typer_compat import Abort
+from bake.ui import console
 from bakelib.refreshable_cache.cache import (
     DEFAULT_NAMESPACE,
     CacheKwargs,
     ChainedCache,
     ChainedCacheKwargs,
-    KeyringCache,
     MemoryCache,
     RefreshableCache,
+    _safe_reason,
 )
-from bakelib.refreshable_cache.fnox import FnoxCache
-from bakelib.refreshable_cache.utils import FetchFn, NullFetchFn
+from bakelib.refreshable_cache.utils import FetchDeclinedError, FetchFn, NullFetchFn, SecretError
 
 if TYPE_CHECKING:
     from tenacity.stop import StopBaseT
@@ -22,6 +23,21 @@ T = TypeVar("T")
 
 def _drop_none(**kwargs: Any) -> dict[str, Any]:
     return {k: v for k, v in kwargs.items() if v is not None}
+
+
+class KeysFailedError(SecretError):
+    def __init__(self, summary: str, failures: dict[str, SecretError]) -> None:
+        lines = [f"{key}: {error.format_message()}" for key, error in failures.items()]
+        causes = [cause for error in failures.values() for cause in error.store_causes]
+        super().__init__("\n".join([summary, *lines]), store_causes=causes)
+        self.summary = summary
+        self.failures = failures
+        commands = [command for error in failures.values() for command in error.debug_commands]
+        self.debug_commands = tuple(dict.fromkeys(commands))
+
+    def without_hint(self) -> "KeysFailedError":
+        failures = {key: error.without_hint() for key, error in self.failures.items()}
+        return KeysFailedError(self.summary, failures)
 
 
 class RefreshableCacheRegistry(Generic[T]):
@@ -54,6 +70,8 @@ class RefreshableCacheRegistry(Generic[T]):
         if cached_type is not None:
             self.cached_type = cached_type
         self._caches: dict[str, RefreshableCache[T]] = {}
+        #: Called with each value read or fetched, by the caches inserted after it is set.
+        self.on_value: Callable[[T], None] | None = None
 
     # ── Handle (cache repo) ──
 
@@ -75,6 +93,7 @@ class RefreshableCacheRegistry(Generic[T]):
         cache = self._build_cache(
             key=key, fetch_fn=fetch_fn, ttl=ttl, stop=stop, wait=wait, cached_type=cached_type
         )
+        cache.on_value = self.on_value
         self._caches[key] = cache
         return cache
 
@@ -91,23 +110,6 @@ class RefreshableCacheRegistry(Generic[T]):
         existing = self._caches.get(key)
         if existing is not None:
             return existing
-        return self.insert_cache(
-            key,
-            **_drop_none(fetch_fn=fetch_fn, ttl=ttl, stop=stop, wait=wait, cached_type=cached_type),
-        )
-
-    def upsert_cache(
-        self,
-        key: str,
-        *,
-        fetch_fn: Callable[[], T] | FetchFn[T] | None = None,
-        ttl: float | None = None,
-        stop: "StopBaseT | None" = None,
-        wait: "WaitBaseT | None" = None,
-        cached_type: Any = None,
-    ) -> RefreshableCache[T]:
-        if key in self._caches:
-            self.remove_cache(key)
         return self.insert_cache(
             key,
             **_drop_none(fetch_fn=fetch_fn, ttl=ttl, stop=stop, wait=wait, cached_type=cached_type),
@@ -146,15 +148,47 @@ class RefreshableCacheRegistry(Generic[T]):
         self.get_cache(key).delete()
 
     def delete_all(self) -> None:
-        for cache in self._caches.values():
-            cache.delete()
+        self._delete_each(self.delete)
+
+    def check_delete_all(self) -> None:
+        self._delete_each(lambda key: self.get_cache(key).check_usable("delete"))
+
+    def _delete_each(self, delete: Callable[[str], None]) -> None:
+        failures: dict[str, SecretError] = {}
+        for key in self._caches:
+            try:
+                delete(key)
+            except Exception as e:
+                failures[key] = SecretError(_safe_reason(e))
+        self._raise_failures("delete", failures)
 
     def refresh(self, key: str) -> T:
         return self.get_cache(key).refresh()
 
-    def refresh_all(self) -> None:
-        for cache in self._caches.values():
-            cache.refresh()
+    def check_refresh(self, key: str) -> None:
+        self.get_cache(key).check_refresh()
+
+    def refresh_all(self) -> list[str]:
+        refreshed: list[str] = []
+        declined: list[FetchDeclinedError] = []
+        failures: dict[str, SecretError] = {}
+        for key in self._caches:
+            try:
+                self.refresh(key)
+            except FetchDeclinedError as e:
+                declined.append(e)
+            except SecretError as e:
+                failures[key] = e
+            except Abort:
+                raise
+            except Exception as e:
+                failures[key] = SecretError(type(e).__name__)
+            else:
+                refreshed.append(key)
+        for error in declined:
+            console.warning(error.format_message(), **console.VERBATIM)
+        self._raise_failures("refresh", failures)
+        return refreshed
 
     def has_value(self, key: str) -> bool:
         return self.get_cache(key).has_value()
@@ -163,6 +197,12 @@ class RefreshableCacheRegistry(Generic[T]):
         return sorted((key, self.has_value(key)) for key in self._caches)
 
     # ── Internal ──
+
+    def _raise_failures(self, action: str, failures: dict[str, SecretError]) -> None:
+        if not failures:
+            return
+        summary = f"Could not {action} {len(failures)} of {len(self._caches)} secrets."
+        raise KeysFailedError(summary, failures)
 
     def _build_cache(
         self,
@@ -186,13 +226,3 @@ class RefreshableCacheRegistry(Generic[T]):
             return self.backends[0](**kwargs)
         chained_kwargs: ChainedCacheKwargs = {**kwargs, "backends": self.backends}
         return ChainedCache(**chained_kwargs)
-
-
-class SecretUtilsKeyringCacheRegistry(RefreshableCacheRegistry[T]):
-    _backends: ClassVar[list[type[RefreshableCache[Any]]]] = [MemoryCache, KeyringCache]
-    namespace: str = "bakebook"
-
-
-class SecretUtilsFnoxCacheRegistry(RefreshableCacheRegistry[T]):
-    _backends: ClassVar[list[type[RefreshableCache[Any]]]] = [MemoryCache, FnoxCache]
-    namespace: str = "bakebook"

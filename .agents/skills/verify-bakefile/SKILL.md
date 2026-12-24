@@ -59,7 +59,7 @@ bake test
 
 Then `git status --short` and `git diff --stat` in the clone: `update` may rewrite `uv.lock`, `bake.lock`, managed files and action pins, and `lint` must leave the tree as `update` left it. Drive the `bakefile` and `bf` recipes in `features/bakefile-cli.md` from the clone too.
 
-After the release sweep, drive `features/deploy-events.md` in the same clone, whose first precondition commits the sweep's state. Drive `features/monorepo.md` in its own `$RUN/mono` and `$RUN/ws`. Both pages fake GitHub Actions and point `origin` at a local bare repo, so follow their safety preconditions to the letter.
+After the release sweep, drive `features/deploy-events.md` in the same clone, whose first precondition commits the sweep's state. Drive `features/monorepo.md` in its own `$RUN/mono` and `$RUN/ws`. Both pages fake GitHub Actions and point `origin` at a local bare repo, so follow their safety preconditions to the letter. Drive `features/secrets.md` last, in its own `$RUN/secrets`, only through its own `env.sh`.
 
 ## Evidence
 
@@ -81,7 +81,8 @@ End the run with one bullet for the PR body's Evidence section, in this form and
 
 ## Helpers
 
-- `scripts/prepare <run-folder>`: builds and installs the wheel, writes `env.sh`, clones leetcode-py onto the wheel. Shown under Artifact.
+- `scripts/prepare <run-folder> [--no-clone]`: builds and installs the wheel, writes `env.sh`, clones leetcode-py onto the wheel. Shown under Artifact. `--no-clone` leaves the clone out, for a run of `features/secrets.md` alone.
+- `scripts/prepare-secrets <run-folder>`: builds the sandbox of `features/secrets.md` in `$RUN/secrets`, afresh each time.
 - `scripts/cleanup <run-folder>`: deletes the run folder. It deletes only a folder that holds this checkout's marker, so it refuses an empty or missing one too, and takes the same paths as `prepare`. Shown under Cleanup.
 - `scripts/run-folder.sh`: the path and marker checks, sourced by both.
 

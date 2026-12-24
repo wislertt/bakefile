@@ -329,7 +329,7 @@ class ParallelCliTaskRunner(CliTaskRunner):
                 assert row is not None and row.window is not None
                 code, output = self._run_in_row(task, row.window)
                 if batch.interrupted:
-                    return
+                    raise KeyboardInterrupt
                 # set before the row ends, so this worker cannot pick up the next task first
                 if self.fail_fast and code:
                     stop.set()

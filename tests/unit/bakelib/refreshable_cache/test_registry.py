@@ -1,23 +1,28 @@
 import functools
 import inspect
+import traceback
 from dataclasses import dataclass
 
 import pytest
 from tenacity import stop_after_attempt, wait_fixed
 
+from bake._typer_compat import Abort
 from bakelib.refreshable_cache import (
     CacheKwargs,
+    CallableFetchFn,
     ChainedCache,
     ChainedCacheKwargs,
     FetchFn,
     FnoxCache,
     KeyringCache,
     MemoryCache,
+    NullFetchFn,
     RefreshableCache,
     RefreshableCacheRegistry,
-    SecretUtilsFnoxCacheRegistry,
-    SecretUtilsKeyringCacheRegistry,
+    SecretError,
 )
+from bakelib.refreshable_cache.cache import EntryStatus
+from bakelib.refreshable_cache.registry import KeysFailedError
 
 
 def key_fetch(key: str) -> str:
@@ -59,6 +64,12 @@ class TestRegistryBuild:
         cache = registry.insert_cache("k")
         assert isinstance(cache, ChainedCache)
         assert [type(b) for b in cache._backends] == [MemoryCache, KeyringCache]
+
+    def test_fnox_backends_build_chained_cache(self):
+        registry = make_registry("reg-build-fnox", backends=[MemoryCache, FnoxCache])
+        cache = registry.insert_cache("k")
+        assert isinstance(cache, ChainedCache)
+        assert [type(b) for b in cache._backends] == [MemoryCache, FnoxCache]
 
     def test_default_backends_is_memory(self):
         registry = RefreshableCacheRegistry(namespace="reg-build-default", cached_type=str)
@@ -145,57 +156,6 @@ class TestRegistryGetOrRegister:
         )
 
 
-class TestRegistryUpsert:
-    def test_registers_when_absent(self):
-        registry = make_registry("reg-upsert-absent")
-        cache = registry.upsert_cache("k", fetch_fn=lambda: "v-k")
-        assert "k" in registry
-        assert registry.get("k") == "v-k"
-        assert registry.get_cache("k") is cache
-
-    def test_replaces_when_present(self):
-        registry = make_registry("reg-upsert-replace")
-        first = registry.insert_cache("k", fetch_fn=lambda: "first")
-        registry.get("k")
-        replaced = registry.upsert_cache("k", fetch_fn=lambda: "second")
-        assert replaced is not first
-        assert registry.get_cache("k") is replaced
-        assert registry.get("k") == "second"
-
-    def test_old_cache_value_cleared_after_replace(self):
-        registry = make_registry("reg-upsert-cleanup")
-        old = registry.insert_cache("k", fetch_fn=lambda: "first")
-        registry.get("k")
-        assert old.has_value() is True
-        registry.upsert_cache("k", fetch_fn=lambda: "second")
-        assert old.has_value() is False
-
-    def test_preserves_subclass_fetch_fn_default(self):
-        registry = make_registry("reg-upsert-subclass")
-        registry.upsert_cache("k")
-        assert registry.get("k") == "val-k"
-
-    def test_replaces_then_registers_clean(self):
-        registry = make_registry("reg-upsert-repeat")
-        registry.upsert_cache("k", fetch_fn=lambda: "v1")
-        registry.upsert_cache("k", fetch_fn=lambda: "v2")
-        assert registry.get("k") == "v2"
-        assert set(registry.list_cache_keys()) == {"k"}
-
-    def test_signature_matches_insert_cache(self):
-        assert inspect.signature(RefreshableCacheRegistry.upsert_cache) == inspect.signature(
-            RefreshableCacheRegistry.insert_cache
-        )
-
-
-class TestRegistrySignatureParity:
-    def test_handle_methods_share_signature(self):
-        sig = inspect.signature
-        insert = sig(RefreshableCacheRegistry.insert_cache)
-        assert sig(RefreshableCacheRegistry.ensure_cache) == insert
-        assert sig(RefreshableCacheRegistry.upsert_cache) == insert
-
-
 class TestCacheKwargs:
     """CacheKwargs/ChainedCacheKwargs should stay in sync with cache __init__ signatures."""
 
@@ -226,24 +186,6 @@ class TestCacheKwargs:
         assert not missing, (
             f"ChainedCache.__init__ has params missing from ChainedCacheKwargs: {sorted(missing)}"
         )
-
-
-class TestSecretUtilsRegistries:
-    def test_keyring_registry_shape(self):
-        registry = SecretUtilsKeyringCacheRegistry(cached_type=str)
-        assert registry.backends == [MemoryCache, KeyringCache]
-        assert registry.namespace == "bakebook"
-
-    def test_fnox_registry_shape(self):
-        registry = SecretUtilsFnoxCacheRegistry(cached_type=str)
-        assert registry.backends == [MemoryCache, FnoxCache]
-        assert registry.namespace == "bakebook"
-
-    def test_fnox_registry_builds_chained_cache(self):
-        registry = SecretUtilsFnoxCacheRegistry(cached_type=str)
-        cache = registry.insert_cache("k", fetch_fn=lambda: "v")
-        assert isinstance(cache, ChainedCache)
-        assert [type(b) for b in cache._backends] == [MemoryCache, FnoxCache]
 
 
 class TestRegistryListEntries:
@@ -454,6 +396,81 @@ class TestRegistryMutation:
         assert registry.has_value("a") is True
         assert registry.has_value("b") is True
 
+    def test_refresh_all_warns_of_a_declined_key_and_raises_the_failures(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        class Offline(CallableFetchFn[str]):
+            def check_fetch(self) -> None:
+                raise SecretError("offline")
+
+        registry = make_registry("reg-refresh-each")
+        registry.insert_cache("typed", fetch_fn=NullFetchFn("typed"))
+        assert registry.refresh_all() == []
+        assert "'typed' not refreshed" in capsys.readouterr().err
+
+        registry.insert_cache("bad", fetch_fn=Offline("bad", fetch=lambda: "fake"))
+        with pytest.raises(KeysFailedError, match="Could not refresh 1 of 2 secrets"):
+            registry.refresh_all()
+
+    def test_refresh_all_stops_at_an_abort(self):
+        fetched: list[str] = []
+
+        def fetch(key: str) -> str:
+            fetched.append(key)
+            if key == "b":
+                raise Abort()
+            return key
+
+        registry = make_registry("reg-refresh-abort")
+        for key in ("a", "b", "c"):
+            registry.insert_cache(
+                key, fetch_fn=CallableFetchFn(key, fetch=functools.partial(fetch, key))
+            )
+        with pytest.raises(Abort):
+            registry.refresh_all()
+        assert fetched == ["a", "b"]
+
+    def test_refresh_all_names_a_foreign_error_by_type_and_goes_on(self):
+        fake_secret = "fake-value-7f3a"
+        fetched: list[str] = []
+
+        def fetch(key: str) -> str:
+            fetched.append(key)
+            if key == "b":
+                raise RuntimeError(fake_secret)
+            return "new"
+
+        registry = make_registry("reg-refresh-foreign")
+        for key in ("a", "b", "c"):
+            registry.insert_cache(
+                key, fetch_fn=CallableFetchFn(key, fetch=functools.partial(fetch, key))
+            )
+            registry.set(key, "old")
+        with pytest.raises(KeysFailedError) as caught:
+            registry.refresh_all()
+        message = caught.value.format_message()
+        assert message == "Could not refresh 1 of 3 secrets.\nb: RuntimeError"
+        assert fake_secret not in "".join(traceback.format_exception(caught.value))
+        assert fetched == ["a", "b", "c"]
+        assert [registry.get(key) for key in "abc"] == ["new", "old", "new"]
+
+    def test_refresh_all_gives_a_declined_key_its_own_reason_when_a_failed_key_shares_it(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ):
+        cause = "store: locked"
+
+        def fail() -> str:
+            raise SecretError(cause, store_causes=[cause])
+
+        registry = make_registry("reg-refresh-shared-cause")
+        registry.insert_cache("a", fetch_fn=NullFetchFn("a"))
+        registry.insert_cache("b", fetch_fn=fail)
+        unreadable = EntryStatus(stored=False, typed=False, unreadable_causes=(cause,))
+        monkeypatch.setattr(MemoryCache, "status", lambda _: unreadable)
+        with pytest.raises(KeysFailedError, match=f"b: {cause}"):
+            registry.refresh_all()
+        assert f"the store cannot be read. {cause}\n" in capsys.readouterr().err
+
     def test_unregister_removes_handle_and_value(self):
         registry = make_registry("reg-unregister")
         registry.insert_cache("k")
@@ -535,3 +552,18 @@ class TestRegistryHeterogeneousFetch:
             fetch_fn=functools.partial(get_secret, project_id="proj-1", secret_id="db"),
         )
         assert registry.get("db") == "proj-1/db"
+
+
+@pytest.mark.parametrize(
+    ("backends", "name"),
+    [
+        ([KeyringCache], "the system keyring"),
+        ([MemoryCache, KeyringCache], "the system keyring"),
+        ([MemoryCache], "MemoryCache"),
+    ],
+)
+def test_store_name_is_that_of_the_store_that_lasts(
+    backends: list[type[RefreshableCache]], name: str
+) -> None:
+    cache = make_registry("reg-store-name", backends=backends).insert_cache("k")
+    assert cache.store_name() == name

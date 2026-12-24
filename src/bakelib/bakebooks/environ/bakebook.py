@@ -1,24 +1,12 @@
 from typing import Any, Generic, TypeVar
 
-from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
 
 from bake.bakebook.bakebook import Bakebook
+from bakelib._settings_sources import ExcludeFieldSource
 from bakelib.bakebooks.environ.base import BaseEnv
 
 E = TypeVar("E", bound=BaseEnv)
-
-
-class _ExcludeEnvFieldSource(PydanticBaseSettingsSource):
-    def __init__(self, source: PydanticBaseSettingsSource, settings_cls: type[BaseSettings]):
-        super().__init__(settings_cls)
-        self._source: PydanticBaseSettingsSource = source
-
-    def get_field_value(self, field: FieldInfo, field_name: str) -> tuple[Any, str, bool]:
-        return self._source.get_field_value(field, field_name)
-
-    def __call__(self) -> dict[str, Any]:
-        return {k: v for k, v in self._source().items() if k != "env"}
 
 
 def _get_expected_env_type(cls: type) -> type | None:
@@ -59,13 +47,13 @@ class EnvBakebook(Bakebook, Generic[E]):
     ) -> tuple[PydanticBaseSettingsSource, ...]:
 
         if env_settings is not None:
-            env_settings = _ExcludeEnvFieldSource(env_settings, settings_cls)
+            env_settings = ExcludeFieldSource(env_settings, "env")
         if dotenv_settings is not None:
-            dotenv_settings = _ExcludeEnvFieldSource(dotenv_settings, settings_cls)
+            dotenv_settings = ExcludeFieldSource(dotenv_settings, "env")
         if file_secret_settings is not None:
-            file_secret_settings = _ExcludeEnvFieldSource(file_secret_settings, settings_cls)
+            file_secret_settings = ExcludeFieldSource(file_secret_settings, "env")
 
-        return BaseSettings.settings_customise_sources(
+        return super().settings_customise_sources(
             settings_cls=settings_cls,
             init_settings=init_settings,
             env_settings=env_settings,

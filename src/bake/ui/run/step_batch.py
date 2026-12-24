@@ -40,9 +40,15 @@ class _Row(Window):
         *,
         trim: bool,
         on_process_started: Callable[[subprocess.Popen], None],
+        is_interrupted: Callable[[], bool],
     ) -> None:
         super().__init__(display, index, lock, trim=trim)
         self._on_process_started = on_process_started
+        self._is_interrupted = is_interrupted
+
+    @property
+    def interrupted(self) -> bool:
+        return self._is_interrupted()
 
     def process_started(self, proc: subprocess.Popen) -> None:
         self._on_process_started(proc)
@@ -115,7 +121,8 @@ class StepBatch:
 
     @property
     def interrupted(self) -> bool:
-        return self._interrupted
+        # a Ctrl-C on an outer batch reaches this one only through the row it folds into
+        return self._interrupted or (self._folded is not None and self._folded.interrupted)
 
     def __enter__(self) -> Self:
         if self._live is not None:
@@ -153,6 +160,7 @@ class StepBatch:
             self._lock,
             trim=self._drawn is not None and fold,
             on_process_started=self._process_started,
+            is_interrupted=lambda: self.interrupted,
         )
         started = self._now()
         with self._lock:
@@ -216,9 +224,11 @@ class StepBatch:
     def _process_started(self, proc: subprocess.Popen) -> None:
         with self._lock:
             self._procs.add(proc)
-            if not self._interrupted:
-                return
-        _kill_process_tree(proc)
+            interrupted = self.interrupted
+        if interrupted:
+            _kill_process_tree(proc)
+        elif self._folded is not None:
+            self._folded.process_started(proc)
 
     def _now(self) -> float:
         return time.monotonic() - self._t0

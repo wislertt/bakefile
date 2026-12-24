@@ -57,8 +57,9 @@ The cache then clears and `call_api` retries, re-fetching a fresh token via `cac
 - `KeyringCache` - system keyring, persistent
 - `FnoxCache` - age-encrypted `fnox.local.toml` per project (gitignored), persistent
 - `ChainedCache` - several backends, read-first/write-all
-- `NullCache` - disabled
 
 A single backend is used directly, multiple are wrapped in `ChainedCache`. Pass `ttl=` for expiry.
+
+`set` and `delete` try every backend, then raise one `SecretError` naming each that failed. `get` still returns a value it fetched but could not save, with a warning on stderr.
 
 [Secrets](/bakelib/secrets) wires this registry into a Bakebook with `bake secret` commands.

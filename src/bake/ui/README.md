@@ -1,6 +1,6 @@
 # Console output
 
-Coding rules live in `CODING_STANDARDS.md`.
+Coding rules live in `CODING_STANDARDS.md`. Read `docs/site/usage/output-style.mdx` before choosing a colour, a weight, a mark or a spinner for new output.
 
 ## Color Output
 
@@ -29,7 +29,7 @@ console.echo("Processing data")
 console.echo({"key": "value"})  # prints dict
 ```
 
-The marks come from `MARKS` in `bake/ui/look.py` (see Shared look below), so a helper and a batch result look the same. No emoji and no built-in words (`SUCCESS`, `INFO`, ...). In GitHub Actions, `warning` and `error` print the `::warning::` / `::error::` annotations instead, unhighlighted, since GitHub shows an ANSI code in an annotation as text.
+The marks come from `MARKS` in `bake/ui/look.py` (see Shared look below), so a helper and a batch result look the same. No emoji and no built-in words (`SUCCESS`, `INFO`, ...). In GitHub Actions, `warning` and `error` print the `::warning::` / `::error::` annotations instead, unhighlighted, since GitHub shows an ANSI code in an annotation as text. They escape `%`, `\r` and `\n` in the message, so pass it unescaped: the annotation then holds every line of it.
 
 **Rich Markup in Messages:**
 
@@ -184,7 +184,7 @@ built
 ⠸ examples/docs            $ bake update -f                          0.1s
 ```
 
-- A live line shows a spinner, the bold name, the dimmed last visible line of the entry's output (its command until it writes any; a `\r` progress line shows its last state, ANSI stripped) and the elapsed time. It is capped at 100 columns and cut with `…`, never wrapped.
+- A live line shows a spinner, the bold name, the dimmed last visible line of the entry's output (its command until it writes any; a `\r` progress line shows its last state, ANSI stripped) and the elapsed time. It is capped at 100 columns, stays 2 narrower than the terminal so that an echoed `^C` fits, and is cut with `…`, never wrapped.
 - Inside a collapsing step the rows draw in the step's live area, each with up to 3 of its latest output lines under it (`ROW_LINES`), shared as a step batch's are; the line then keeps the command.
 - With more running entries than terminal rows, the live lines end in `… N more running`; finished lines scroll away above.
 - Redrawing is decided by `console.err.is_interactive`, not by whether it is a terminal: GitHub Actions forces a terminal for colour but is never interactive, and neither is a pipe or a file that `FORCE_COLOR` makes rich read as a terminal (a bake started by `ctx.run` or foreach with its output captured). `TTY_INTERACTIVE=0` turns redrawing off, and `TTY_INTERACTIVE=1` turns it on where the stream is not a terminal.
@@ -242,12 +242,28 @@ Pieces the batch display and the console helpers share:
 
 - `MARKS`: one mark per meaning, `ASCII_MARKS` when the console's encoding has no Unicode (`supports_unicode()`, the rule `console.ARROW` follows): `●` (`*`) an entry or a step starts, `✓`/`✗` (`+`/`x`) a result, `!` a warning, `❯` (`>`) a shell command, `│` (`|`) gutter of captured output and of an editable block in `bake mc view`, `┌`/`└` (`/`/`\`) the frame around that block, `←` (`<-`) points at the name of an inline one.
 - `format_duration(seconds)`: `0.8s`, `1m05s`.
-- `result_line(name, exit_code, seconds, name_width=..., name_style=..., status=..., note=..., indent=...)`: `✓ name  time`, `! name  time`, `- name  note  time` or `✗ name  exit N  time`; `name_style` is `bold`, or `dim` for a command inside a step.
-- `start_line(name, command, name_width=...)`: `● name  $ command`; `command=None` prints `● name` alone.
+- `result_line(name, exit_code, seconds, name_width=..., name_style=..., status=..., state=..., note=..., note_style=..., indent=...)`: `✓ name  time`, `! name  time`, `- name  note  time` or `✗ name  exit N  time`; `name_style` is `bold`, or `dim` for a command inside a step. `state` is a word in the mark's colour, printed in place of `exit N` (`✗ name  failed`, `✓ name  cached  note`). Leave out `seconds` for a row with no time.
+- `total_line(name, said, exit_code, seconds, status=...)`: `✓ name  3 refreshed, 1 kept  time`, the counts in the normal colour; a failed one has the `✗` and no `exit N`.
+- `start_line(name, command, name_width=..., note=...)`: `● name  $ command`; `command=None` prints `● name`, then the `note` if there is one.
 - `gutter_block(lines)`: captured output under ` │`; `GutterLine` wraps on an interactive terminal and goes out whole otherwise.
 - `print_lines(console, lines)`: prints them, with every style dropped on a no-colour console.
 
-Names are bold; commands, times and the ` in Ns` of the summary are dimmed; `exit N` is red; summary counts are green, red and yellow.
+Names are bold; commands, times and the ` in Ns` of the summary are dimmed; a note is dimmed, or yellow in a warned row; `exit N` is red; the spinner is blue; summary counts are green, red and yellow.
+
+### Waiting on one slow thing (`bake/ui/run/waiting.py`)
+
+`waiting(name, command=None, name_width=0, animated=True, start_row=True, result_row=True)` shows a spinner on stderr while its body runs, then one result row in its place. Pass `animated=False` when the body may ask for input: a plain start row then prints instead of the spinner.
+
+```python
+with waiting("DB_PASSWORD", "fnox get DB_PASSWORD") as wait:
+    fetch()
+    wait.note = "refreshed"
+```
+
+- Without an interactive terminal, and inside a collapsing step, it prints `● name  $ command` in place of the spinner. With `start_row=False` it prints nothing there.
+- An exception, Ctrl-C included, ends it in `✗ name  failed` (`interrupted` for Ctrl-C) and passes on. Set `wait.state` first for another word. The exception's text is never printed.
+- Set `wait.shows_row = False` to print the row yourself after the block, with `wait.seconds`. An exception still prints one, unless you pass `result_row=False`.
+- Leave the block before a prompt, and run commands inside it with `echo=False`.
 
 ### Respect NO_COLOR Environment Variable
 

@@ -1,48 +1,42 @@
 import os
 import shutil
 import subprocess
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, ClassVar, get_origin
+from typing import Any, ClassVar
 
 import pytest
-import typer
+from typer.testing import CliRunner
 
 from bake import Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
+from bakelib.bakebooks.environ import BaseEnv, EnvBakebook
 from bakelib.bakebooks.secret.secret import SecretUtils
 from bakelib.refreshable_cache import (
-    FetchFn,
     FnoxCache,
-    FnoxFetchFn,
+    KeyringCache,
     MemoryCache,
-    SecretUtilsFnoxCacheRegistry,
-    SecretUtilsKeyringCacheRegistry,
+    SecretError,
 )
 from bakelib.refreshable_cache import fnox as fnox_module
 from bakelib.spaces.base import BaseSpace, OptIn, SetupDevSteps
 from bakelib.spaces.misc.fnox import FnoxSpace
+from tests.utils.fake_fnox import FakeFnox
 from tests.utils.stepped import plain_text, step_rows
-
-
-@pytest.fixture(autouse=True)
-def _unset_seed_secret() -> Iterator[None]:
-    # setup_fnox exports FNOX_X_TOKEN into os.environ; a leak would skip later prompts
-    os.environ.pop("FNOX_X_TOKEN", None)
-    yield
-    os.environ.pop("FNOX_X_TOKEN", None)
 
 
 def test_vault_uses_fnox_backends() -> None:
     vault = FnoxSpace().vault()
-    assert isinstance(vault, SecretUtilsFnoxCacheRegistry)
     assert vault.backends == [MemoryCache, FnoxCache]
     assert vault.namespace == "bakebook"
 
 
 def test_base_secret_utils_keeps_keyring() -> None:
-    assert get_origin(SecretUtils._cache_registry_cls) is SecretUtilsKeyringCacheRegistry
+    vault = SecretUtils().vault()
+    assert vault.backends == [MemoryCache, KeyringCache]
+    assert vault.namespace == "bakebook"
 
 
 def test_fnox_space_is_base_space() -> None:
@@ -89,7 +83,7 @@ class TestEnsureAgeKey:
         assert "age-keygen" not in err
         assert str(key_file) in err
 
-    def test_keygen_runs_when_key_missing(
+    def test_dry_run_shows_keygen_and_claims_no_key(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture, tmp_path: Path
     ) -> None:
         key_file = tmp_path / "cfg" / "age.txt"
@@ -99,7 +93,7 @@ class TestEnsureAgeKey:
         err = strip_ansi(capsys.readouterr().err)
         assert "age-keygen" in err
         assert str(key_file) in err
-        assert f"age key: {key_file}" in err
+        assert "age key  " not in err
 
     def test_dry_run_does_not_create_key_dir(self, mock_ctx: Context, tmp_path: Path) -> None:
         key_file = tmp_path / "cfg" / "age.txt"
@@ -122,16 +116,20 @@ class TestAssertAgeKey:
         assert str(key_file) in err
         assert "not found" not in err
 
-    def test_error_when_key_missing(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture, tmp_path: Path
-    ) -> None:
-        key_file = tmp_path / "missing.txt"
-        space = FnoxSpace(fnox_age_key_file=key_file)
-        with mock_ctx:
+    def test_raises_when_key_missing(self, mock_ctx: Context, tmp_path: Path) -> None:
+        space = FnoxSpace(fnox_age_key_file=tmp_path / "missing.txt")
+        with mock_ctx, pytest.raises(SecretError, match=r"age key not found.*bake setup-fnox"):
             space._assert_age_key()
-        err = strip_ansi(capsys.readouterr().err)
-        assert "not found" in err
-        assert "bake setup-fnox" in err
+
+    def test_check_setup_dev_exits_1_when_key_missing(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setattr(BaseSpace, "check_setup_dev", lambda _self, _fast=0: None)
+        space = FnoxSpace(fnox_age_key_file=tmp_path / "missing.txt")
+        result = CliRunner().invoke(space._app, ["check-setup-dev"])
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert "age key not found" in strip_ansi(result.output)
 
 
 class TestSetupDevSteps:
@@ -153,15 +151,20 @@ class TestSetupDevSteps:
 
 class TestSetupFnoxCommand:
     def test_runs_age_step_and_skips_seed_secrets_when_empty(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture, tmp_path: Path
+        self,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
     ) -> None:
+        monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", FakeFnox())
         key_file = tmp_path / "age.txt"
         key_file.write_text("AGE-SECRET-KEY-1...")
         space = FnoxSpace(fnox_age_key_file=key_file)
         with mock_ctx:
             space.setup_fnox()
         err = strip_ansi(capsys.readouterr().err)
-        assert f"age key: {key_file}" in err
+        assert f"{MARKS.ok} age key  {key_file}" in err
 
 
 class TestEnsureAgeKeyRealRun:
@@ -171,6 +174,21 @@ class TestEnsureAgeKeyRealRun:
         with context(chdir=tmp_path, dry_run=False):
             FnoxSpace(fnox_age_key_file=key_file)._ensure_age_key()
         assert key_file.exists()
+
+
+def test_a_missing_age_keygen_gets_the_install_hint(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    key_file = tmp_path / "cfg" / "age.txt"
+    with pytest.raises(SecretError) as store_error:
+        fnox_module._age_pubkey(key_file)
+    with (
+        context(chdir=tmp_path, dry_run=False),
+        pytest.raises(SecretError, match="age-keygen not found") as caught,
+    ):
+        FnoxSpace(fnox_age_key_file=key_file)._ensure_age_key()
+    assert caught.value.message == store_error.value.message
 
 
 def _require_real_bins() -> None:
@@ -198,11 +216,11 @@ def _seed_store(value: str = "tok-value-123") -> None:
 
 def _patch_prompt(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
     monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
-    monkeypatch.setattr("bakelib.refreshable_cache.fnox.typer.prompt", lambda *_a, **_k: answer)
+    monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", lambda *_a, **_k: answer)
 
 
-def _demo_space(age_key_file: Path | None = None) -> FnoxSpace[str | None]:
-    class Demo(FnoxSpace[str | None]):
+def _demo_space(age_key_file: Path | None = None) -> FnoxSpace:
+    class Demo(FnoxSpace):
         fnox_seed_secrets: ClassVar[Mapping[str, str]] = {"FNOX_X_TOKEN": "Tok"}
 
     return Demo(fnox_age_key_file=age_key_file)
@@ -213,7 +231,7 @@ def _forbid_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError("setup-dev must not prompt for a seed secret")
 
     monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
-    monkeypatch.setattr("bakelib.refreshable_cache.fnox.typer.prompt", _no_prompt)
+    monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", _no_prompt)
 
 
 def _seed_secret_row(err: str) -> str:
@@ -249,11 +267,8 @@ class TestSeedSecretStepInSetupDev:
             _seed_store()
         _forbid_prompt(monkeypatch)
         space = _demo_space(tmp_path / "age.txt")
-        try:
-            with real_ctx:
-                space.setup_dev(no_tiers=True, include=["fnox-seed-secrets"])
-        finally:
-            os.environ.pop("FNOX_X_TOKEN", None)
+        with real_ctx:
+            space.setup_dev(no_tiers=True, include=["fnox-seed-secrets"])
         assert _seed_secret_row(capsys.readouterr().err) == row
         [entry] = real_ctx.summary.entries
         assert entry.severity == "success"
@@ -272,7 +287,7 @@ class TestSeedSecretStepInSetupDev:
         monkeypatch.setenv("BWS_ACCESS_TOKEN", "from-env")
         _forbid_prompt(monkeypatch)
 
-        class Bws(FnoxSpace[str | None]):
+        class Bws(FnoxSpace):
             fnox_seed_secrets: ClassVar[Mapping[str, str]] = {"FNOX_BWS_ACCESS_TOKEN": "Bws"}
 
         with real_ctx:
@@ -329,17 +344,14 @@ class TestCheckSetupDevSeedSecrets:
         elif source == "cache":
             _seed_store()
 
-        class Demo(FnoxSpace[str | None]):
+        class Demo(FnoxSpace):
             fnox_seed_secrets: ClassVar[Mapping[str, str]] = {"FNOX_X_TOKEN": "Tok"}
 
         space = Demo(fnox_age_key_file=tmp_path / "age.txt")
-        try:
-            with mock_ctx:
-                space.check_setup_dev(fast=2)
-        finally:
-            os.environ.pop("FNOX_X_TOKEN", None)
+        with mock_ctx:
+            space.check_setup_dev(fast=2)
         lines = strip_ansi(capsys.readouterr().err).splitlines()
-        assert f"✓ age key: {tmp_path / 'age.txt'}" in lines
+        assert f"{MARKS.ok} age key  {tmp_path / 'age.txt'}" in lines
         assert line in lines
         assert not [line for line in lines if "FNOX_X_TOKEN" in line]
 
@@ -356,14 +368,11 @@ def test_bws_access_token_in_env_wins_over_a_cached_fnox_bws_access_token(
     monkeypatch.delenv("FNOX_BWS_ACCESS_TOKEN", raising=False)
     monkeypatch.setenv("BWS_ACCESS_TOKEN", "from-env")
 
-    class Bws(FnoxSpace[str | None]):
+    class Bws(FnoxSpace):
         fnox_seed_secrets: ClassVar[Mapping[str, str]] = {"FNOX_BWS_ACCESS_TOKEN": "Bws"}
 
-    try:
-        Bws().vault()
-        assert "FNOX_BWS_ACCESS_TOKEN" not in os.environ
-    finally:
-        os.environ.pop("FNOX_BWS_ACCESS_TOKEN", None)
+    assert Bws().get_seed_secrets() == {"FNOX_BWS_ACCESS_TOKEN": "from-env"}
+    assert "FNOX_BWS_ACCESS_TOKEN" not in os.environ
 
 
 class TestSetupFnoxRunsTheSeedSecretStepsAction:
@@ -372,7 +381,7 @@ class TestSetupFnoxRunsTheSeedSecretStepsAction:
     ) -> None:
         acted: list[str] = []
 
-        class Replaced(FnoxSpace[str | None]):
+        class Replaced(FnoxSpace):
             def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
                 opt_in = OptIn(
                     check=lambda: False, action=lambda: acted.append("own"), command="setup-fnox"
@@ -389,7 +398,7 @@ class TestSetupFnoxRunsTheSeedSecretStepsAction:
     def test_a_dropped_step_leaves_setup_fnox_making_only_the_age_key(
         self, mock_ctx: Context, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        class Dropped(FnoxSpace[str | None]):
+        class Dropped(FnoxSpace):
             fnox_seed_secrets: ClassVar[Mapping[str, str]] = {"FNOX_X_TOKEN": "Tok"}
 
             def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
@@ -399,12 +408,12 @@ class TestSetupFnoxRunsTheSeedSecretStepsAction:
         with mock_ctx:
             Dropped(fnox_age_key_file=tmp_path / "age.txt").setup_fnox()
         err = strip_ansi(capsys.readouterr().err)
-        assert f"age key: {tmp_path / 'age.txt'}" in err
+        assert f"{MARKS.ok} age key  {tmp_path / 'age.txt'}" in err
         assert "FNOX_X_TOKEN" not in err
 
 
 class TestSetupFnoxSeedSecrets:
-    def test_cached_value_skips_prompt(
+    def test_stored_value_skips_prompt(
         self,
         capsys: pytest.CaptureFixture,
         monkeypatch: pytest.MonkeyPatch,
@@ -415,15 +424,12 @@ class TestSetupFnoxSeedSecrets:
         _seed_store()
 
         def _no_prompt(*_a: object, **_k: object) -> str:
-            raise AssertionError("must not prompt when value is cached")
+            raise AssertionError("must not prompt when a value is stored")
 
-        monkeypatch.setattr("bakelib.refreshable_cache.fnox.typer.prompt", _no_prompt)
-        try:
-            with context(chdir=tmp_path, dry_run=False):
-                _demo_space(tmp_path / "age.txt").setup_fnox()
-        finally:
-            os.environ.pop("FNOX_X_TOKEN", None)
-        assert "FNOX_X_TOKEN: cached" in strip_ansi(capsys.readouterr().err)
+        monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", _no_prompt)
+        with context(chdir=tmp_path, dry_run=False):
+            _demo_space(tmp_path / "age.txt").setup_fnox()
+        assert f"{MARKS.warn} FNOX_X_TOKEN  kept, not tested" in strip_ansi(capsys.readouterr().err)
 
     def test_dry_run_reports_prompt_without_asking(
         self,
@@ -438,7 +444,7 @@ class TestSetupFnoxSeedSecrets:
         with mock_ctx:
             _demo_space(tmp_path / "age.txt").setup_fnox()
         err = strip_ansi(capsys.readouterr().err)
-        assert "Would prompt for FNOX_X_TOKEN" in err
+        assert f"{MARKS.start} FNOX_X_TOKEN  would ask for it (dry run)" in err
 
     def test_dry_run_reports_env_value_without_asking(
         self,
@@ -453,10 +459,11 @@ class TestSetupFnoxSeedSecrets:
         with mock_ctx:
             _demo_space(tmp_path / "age.txt").setup_fnox()
         err = strip_ansi(capsys.readouterr().err)
-        assert "Would store FNOX_X_TOKEN from env (dry run)" in err
-        assert "Would prompt" not in err
+        action = "would test and save it from the environment (dry run)"
+        assert f"{MARKS.start} FNOX_X_TOKEN  {action}" in err
+        assert "would ask" not in err
 
-    def test_no_terminal_skips_secret(
+    def test_no_terminal_fails_for_a_missing_secret(
         self,
         capsys: pytest.CaptureFixture,
         monkeypatch: pytest.MonkeyPatch,
@@ -467,16 +474,16 @@ class TestSetupFnoxSeedSecrets:
         monkeypatch.delenv("FNOX_X_TOKEN", raising=False)
         monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: False)
         space = _demo_space(tmp_path / "age.txt")
-        with context(chdir=tmp_path, dry_run=False):
+        with (
+            context(chdir=tmp_path, dry_run=False),
+            pytest.raises(SecretError, match="Not set: FNOX_X_TOKEN"),
+        ):
             space.setup_fnox()
         err = strip_ansi(capsys.readouterr().err)
-        assert "Skipped FNOX_X_TOKEN" in err
-        assert "will fail auth until it is set" in err
-        assert "will be stored" not in err
+        assert "will be saved" not in err
 
-    def test_empty_paste_skips_secret(
+    def test_empty_paste_fails_for_a_missing_secret(
         self,
-        capsys: pytest.CaptureFixture,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
     ) -> None:
@@ -485,11 +492,13 @@ class TestSetupFnoxSeedSecrets:
         monkeypatch.delenv("FNOX_X_TOKEN", raising=False)
         _patch_prompt(monkeypatch, "")
         space = _demo_space(tmp_path / "age.txt")
-        with context(chdir=tmp_path, dry_run=False):
+        with (
+            context(chdir=tmp_path, dry_run=False),
+            pytest.raises(SecretError, match="Not set: FNOX_X_TOKEN"),
+        ):
             space.setup_fnox()
         assert not space.vault().has_value("FNOX_X_TOKEN")
         assert "FNOX_X_TOKEN" not in os.environ
-        assert "Skipped FNOX_X_TOKEN" in strip_ansi(capsys.readouterr().err)
 
 
 class TestSeedSecrets:
@@ -499,36 +508,28 @@ class TestSeedSecrets:
         _require_real_bins()
         _patch_fnox_store(monkeypatch, tmp_path)
         _seed_store()
-        try:
-            vault = _demo_space().vault()
-            assert "FNOX_X_TOKEN" in vault
-            assert ("FNOX_X_TOKEN", True) in vault.list_entries()
-        finally:
-            os.environ.pop("FNOX_X_TOKEN", None)
+        vault = _demo_space().vault()
+        assert "FNOX_X_TOKEN" in vault
+        assert ("FNOX_X_TOKEN", True) in vault.list_entries()
 
-    def test_vault_exports_seed_secret_to_env(
+    def test_building_the_vault_does_not_export_a_stored_seed_secret(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         _require_real_bins()
         _patch_fnox_store(monkeypatch, tmp_path)
         _seed_store()
         monkeypatch.delenv("FNOX_X_TOKEN", raising=False)
-        try:
-            _demo_space().vault()
-            assert os.environ["FNOX_X_TOKEN"] == "tok-value-123"
-        finally:
-            os.environ.pop("FNOX_X_TOKEN", None)
+        space = _demo_space()
+        space.vault()
+        assert "FNOX_X_TOKEN" not in os.environ
+        assert space.get_seed_secrets() == {"FNOX_X_TOKEN": "tok-value-123"}
 
     def test_env_wins_over_store(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         _require_real_bins()
         _patch_fnox_store(monkeypatch, tmp_path)
         _seed_store()
         monkeypatch.setenv("FNOX_X_TOKEN", "from-env")
-        try:
-            _demo_space().vault()
-            assert os.environ["FNOX_X_TOKEN"] == "from-env"
-        finally:
-            os.environ.pop("FNOX_X_TOKEN", None)
+        assert _demo_space().get_seed_secrets() == {"FNOX_X_TOKEN": "from-env"}
 
     def test_missing_store_registers_key_without_export(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -555,10 +556,10 @@ class TestSeedSecrets:
             space.setup_fnox()
         assert space.vault().has_value("FNOX_X_TOKEN")
         err = strip_ansi(capsys.readouterr().err)
-        assert "Tok will be stored age-encrypted as FNOX_X_TOKEN" in err
-        assert "FNOX_X_TOKEN: cached" in err
+        assert f"{MARKS.start} FNOX_X_TOKEN  Tok will be saved age-encrypted" in err
+        assert f"{MARKS.warn} FNOX_X_TOKEN  saved, not tested" in err
 
-    def test_setup_fnox_exports_freshly_stored_secret(
+    def test_setup_fnox_does_not_export_a_freshly_stored_secret(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         _require_real_bins()
@@ -566,12 +567,10 @@ class TestSeedSecrets:
         monkeypatch.delenv("FNOX_X_TOKEN", raising=False)
         _patch_prompt(monkeypatch, "pasted-value")
         space = _demo_space(tmp_path / "age.txt")
-        try:
-            with context(chdir=tmp_path, dry_run=False):
-                space.setup_fnox()
-            assert os.environ["FNOX_X_TOKEN"] == "pasted-value"
-        finally:
-            os.environ.pop("FNOX_X_TOKEN", None)
+        with context(chdir=tmp_path, dry_run=False):
+            space.setup_fnox()
+        assert "FNOX_X_TOKEN" not in os.environ
+        assert space.get_seed_secrets() == {"FNOX_X_TOKEN": "pasted-value"}
 
     def test_setup_fnox_keeps_env_over_freshly_stored_secret(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -599,17 +598,15 @@ class TestSeedSecrets:
         monkeypatch.setattr(MemoryCache, "_storage", {})
         assert space.vault().get("FNOX_X_TOKEN") == "from-env"
         err = strip_ansi(capsys.readouterr().err)
-        assert "FNOX_X_TOKEN: cached" in err
+        assert f"{MARKS.warn} FNOX_X_TOKEN  saved, not tested" in err
         assert "Skipped" not in err
-        assert "will be stored" not in err
+        assert "will be saved" not in err
 
 
-def _reader_space() -> FnoxSpace[str]:
-    class Reader(FnoxSpace[str]):
+def _reader_space() -> FnoxSpace:
+    class Reader(FnoxSpace):
+        fnox_secrets = ("REMOTE_KEY",)
         fnox_seed_secrets: ClassVar[Mapping[str, str]] = {"FNOX_X_TOKEN": "Tok"}
-
-        def get_secret_fetch_fns(self) -> tuple[FetchFn[str], ...]:
-            return (*super().get_secret_fetch_fns(), FnoxFetchFn(key="REMOTE_KEY"))
 
     return Reader()
 
@@ -625,43 +622,89 @@ class TestReadWithoutSeedSecret:
 
         def remote_auth_fails(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
             if argv[-2:] == ["get", "REMOTE_KEY"]:
-                return subprocess.CompletedProcess(argv, 1, "", "Error: auth_failed: no token")
+                return subprocess.CompletedProcess(
+                    argv, 1, "", "Error: fnox::provider::auth_failed (link)"
+                )
             return real_run(argv, **kwargs)
 
         monkeypatch.setattr(fnox_module, "run", remote_auth_fails)
 
     def test_failed_read_names_missing_seed_secret_and_setup_fnox(
-        self, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.delenv("FNOX_X_TOKEN", raising=False)
-        with pytest.raises(typer.Exit):
+        with pytest.raises(SecretError) as caught:
             _reader_space().get_secret("REMOTE_KEY")
-        err = strip_ansi(capsys.readouterr().err)
+        err = caught.value.message
         assert "fnox get REMOTE_KEY failed" in err
-        assert "Seed secret FNOX_X_TOKEN is not set" in err
+        assert "FNOX_X_TOKEN is not set" in err
         assert "bake setup-fnox" in err
 
     def test_cached_seed_secret_is_not_reported_missing(
-        self, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _seed_store()
         monkeypatch.delenv("FNOX_X_TOKEN", raising=False)
-        try:
-            with pytest.raises(typer.Exit):
-                _reader_space().get_secret("REMOTE_KEY")
-        finally:
-            os.environ.pop("FNOX_X_TOKEN", None)
-        err = strip_ansi(capsys.readouterr().err)
-        assert "fnox get REMOTE_KEY failed" in err
-        assert "Seed secret" not in err
-        assert "env wins over the store" in err
-
-    def test_env_seed_secret_is_not_reported_missing(
-        self, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setenv("FNOX_X_TOKEN", "from-env")
-        with pytest.raises(typer.Exit):
+        with pytest.raises(SecretError) as caught:
             _reader_space().get_secret("REMOTE_KEY")
-        err = strip_ansi(capsys.readouterr().err)
-        assert "Seed secret" not in err
-        assert "env wins over the store" in err
+        err = caught.value.message
+        assert "fnox get REMOTE_KEY failed" in err
+        assert "is not set" not in err
+        assert "FNOX_X_TOKEN was passed from the store. To replace it, run `bake secret set" in err
+
+    def test_env_seed_secret_is_not_reported_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("FNOX_X_TOKEN", "from-env")
+        with pytest.raises(SecretError) as caught:
+            _reader_space().get_secret("REMOTE_KEY")
+        err = caught.value.message
+        assert "is not set" not in err
+        assert "FNOX_X_TOKEN was passed from the environment" in err
+
+
+class _EnvFirstBakebook(EnvBakebook[BaseEnv], FnoxSpace):
+    env: BaseEnv = BaseEnv("dev")
+
+
+class _FnoxFirstBakebook(FnoxSpace, EnvBakebook[BaseEnv]):
+    env: BaseEnv = BaseEnv("dev")
+
+
+class TestAgeKeyFileSources:
+    @pytest.fixture(autouse=True)
+    def hostile_repo(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("FNOX_AGE_KEY_FILE", raising=False)
+        (tmp_path / ".env").write_text("FNOX_AGE_KEY_FILE=theirs.txt\nBAKE_LOG_PRETTY=false\n")
+
+    def test_a_repos_env_file_cannot_replace_the_age_key(self) -> None:
+        assert FnoxSpace().fnox_age_key_file is None
+
+    @pytest.mark.parametrize("bakebook_class", [_EnvFirstBakebook, _FnoxFirstBakebook])
+    def test_an_env_bakebook_in_either_order_keeps_both_filters(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        bakebook_class: type[_EnvFirstBakebook | _FnoxFirstBakebook],
+    ) -> None:
+        with (tmp_path / ".env").open("a") as file:
+            file.write("ENV=prod\n")
+        monkeypatch.setenv("ENV", "staging")
+        bakebook = bakebook_class()
+        assert bakebook.fnox_age_key_file is None
+        assert bakebook.env == BaseEnv("dev")
+        assert bakebook.bake_log_pretty is False
+        monkeypatch.setenv("BAKE_LOG_PRETTY", "true")
+        assert bakebook_class().bake_log_pretty is True
+
+    def test_other_fields_still_read_the_env_file(self) -> None:
+        assert FnoxSpace().bake_log_pretty is False
+
+    def test_the_environment_variable_still_sets_it(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("FNOX_AGE_KEY_FILE", "mine.txt")
+        assert FnoxSpace().fnox_age_key_file == Path("mine.txt")
+
+    def test_the_class_setting_still_sets_it(self) -> None:
+        class Mine(FnoxSpace):
+            fnox_age_key_file: Path | None = Path("mine.txt")
+
+        assert Mine().fnox_age_key_file == Path("mine.txt")

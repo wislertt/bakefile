@@ -275,9 +275,13 @@ _Avoid_: bootstrap secret, master token
 A callable that obtains one secret's value from its origin, such as a remote vault.
 _Avoid_: provider, loader
 
-**Refreshable cache**:
-A disposable local layer over fetch functions that stores secret values with a TTL.
+**Store**:
+Where bake keeps secret values on this machine: the system keyring, or `fnox.local.toml` with `FnoxSpace`.
 _Avoid_: secret store, vault
+
+**Refreshable cache**:
+A disposable local layer over fetch functions that stores secret values with an optional TTL.
+_Avoid_: vault
 
 ## Factories
 

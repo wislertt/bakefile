@@ -1,7 +1,8 @@
 #!/bin/sh
-# usage: prepare <run-folder>, run from any folder of the checkout
+# usage: prepare <run-folder> [--no-clone], run from any folder of the checkout
 set -eu
 . "$(dirname "$0")/run-folder.sh"
+case ${2:-} in '' | --no-clone) ;; *) refuse "unknown option $2" ;; esac
 resolve_run_folder "${1:-}"
 [ -d "$run" ] || mkdir "$run" || refuse "cannot create $run"
 # -q prints a newline in a name as ?, which $() would drop
@@ -43,6 +44,7 @@ export MISE_TRUSTED_CONFIG_PATHS=$run_quoted/leetcode-py MISE_CEILING_PATHS=$run
 export NO_COLOR=1
 unset VIRTUAL_ENV
 ENV
+if [ "${2:-}" = --no-clone ]; then echo "$run/env.sh"; exit; fi
 . "$run/env.sh"
 git clone --quiet https://github.com/wislertt/leetcode-py "$run/leetcode-py"
 cd "$run/leetcode-py"

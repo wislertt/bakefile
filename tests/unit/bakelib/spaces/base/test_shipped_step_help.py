@@ -65,7 +65,7 @@ class Factory(LocalMarkdownTrackerFactory, BaseFactory):
     bake_manage_content = True
 
 
-class Fnox(FnoxSpace[str | None]):
+class Fnox(FnoxSpace):
     pass
 
 

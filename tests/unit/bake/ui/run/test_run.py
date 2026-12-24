@@ -1464,6 +1464,7 @@ class TestSignatureCompatibility:
             "echo_cmd",  # handles its own display
             "_encoding",  # private param
             "interactive",  # only run() and ctx.run offer it
+            "input",  # only run() and ctx.run offer it
         }
         run_keys = self._typed_dict_keys(RunKwargs) - excluded
         script_keys = self._typed_dict_keys(RunScriptKwargs)
@@ -1477,6 +1478,7 @@ class TestSignatureCompatibility:
             "shell",  # always uses shell=False
             "echo_cmd",  # handles its own display
             "interactive",  # only run() and ctx.run offer it
+            "input",  # only run() and ctx.run offer it
         }
         run_keys = self._typed_dict_keys(RunKwargs) - excluded
         uv_keys = self._typed_dict_keys(RunUvKwargs)
@@ -2374,6 +2376,82 @@ class TestRedact:
         logged = self._logged(caplog)
         assert self.SECRET not in logged
         assert "<redacted>" in logged
+
+
+class TestInput:
+    SECRET = "SECRETVALUE-do-not-log-123"
+    READ_STDIN = (sys.executable, "-c", "import sys; print(ascii(sys.stdin.buffer.read()))")
+
+    @pytest.mark.parametrize(
+        ("value", "received"),
+        [
+            ("", "b''"),
+            ("-dash 'single' \"double\"", "b'-dash \\'single\\' \"double\"'"),
+            ("one\ntwo\r\n", "b'one\\ntwo\\r\\n'"),
+            ("\u00e9", "b'\\xc3\\xa9'"),
+        ],
+        ids=["empty", "quotes", "lines", "non-ascii"],
+    )
+    def test_the_command_reads_it_unchanged(self, value: str, received: str) -> None:
+        result = main.run(
+            self.READ_STDIN, input=value, stream=False, capture_output=True, echo=False
+        )
+        assert result.stdout is not None
+        assert result.stdout.strip() == received
+
+    def test_a_large_value_for_a_command_that_never_reads_it(self) -> None:
+        result = main.run(
+            (sys.executable, "-c", ""),
+            input="x" * 1_000_000,
+            stream=False,
+            capture_output=True,
+            echo=False,
+            timeout=60,
+        )
+        assert result.returncode == 0
+
+    @pytest.mark.parametrize("options", [{}, {"dry_run": True}], ids=["failure", "dry-run"])
+    @pytest.mark.parametrize("redact", [True, False])
+    def test_it_is_never_shown_or_logged(
+        self,
+        caplog: pytest.LogCaptureFixture,
+        capfd: pytest.CaptureFixture[str],
+        redact: bool,
+        options: dict[str, Any],
+    ) -> None:
+        command = (sys.executable, "-c", "import sys; sys.stdin.read(); sys.exit(3)")
+        with (
+            caplog.at_level(logging.DEBUG),
+            contextlib.nullcontext() if options else pytest.raises(typer.Exit),
+        ):
+            main.run(
+                command,
+                input=self.SECRET,
+                stream=False,
+                capture_output=True,
+                redact=redact,
+                **options,
+            )
+        assert caplog.records
+        assert self.SECRET not in str([vars(record) for record in caplog.records])
+        captured = capfd.readouterr()
+        assert self.SECRET not in captured.out + captured.err
+
+    @pytest.mark.parametrize(
+        ("options", "message"),
+        [
+            ({"stream": True, "capture_output": True}, "stream=False"),
+            ({"interactive": True}, "stream=False"),
+            ({"stream": False, "capture_output": True, "stdin": subprocess.DEVNULL}, "stdin"),
+        ],
+        ids=["stream", "interactive", "stdin"],
+    )
+    def test_it_is_refused_where_it_cannot_be_fed(
+        self, options: dict[str, Any], message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message) as caught:
+            main.run(self.READ_STDIN, input=self.SECRET, **options)
+        assert self.SECRET not in str(caught.value)
 
 
 class TestRunLines:

@@ -9,16 +9,14 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 from bake.bakebook.bakebook import Bakebook
+from bakelib._settings_sources import ExcludeFieldSource
 from bakelib.bakebooks.environ import BaseEnv, EnvBakebook
-from bakelib.bakebooks.environ.bakebook import (
-    _ExcludeEnvFieldSource,
-)
 from bakelib.bakebooks.environ.presets import GcpLandingZoneEnv
 from tests.utils.bakebook import DevEnvBB, ProdEnvBB, StagingEnvBB
 
 
-class TestExcludeEnvFieldSource:
-    """Tests for _ExcludeEnvFieldSource wrapper."""
+class TestExcludeFieldSource:
+    """Tests for ExcludeFieldSource wrapper."""
 
     def test_get_field_value_delegates_to_source(self):
         """Test that get_field_value delegates to the wrapped source."""
@@ -26,10 +24,10 @@ class TestExcludeEnvFieldSource:
         class MockSettings(BaseSettings):
             pass
 
-        mock_source = MagicMock(spec=PydanticBaseSettingsSource)
+        mock_source = MagicMock(spec=PydanticBaseSettingsSource, settings_cls=MockSettings)
         mock_source.get_field_value.return_value = ("value", "key", True)
 
-        wrapper = _ExcludeEnvFieldSource(mock_source, MockSettings)
+        wrapper = ExcludeFieldSource(mock_source, "env")
         field = Field(description="test field")
         result = wrapper.get_field_value(field, "test_field")
 
@@ -42,10 +40,10 @@ class TestExcludeEnvFieldSource:
         class MockSettings(BaseSettings):
             pass
 
-        mock_source = MagicMock(spec=PydanticBaseSettingsSource)
+        mock_source = MagicMock(spec=PydanticBaseSettingsSource, settings_cls=MockSettings)
         mock_source.return_value = {"env": "dev", "other": "value", "another": 123}
 
-        wrapper = _ExcludeEnvFieldSource(mock_source, MockSettings)
+        wrapper = ExcludeFieldSource(mock_source, "env")
         result = wrapper()
 
         assert result == {"other": "value", "another": 123}
@@ -58,10 +56,10 @@ class TestExcludeEnvFieldSource:
         class MockSettings(BaseSettings):
             pass
 
-        mock_source = MagicMock(spec=PydanticBaseSettingsSource)
+        mock_source = MagicMock(spec=PydanticBaseSettingsSource, settings_cls=MockSettings)
         mock_source.return_value = {"other": "value", "another": 123}
 
-        wrapper = _ExcludeEnvFieldSource(mock_source, MockSettings)
+        wrapper = ExcludeFieldSource(mock_source, "env")
         result = wrapper()
 
         assert result == {"other": "value", "another": 123}

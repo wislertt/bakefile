@@ -1,15 +1,24 @@
 import subprocess
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
 import pytest
 import typer
+from typer.testing import CliRunner
 
 from bake import Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bakelib import PreCommitSpace
+from bakelib.refreshable_cache import (
+    CallableFetchFn,
+    FetchFn,
+    MemoryCache,
+    NullFetchFn,
+    SecretError,
+)
 from bakelib.spaces.dvc.space import DvcSpace, MediaDvcSpace, _extras_for_url, _gc_args, _probe_url
 
 
@@ -463,22 +472,57 @@ class TestDvcEnv:
     class SecretSpace(DvcSpaceImpl):
         dvc_secret_keys = ("AWS_ACCESS_KEY_ID",)
 
+        def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
+            return (NullFetchFn("AWS_ACCESS_KEY_ID"),)
+
     def test_dvc_env_injects_present_secrets(self, monkeypatch: pytest.MonkeyPatch) -> None:
         space = self.SecretSpace()
         monkeypatch.setattr(type(space), "get_secret", lambda _self, _key: "s3cr3t")
         env = space._dvc_env()
         assert env["AWS_ACCESS_KEY_ID"] == "s3cr3t"
 
-    def test_dvc_env_exits_on_missing_secret(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-    ) -> None:
+    @staticmethod
+    def _fail_fetch(monkeypatch: pytest.MonkeyPatch, space: DvcSpace) -> None:
+        def failing(_self: DvcSpace, key: str) -> str:
+            raise SecretError(f"fnox get {key} failed: no [remote] entry")
+
+        monkeypatch.setattr(type(space), "get_secret", failing)
+
+    def test_dvc_env_raises_on_missing_secret(self, monkeypatch: pytest.MonkeyPatch) -> None:
         space = self.SecretSpace()
         monkeypatch.setattr(type(space), "get_secret", lambda _self, _key: None)
-        with pytest.raises(typer.Exit):
+        with pytest.raises(SecretError) as caught:
             space._dvc_env()
-        err = strip_ansi(capsys.readouterr().err)
-        assert "Missing DVC remote credentials" in err
-        assert "bake secret set AWS_ACCESS_KEY_ID" in err
+        assert "Missing DVC remote credentials" in caught.value.message
+        assert caught.value.message.endswith("\n  bake secret set AWS_ACCESS_KEY_ID")
+
+    def test_ping_shows_a_failed_fetch_and_exits_1(
+        self, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        space = self.SecretSpace()
+        self._fail_fetch(monkeypatch, space)
+        result = CliRunner().invoke(space._app, ["dvc", "ping"], obj=mock_ctx.obj)
+        output = strip_ansi(result.output)
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert output.count("fnox get AWS_ACCESS_KEY_ID failed: no [remote] entry") == 1
+        assert "Traceback" not in output
+
+    def test_check_goes_on_local_only_after_a_failed_fetch(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".dvc").mkdir()
+        space = self.SecretSpace()
+        self._fail_fetch(monkeypatch, space)
+        monkeypatch.setattr(type(space), "_data_status", lambda _self: {})
+        monkeypatch.setattr(type(space), "_check_metas", lambda _self, _problems: (False, False))
+        result = CliRunner().invoke(space._app, ["dvc", "check"])
+        output = strip_ansi(result.output)
+        assert result.exit_code == 0
+        assert "remote check skipped" in output
+        assert "dvc state clean" in output
+        assert "fnox get" not in output
 
     def test_remote_env_none_on_missing_secret(self, monkeypatch: pytest.MonkeyPatch) -> None:
         space = self.SecretSpace()
@@ -491,6 +535,88 @@ class TestDvcEnv:
         env = space._remote_env()
         assert env is not None
         assert env["AWS_ACCESS_KEY_ID"] == "s3cr3t"
+
+    @staticmethod
+    def _tracking(monkeypatch: pytest.MonkeyPatch, **fetches: Callable[[], str | None]) -> DvcSpace:
+        class Tracking(DvcSpaceImpl):
+            dvc_secret_keys = ("FIRST", "SECOND")
+
+            def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
+                return tuple(CallableFetchFn(key, fetch=fetch) for key, fetch in fetches.items())
+
+        monkeypatch.setattr(MemoryCache, "_storage", {})
+        return Tracking()
+
+    @pytest.mark.parametrize("command", ["check", "ping"])
+    def test_an_untracked_secret_key_fails_the_command(
+        self,
+        mock_ctx: Context,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        command: str,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".dvc").mkdir()
+        # the missing first secret must not hide the untracked second one
+        space = self._tracking(monkeypatch, FIRST=lambda: None if command == "check" else "one")
+        result = CliRunner().invoke(space._app, ["dvc", command], obj=mock_ctx.obj)
+        output = strip_ansi(result.output)
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert "Secret key 'SECOND' not tracked" in output
+        assert "remote check skipped" not in output
+
+    @pytest.mark.parametrize("first", [None, ""])
+    def test_remote_env_stops_at_the_first_missing_secret(
+        self, monkeypatch: pytest.MonkeyPatch, first: str | None
+    ) -> None:
+        asked: list[str] = []
+
+        def second() -> str:
+            asked.append("SECOND")
+            return "two"
+
+        space = self._tracking(monkeypatch, FIRST=lambda: first, SECOND=second)
+        assert space._remote_env() is None
+        assert asked == []
+
+    @pytest.mark.parametrize(
+        ("error", "raised"),
+        [
+            (ValueError("boom"), ValueError),
+            (OSError("boom"), OSError),
+            (typer.Exit(1), SecretError),
+        ],
+    )
+    def test_any_fetch_error_is_soft_for_the_check_and_hard_for_a_remote_verb(
+        self, monkeypatch: pytest.MonkeyPatch, error: Exception, raised: type[Exception]
+    ) -> None:
+        def failing() -> str:
+            raise error
+
+        space = self._tracking(monkeypatch, FIRST=failing, SECOND=lambda: "two")
+        assert space._remote_env() is None
+        with pytest.raises(raised):
+            space._dvc_env()
+
+    def test_check_stops_when_a_secret_prompt_is_aborted(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".dvc").mkdir()
+
+        def aborted() -> str:
+            raise typer.Abort
+
+        space = self._tracking(monkeypatch, FIRST=aborted, SECOND=lambda: "two")
+        monkeypatch.setattr(type(space), "_data_status", lambda _self: {})
+        monkeypatch.setattr(type(space), "_check_metas", lambda _self, _problems: (False, False))
+        result = CliRunner().invoke(space._app, ["dvc", "check"])
+        output = strip_ansi(result.output)
+        assert result.exit_code == 1
+        assert "Aborted" in output
+        assert "remote check skipped" not in output
+        assert "dvc state clean" not in output
 
     def test_check_skips_remote_pass_without_creds(
         self,
@@ -507,7 +633,7 @@ class TestDvcEnv:
             space.dvc_check()
         captured = capsys.readouterr()
         output = strip_ansi(captured.out + captured.err)
-        assert "remote check skipped: missing creds" in output
+        assert "remote check skipped: missing creds, run `bake secret set KEY`" in output
         assert "dvc state clean" in output
 
     def test_cloud_gc_passes_creds_env(
@@ -623,6 +749,7 @@ class TestAssertDvcRemoteFailure:
                 space._assert_dvc_remote()
         err = strip_ansi(capsys.readouterr().err)
         assert "unreachable" in err
+        assert "`bake secret set KEY`" in err
         assert "(s3://test-bucket)" in err
 
 

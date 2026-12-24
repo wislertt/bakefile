@@ -1,7 +1,14 @@
 import pytest
 
 from bake.ui.look import UNICODE_MARKS
-from bake.ui.run.display import BatchDisplay, Entry, EntryEnded, EntryStarted, EntryWrote
+from bake.ui.run.display import (
+    ECHO_WIDTH,
+    BatchDisplay,
+    Entry,
+    EntryEnded,
+    EntryStarted,
+    EntryWrote,
+)
 
 
 def display(*names: str, command: str = "bake update -ff") -> BatchDisplay:
@@ -21,6 +28,15 @@ def test_running_entry_shows_spinner_name_command_and_elapsed_time() -> None:
     assert line[0] in UNICODE_MARKS.spinner
     assert line.startswith(f"{line[0]} python-package  $ bake update -ff")
     assert line.endswith(" 2.1s")
+
+
+def test_the_spinner_is_blue() -> None:
+    d = display("simple")
+    d.apply(EntryStarted(0, at=0.0))
+
+    (line,) = d.frame(80, 24, 1.0)
+
+    assert (line.spans[0].start, line.spans[0].end, line.spans[0].style) == (0, 1, "blue")
 
 
 def test_running_entry_shows_last_output_line_in_place_of_its_command() -> None:
@@ -56,7 +72,7 @@ def test_line_wider_than_the_terminal_is_cut_with_an_ellipsis() -> None:
 
     (line,) = frame(d, width=50, now=1.0)
 
-    assert len(line) == 50
+    assert len(line) == 50 - ECHO_WIDTH
     assert line.startswith(f"{line[0]} simple          lorem ipsum")
     assert "… " in line
     assert line.endswith(" 1.0s")
@@ -81,6 +97,35 @@ def test_finished_and_unstarted_entries_are_not_in_the_frame() -> None:
     lines = frame(d)
 
     assert [line.split()[1] for line in lines] == ["docs"]
+
+
+def _kept() -> BatchDisplay:
+    entries = [Entry(name, f"get {name}") for name in ("ONE", "TWO", "THREE")]
+    d = BatchDisplay(entries, keep_ended=True, marks=UNICODE_MARKS)
+    for index in range(3):
+        d.apply(EntryStarted(index, at=0.0))
+    d.apply(EntryEnded(0, 0, at=1.0, note="fetched"))
+    d.apply(EntryEnded(1, 1, at=1.5, note="failed"))
+    return d
+
+
+def test_a_kept_entry_shows_its_dim_note_and_a_stopped_time() -> None:
+    lines = frame(_kept(), now=9.0)
+
+    assert [line.split() for line in lines[:2]] == [
+        ["✓", "ONE", "fetched", "1.0s"],
+        ["✗", "TWO", "failed", "1.5s"],
+    ]
+    assert lines[2].endswith("9.0s")
+    note = next(s for s in _kept().frame(80, 24, 9.0)[0].spans if s.style == "dim" and s.start > 2)
+    assert _kept().frame(80, 24, 9.0)[0].plain[note.start : note.end] == "fetched"
+
+
+@pytest.mark.parametrize(("height", "names"), [(3, ["TWO", "THREE"]), (2, ["THREE"])])
+def test_on_a_short_terminal_a_running_entry_goes_before_an_ended_one(
+    height: int, names: list[str]
+) -> None:
+    assert [line.split()[1] for line in frame(_kept(), height=height)] == names
 
 
 def test_no_frame_when_nothing_runs() -> None:
@@ -150,7 +195,7 @@ class TestWindow:
 
         _, line = frame(d, width=40)
 
-        assert len(line) == 40
+        assert len(line) == 40 - ECHO_WIDTH
         assert line.endswith(UNICODE_MARKS.ellipsis)
 
     @pytest.mark.parametrize(("height", "rows"), [(24, 3), (4, 2), (2, 0)])
