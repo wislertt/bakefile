@@ -133,7 +133,6 @@ def isolate_machine_locks(
     monkeypatch.setattr("bake.steps.machine_lock.machine_locks_dir", lambda: locks_dir)
 
 
-# what setup-dev and update run to change the machine or the project's dependencies
 def _is_loopback(host: str | bytes | None) -> bool:
     name = host.decode() if isinstance(host, bytes) else host
     if not name or name == "localhost":

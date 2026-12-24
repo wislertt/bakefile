@@ -15,9 +15,9 @@ _MACHINE_CHANGING_COMMANDS = re.compile(
     r"^\s*(?:"
     r"brew\b|rustup\b|mise\s+(?:upgrade|install|use|unuse|lock|trust)\b|uv\s+tool\s+upgrade\b"
     r"|uv\s+python\s+(?:install|upgrade)\b"
-    r"|uv\s+lock\s+--upgrade\b|uv\s+sync\b|cargo\s+update\b|(?:bun|npm)\s+update\b"
-    r"|pre-commit\s+autoupdate\b|bakefile\s+(?:lock|sync)\b|actions-up\b"
-    r"|git\s+submodule\s+update\b|bake\b.*\bpost-update\b"
+    r"|uv\s+lock\s+--upgrade\b|uv\s+sync\b|cargo\s+update\b|bun\s+(?:update|install)\b"
+    r"|npm\s+(?:update|ci)\b|pre-commit\s+(?:autoupdate|install)\b"
+    r"|bakefile\s+(?:lock|sync)\b|actions-up\b|git\s+submodule\s+update\b|bake\b.*\bpost-update\b"
     r")"
 )
 
