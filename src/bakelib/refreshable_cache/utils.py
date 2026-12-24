@@ -171,7 +171,13 @@ def ask_hidden(key: str, text: str) -> str:
     if sys.stdin is None:
         return ""
     if sys.platform == "win32":
-        return typer.prompt(text, default="", show_default=False, hide_input=True, err=True)
+        try:
+            return typer.prompt(text, default="", show_default=False, hide_input=True, err=True)
+        except Abort as e:
+            # typer raises Abort for Ctrl-C and for the end of input
+            if isinstance(e.__context__, KeyboardInterrupt):
+                raise KeyboardInterrupt from None
+            raise
     controls = termios.tcgetattr(sys.stdin.fileno())[6]
     typed = _read_hidden(f"{text}: ").replace(PASTE_START, b"").replace(PASTE_END, b"")
     if CTRL_D in typed:
@@ -205,7 +211,7 @@ def _read_hidden(prompt: str) -> bytes:
             typed += _read_some(fd)
         while select.select([fd], [], [], SECONDS_BETWEEN_PASTED_LINES)[0]:
             typed += _read_some(fd)
-    except (KeyboardInterrupt, EOFError):
+    except EOFError:
         raise Abort() from None
     finally:
         termios.tcsetattr(fd, termios.TCSAFLUSH, before)
