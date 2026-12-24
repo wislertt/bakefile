@@ -223,16 +223,16 @@ class TestProjectOutsideTheWorkspace:
 
 
 class TestWorkspaceRoot:
-    def test_the_root_package_syncs_as_today(self, workspace: Path, runs: list[Run]) -> None:
+    def test_the_root_syncs_every_member(self, workspace: Path, runs: list[Run]) -> None:
         with context(chdir=workspace, dry_run=True):
             space = PythonSpace()
             install = space._get_install_commands()
             space.update(no_tiers=True, include=["uv-upgrade"])
             space.version("9.9.9")
 
-        assert "uv sync --all-extras --all-groups --frozen" in install
+        assert "uv sync --all-extras --all-groups --frozen --all-packages" in install
         assert runs == [
             Run("uv lock --upgrade"),
-            Run("uv sync --all-extras --all-groups"),
+            Run("uv sync --all-extras --all-groups --all-packages"),
             Run("uv version 9.9.9"),
         ]

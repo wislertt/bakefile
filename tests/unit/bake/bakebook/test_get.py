@@ -234,7 +234,7 @@ class TestRetryLoadModuleWithUvSyncDryRun:
             )
 
             mock_run_uv.assert_called_once_with(
-                ("sync", "--frozen", "--all-groups", "--all-extras"),
+                ("sync", "--frozen", "--inexact", "--all-groups", "--all-extras"),
                 cwd=parent_dir,
                 capture_output=True,
                 stream=True,

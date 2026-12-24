@@ -170,8 +170,8 @@ class PythonSpace(BaseSpace):
         cmd = f"{UV_SYNC} --frozen" if frozen else UV_SYNC
         if (directory := project_cwd(self._uv_root())) is not None:
             cmd += f" --directory {directory}"
-        # from a member, a plain sync uninstalls the root package and the other members
-        if self._is_uv_workspace_member():
+        # a plain sync of one package uninstalls the rest of the workspace
+        if _declares_uv_workspace(Path(in_project_dir(self._uv_root(), PYPROJECT_TOML))):
             cmd += " --all-packages"
         return cmd
 

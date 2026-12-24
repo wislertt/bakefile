@@ -1,10 +1,12 @@
 import json
 from collections.abc import Callable
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
 from bake import context
+from bake.bakebook.get import retry_load_module_with_uv_sync
 from bake.ui import run
 from bakelib.spaces.python import PythonSpace
 from tests.utils.machine_guard import MISE_FOLDERS
@@ -85,6 +87,23 @@ def _update(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         PythonSpace().update(no_tiers=True, include=["uv-upgrade"])
 
 
+def _set_version(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(folder)
+    with context(chdir=folder):
+        PythonSpace().version("9.9.9")
+
+
+def _retry_import(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(folder)
+    retry_load_module_with_uv_sync(
+        target_dir_path=folder / "bakefile.py",
+        error=ImportError("No module named 'x'", name="x"),
+        parent_dir=str(folder),
+        loader=MagicMock(),
+        module=MagicMock(),
+    )
+
+
 @pytest.mark.parametrize("sync", [_set_up, _update])
 def test_syncing_one_member_keeps_every_member_installed(
     workspace: Path, monkeypatch: pytest.MonkeyPatch, sync: Sync
@@ -94,7 +113,26 @@ def test_syncing_one_member_keeps_every_member_installed(
         assert _installed(workspace) == {"svc-a", "svc-b"}
 
 
-@pytest.mark.parametrize("sync", [_set_up, _update])
+@pytest.mark.parametrize("sync", [_set_up, _update, _set_version, _retry_import])
+def test_syncing_the_root_after_a_member_keeps_every_member_installed(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, sync: Sync
+) -> None:
+    _set_up(workspace / "svc-a", monkeypatch)
+    sync(workspace, monkeypatch)
+
+    assert _installed(workspace) == {"svc-a", "svc-b"}
+
+
+def test_the_import_retry_in_one_member_keeps_every_member_installed(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("svc-a", "svc-b"):
+        _retry_import(workspace / name, monkeypatch)
+
+    assert _installed(workspace) == {"svc-a", "svc-b"}
+
+
+@pytest.mark.parametrize("sync", [_set_up, _update, _retry_import])
 def test_a_project_the_workspace_excludes_keeps_its_own_environment(
     workspace: Path, monkeypatch: pytest.MonkeyPatch, sync: Sync
 ) -> None:
