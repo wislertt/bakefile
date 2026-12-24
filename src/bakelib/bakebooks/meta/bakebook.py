@@ -142,7 +142,7 @@ def _overlaps_any(path: str, patterns: Sequence[str]) -> bool:
     return any(_overlaps(path, pattern) for pattern in patterns)
 
 
-def _filter_names(pattern: str, names: Sequence[str]) -> list[str]:
+def _filter_names(pattern: str, names: Sequence[str], not_covered: Sequence[str]) -> list[str]:
     if matches := [name for name in names if fnmatchcase(name, pattern)]:
         return matches
     matches = [name for name in names if name.split("/")[-1] == pattern]
@@ -152,6 +152,11 @@ def _filter_names(pattern: str, names: Sequence[str]) -> list[str]:
         raise _fail(
             f"Filter {pattern!r} matches several SubBakebooks: {', '.join(matches)}. "
             "Use the full path"
+        )
+    if outside := [name for name in not_covered if name.split("/")[-1] == pattern]:
+        raise _fail(
+            f"Filter {pattern!r} also matches a SubBakebook this command does not cover: "
+            f"{', '.join(outside)}. Use the full path: {matches[0]}"
         )
     return matches
 
@@ -485,8 +490,9 @@ class MetaBakebook(Bakebook, CleanExcludesHook, SubDeployUnitsHook):
         self, tasks: list[CliTask], include: list[str], exclude: list[str]
     ) -> list[CliTask]:
         names = [task.name for task in tasks]
-        included = {name for pattern in include for name in _filter_names(pattern, names)}
-        excluded = {name for pattern in exclude for name in _filter_names(pattern, names)}
+        not_covered = [name for name in self._reached_by() if name not in names]
+        included = {n for pattern in include for n in _filter_names(pattern, names, not_covered)}
+        excluded = {n for pattern in exclude for n in _filter_names(pattern, names, not_covered)}
         return [t for t in tasks if (not include or t.name in included) and t.name not in excluded]
 
     def _foreach(

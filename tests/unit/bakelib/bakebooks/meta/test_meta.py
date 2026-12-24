@@ -390,6 +390,48 @@ class TestFilters:
         (runner,) = runners["parallel"]
         assert [task.name for task in runner.tasks] == ["infra"]
 
+    @pytest.mark.parametrize("flag", ["--include", "--exclude"])
+    def test_filter_short_name_also_matching_outside_the_commands_set_fails(
+        self, runners: dict[str, list[FakeRunner]], tmp_path: Path, flag: str
+    ) -> None:
+        folder = tmp_path / "apps" / "infra"
+        folder.mkdir(parents=True)
+        (folder / "bakefile.py").write_text("")
+        bakebook = MetaBakebook(
+            sub_bakebooks=["apps/*", "infra"],
+            foreach_commands={"lint": ForeachCommand(sub_bakebooks=["apps/*"])},
+        )
+
+        result = invoke(bakebook, ["foreach", flag, "infra", "lint"])
+
+        assert result.exit_code == 1
+        assert strip_ansi(" ".join(result.output.split())) == (
+            "✗ Filter 'infra' also matches a SubBakebook this command does not cover: infra. "
+            "Use the full path: apps/infra"
+        )
+        assert runners["parallel"] == []
+
+    @pytest.mark.parametrize(
+        ("flag", "selected"),
+        [("--include", ["apps/infra"]), ("--exclude", ["apps/api", "apps/web"])],
+    )
+    def test_filter_full_path_in_the_commands_set_works_beside_the_same_name_outside(
+        self, runners: dict[str, list[FakeRunner]], tmp_path: Path, flag: str, selected: list[str]
+    ) -> None:
+        folder = tmp_path / "apps" / "infra"
+        folder.mkdir(parents=True)
+        (folder / "bakefile.py").write_text("")
+        bakebook = MetaBakebook(
+            sub_bakebooks=["apps/*", "infra"],
+            foreach_commands={"lint": ForeachCommand(sub_bakebooks=["apps/*"])},
+        )
+
+        result = invoke(bakebook, ["foreach", flag, "apps/infra", "lint"])
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["parallel"]
+        assert [task.name for task in runner.tasks] == selected
+
 
 def started(runner: FakeRunner) -> list[str]:
     return [task.name for task in runner.tasks if not task.skip]
