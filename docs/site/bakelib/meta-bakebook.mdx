@@ -355,7 +355,7 @@ The root's `bake clean` and the `clean` step of its `bake setup-dev` delete noth
 - For an entry that is a path to a `.py` file, the folder is the one that holds the file.
 - An entry whose `bakefile.py` is in the root's own folder protects nothing, so the root's files are cleaned as usual.
 - An entry that matches no `bakefile.py` protects nothing.
-- A SubBakebook inside a gitignored parent folder is not protected: git lists only the parent, and clean removes it whole. Ignore the SubBakebook's folder itself instead.
+- A SubBakebook inside a gitignored parent folder is kept too, and clean removes the rest of the parent. The exception is a parent named `.venv`, `node_modules` or `target`, which clean removes whole.
 
 `bake clean -a` cleans the SubBakebooks' folders too. To make `setup-dev` do the same, override `_get_default_exclude_patterns()` in the root and return your own list:
 

@@ -52,6 +52,22 @@ def test_root_setup_dev_clean_step_keeps_the_sub_bakebooks(repo: Path) -> None:
     assert left(repo) == SUB_FILES | {".env"}
 
 
+def test_root_setup_dev_clean_step_keeps_a_sub_bakebook_in_an_ignored_parent_folder(
+    repo: Path,
+) -> None:
+    (repo / ".gitignore").write_text("/vendor/\n/target/\n", encoding="utf-8")
+    kept = {"vendor/api/bakefile.py", "vendor/api/src/app.py", "vendor/api/node_modules/pkg.js"}
+    removed = {"vendor/cache/file", "vendor/notes.txt", "target/sub/bakefile.py"}
+    for path in kept | removed:
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("", encoding="utf-8")
+
+    with context(chdir=repo):
+        RootSpace(sub_bakebooks=["vendor/api", "target/sub"])._get_setup_dev_steps()["clean"].run()
+
+    assert {path for path in kept | removed if (repo / path).exists()} == kept
+
+
 def test_root_clean_keeps_the_sub_bakebooks(repo: Path) -> None:
     with context(chdir=repo):
         root_bakebook().clean()
