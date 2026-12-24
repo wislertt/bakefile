@@ -1248,6 +1248,23 @@ def test_the_command_to_see_why_runs_as_told(bws_project: FnoxProject) -> None:
     assert GOOD_SEED not in seen.stdout + seen.stderr
 
 
+def test_the_command_to_see_why_a_stored_seed_failed_passes_that_seed(
+    bws_project: FnoxProject,
+) -> None:
+    bws_project.bake_ok("secret", "set", BWS_SEED, stdin=GOOD_SEED)
+    other = {BWS_SEED_FALLBACK: "fake-other-account"}
+    setup = bws_project.bake("setup-fnox", BWS_FAILS_WITH="any words", **other)
+    told = "".join(strip_ansi(setup.stdout + setup.stderr).replace("│", "").split())
+    read = f"env -u {BWS_SEED_FALLBACK} bake secret get {BWS_SEED}"
+    command = f'{BWS_SEED}="$({read})" fnox get {KEY}'
+    assert "".join(f"run `{command}` in".split()) in told
+
+    path = os.pathsep.join([str(installed_command("bake").parent), bws_project.env["PATH"]])
+    seen = bws_project.run("sh", "-c", command, PATH=path, **other)
+
+    assert (seen.returncode, seen.stdout.strip()) == (0, BWS_VALUE), seen.stderr
+
+
 SERVER_ERROR = "Error: 0: Received error message from server: "
 
 
@@ -1268,7 +1285,7 @@ def test_a_provider_that_could_not_answer_does_not_reject_the_seed(
     error = _error(bws_project.bake("secret", "get", KEY, BWS_FAILS_WITH=answer))
     assert "fnox::provider::cli_failed" in error
     assert "rejected" not in error
-    assert "setup-fnox" not in error
+    assert f"{BWS_SEED}iscomplete" in error.replace("│", "")
 
     setup = bws_project.bake("setup-fnox", BWS_FAILS_WITH=answer)
     assert setup.returncode == 0, setup.stderr

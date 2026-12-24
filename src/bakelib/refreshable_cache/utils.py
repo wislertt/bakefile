@@ -35,15 +35,25 @@ class RefreshNeededError(Exception):
 
 class SecretError(ClickException):
     def __init__(
-        self, message: str, *, hint: str | None = None, store_causes: Iterable[str] = ()
+        self,
+        message: str,
+        *,
+        hint: str | None = None,
+        how_to_see_why: str | None = None,
+        store_causes: Iterable[str] = (),
     ) -> None:
-        super().__init__(f"{message}\n{hint}" if hint else message)
+        super().__init__("\n".join(part for part in (message, hint, how_to_see_why) if part))
         self.reason = message
         self.hint = hint
+        self.how_to_see_why = how_to_see_why
         self.store_causes = tuple(store_causes)
 
     def without_hint(self) -> "SecretError":
-        return SecretError(self.reason, store_causes=self.store_causes) if self.hint else self
+        if not self.hint:
+            return self
+        return SecretError(
+            self.reason, how_to_see_why=self.how_to_see_why, store_causes=self.store_causes
+        )
 
 
 class FetchDeclinedError(SecretError):
@@ -53,6 +63,7 @@ class FetchDeclinedError(SecretError):
         message: str | None = None,
         *,
         hint: str | None = None,
+        hint_when_stored: str | None = None,
         store_causes: Iterable[str] = (),
     ) -> None:
         subject = "Secret" if key is None else f"Secret '{key}'"
@@ -62,6 +73,7 @@ class FetchDeclinedError(SecretError):
             store_causes=store_causes,
         )
         self.key = key
+        self.hint_when_stored = hint_when_stored
 
     def without_hint(self) -> "FetchDeclinedError":
         return FetchDeclinedError(self.key, self.reason, store_causes=self.store_causes)
@@ -124,6 +136,10 @@ class CallableFetchFn(FetchFn[T_co]):
 def exported_value(name: str) -> str | None:
     value = os.environ.get(name, "")
     return value if value.strip() else None
+
+
+def empty_value_error(key: str, *, hint: str | None = None) -> SecretError:
+    return SecretError(f"Could not save '{key}': the value is empty.", hint=hint)
 
 
 def can_prompt() -> bool:

@@ -305,16 +305,20 @@ class FnoxSpace(SecretUtils, BaseSpace):
 
     def _store_entries_again(self) -> None:
         # an entry saved without `--env false` is handed out by `fnox exec`
+        stored: list[FnoxCache[str | None]] = []
+        unreadable: dict[str, list[str]] = {}
         for key in self.vault().list_cache_keys():
             cache = self._file_cache(key)
             try:
-                stored = cache.has_value()
+                if cache.has_value():
+                    stored.append(cache)
             except SecretError as e:
                 if key not in self.fnox_seed_secrets:
-                    console.warning(f"{key}: not stored again: {e.message}", **console.VERBATIM)
-                continue
-            if stored:
-                cache.store_again()
+                    unreadable.setdefault(e.message, []).append(key)
+        for cause, keys in unreadable.items():
+            console.warning(f"{', '.join(keys)}: not stored again: {cause}", **console.VERBATIM)
+        for cache in stored:
+            cache.store_again()
 
     def _find_seed_secret(self, name: str) -> _Candidate | None:
         if exported := exported_value(name):
@@ -346,7 +350,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
             if not stored:
                 raise self._rejected_seeds_error(seeds) from None
             console.warning(
-                f"fnox's provider rejected {' or '.join(seeds)}: {e.reason.splitlines()[0]}",
+                f"{' or '.join(seeds)}: {e.reason.splitlines()[0]}",
                 **console.VERBATIM,
             )
         answers = {name: self._ask_for_seed_secret(name) for name in stored}
@@ -370,7 +374,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
         except ProviderRejectedError:
             raise
         except SecretError as e:
-            return e.reason
+            return e.without_hint().message
         return None
 
     def _rejected_seeds_error(self, seeds: Mapping[str, _Candidate]) -> SecretError:

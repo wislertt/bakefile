@@ -77,6 +77,8 @@ def test_set_refuses_a_blank_value_and_keeps_the_old_one(
 
     assert result.exit_code == 1
     assert "the value is empty" in _text(result.stderr)
+    advice = f"Pipe the value in, as in `some-command | bake secret set {KEY}`, or run this command"
+    assert (advice in _text(result.stderr)) == (not terminal)
     assert "Saved" not in result.output
     assert bakebook.get_secret(KEY) == "fake-old"
 

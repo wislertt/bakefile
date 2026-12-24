@@ -373,7 +373,8 @@ def test_a_rejection_names_and_asks_for_each_stored_seed(
     result = _setup_fnox(tmp_path, TwoSeeds)
 
     assert result.exit_code == 0, result.output
-    assert f"rejected {SEED} or {OTHER}" in _text(result)
+    told = "fnox get API_KEY failed: fnox's provider rejected its credential"
+    assert f"{SEED} or {OTHER}: {told}" in _text(result)
     assert len(terminal.asked) == 2
     assert f"{SEED}: tested, stored" in _text(result)
     assert f"{OTHER}: tested, kept" in _text(result)
@@ -566,6 +567,19 @@ def test_each_readable_entry_is_stored_again_unchanged(fnox: FakeFnox, tmp_path:
     assert all(argv[-2:] == ["--env", "false"] for argv in fnox.calls if "set" in argv)
     assert fnox.saved(tmp_path / "fnox.local.toml") == older
     assert "DB_KEY: not stored again" in _text(result)
+
+
+def test_a_cause_that_several_entries_share_is_told_once(fnox: FakeFnox, tmp_path: Path) -> None:
+    class NoSeeds(Book):
+        fnox_seed_secrets: ClassVar[Mapping[str, str]] = {}
+
+    fnox.entries |= {f"bakebook__{key}": _entry("fake-kept") for key in ("API_KEY", "DB_KEY")}
+    fnox.fails["get"] = LOST_KEY[0]
+    result = _setup_fnox(tmp_path, NoSeeds)
+    assert result.exit_code == 0, result.output
+    assert "API_KEY, DB_KEY: not stored again: " in _text(result)
+    assert _text(result).count(LOST_KEY[0]) == 1
+    assert _written(fnox) == []
 
 
 def test_entries_are_stored_again_in_a_space_with_no_seeds(fnox: FakeFnox, tmp_path: Path) -> None:

@@ -274,7 +274,7 @@ def test_a_rejected_seed_in_the_environment_keeps_its_hint_on_an_unreadable_stor
     output = _get_remote_key_from_an_unreadable_store(fnox, tmp_path)
 
     assert f"{SEED} came from the environment" in output
-    assert LOST_KEY[0] in output
+    assert output.index("came from") < output.index(LOST_KEY[0]) < output.index("To see why")
 
 
 def test_an_unreadable_seed_is_not_called_unset(fnox: FakeFnox, tmp_path: Path) -> None:

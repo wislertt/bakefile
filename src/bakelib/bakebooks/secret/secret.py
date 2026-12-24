@@ -209,12 +209,15 @@ class SecretUtils(Bakebook):
         if not unnamed:
             return error
         reason = "; ".join(unnamed)
-        message = (
-            reason
-            if isinstance(error, FetchDeclinedError)
-            else f"{error.message}\nThe store also failed: {reason}"
+        store_causes = [*error.store_causes, *unnamed]
+        if isinstance(error, FetchDeclinedError):
+            return SecretError(reason, store_causes=store_causes)
+        told = f"{error.reason}\n{error.hint}" if error.hint else error.reason
+        return SecretError(
+            f"{told}\nThe store also failed: {reason}",
+            how_to_see_why=error.how_to_see_why,
+            store_causes=store_causes,
         )
-        return SecretError(message, store_causes=[*error.store_causes, *unnamed])
 
     def _require_tracked_key(self, key: str) -> None:
         if key not in self.vault():
@@ -295,6 +298,12 @@ class SecretUtils(Bakebook):
             self._echo_would("save", [key])
             return
         value = _read_value(key)
+        if not value.strip() and not cache_utils.can_prompt():
+            hint = (
+                f"Pipe the value in, as in `some-command | bake secret set {key}`, "
+                "or run this command in a terminal."
+            )
+            raise cache_utils.empty_value_error(key, hint=hint)
         self.vault().set(key, value if value.strip() else "")
         console.success(self._saved_message(key), **console.VERBATIM)
 
