@@ -1,10 +1,8 @@
 import io
 import os
 import re
-import select
 import subprocess
 import sys
-import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -30,7 +28,7 @@ from bakelib.refreshable_cache import (
     UserInputFetchFn,
 )
 from tests.utils.bake_group import invoke_in_bake
-from tests.utils.cli import record_terminal
+from tests.utils.cli import read_terminal, record_terminal
 from tests.utils.fake_fnox import FakeFnox
 
 VALUE = "fake-value-7f3a"
@@ -117,8 +115,10 @@ def test_a_mixed_refresh_gives_each_advice_once_and_the_commands_last() -> None:
 
     assert (result.exit_code, result.stdout) == (1, "")
     for key in ("BAD_ONE", "BAD_TWO"):
-        assert lines.count(f"{MARKS.fail} {key}  failed") == 1
-    first, second = (lines.index(f"{MARKS.fail} {key}  failed") for key in ("BAD_ONE", "BAD_TWO"))
+        assert lines.count(f"{MARKS.fail} {key}  failed  TIME") == 1
+    first, second = (
+        lines.index(f"{MARKS.fail} {key}  failed  TIME") for key in ("BAD_ONE", "BAD_TWO")
+    )
     assert lines[first + 1].startswith(f"  {MARKS.gutter} ")
     assert lines[second + 1] == lines[first + 1]
     advice = lines[first + 2 : lines.index(f"{MARKS.ok} API_KEY  refreshed  TIME") - 1]
@@ -352,22 +352,6 @@ app(["secret", "refresh", "API_KEY"], obj=context().obj)
 """
 
 
-def _read_terminal(fd: int, *, until: bytes = b"", seconds: float = 30) -> bytes:
-    shown = b""
-    deadline = time.monotonic() + seconds
-    while not (until and until in shown):
-        if not select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
-            break
-        try:
-            chunk = os.read(fd, 4096)
-        except OSError:
-            break
-        if not chunk:
-            break
-        shown += chunk
-    return shown
-
-
 @pytest.mark.skipif(os.name != "posix", reason="PTY only on Unix")
 def test_the_spinner_never_draws_over_a_keyrings_question(tmp_path: Path) -> None:
     import pty
@@ -390,13 +374,13 @@ def test_the_spinner_never_draws_over_a_keyrings_question(tmp_path: Path) -> Non
         shown: list[str] = []
         try:
             for _ in ("check the store", "save the value"):
-                before_answer = _read_terminal(ours, until=question)
+                before_answer = read_terminal(ours, until=question)
                 # several spinner frames long
-                before_answer += _read_terminal(ours, seconds=0.5)
+                before_answer += read_terminal(ours, seconds=0.5)
                 assert before_answer.endswith(question)
                 shown.append(before_answer.decode())
                 os.write(ours, b"fake-password\n")
-            shown.append(_read_terminal(ours).decode())
+            shown.append(read_terminal(ours).decode())
         finally:
             bake.kill()
             os.close(ours)
@@ -472,7 +456,9 @@ def test_different_errors_in_the_same_words_each_show_under_their_key() -> None:
 
     lines = _lines(result.stderr)
     reasons = {
-        name: lines[lines.index(f"{MARKS.fail} {name.ljust(5)}  failed") + 1].split(maxsplit=1)[1]
+        name: lines[lines.index(f"{MARKS.fail} {name.ljust(5)}  failed  TIME") + 1].split(
+            maxsplit=1
+        )[1]
         for name in ("ONE", "TWO", "THREE", "FOUR")
     }
     assert reasons == {
@@ -491,9 +477,18 @@ def test_a_failed_key_whose_error_has_no_text_shows_the_errors_type(
     book = _book(CallableFetchFn("BLANK", fetch=_raises(SecretError(text))))
 
     assert _lines(_refresh(book, *args).stderr)[1:3] == [
-        f"{MARKS.fail} BLANK  failed",
+        f"{MARKS.fail} BLANK  failed  TIME",
         f"  {MARKS.gutter} SecretError",
     ]
+
+
+def test_a_key_that_fails_before_its_fetch_shows_no_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(FnoxFetchFn, "check_fetch", _raises(SecretError("fnox is not installed")))
+
+    result = _refresh(_book(FnoxFetchFn("API_KEY")), "API_KEY")
+
+    assert result.exit_code == 1
+    assert _lines(result.stderr)[0] == f"{MARKS.fail} API_KEY  failed"
 
 
 def test_a_dry_run_that_fails_on_a_fnox_key_prints_no_start_row(

@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import ClassVar, NamedTuple
@@ -356,7 +357,8 @@ def test_a_bare_refresh_gives_a_shared_cause_under_each_key(
     assert output.count(cause) == 3
     assert "TYPED not refreshed The store cannot be read." in output
     for key in ("API_KEY", "DB_KEY"):
-        assert f"{key} failed Could not save '{key}'." in output
+        # a locked keyring fails before the fetch, so its row has no time
+        assert re.search(rf"{key} failed (\d+\.\ds )?Could not save '{key}'\.", output)
 
 
 @pytest.mark.parametrize("args", [["refresh"], ["refresh", "API_KEY"], ["get", "API_KEY"]])

@@ -185,3 +185,18 @@ def test_a_wait_that_may_ask_for_input_never_animates(terminal: io.StringIO) -> 
     lines = strip_ansi(terminal.getvalue()).splitlines()
     assert re.fullmatch(rf"{MARKS.ok} DB_PASSWORD  \d+\.\ds", lines[1])
     assert ERASE_LINE not in terminal.getvalue()
+
+
+def test_without_its_rows_a_wait_shows_only_the_spinner(terminal: io.StringIO) -> None:
+    with waiting("DB_PASSWORD", COMMAND, start_row=False, result_row=False):
+        pass
+
+    assert _spun(terminal.getvalue())
+    assert _left_on_screen(terminal.getvalue()) == ""
+
+
+def test_without_its_rows_a_wait_shows_nothing_in_a_log(log: io.StringIO) -> None:
+    with waiting("DB_PASSWORD", COMMAND, start_row=False, result_row=False):
+        pass
+
+    assert log.getvalue() == ""
