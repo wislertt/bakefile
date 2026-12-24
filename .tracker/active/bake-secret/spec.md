@@ -204,11 +204,11 @@ class MyBakebook(FnoxSpace):
 
 ```text
 ✓ CLAUDE_GLM_AUTH_TOKEN  saved on this machine
-✓ FNOX_BWS_ACCESS_TOKEN  saved on this machine, typed by you
+✓ FNOX_BWS_ACCESS_TOKEN  saved on this machine, set by you
 - OTHER_TOKEN            not saved yet, bake fetches it on first use
 ```
 
-- **`list` states**: a fetched key is `saved on this machine` or `not saved yet, bake fetches it on first use`. The first does not say whether the value was fetched or set by the user, since bake does not record it. A typed key, a seed included, is `saved on this machine, typed by you`. With no value, a key bake asks for is `not saved yet, bake asks you for it on first use`, and any other typed key is `not saved`, with the command that saves it. `list` makes no network call, so it never vouches for a seed, and the docs say so. A seed set in the environment is shown as coming from there, with the variable's name. A key in an unreadable store is `cannot be read`. The causes of an unreadable store go under the last `✗` key. When no key row is `✗`, the store gets its own `✗` row with the causes under it. Each cause and the file are named once, and `list` exits 1.
+- **`list` states**: a fetched key is `saved on this machine` or `not saved yet, bake fetches it on first use`. The first does not say whether the value was fetched or set by the user, since bake does not record it. A typed key, a seed included, is `saved on this machine, set by you`. With no value, a key bake asks for is `not saved yet, bake asks you for it on first use`, or `not saved yet, bake takes it from the environment on first use` when the variable named after it is exported, and any other typed key is `not saved`, with the command that saves it. `list` makes no network call, so it never vouches for a seed, and the docs say so. A seed set in the environment is shown as coming from there, with the variable's name. A key in an unreadable store is `cannot be read`. The causes of an unreadable store go under the last `✗` key. When no key row is `✗`, the store gets its own `✗` row with the causes under it. Each cause and the file are named once, and `list` exits 1.
 - **Names and help**: the names `set`, `del` and `refresh` stay, and the wording says that they act on this machine. A name with "cache" in it was rejected: a typed key has no other copy, and `del` and `refresh` are just as local as `set`. The help texts are:
     - group: "Secrets saved on this machine. bake never changes a remote."
     - `set`: "Save a value on this machine only. The remote is never changed."
@@ -335,7 +335,7 @@ There is no `--replace` flag. For the declared seeds, it does this:
 4. `setup-fnox` exits 1 with no terminal and no exported seed. Today it says "Skipped" and exits 0.
 5. An exported seed is stored without asking, but not when the provider rejects it: a stale variable would otherwise overwrite a working seed.
 6. A seed that could not be tested is still saved when the store holds no other, with a warning and exit 0, so that `setup-fnox` works offline.
-7. `list` shows a stored seed as `saved on this machine, typed by you`, also after a rejection. It said `stored, not tested` until a new-user review saw that right after `setup-fnox` had said `tested, stored`. A record of them would be state that goes stale when the token changes.
+7. `list` shows a stored seed as `saved on this machine, set by you`, also after a rejection. It said `stored, not tested` until a new-user review saw that right after `setup-fnox` had said `tested, stored`. A record of them would be state that goes stale when the token changes.
 8. `refresh` on a seed has nothing to fetch, and names `bake setup-fnox`. Today it prompts, and would store a seed nobody tested.
 9. `get_seed_secrets()` and `resolve_secret()` are public, so that `list-bws` and readiness checks have one supported way.
 10. A replaced age key gives an error with instructions. bake deletes nothing itself.

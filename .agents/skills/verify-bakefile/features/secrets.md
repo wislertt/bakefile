@@ -65,7 +65,7 @@ Preconditions:
     try 0 bake secret list
     ```
 
-    `list` shows one line per secret: first `not saved yet, bake fetches it on first use` for `API_KEY` and ``not saved, run `bake secret set TYPED_KEY` `` for `TYPED_KEY`, so the dry runs saved nothing, then `saved on this machine` and `saved on this machine, typed by you`, then the first state again. `refresh` with no key ends with a total, shows `TYPED_KEY`, which has nothing to fetch, as `kept, nothing fetched`, and still exits `0`. `refresh TYPED_KEY` shows it as `not refreshed`.
+    `list` shows one line per secret: first `not saved yet, bake fetches it on first use` for `API_KEY` and ``not saved, run `bake secret set TYPED_KEY` `` for `TYPED_KEY`, so the dry runs saved nothing, then `saved on this machine` and `saved on this machine, set by you`, then the first state again. `refresh` with no key ends with a total, shows `TYPED_KEY`, which has nothing to fetch, as `kept, nothing fetched`, and still exits `0`. `refresh TYPED_KEY` shows it as `not refreshed`.
 
 - **Set up fnox**, in `fnox/`:
 

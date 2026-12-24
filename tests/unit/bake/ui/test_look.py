@@ -99,8 +99,8 @@ def test_a_step_row_named_like_a_context_row_stays_bold() -> None:
     ("line", "plain", "styles"),
     [
         (
-            result_line("KEY", state="cached", note="fetched", name_width=5, state_width=8),
-            f"{MARKS.ok} KEY    cached    fetched",
+            result_line("KEY", state="cached", note="fetched", name_width=5),
+            f"{MARKS.ok} KEY    cached  fetched",
             {MARKS.ok: "green", "cached": "green", "fetched": "dim"},
         ),
         (
@@ -114,7 +114,7 @@ def test_a_step_row_named_like_a_context_row_stays_bold() -> None:
             {MARKS.fail: "red", "failed": "red", "fetched": "dim"},
         ),
         (
-            result_line("KEY", note="refreshed", state_width=9),
+            result_line("KEY", note="refreshed"),
             f"{MARKS.ok} KEY  refreshed",
             {MARKS.ok: "green", "refreshed": "dim"},
         ),
@@ -124,7 +124,7 @@ def test_a_step_row_named_like_a_context_row_stays_bold() -> None:
             {MARKS.warn: "yellow", "expires tomorrow": "yellow"},
         ),
         (
-            result_line("refresh", 1, state="1 failed", name_width=9, state_width=20),
+            result_line("refresh", 1, state="1 failed", name_width=9),
             f"{MARKS.fail} refresh    1 failed",
             {MARKS.fail: "red", "1 failed": "red"},
         ),

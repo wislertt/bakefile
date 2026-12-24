@@ -576,7 +576,7 @@ def test_list_shows_only_the_active_profile(
     assert _list(printed_project, **other) == NOTHING_STORED
     assert _list(printed_project, **owner) == [
         f"{KEY} saved on this machine",
-        f"{SEED} saved on this machine, typed by you",
+        f"{SEED} saved on this machine, set by you",
     ]
 
 

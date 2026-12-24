@@ -101,8 +101,30 @@ def test_keyring_list_prints_one_unwrapped_line_per_secret(monkeypatch: pytest.M
         f"{MARKS.ok} {'API_KEY':{width}}  saved on this machine",
         f"{MARKS.skip} {'ASKED':{width}}  not saved yet, bake asks you for it on first use",
         f"{MARKS.skip} {LONG_KEY}  not saved yet, bake fetches it on first use",
-        f"{MARKS.ok} {'TYPED':{width}}  saved on this machine, typed by you",
+        f"{MARKS.ok} {'TYPED':{width}}  saved on this machine, set by you",
     ]
+
+
+@pytest.mark.parametrize(
+    ("exported", "note"),
+    [
+        ("fake-from-env", "bake takes it from the environment on first use"),
+        (" ", "bake asks you for it on first use"),
+        (None, "bake asks you for it on first use"),
+    ],
+)
+def test_list_says_where_an_unsaved_asked_key_will_come_from(
+    monkeypatch: pytest.MonkeyPatch, exported: str | None, note: str
+) -> None:
+    if exported is None:
+        monkeypatch.delenv("ASKED", raising=False)
+    else:
+        monkeypatch.setenv("ASKED", exported)
+
+    code, lines, _ = _list(KeyringBook())
+
+    assert code == 0
+    assert [f"{MARKS.skip} ASKED", f"not saved yet, {note}"] in _cells(lines)
 
 
 @pytest.mark.parametrize("coloured", [True, False])
@@ -165,8 +187,8 @@ def test_fnox_list_shows_a_saved_seed_as_saved(fnox: FakeFnox, fnox_book: FnoxBo
         [f"{MARKS.ok} API_KEY", "saved on this machine"],
         [f"{MARKS.skip} ASKED", "not saved yet, bake asks you for it on first use"],
         [f"{MARKS.skip} {LONG_KEY}", "not saved yet, bake fetches it on first use"],
-        [f"{MARKS.ok} {SEED}", "saved on this machine, typed by you"],
-        [f"{MARKS.ok} TYPED", "saved on this machine, typed by you"],
+        [f"{MARKS.ok} {SEED}", "saved on this machine, set by you"],
+        [f"{MARKS.ok} TYPED", "saved on this machine, set by you"],
     ]
 
 

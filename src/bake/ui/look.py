@@ -138,7 +138,6 @@ def result_line(
     name_style: str = "bold",
     status: RowStatus = "passed",
     state: str = "",
-    state_width: int = 0,
     note: str = "",
     note_style: str | None = None,
     indent: int = 0,
@@ -154,15 +153,15 @@ def result_line(
     line.append(" ")
     _append_name(line, name, name_style)
     gap = _pad(name, name_width) + "  "
-    for text, width, style in (
-        (state, state_width, colour),
-        (note, 0, note_style),
-        ("" if seconds is None else format_duration(seconds), 0, "dim"),
+    for text, style in (
+        (state, colour),
+        (note, note_style),
+        ("" if seconds is None else format_duration(seconds), "dim"),
     ):
         if text:
             line.append(gap)
             line.append(text, style=style)
-            gap = _pad(text, width) + "  "
+            gap = "  "
     return line
 
 

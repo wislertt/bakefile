@@ -108,7 +108,8 @@ class TestSecretList:
         assert result.exit_code == 0
         assert KEY_1 in stdout
         assert KEY_2 in stdout
-        assert "not saved" in stdout
+        for key in (KEY_1, KEY_2):
+            assert re.search(rf"{key} +not saved, run `bake secret set {key}`", stdout)
 
     def test_list_shows_a_value_as_saved_after_set(self) -> None:
         bakebook = _SecretUtils()
@@ -118,7 +119,7 @@ class TestSecretList:
         stdout = strip_ansi(result.stdout)
 
         assert result.exit_code == 0
-        assert re.search(rf"{KEY_1} +saved on this machine, typed by you", stdout)
+        assert re.search(rf"{KEY_1} +saved on this machine, set by you", stdout)
 
 
 class TestSecretGet:

@@ -356,7 +356,7 @@ class SecretUtils(Bakebook):
         if not status.stored:
             return None
         # `set` may have replaced a fetched value, so a fetched key's row names no source
-        return "saved on this machine", "typed by you" if status.typed else ""
+        return "saved on this machine", "set by you" if status.typed else ""
 
     def _missing_state(self, key: str) -> tuple[str, str]:
         match self.vault().get_cache(key)._fetch_fn:
@@ -364,6 +364,8 @@ class SecretUtils(Bakebook):
                 return "not saved", "run `bake setup-fnox`"
             case NullFetchFn():
                 return "not saved", f"run `bake secret set {key}`"
+            case UserInputFetchFn() if cache_utils.exported_value(key):
+                return "not saved yet", "bake takes it from the environment on first use"
             case UserInputFetchFn():
                 return "not saved yet", "bake asks you for it on first use"
             case _:
