@@ -363,6 +363,8 @@ class _ToolsSpace(_LintSpace):
                         "release-age": SetupDevStep(
                             self._write_release_age,
                             at="project",
+                            # `mise lock` writes mise's cache and state, which every project shares
+                            machine_lock=MISE_MACHINE_LOCK,
                             help="Add the release_age_days delay to each tool's config file",
                         )
                     }

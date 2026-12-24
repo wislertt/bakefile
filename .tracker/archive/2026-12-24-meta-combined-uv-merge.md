@@ -1,0 +1,4 @@
+- **Navigation**: `release-age` in `src/bakelib/spaces/base/_tools.py` is a setup-dev and lint step, never an update step. The setup-dev one holds the machine lock `mise`, because `mise lock` writes mise's shared cache and state folders; the `mise.lock` it writes is the project's own.
+- **Stale steering**: `docs/site/bakelib/spaces.mdx` ("Setup-dev steps") lists `mise-tools` and `apply-migrations` as the holders of `mise`, and does not name `release-age` yet.
+- **Navigation**: an integration test that runs a real `uv lock` or `uv sync` through `Context.run` overrides `allowed_machine_commands` and points `MISE_FOLDERS` (`tests/utils/machine_guard.py`) at `tmp_path`, as `tests/integration/fixtures/bakelib/test_uv_workspace.py` does.
+- **Read**: `docs/agents/debrief.md`, `tests/README.md`
