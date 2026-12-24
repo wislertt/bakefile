@@ -943,6 +943,21 @@ class _Interrupt:
 
 
 @contextlib.contextmanager
+def _sigint_handled_by(
+    handler: Callable[[int, types.FrameType | None], None],
+) -> Generator[None]:
+    # an ignored signal (`nohup`, a script's background job) stays ignored, for the command too
+    if signal.getsignal(signal.SIGINT) in (signal.SIG_IGN, None):
+        yield
+        return
+    old_handler = signal.signal(signal.SIGINT, handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, old_handler)
+
+
+@contextlib.contextmanager
 def _sigint_deferred() -> Generator[_Interrupt]:
     # the command gets the same Ctrl-C and ends first; bake stops after it, whatever its exit code
     interrupted = _Interrupt()
@@ -955,11 +970,8 @@ def _sigint_deferred() -> Generator[_Interrupt]:
         yield interrupted
         return
     # a handler, not SIG_IGN: exec resets a handler, but the child would inherit SIG_IGN
-    old_handler = signal.signal(signal.SIGINT, _on_sigint)
-    try:
+    with _sigint_handled_by(_on_sigint):
         yield interrupted
-    finally:
-        signal.signal(signal.SIGINT, old_handler)
 
 
 def _run_interactive(
@@ -1505,7 +1517,7 @@ def _pipe_sigwinch_forwarder(proc: subprocess.Popen):
 
 @contextlib.contextmanager
 def _sigint_guard() -> Generator[InterruptOnce]:
-    """Raise only on the first Ctrl+C or SIGTERM, whatever SIGINT handler was there before."""
+    """Raise only on the first Ctrl+C or SIGTERM; an ignored SIGINT stays ignored."""
     once = InterruptOnce()
     if threading.current_thread() is not threading.main_thread():
         yield once
@@ -1522,12 +1534,11 @@ def _sigint_guard() -> Generator[InterruptOnce]:
     try:
         if sigterm is not None:
             sigterm.once = once
-        old_handler = signal.signal(signal.SIGINT, _on_sigint)
-        try:
-            yield once
-        finally:
-            once.hold()
-            signal.signal(signal.SIGINT, old_handler)
+        with _sigint_handled_by(_on_sigint):
+            try:
+                yield once
+            finally:
+                once.hold()
     finally:
         if sigterm is not None:
             sigterm.once = outer

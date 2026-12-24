@@ -29,7 +29,7 @@ from bake.steps.runner import (
 from bake.steps.steps import ContextSpan, StepT
 from bake.ui.look import result_line
 from bake.ui.rows import echo_line
-from bake.ui.run.step import INTERRUPTED_EXIT_CODE
+from bake.ui.run.step import interrupted_exit_code
 from bake.utils.json_text import to_json_text
 from bake.utils.settings import (
     ENV__BAKE_CONCURRENCY_BUDGET,
@@ -636,7 +636,7 @@ class _ToolsSpace(_LintSpace):
                     command, interactive=True, env=env, check=False, echo=False
                 ).returncode
             except KeyboardInterrupt:
-                exit_code = INTERRUPTED_EXIT_CODE
+                exit_code = interrupted_exit_code()
                 result.interrupted = True
                 raise
             finally:

@@ -1,4 +1,5 @@
 import io
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ from bake.cli.common.context import context
 from bake.manage.tool_pins import TOOL_PINS
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
+from bake.utils._sigterm import sigterm_interrupts
 from bake.utils.settings import bake_settings
 from bakelib import BaseSpace, LintStep, LintSteps, PythonSpace, RustSpace
 from tests.utils.cli import exit_code
@@ -265,6 +267,21 @@ def test_lint_adds_an_interrupted_tally_on_ctrl_c(real_ctx: Context) -> None:
     assert first.startswith("lint  1 passed, 1 failed, 1 skipped, 1 not run  ")
     assert first.endswith(" (interrupted)")
     assert rest == ["  ✗ check-a (exit 130)"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_lint_tally_shows_the_exit_code_of_a_sigterm(real_ctx: Context) -> None:
+    class Terminated(SteppedSpace):
+        def _get_lint_steps(self, **options: object) -> LintSteps:
+            steps = super()._get_lint_steps(**options)
+            return steps.replace("check-a", run=lambda: signal.raise_signal(signal.SIGTERM))
+
+    with pytest.raises(SystemExit) as exc_info, sigterm_interrupts(), real_ctx:
+        Terminated().lint()
+
+    assert exc_info.value.code == 143
+    [entry] = real_ctx.summary.entries
+    assert plain_text(entry).splitlines()[1:] == ["  ✗ check-a (exit 143)"]
 
 
 @pytest.mark.parametrize("name", ["format-a", "check-a"])

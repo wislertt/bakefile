@@ -1,7 +1,9 @@
 import importlib
 import io
 import re
+import signal
 import subprocess
+import sys
 import threading
 from collections.abc import Callable, Iterator
 
@@ -12,6 +14,7 @@ from bake.cli.common.context import context
 from bake.ui import console, run
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
+from bake.utils._sigterm import sigterm_interrupts
 
 step_module = importlib.import_module("bake.ui.run.step")
 TIME = r"\d+\.\ds"
@@ -108,6 +111,35 @@ class TestStep:
             raise exc
 
         assert re.fullmatch(rf"{MARKS.fail} Build  exit {code}  {TIME}", _lines(err)[-1])
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    @pytest.mark.usefixtures("default_sigint")
+    @pytest.mark.parametrize(
+        "signals",
+        [
+            pytest.param([signal.SIGTERM], id="term"),
+            pytest.param([signal.SIGINT, signal.SIGTERM], id="int term"),
+        ],
+    )
+    def test_sigterm_gives_the_code_bake_exits_with(
+        self, err: io.StringIO, signals: list[signal.Signals]
+    ) -> None:
+        def receive(left: list[signal.Signals]) -> None:
+            try:
+                signal.raise_signal(left[0])
+            finally:
+                if left[1:]:
+                    receive(left[1:])
+
+        with (
+            pytest.raises(SystemExit) as exc_info,
+            sigterm_interrupts(),
+            console.step("Build"),
+        ):
+            receive(signals)
+
+        assert exc_info.value.code == 143
+        assert re.fullmatch(rf"{MARKS.fail} Build  exit 143  {TIME}", _lines(err)[-1])
 
     def test_sys_exit_without_a_code_passes_the_step(self, err: io.StringIO) -> None:
         with pytest.raises(SystemExit), console.step("Build"):

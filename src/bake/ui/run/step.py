@@ -32,6 +32,7 @@ from bake.ui.run.display import (
     EntryStarted,
     EntryWrote,
 )
+from bake.utils._sigterm import SIGTERM_EXIT_CODE, current_sigterm_handler
 from bake.utils.settings import bake_settings
 
 COLLAPSE_LINES = 8
@@ -51,6 +52,7 @@ __all__ = [
     "current_step",
     "exit_code_of",
     "fit_result",
+    "interrupted_exit_code",
     "mark_step",
     "step",
     "step_depth",
@@ -299,6 +301,12 @@ def widen_step(name_width: int) -> None:
         step.window.widen(name_width)
 
 
+def interrupted_exit_code() -> int:
+    # not read from the exception: after a Ctrl-C, or in a worker, it does not name the SIGTERM
+    handler = current_sigterm_handler()
+    return SIGTERM_EXIT_CODE if handler is not None and handler.seen else INTERRUPTED_EXIT_CODE
+
+
 def exit_code_of(exc: BaseException) -> int:
     match exc:
         case typer.Exit():
@@ -310,7 +318,7 @@ def exit_code_of(exc: BaseException) -> int:
         case SystemExit(code=None):
             return 0
         case KeyboardInterrupt():
-            return INTERRUPTED_EXIT_CODE
+            return interrupted_exit_code()
         case _:
             return 1
 
