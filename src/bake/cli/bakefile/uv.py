@@ -28,9 +28,9 @@ def pip(
     ],
 ) -> None:
     """
-    This runs `[bold cyan]uv pip <command> <args> --python <bakefile-python-path>[/bold cyan]`
+    This runs `[bold]uv pip <command> <args> --python <bakefile-python-path>[/bold]`
 
-    For complete docs: `[cyan]uv pip --help[/cyan]`
+    For complete docs: `uv pip --help`
     """
     bakefile_path = ctx.obj.bakefile_path
     try:
@@ -44,13 +44,13 @@ def pip(
 
 def add(ctx: Context) -> None:
     """
-    This runs `[bold cyan]uv add --script bakefile.py <args>[/bold cyan]`
+    This runs `[bold]uv add --script bakefile.py <args>[/bold]`
 
     Requires PEP 723 inline metadata.
 
-    To add metadata: `[cyan]bakefile add-inline[/cyan]`
-    For project-level deps: `[cyan]uv add[/cyan]`
-    For complete docs: `[cyan]uv add --help[/cyan]`
+    To add metadata: `bakefile add-inline`
+    For project-level deps: `uv add`
+    For complete docs: `uv add --help`
 
     Examples:
         bakefile add requests typer
@@ -75,13 +75,13 @@ def lock(
     ] = False,
 ) -> None:
     """
-    This runs `[bold cyan]uv lock --script bakefile.py <args>[/bold cyan]`
+    This runs `[bold]uv lock --script bakefile.py <args>[/bold]`
 
     Requires PEP 723 inline metadata.
 
-    To add metadata: `[cyan]bakefile add-inline[/cyan]`
-    For project-level deps: `[cyan]uv lock[/cyan]`
-    For complete docs: `[cyan]uv lock --help[/cyan]`
+    To add metadata: `bakefile add-inline`
+    For project-level deps: `uv lock`
+    For complete docs: `uv lock --help`
 
     Examples:
         bakefile lock
@@ -114,13 +114,13 @@ def sync(
     ] = False,
 ) -> None:
     """
-    This runs `[bold cyan]uv sync --script bakefile.py <args>[/bold cyan]`
+    This runs `[bold]uv sync --script bakefile.py <args>[/bold]`
 
     Requires PEP 723 inline metadata.
 
-    To add metadata: `[cyan]bakefile add-inline[/cyan]`
-    For project-level deps: `[cyan]uv sync[/cyan]`
-    For complete docs: `[cyan]uv sync --help[/cyan]`
+    To add metadata: `bakefile add-inline`
+    For project-level deps: `uv sync`
+    For complete docs: `uv sync --help`
 
     Examples:
         bakefile sync

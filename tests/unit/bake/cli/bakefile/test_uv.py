@@ -3,6 +3,7 @@ import logging
 from pathlib import Path
 
 from bake.ui.logger import setup_logging
+from bake.ui.look import MARKS
 from bake.utils.constants import CMD_BAKEFILE
 from tests.conftest import RunCli
 from tests.utils.cli import get_error_label
@@ -17,7 +18,9 @@ class TestBakefilePip:
 
         assert result.exit_code == 0
         # Check that python version is shown
-        assert "Python" in result.err
+        assert any(
+            line.startswith(f"{MARKS.start} Using Python 3.") for line in result.err.splitlines()
+        )
 
         packages = json.loads(result.out)
         package_names = {package["name"] for package in packages}

@@ -5,7 +5,8 @@ description: The bakebook variable must be a Bakebook instance, not a typer.Type
 ---
 
 ```
-BakebookError: Bakebook 'bakebook' must be a Bakebook, got Typer
+✗ BakebookError  the bakebook did not load
+  │ Bakebook 'bakebook' must be a Bakebook, got Typer
 ```
 
 The `bakebook` variable must be a `Bakebook` instance (or a subclass, like a bakelib Space). A `typer.Typer()` app or a plain dict does not work.

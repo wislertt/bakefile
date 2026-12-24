@@ -12,8 +12,8 @@ _VERSION_RE = re.compile(
     r"^(?P<label>\S+) (?P<version>\S+) from (?P<path>[^()]+) \(python (?P<pyver>[^)]+)\)$"
 )
 
-_VERSION_STYLE = "bold cyan"
-_PATH_STYLE = "magenta"
+_VERSION_STYLE = "bold"
+_PATH_STYLE = "dim"
 
 
 def _get_version() -> str:

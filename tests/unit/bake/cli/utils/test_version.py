@@ -84,6 +84,9 @@ def test_colorize_version_string_returns_text() -> None:
     assert text is not None
     rendered = text.plain
     assert rendered == "bakefile 0.0.54 from /venv (python 3.12.1)"
+    styled = {rendered[span.start : span.end]: span.style for span in text.spans}
+    assert styled["0.0.54"] == "bold"
+    assert styled["/venv"] == "dim"
 
 
 def test_colorize_version_string_none_on_malformed() -> None:

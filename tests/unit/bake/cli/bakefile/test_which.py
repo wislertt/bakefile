@@ -10,6 +10,8 @@ from bake.cli.common.context import context
 from bake.cli.common.reinvocation import DetectResult, DetectStatus
 from bake.ui.console import ARROW
 from bake.ui.logger.capsys import strip_ansi
+from bake.ui.look import MARKS
+from tests.utils.cli import record_terminal
 
 _TARGET_RAW = "bakefile 0.0.54 from /venv/lib/bake (python 3.12.1)"
 
@@ -174,6 +176,23 @@ def test_print_which_switch_version_differs(
     assert "3 commands reinvoke to a different Python" in out
     assert "0.0.63 (invoked) → 0.0.54 (reinvoked)" in out
     assert ARROW in out
+
+
+def test_print_which_shows_its_wait_on_a_live_terminal_only(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(which_mod, "detect_target_python", _detect("switch", Path("/venv/python")))
+    monkeypatch.setattr(which_mod, "_probe_target_version_string", lambda _t: _TARGET_RAW)
+    _print_which(Path("bakefile.py"))
+    assert capsys.readouterr().err == ""
+
+    shown, terminal = record_terminal(coloured=False)
+    terminal.is_interactive = True
+    terminal.width = 80
+    monkeypatch.setattr("bake.ui.console.err", terminal)
+    _print_which(Path("bakefile.py"))
+    assert "Reinvoked Python" in shown.getvalue()
+    assert MARKS.ok not in shown.getvalue()
 
 
 def test_print_which_switch_same_version(

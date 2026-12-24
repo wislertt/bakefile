@@ -29,6 +29,8 @@ def test_find_python_cli_success_with_uv_project_without_lock_and_venv(
     )
 
     assert result.exit_code == 0
+    assert len(result.out.splitlines()) == 1
+    assert "This is the reinvoked Python." in result.err
     assert ".venv" in result.out
     assert "python" in result.out.lower()
 
@@ -47,6 +49,8 @@ def test_find_python_cli_success_with_uv_project_with_lock_without_venv(
     )
 
     assert result.exit_code == 0
+    assert len(result.out.splitlines()) == 1
+    assert "This is the reinvoked Python." in result.err
     assert ".venv" in result.out
     assert "python" in result.out.lower()
 

@@ -21,6 +21,8 @@ from bake.bakebook.get import (
 from bake.bakebook.utils import parse_bake_log
 from bake.manage.find_python import is_standalone_bakefile
 from bake.ui import console
+from bake.ui.look import total_line
+from bake.ui.rows import echo_details, echo_line
 from bake.ui.summary import RunSummary
 from bake.utils.constants import (
     DEFAULT_BAKE_LOG_PRETTY,
@@ -160,6 +162,12 @@ class BakefileObject:
             self._print_bakebook_error(e)
             raise SystemExit(1) from e
 
+    @staticmethod
+    def _print_load_failure(exc: BaseException) -> None:
+        failure = total_line(exc.__class__.__name__, "the bakebook did not load", 1)
+        echo_line(failure, stderr=True)
+        echo_details([str(exc)])
+
     def _print_bakebook_error(self, e: BakebookError) -> None:
         exc_to_show = e.__cause__ if e.__cause__ else e
 
@@ -171,17 +179,16 @@ class BakefileObject:
             ImportError,
             ModuleNotFoundError,
         }:
-            console.err.print(f"[bold red]{exc_to_show.__class__.__name__}:[/bold red]", end=" ")
-            console.err.print(exc_to_show)
+            self._print_load_failure(exc_to_show)
             if isinstance(exc_to_show, ModuleNotFoundError) and self.is_standalone_bakefile:
-                console.err.print(
-                    "Check that the inline header lists the package, then run `bakefile lock`."
+                echo_line(
+                    "Check that the inline header lists the package, then run `bakefile lock`.",
+                    stderr=True,
                 )
-            console.err.print(f"Searched in: {self.search_dir}\n")
+            echo_line(f"Searched in: {self.search_dir}\n", stderr=True)
         elif self.bake_log_verbosity < 1:
-            console.err.print(f"[bold red]{exc_to_show.__class__.__name__}:[/bold red]", end=" ")
-            console.err.print(exc_to_show, markup=False)
-            console.err.print("Run with -v for the traceback.")
+            self._print_load_failure(exc_to_show)
+            echo_line("Run with -v for the traceback.", stderr=True)
         else:
             # pre-3.15-lazy
             from rich.traceback import Traceback
