@@ -88,3 +88,28 @@ def test_a_sub_bakebook_still_cleans_its_own_folder(
         "services/web [x]/node_modules/pkg/index.js",
         "services/web [x]/.env.sit",
     }
+
+
+@pytest.mark.parametrize(
+    ("stored", "declared"),
+    [
+        ("gen/api", "Gen/Api"),
+        ("gen/cafe\u0301", "gen/caf\u00e9"),
+        ("gen/cafe\u0301", "gen/*"),
+    ],
+)
+def test_root_clean_keeps_a_sub_bakebook_declared_in_another_spelling(
+    repo: Path, stored: str, declared: str
+) -> None:
+    (repo / ".gitignore").write_text("gen/\n.env*\n", encoding="utf-8")
+    kept = {f"{stored}/bakefile.py", f"{stored}/.env.sit"}
+    for path in kept | {"gen/junk"}:
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("", encoding="utf-8")
+    if "*" not in declared and not (repo / declared).exists():
+        pytest.skip("this file system tells the two spellings apart")
+
+    with context(chdir=repo):
+        RootSpace(sub_bakebooks=[declared]).clean()
+
+    assert {path for path in kept | {"gen/junk"} if (repo / path).exists()} == kept
