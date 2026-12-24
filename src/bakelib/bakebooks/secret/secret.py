@@ -265,14 +265,17 @@ class SecretUtils(Bakebook):
             error = _error_without_text("get", key, e)
         if not value:
             if error is None:
+                message, hint = f"Secret '{key}' not found.", None
+                if self.vault().get_cache(key).can_fetch():
+                    returned = "no value" if value is None else "an empty value"
+                    message = (
+                        f"Secret '{key}' not found: its fetch returned {returned}. "
+                        f"Give it a value in the remote, then run `bake secret get {key}` again."
+                    )
+                else:
+                    hint = f"Run `bake secret set {key}` to store a value."
                 seen = RefreshableCache._warned_causes
-                hint = f"Run `bake secret set {key}` to store a value."
-                nothing_to_fetch = not self.vault().get_cache(key).can_fetch()
-                error = SecretError(
-                    f"Secret '{key}' not found.",
-                    hint=hint if nothing_to_fetch else None,
-                    store_causes=seen,
-                )
+                error = SecretError(message, hint=hint, store_causes=seen)
             raise self._with_store_cause(error, (key, *self._keys_a_fetch_needs()))
         return value
 
