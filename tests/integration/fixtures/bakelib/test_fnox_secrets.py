@@ -526,6 +526,19 @@ def test_no_command_takes_a_missing_entry_for_an_unreadable_store(
     assert _list(printed_project)[0] == f"{KEY} (fetched): cached"
 
 
+@pytest.mark.parametrize("env", [{}, CI], ids=["default", "ci"])
+def test_the_only_entry_can_be_deleted_and_the_store_used_again(
+    fnox_project: FnoxProject, env: dict[str, str]
+) -> None:
+    fnox_project.bake_ok("secret", "set", KEY, stdin="fake-saved", **env)
+    fnox_project.bake_ok("secret", "del", KEY, **env)
+    assert "bake-cache-age" in fnox_project.cache_file.read_text(encoding="utf-8")
+    assert _list(fnox_project, **env) == NOTHING_STORED
+
+    fnox_project.bake_ok("secret", "set", KEY, stdin="fake-again", **env)
+    assert fnox_project.bake_ok("secret", "get", KEY, **env) == "fake-again"
+
+
 @pytest.mark.parametrize("noise", [{"NO_GRAPHICS": "1"}, {"RUST_LOG": "debug"}, {"COLUMNS": "20"}])
 def test_a_missing_entry_is_recognised_however_fnox_prints_it(
     fnox_project: FnoxProject, noise: dict[str, str]

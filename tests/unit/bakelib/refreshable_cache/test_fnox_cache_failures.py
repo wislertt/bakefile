@@ -379,6 +379,26 @@ def test_a_delete_in_an_empty_store_changes_nothing(fnox: FakeFnox, store: Path)
     assert fnox.calls == []
 
 
+def test_a_delete_that_empties_the_file_is_refused_and_leaves_the_store_as_it_was(
+    fnox: FakeFnox, store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cache().set("fake-value")
+    before = store.read_bytes()
+
+    def empties_the_file(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        result = fnox(argv, **kwargs)
+        if "remove" in argv:
+            Path(argv[3]).write_bytes(b"")
+        return result
+
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", empties_the_file)
+    with pytest.raises(SecretError) as caught:
+        _cache().delete()
+    assert caught.value.message == f"cannot write {store}: fnox left the file empty"
+    assert store.read_bytes() == before
+    assert list(store.parent.glob("*.toml*")) == [store]
+
+
 def test_a_store_read_without_age_keygen_names_the_store_and_the_install(
     monkeypatch: pytest.MonkeyPatch, fnox: FakeFnox, store: Path, tmp_path: Path
 ) -> None:
