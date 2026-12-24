@@ -281,7 +281,10 @@ def test_ctrl_c_stops_a_refresh(stop: BaseException, code: int, args: list[str])
     assert result.exit_code == code
     assert fetched == []
     output = strip_ansi(result.output)
-    assert f"{MARKS.fail} K  interrupted" in output
+    if args == ["refresh", "K"] and isinstance(stop, Abort):
+        assert "interrupted" not in output
+    else:
+        assert f"{MARKS.fail} K  interrupted" in output
     if args == ["refresh"]:
         assert f"{MARKS.fail} refresh  2 interrupted, nothing saved" in output
     else:
