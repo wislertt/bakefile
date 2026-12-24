@@ -73,7 +73,7 @@ class TestPackageJsonVersion:
 
         assert (package / "package.json").read_text() == _PACKAGE_JSON
         assert "Would set version 2.0.0 in nodejs/package.json" in strip_ansi(
-            capsys.readouterr().out
+            capsys.readouterr().err
         )
 
     def test_a_version_that_is_not_a_string_is_a_clear_error(self, package: Path) -> None:

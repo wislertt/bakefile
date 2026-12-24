@@ -282,9 +282,10 @@ for name in names:
 echo_total("check", f"{len(names)} checked", seconds=time.monotonic() - started)
 ```
 
-- `waiting` prints the row of an item that waits. For one that does not, pass a `result_line` or `start_line` to `echo_line(row, stderr=True)`.
+- `waiting` prints the row of an item that waits. For one that does not, pass a `result_line` or `start_line` to `echo_line(row, stderr=True)`. Rows that are the command's answer, such as those of `check-deploy` and `clean`, go to stdout: leave `stderr` out.
 - `with guarded_stderr():` guards what other code writes to stderr, such as a traceback, in GitHub Actions. Elsewhere it goes out as written.
-- `echo_details(lines)` prints the lines under the last row, in the gutter: the cause of a failure, or a hint.
+- `echo_details(lines)` prints the lines under the last row, in the gutter: the cause of a failure, or a hint. Pass `stderr=False` under a row on stdout.
+- `echo_error(message, cause)` prints a `console.error` that ends in the first line of the cause, so a GitHub annotation names it. A longer cause also prints in full in the gutter.
 - `echo_total(name, said, failed=..., status=..., planned=...)` prints an empty line, then the total. `planned=True` gives a dry run its `●`.
 
 ### Respect NO_COLOR Environment Variable

@@ -10,7 +10,7 @@ import typer
 
 from bake import Context, console
 from bake.ui.look import result_line
-from bake.ui.rows import echo_details, echo_line
+from bake.ui.rows import echo_details, echo_error, echo_line
 
 USER_AGENT = "bakefile check-deploy"
 PYPI_JSON = {
@@ -147,14 +147,14 @@ def _ask(registry: str, package: str, version: str) -> RegistryRelease | OSError
 def _release_after_retries(
     registry: str, package: str, version: str, local: dict[str, str], retry: Retry | None
 ) -> RegistryRelease | None:
-    failed = f"Lookup of {package} {version} on {registry} failed."
+    failed = f"Lookup of {package} {version} on {registry} failed"
 
     def cause(answer: RegistryRelease | OSError | None) -> str:
         return str(answer) if isinstance(answer, OSError) else ""
 
     def retry_reason(answer: RegistryRelease | OSError | None) -> str:
         if isinstance(answer, OSError):
-            return failed if _may_pass(answer) else ""
+            return f"{failed}." if _may_pass(answer) else ""
         missing = _missing_on_registry(answer, local, package, version)
         return f"Not on {registry} yet: {', '.join(missing)}." if missing else ""
 
@@ -167,8 +167,7 @@ def _release_after_retries(
         ):
             answer = _ask(registry, package, version)
     if isinstance(answer, OSError):
-        console.error(failed, markup=False)
-        echo_details([cause(answer)])
+        echo_error(failed, cause(answer))
         raise typer.Exit(1)
     return answer
 
@@ -230,8 +229,8 @@ class _Lookup:
             row = result_line(name, note=self.state.value)
         else:
             row = result_line(name, 1, state=self.state.value)
-        echo_line(row, stderr=True)
-        echo_details([self.error])
+        echo_line(row)
+        echo_details([self.error], stderr=False)
 
 
 _PRESENT = _Lookup(_State.PRESENT)

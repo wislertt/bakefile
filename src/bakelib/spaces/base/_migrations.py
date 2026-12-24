@@ -6,7 +6,7 @@ import typer
 
 from bake import console
 from bake.ui.look import start_line
-from bake.ui.rows import echo_details, echo_line
+from bake.ui.rows import echo_error, echo_line
 from bakelib.managed_content import EXIT_DRIFT, EXIT_ERROR
 
 from ._versioning import _VersioningSpace
@@ -98,6 +98,5 @@ class _MigrationsSpace(_VersioningSpace):
             try:
                 migration.apply(self.ctx)
             except Exception as e:
-                console.error(f"Migration {key} failed", markup=False, fold=True)
-                echo_details([str(e)])
+                echo_error(f"Migration {key} failed", str(e), fold=True)
                 raise typer.Exit(EXIT_ERROR) from e

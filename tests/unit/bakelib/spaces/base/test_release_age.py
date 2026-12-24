@@ -459,7 +459,9 @@ def test_dry_run_writes_nothing(
     file = write(tool.path, tool.before)
     setup_dev(tool.space, dry_run=True)
     assert file.read_text() == tool.before
-    assert strip_ansi(capsys.readouterr().out).startswith("● Would add ")
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "● Would add " in strip_ansi(captured.err)
 
 
 def test_unset_adds_no_step(tool: Tool, mock_ctx: Context) -> None:

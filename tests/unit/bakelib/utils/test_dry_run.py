@@ -16,18 +16,22 @@ class TestEchoWouldRemove:
 
         echo_would_remove(Path("target") / "package")
 
-        assert strip_ansi(capsys.readouterr().out) == f"{MARKS.start} Would remove target/package\n"
+        captured = capsys.readouterr()
+        assert strip_ansi(captured.err) == f"{MARKS.start} Would remove target/package\n"
+        assert captured.out == ""
 
     def test_says_nothing_for_a_missing_path(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
         echo_would_remove(tmp_path / "dist")
 
-        assert capsys.readouterr().out == ""
+        captured = capsys.readouterr()
+        assert (captured.out, captured.err) == ("", "")
 
 
 def test_echo_would_set_version_names_the_file(capsys: pytest.CaptureFixture) -> None:
     echo_would_set_version("1.2.3", Path("[bold]") / "Cargo.toml")
 
     said = f"{MARKS.start} Would set version 1.2.3 in [bold]/Cargo.toml\n"
-    assert strip_ansi(capsys.readouterr().out) == said
+    captured = capsys.readouterr()
+    assert (captured.out, strip_ansi(captured.err)) == ("", said)

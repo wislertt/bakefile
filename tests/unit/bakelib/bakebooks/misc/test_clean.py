@@ -6,6 +6,7 @@ import pytest
 
 from bake import Context
 from bake.ui.logger import strip_ansi
+from bake.ui.run import waiting
 from bakelib.bakebooks.misc import clean
 from bakelib.bakebooks.misc.clean import (
     CleanUtils,
@@ -71,8 +72,39 @@ class TestShouldRemovePath:
         _should_remove_path(test_dir, dry_run=False)
 
         captured = capsys.readouterr()
-        assert "removed" in captured.out
+        assert strip_ansi(captured.out) == f"✓ {test_dir}  removed\n"
+        assert captured.err == ""
         assert not test_dir.exists()
+
+    def test_a_path_that_cannot_go_gets_a_failed_row_before_its_error(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        test_dir = tmp_path / "test_dir"
+        test_dir.mkdir()
+
+        with (
+            patch.object(clean.shutil, "rmtree", side_effect=PermissionError("in use")),
+            pytest.raises(PermissionError, match="in use"),
+        ):
+            _should_remove_path(test_dir, dry_run=False)
+
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert strip_ansi(captured.err).startswith(f"✗ {test_dir}  failed")
+        assert len(captured.err.splitlines()) == 1
+
+    def test_a_removal_shows_a_spinner_on_a_terminal(self, tmp_path: Path) -> None:
+        test_file = tmp_path / "test.txt"
+        test_file.write_text("content")
+
+        with (
+            patch.object(waiting, "can_animate", return_value=True),
+            patch.object(waiting, "_make_live") as make_live,
+        ):
+            _should_remove_path(test_file, dry_run=False)
+
+        make_live.return_value.start.assert_called_once_with()
+        make_live.return_value.stop.assert_called_once_with()
 
 
 class TestRemoveGitCleanCandidates:

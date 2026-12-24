@@ -530,6 +530,7 @@ def test_setup_dev_runs_the_platform_then_the_tools_steps(
 UNSUPPORTED_STARTS = [
     "pre",
     "open unsupported-platform",
+    "Detected platform: linux",
     "platform-a",
     "platform-b",
     "at-platform",
@@ -567,7 +568,7 @@ def test_an_unsupported_platform_runs_the_platform_phase_dry_inside_open_and_clo
     assert _started_rows(captured.err) == UNSUPPORTED_STARTS
     assert step_rows(captured.err) == UNSUPPORTED_ROWS
     # the warned open row unfolds, so its line shows
-    assert strip_ansi(captured.out).splitlines().count("● Detected platform: linux") == 1
+    assert strip_ansi(captured.err).splitlines().count("● Detected platform: linux") == 1
     warning, tally = real_ctx.summary.entries
     assert (warning.severity, plain_text(warning)) == ("warning", UNSUPPORTED_WARNING)
     assert plain_text(tally).startswith("setup-dev  5 passed  ")
@@ -586,7 +587,7 @@ def test_a_supported_platform_prints_no_platform_rows_line_or_warning(
 
     assert ("platform-a", "macos", False) in platform_space.seen
     captured = capsys.readouterr()
-    assert "Detected platform" not in captured.out
+    assert "Detected platform" not in captured.out + captured.err
     assert step_rows(captured.err) == [
         "✓ pre",
         "✓ platform-a",

@@ -108,8 +108,8 @@ def test_a_registry_that_keeps_failing_fails_the_deploy_with_its_error(
 
     assert result.exit_code == 1
     text = output(result)
-    assert text.count("Lookup of demo-crate 1.2.3 on crates failed.") == 13
-    assert "✗ Lookup of demo-crate 1.2.3 on crates failed. │ connection reset" in text
+    assert text.count("Lookup of demo-crate 1.2.3 on crates failed. Retrying") == 12
+    assert "✗ Lookup of demo-crate 1.2.3 on crates failed: connection reset" in text
     assert "is not on crates" not in text
     assert fake_registry.slept == [15] * 12
 

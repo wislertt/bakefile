@@ -8,7 +8,7 @@ from bake.ui import console
 from bake.ui.look import GutterLine, RowStatus, defuse_commands, start_line, total_line
 from bake.utils.settings import bake_settings
 
-__all__ = ["echo_details", "echo_line", "echo_total", "guarded_stderr"]
+__all__ = ["echo_details", "echo_error", "echo_line", "echo_total", "guarded_stderr"]
 
 
 def echo_line(text: str | Text, *, stderr: bool = False) -> None:
@@ -26,11 +26,20 @@ def guarded_stderr() -> Generator[None]:
     echo_line(Text.from_ansi(held.getvalue()), stderr=True)
 
 
-def echo_details(lines: Iterable[str]) -> None:
+def echo_details(lines: Iterable[str], *, stderr: bool = True) -> None:
     for text in lines:
         for line in text.splitlines():
             # these go out in the gutter, even one that reads as a GitHub workflow command
-            echo_line(GutterLine(line, gutter=True), stderr=True)
+            echo_line(GutterLine(line, gutter=True), stderr=stderr)
+
+
+def echo_error(message: str, cause: str, *, fold: bool = False) -> None:
+    # a GitHub annotation shows only the error itself, so it names the cause too
+    first, *rest = cause.strip().splitlines() or [""]
+    said = f"{message}: {first}" if first else message
+    console.error(said, fold=fold, **console.VERBATIM)
+    if rest:
+        echo_details([cause])
 
 
 def echo_total(
