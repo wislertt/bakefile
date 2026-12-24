@@ -66,17 +66,22 @@ FNOX_PROFILE_FILE_NAME = re.compile(r"\.?fnox\.(?!local\.toml$).+\.toml")
 FNOX_ENV_FALLBACKS: dict[str, tuple[str, ...]] = {"FNOX_BWS_ACCESS_TOKEN": ("BWS_ACCESS_TOKEN",)}
 
 SeedSource = Literal["exported", "pasted", "stored"]
-SEED_SOURCE_ADVICE: dict[SeedSource, str] = {
-    "exported": "{} came from the environment, which wins over the store. Unset or update it.",
+SEED_LINES: dict[SeedSource, str] = {
+    "exported": (
+        "{} was passed from the environment. Update or unset it there, and run the same command "
+        "again."
+    ),
     "pasted": "{} is the value you pasted.",
-    "stored": "{} came from the store. Run `bake setup-fnox` in a terminal to replace it.",
+    "stored": "{0} was passed from the store. To replace it, run `bake secret set {0}`.",
 }
 
 # fnox prints the code on its first line, or on a line of its own with NO_GRAPHICS set
 FNOX_ERROR_CODE = re.compile(r"^(?:Error|diagnostic code): (fnox(?:::\w+)+)", re.MULTILINE)
 FNOX_CONFIG_NOT_FOUND = "fnox::config::not_found"
 FNOX_SECRET_NOT_FOUND = "fnox::secret::not_found"
+PROVIDER_AUTH_FAILED = "fnox::provider::auth_failed"
 PROVIDER_CLI_FAILED = "fnox::provider::cli_failed"
+PROVIDER_CLI_NOT_FOUND = "fnox::provider::cli_not_found"
 PROVIDER_SECRET_NOT_FOUND = "fnox::provider::secret_not_found"
 # the codes fnox 1.54.0 has: text shaped like any other code may come from a config
 FNOX_ERROR_CODES = frozenset(
@@ -127,9 +132,9 @@ FNOX_ERROR_CODES = frozenset(
         "fnox::profile::inheritance_cycle",
         "fnox::profile::not_found",
         "fnox::provider::api_error",
-        "fnox::provider::auth_failed",
+        PROVIDER_AUTH_FAILED,
         PROVIDER_CLI_FAILED,
-        "fnox::provider::cli_not_found",
+        PROVIDER_CLI_NOT_FOUND,
         "fnox::provider::config_cycle",
         "fnox::provider::config_resolution_failed",
         "fnox::provider::error",
@@ -173,27 +178,18 @@ FNOX_REASONS = {
     "fnox::encryption::age::identity_not_found": "the age key is missing",
     "fnox::encryption::age::identity_read_failed": "the age key file is missing or cannot be read",
     "fnox::not_in_build": "this build of fnox leaves out a feature its config needs",
+    PROVIDER_AUTH_FAILED: "the provider refused access, or has no valid credential",
     PROVIDER_CLI_FAILED: "the provider's command failed",
-    "fnox::provider::cli_not_found": "the provider's command-line tool is not installed",
+    PROVIDER_CLI_NOT_FOUND: "the provider's command was not found",
     PROVIDER_SECRET_NOT_FOUND: (
-        "the provider has no secret with the name the fnox config gives this key"
+        "the provider did not find what the fnox config names for this key"
     ),
     FNOX_SECRET_NOT_FOUND: "the active fnox profile does not declare the key",
 }
-# every reason above, except the one that leaves the cause open
 FNOX_NEXT_STEPS = {
-    "fnox::config::invalid_toml": "Fix the fnox config file.",
-    FNOX_CONFIG_NOT_FOUND: "Add a `fnox.toml` to the project, or run bake inside the project.",
-    "fnox::config::read_failed": "Check that you may read the fnox config files.",
-    "fnox::config::validation_failed": "Fix the fnox config file.",
-    "fnox::encryption::age::identity_not_found": (
-        "Restore the age key that the fnox config names for this key's provider."
+    PROVIDER_CLI_NOT_FOUND: (
+        "Check that the provider's command is installed and is on your `PATH`."
     ),
-    "fnox::encryption::age::identity_read_failed": (
-        "Restore the age key file that the fnox config names, or check that you may read it."
-    ),
-    "fnox::not_in_build": "Install a fnox build that has the feature.",
-    "fnox::provider::cli_not_found": "Install the tool, and check that it is on your `PATH`.",
     PROVIDER_SECRET_NOT_FOUND: (
         "Check the key's `value` in `fnox.toml` and the provider's project ID, if it has one, "
         "or add the secret to the provider."
@@ -202,22 +198,10 @@ FNOX_NEXT_STEPS = {
         "Add the key to `fnox.toml`, or set `FNOX_PROFILE` to the profile that declares it."
     ),
 }
-UNKNOWN_FETCH_CAUSE_ADVICE = (
-    "Check that this machine is online, that `fnox.toml` is right for this key, that the "
-    "provider's project ID is set, if it has one, and that its command starts. After a rate "
-    "limit, wait and try again."
+FETCH_CHECKS = (
+    "Check that the credential is complete and that this machine is online. The provider may also "
+    "use a login that is not listed in `fnox_seed_secrets`."
 )
-UNKNOWN_CONFIG_CAUSE_ADVICE = "Check the fnox config files of this project."
-CREDENTIAL_ADVICE: dict[SeedSource, str] = {
-    "exported": (
-        "Check also that {0} is complete, since a cut or mistyped credential can fail like this. "
-        "It came from the environment: update it there, and `bake setup-fnox` tests it."
-    ),
-    "stored": (
-        "Check also that {0} is complete, since a cut or mistyped credential can fail like this. "
-        "`bake secret set {0}` replaces the stored one, and `bake setup-fnox` tests it."
-    ),
-}
 FNOX_ADVICE = (
     "Run `fnox --version` in a terminal to see why, or reinstall fnox (`mise install --force fnox`)"
 )
@@ -284,7 +268,10 @@ class SeedSecretFetchFn(NullFetchFn[str]):
         raise FetchDeclinedError(
             self.key,
             hint=hint,
-            hint_when_stored="To test or replace it, run `bake setup-fnox`.",
+            hint_when_stored=(
+                f"To replace it, run `bake secret set {self.key}`. "
+                "To test it, run `bake setup-fnox`."
+            ),
         )
 
 
@@ -308,26 +295,6 @@ def has_age_key(key_file: Path) -> bool:
     return True
 
 
-def seed_source_advice(sources: Mapping[str, SeedSource]) -> list[str]:
-    return [SEED_SOURCE_ADVICE[source].format(name) for name, source in sources.items()]
-
-
-def _seed_sources(seeds: Mapping[str, str | None]) -> dict[str, SeedSource]:
-    variables = {name: _variable_holding(name, value) for name, value in seeds.items() if value}
-    return {
-        variable or name: "exported" if variable else "stored"
-        for name, variable in variables.items()
-    }
-
-
-NO_CREDENTIAL = "has no credential, or rejected it"
-NO_SEEDS_PASSED_HINT = (
-    "bake passes a stored seed secret only when it is listed in `fnox_seed_secrets`, and only to "
-    "fetch a key listed in `fnox_secrets`. "
-    "If the provider's variable is set in the environment, unset or update it."
-)
-
-
 def _exported_variables(name: str) -> list[str]:
     names = (name, *FNOX_ENV_FALLBACKS.get(name, ()))
     return [each for each in names if exported_value(each)]
@@ -337,22 +304,8 @@ def seed_secret_env_var(name: str) -> str | None:
     return next(iter(_exported_variables(name)), None)
 
 
-def _variable_holding(name: str, seed: str) -> str | None:
-    variable = seed_secret_env_var(name)
-    return variable if variable and os.environ[variable] == seed else None
-
-
 def seed_secret_in_env(name: str) -> bool:
     return seed_secret_env_var(name) is not None
-
-
-def _missing_seed_secrets_hint(names: list[str]) -> str:
-    one = len(names) == 1
-    noun, verb, it = ("Seed secret", "is", "it") if one else ("Seed secrets", "are", "them")
-    return (
-        f"{noun} {', '.join(names)} {verb} not set, so fnox's provider cannot authenticate. "
-        f"Run `bake setup-fnox` to store {it}, or export {it} in your shell."
-    )
 
 
 def _plain(stderr: str | None) -> str:
@@ -365,47 +318,41 @@ def _error_code(stderr: str | None) -> str | None:
     return next((code for code in codes if code in FNOX_ERROR_CODES), None)
 
 
-def _why_no_output() -> tuple[str, str | None]:
+def _why_no_output() -> str:
     try:
         check_fnox_runs()
     except SecretError as e:
-        # its message ends with the next step
-        return e.message, ""
-    return "fnox exited without printing an error", None
-
-
-def _cause(stderr: str | None) -> tuple[str, str | None]:
-    """Return the reason and its next step, which is None when bake cannot tell the cause."""
-    code = _error_code(stderr)
-    if code is not None:
-        reason = FNOX_REASONS.get(code)
-        return f"{reason} ({code})" if reason else code, FNOX_NEXT_STEPS.get(code)
-    text = _plain(stderr)
-    if FNOX_NO_CONFIG.search(text):
-        return NO_CONFIG_REASON, FNOX_NEXT_STEPS[FNOX_CONFIG_NOT_FOUND]
-    if not text.strip():
-        return _why_no_output()
-    unknown = FNOX_ERROR_CODE.search(text)
-    return "an unknown fnox error" if unknown else "fnox gave no error code", None
+        return e.message
+    return "fnox exited without printing an error"
 
 
 def _failure_reason(stderr: str | None) -> str:
-    return _cause(stderr)[0]
+    code = _error_code(stderr)
+    if code is not None:
+        reason = FNOX_REASONS.get(code)
+        return f"{reason} ({code})" if reason else code
+    text = _plain(stderr)
+    if FNOX_NO_CONFIG.search(text):
+        return NO_CONFIG_REASON
+    if not text.strip():
+        return _why_no_output()
+    return "an unknown fnox error" if FNOX_ERROR_CODE.search(text) else "fnox gave no error code"
 
 
 def _is_missing_entry(stderr: str | None) -> bool:
     return _error_code(stderr) in FNOX_MISSING_ENTRY_CODES
 
 
-def _how_to_see_why(command: str, seeds: Mapping[str, str | None]) -> str:
+def _how_to_see_why(command: str, sources: Mapping[str, SeedSource]) -> str:
     assignments = "".join(
         f'{name}="$({_command_that_reads(name)})" '
-        for name, value in seeds.items()
-        if value and not _variable_holding(name, value)
+        for name, source in sources.items()
+        if source != "exported"
     )
     return (
-        f"To see why, run `{assignments}{command}` in a terminal. "
-        "bake leaves out fnox's message, since it can hold a secret."
+        "To see why, run the command below in a terminal. "
+        "bake leaves out fnox's message, since it can hold a secret.\n"
+        f"{assignments}{command} >/dev/null"
     )
 
 
@@ -418,23 +365,18 @@ def _command_that_reads(name: str) -> str:
 def _is_rejection(code: str | None, stderr: str | None) -> bool:
     if code == PROVIDER_CLI_FAILED:
         return re.search(BWS_REJECTION, stderr or "") is not None
-    return code == "fnox::provider::auth_failed"
-
-
-def _failed_call(
-    command: str, reason: str, next_steps: Iterable[str], how_to_see_why: str
-) -> SecretError:
-    lines = [f"{command} failed: {reason}", *next_steps]
-    return SecretError("\n".join(line for line in lines if line), how_to_see_why=how_to_see_why)
+    return code == PROVIDER_AUTH_FAILED
 
 
 def _config_files() -> list[Path]:
     listed = run_fnox(["config-files"])
     if listed.returncode != 0:
         command = "fnox config-files"
-        reason, next_step = _cause(listed.stderr)
-        steps = [UNKNOWN_CONFIG_CAUSE_ADVICE if next_step is None else next_step]
-        raise _failed_call(command, reason, steps, _how_to_see_why(command, {}))
+        msg = (
+            f"{command} failed: {_failure_reason(listed.stderr)}\n"
+            "Check the fnox config files of this project."
+        )
+        raise SecretError(msg, how_to_see_why=_how_to_see_why(command, {}))
     return [Path(line) for line in (listed.stdout or "").splitlines()]
 
 
@@ -476,68 +418,67 @@ def _fetch_failure(
     key: str,
     result: subprocess.CompletedProcess[str],
     may_have_a_default: bool,
-    seeds: Mapping[str, str | None],
+    sources: Mapping[str, SeedSource | None],
 ) -> SecretError | None:
-    command = f"fnox get {key}"
-    # a plain `fnox get` says nothing about a key with `if_missing = "ignore"`
-    option = "--if-missing error " if may_have_a_default else ""
-    see_why = _how_to_see_why(f"fnox {option}get {key}", seeds)
     if result.returncode != 0:
         code = _error_code(result.stderr)
-        if _is_rejection(code, result.stderr):
-            return _rejection(command, f" ({code})", seeds, see_why)
-        reason, next_step = _cause(result.stderr)
-        steps = _unknown_cause_advice(seeds) if next_step is None else [next_step]
-        if may_have_a_default and code == "fnox::config::error":
-            optional = (
-                "bake ran fnox with `--if-missing error`, so an optional key with no value "
-                f"fails here though plain `{command}` works."
-            )
-            steps = [optional, *steps]
-        return _failed_call(command, reason, steps, see_why)
-    stderr = Text.from_ansi(result.stderr or "").plain
-    # fnox exits 0 when it prints a `default`, and only its warning tells, in words that may change
-    if not may_have_a_default or not stderr.strip():
-        return None
-    _, _, cause = stderr.partition(f"'{key}'")
-    if FNOX_FALLBACK_REJECTION.search(cause):
-        return _rejection(command, "", seeds, see_why)
-    reason = "fnox warned, so bake cannot tell the value from a `default`"
-    return _failed_call(command, reason, _unknown_cause_advice(seeds), see_why)
+        reason = _failure_reason(result.stderr)
+        rejected = _is_rejection(code, result.stderr)
+    else:
+        code = None
+        stderr = Text.from_ansi(result.stderr or "").plain
+        # fnox exits 0 when it prints a `default`; only its warning tells, and its words may change
+        if not may_have_a_default or not stderr.strip():
+            return None
+        reason = "fnox warned, so bake cannot tell the value from a `default`"
+        rejected = FNOX_FALLBACK_REJECTION.search(stderr.partition(f"'{key}'")[2]) is not None
+    passed = {name: source for name, source in sources.items() if source}
+    unset = [name for name in sources if name not in passed]
+    # a plain `fnox get` says nothing about a key with `if_missing = "ignore"`
+    option = "--if-missing error " if may_have_a_default else ""
+    checks = [FNOX_NEXT_STEPS[code]] if code in FNOX_NEXT_STEPS else []
+    see_why = _how_to_see_why(f"fnox {option}get {key}", passed)
+    error = ProviderRejectedError if rejected else SecretError
+    return error(
+        "\n".join([f"fnox get {key} failed: {reason}", *_seed_lines(passed)]),
+        # bake drops the hint when the store cannot be read, since the seed may be in it
+        hint="\n".join(f"{name} is not set. To store it, run `bake setup-fnox`." for name in unset),
+        how_to_see_why="\n".join([*checks, FETCH_CHECKS, see_why]),
+    )
 
 
-def _unknown_cause_advice(seeds: Mapping[str, str | None]) -> list[str]:
-    credentials = _seed_sources(seeds).items()
+def _seed_lines(sources: Mapping[str, SeedSource]) -> list[str]:
     return [
-        UNKNOWN_FETCH_CAUSE_ADVICE,
-        *(CREDENTIAL_ADVICE[source].format(name) for name, source in credentials),
+        SEED_LINES[source].format(
+            (seed_secret_env_var(name) if source == "exported" else None) or name
+        )
+        for name, source in sources.items()
     ]
 
 
-def _rejection(
-    command: str, code: str, seeds: Mapping[str, str | None], see_why: str
-) -> SecretError:
-    missing = [name for name, value in seeds.items() if not value]
-    advice = seed_source_advice(_seed_sources(seeds)) if seeds else [NO_SEEDS_PASSED_HINT]
-    rejected = "rejected its credential" if seeds and not missing else NO_CREDENTIAL
-    message = "\n".join([f"{command} failed: fnox's provider {rejected}{code}", *advice])
-    if missing:
-        # bake drops the hint when the store cannot be read, since the seed may be in it
-        hint = _missing_seed_secrets_hint(missing)
-        return SecretError(message, hint=hint, how_to_see_why=see_why)
-    return ProviderRejectedError(message, how_to_see_why=see_why)
+def _seed_source(name: str) -> SeedSource:
+    return "exported" if seed_secret_in_env(name) else "stored"
 
 
-def fetch_from_fnox(key: str, seeds: Mapping[str, str | None] | None = None) -> str:
+def fetch_from_fnox(
+    key: str,
+    seeds: Mapping[str, str | None] | None = None,
+    sources: Mapping[str, SeedSource] | None = None,
+) -> str:
+    seeds, sources = seeds or {}, sources or {}
     # fnox hides its warning about a `default` at a lower RUST_LOG, or with `if_missing = "ignore"`
-    env = {**(seeds or {}), "RUST_LOG": "warn", "NO_GRAPHICS": "1"}
+    env = {**seeds, "RUST_LOG": "warn", "NO_GRAPHICS": "1"}
     config_files = checked_config_files()
     may_have_a_default = _may_have_a_default(key, config_files)
     if may_have_a_default:
         env["FNOX_IF_MISSING"] = "error"
     # bypass a user-enabled fnox daemon so our TTL stays the only invalidation layer
     result = run_fnox(["--no-daemon", "get", key], env=env)
-    failure = _fetch_failure(key, result, may_have_a_default, seeds or {})
+    told = {
+        name: sources.get(name, _seed_source(name)) if value else None
+        for name, value in seeds.items()
+    }
+    failure = _fetch_failure(key, result, may_have_a_default, told)
     if failure is not None:
         raise failure
     # fnox ends the value with one newline of its own

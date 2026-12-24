@@ -204,7 +204,9 @@ def test_a_failed_fetch_from_a_readable_store_keeps_its_own_error(
     fnox: FakeFnox, space: Demo
 ) -> None:
     fnox.remote.clear()
-    assert f"{SEED} is not set" in _error(_invoke(space, "secret", "get", "API_KEY"))
+    assert f"{SEED} is not set. To store it, run" in _error(
+        _invoke(space, "secret", "get", "API_KEY")
+    )
     assert "'TYPED' not found" in _error(_invoke(space, "secret", "get", "TYPED"))
 
 

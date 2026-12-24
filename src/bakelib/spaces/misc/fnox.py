@@ -17,6 +17,7 @@ from bakelib.refreshable_cache import utils as cache_utils
 from bakelib.refreshable_cache.cache import EntryStatus, MemoryCache
 from bakelib.refreshable_cache.fnox import (
     DEFAULT_AGE_KEY_FILE,
+    FETCH_CHECKS,
     FNOX_ENV_FALLBACKS,
     DeclaredFnoxFetchFn,
     FnoxCache,
@@ -29,7 +30,6 @@ from bakelib.refreshable_cache.fnox import (
     has_age_key,
     seed_secret_env_var,
     seed_secret_in_env,
-    seed_source_advice,
 )
 from bakelib.refreshable_cache.registry import RefreshableCacheRegistry
 from bakelib.refreshable_cache.utils import (
@@ -348,7 +348,8 @@ class FnoxSpace(SecretUtils, BaseSpace):
         except ProviderRejectedError as e:
             stored = [name for name, seed in seeds.items() if seed.source == "stored"]
             if not stored:
-                raise self._rejected_seeds_error(seeds) from None
+                raise self._refused_seeds_error(seeds, e) from None
+            first = e
             console.warning(
                 f"{' or '.join(seeds)}: {e.reason.splitlines()[0]}",
                 **console.VERBATIM,
@@ -356,19 +357,21 @@ class FnoxSpace(SecretUtils, BaseSpace):
         answers = {name: self._ask_for_seed_secret(name) for name in stored}
         pasted = {name: seed for name, seed in answers.items() if seed}
         if not pasted:
-            raise self._rejected_seeds_error(seeds)
+            raise self._refused_seeds_error(seeds, first)
         seeds = seeds | pasted
         try:
             return seeds, self._why_untested(seeds)
-        except ProviderRejectedError:
-            raise self._rejected_seeds_error(seeds) from None
+        except ProviderRejectedError as e:
+            raise self._refused_seeds_error(seeds, e) from None
 
     def _why_untested(self, seeds: Mapping[str, _Candidate]) -> str | None:
         if not self.fnox_secrets:
             return "`fnox_secrets` is empty, so there is no secret to fetch"
         try:
             value = fetch_from_fnox(
-                self.fnox_secrets[0], {name: seed.value for name, seed in seeds.items()}
+                self.fnox_secrets[0],
+                {name: seed.value for name, seed in seeds.items()},
+                {name: seed.source for name, seed in seeds.items()},
             )
             self._report(value)
         except ProviderRejectedError:
@@ -377,12 +380,15 @@ class FnoxSpace(SecretUtils, BaseSpace):
             return e.without_hint().message
         return None
 
-    def _rejected_seeds_error(self, seeds: Mapping[str, _Candidate]) -> SecretError:
-        lines = seed_source_advice({name: seed.source for name, seed in seeds.items()})
-        summary = "fnox's provider rejected its credential, so no new seed secret was stored."
+    def _refused_seeds_error(
+        self, seeds: Mapping[str, _Candidate], error: ProviderRejectedError
+    ) -> SecretError:
+        told = f"{error.reason}\nNo new seed secret was stored."
         if any(seed.source == "pasted" for seed in seeds.values()):
-            lines.append("Run `bake setup-fnox` again to paste another one.")
-        return SecretError("\n".join([summary, *lines]))
+            # the debug command reads the store, which does not hold a pasted seed
+            again = "Run `bake setup-fnox` again to paste another one."
+            return SecretError(f"{told}\n{again}\n{FETCH_CHECKS}")
+        return SecretError(told, how_to_see_why=error.how_to_see_why)
 
     def _keep_seed_secret(self, name: str, seed: _Candidate, untested: str | None) -> None:
         if untested and seed.source == "exported":

@@ -162,20 +162,23 @@ def test_resolve_secret_names_an_unreadable_store_when_the_fetch_failed(fnox: Fa
     assert "not set" not in caught.value.message
 
 
-FROM_THE_STORE = f"{SEED} came from the store. Run `bake setup-fnox` in a terminal to replace it."
+FROM_THE_STORE = f"{SEED} was passed from the store. To replace it, run `bake secret set {SEED}`."
 
 
 def _from_the_environment(variable: str) -> str:
-    return f"{variable} came from the environment, which wins over the store. Unset or update it."
+    return (
+        f"{variable} was passed from the environment. Update or unset it there, "
+        "and run the same command again."
+    )
 
 
 @pytest.mark.usefixtures("fnox", "no_prompt")
 @pytest.mark.parametrize(
     ("variable", "expected", "unexpected"),
     [
-        (None, FROM_THE_STORE, "environment"),
-        (SEED, _from_the_environment(SEED), "setup-fnox"),
-        (FALLBACK, _from_the_environment(FALLBACK), "setup-fnox"),
+        (None, FROM_THE_STORE, "from the environment"),
+        (SEED, _from_the_environment(SEED), "from the store"),
+        (FALLBACK, _from_the_environment(FALLBACK), "from the store"),
     ],
     ids=["store", "own-variable", "fallback-variable"],
 )
@@ -228,7 +231,7 @@ def test_a_rejection_with_a_missing_seed_also_names_the_exported_one(
     printed = " ".join(result.stderr.replace("│", " ").split())
     assert result.exit_code == 1
     assert _from_the_environment("FNOX_OTHER_TOKEN") in printed
-    assert f"Seed secret {SEED} is not set" in printed
+    assert f"{SEED} is not set. To store it, run `bake setup-fnox`." in printed
     assert "fake-expired" not in printed
 
 

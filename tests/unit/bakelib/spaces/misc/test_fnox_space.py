@@ -635,7 +635,7 @@ class TestReadWithoutSeedSecret:
             _reader_space().get_secret("REMOTE_KEY")
         err = caught.value.message
         assert "fnox get REMOTE_KEY failed" in err
-        assert "Seed secret FNOX_X_TOKEN is not set" in err
+        assert "FNOX_X_TOKEN is not set" in err
         assert "bake setup-fnox" in err
 
     def test_cached_seed_secret_is_not_reported_missing(
@@ -648,7 +648,7 @@ class TestReadWithoutSeedSecret:
         err = caught.value.message
         assert "fnox get REMOTE_KEY failed" in err
         assert "is not set" not in err
-        assert "FNOX_X_TOKEN came from the store. Run `bake setup-fnox`" in err
+        assert "FNOX_X_TOKEN was passed from the store. To replace it, run `bake secret set" in err
 
     def test_env_seed_secret_is_not_reported_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("FNOX_X_TOKEN", "from-env")
@@ -656,7 +656,7 @@ class TestReadWithoutSeedSecret:
             _reader_space().get_secret("REMOTE_KEY")
         err = caught.value.message
         assert "is not set" not in err
-        assert "FNOX_X_TOKEN came from the environment" in err
+        assert "FNOX_X_TOKEN was passed from the environment" in err
 
 
 class _EnvFirstBakebook(EnvBakebook[BaseEnv], FnoxSpace):

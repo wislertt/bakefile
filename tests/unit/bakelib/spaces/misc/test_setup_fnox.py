@@ -173,7 +173,7 @@ def test_a_rejected_exported_seed_is_not_stored(
     result = _setup_fnox(tmp_path)
 
     assert result.exit_code == 1
-    assert f"{SEED} came from the environment" in _text(result)
+    assert f"{SEED} was passed from the environment" in _text(result)
     assert terminal.asked == []
     assert _in_file(fnox, tmp_path) == stored
 
@@ -187,7 +187,7 @@ def test_a_rejected_stored_seed_is_replaced_and_the_failed_read_works_again(
     runner, book = CliRunner(), Book(fnox_age_key_file=tmp_path / "age.txt")
     before = runner.invoke(book._app, ["secret", "get", "API_KEY"], obj=context().obj)
     assert before.exit_code == 1
-    assert "Run `bake setup-fnox`" in _text(before)
+    assert f"run `bake secret set {SEED}`" in _text(before)
     assert "Bad Request" not in _text(before)
     fnox.envs.clear()
     fnox.calls.clear()
@@ -225,6 +225,34 @@ def test_a_rejected_stored_seed_stays_without_a_working_new_one(
     assert "tested, stored" not in _text(result)
     assert len(_tested(fnox)) == fetches
     assert _in_file(fnox, tmp_path) == OLD
+
+
+def test_a_refused_stored_seed_equal_to_an_exported_one_is_told_as_stored(
+    fnox: FakeFnox, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _store(tmp_path, **{SEED: OLD})
+    monkeypatch.setenv(FALLBACK, OLD)
+
+    result = _setup_fnox(tmp_path)
+
+    assert result.exit_code == 1
+    assert f"{SEED} was passed from the store" in _text(result)
+    assert "from the environment" not in _text(result)
+    assert "No new seed secret was stored." in _text(result)
+    assert _in_file(fnox, tmp_path) == OLD
+
+
+def test_a_refused_pasted_seed_gets_no_debug_command_that_reads_the_store(
+    terminal: Terminal, tmp_path: Path
+) -> None:
+    terminal.types("fake-mistyped")
+
+    result = _setup_fnox(tmp_path)
+
+    assert result.exit_code == 1
+    assert f"{SEED} is the value you pasted." in _text(result)
+    assert "this machine is online" in _text(result)
+    assert "bake secret get" not in _text(result)
 
 
 def test_a_missing_seed_is_asked_for_tested_and_stored(
@@ -373,7 +401,7 @@ def test_a_rejection_names_and_asks_for_each_stored_seed(
     result = _setup_fnox(tmp_path, TwoSeeds)
 
     assert result.exit_code == 0, result.output
-    told = "fnox get API_KEY failed: fnox's provider rejected its credential"
+    told = "fnox get API_KEY failed: the provider refused access, or has no valid credential"
     assert f"{SEED} or {OTHER}: {told}" in _text(result)
     assert len(terminal.asked) == 2
     assert f"{SEED}: tested, stored" in _text(result)
@@ -394,7 +422,7 @@ def test_a_rejection_does_not_ask_for_an_exported_seed(
     assert result.exit_code == 1
     assert [text for text in terminal.asked if "Bitwarden" in text] == []
     assert len(terminal.asked) == 1
-    assert f"{SEED} came from the environment" in _text(result)
+    assert f"{SEED} was passed from the environment" in _text(result)
     assert OTHER in _text(result)
     assert _in_file(fnox, tmp_path) is None
     assert _in_file(fnox, tmp_path, OTHER) == "fake-other"
@@ -567,6 +595,18 @@ def test_each_readable_entry_is_stored_again_unchanged(fnox: FakeFnox, tmp_path:
     assert all(argv[-2:] == ["--env", "false"] for argv in fnox.calls if "set" in argv)
     assert fnox.saved(tmp_path / "fnox.local.toml") == older
     assert "DB_KEY: not stored again" in _text(result)
+
+
+def test_every_stored_key_is_read_before_the_first_write(fnox: FakeFnox, tmp_path: Path) -> None:
+    keys = (SEED, "API_KEY", "DB_KEY")
+    fnox.entries.update({f"bakebook__{key}": _entry(GOOD) for key in keys})
+
+    result = _setup_fnox(tmp_path)
+
+    assert result.exit_code == 0, result.output
+    first_write = next(at for at, argv in enumerate(fnox.calls) if "set" in argv)
+    read = {word for argv in fnox.calls[:first_write] if "get" in argv for word in argv}
+    assert {f"bakebook__{key}" for key in keys} <= read
 
 
 def test_a_cause_that_several_entries_share_is_told_once(fnox: FakeFnox, tmp_path: Path) -> None:

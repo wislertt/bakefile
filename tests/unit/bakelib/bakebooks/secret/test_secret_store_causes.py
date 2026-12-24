@@ -273,8 +273,8 @@ def test_a_rejected_seed_in_the_environment_keeps_its_hint_on_an_unreadable_stor
 
     output = _get_remote_key_from_an_unreadable_store(fnox, tmp_path)
 
-    assert f"{SEED} came from the environment" in output
-    assert output.index("came from") < output.index(LOST_KEY[0]) < output.index("To see why")
+    assert f"{SEED} was passed from the environment" in output
+    assert output.index("was passed from") < output.index(LOST_KEY[0]) < output.index("To see why")
 
 
 def test_an_unreadable_seed_is_not_called_unset(fnox: FakeFnox, tmp_path: Path) -> None:
@@ -292,7 +292,7 @@ def test_an_unset_seed_is_named_when_only_another_entry_is_unreadable(
 
     output = _failure(_run(book, "get", "REMOTE_KEY"))
 
-    assert f"Seed secret {SEED} is not set" in output
+    assert f"{SEED} is not set. To store it, run" in output
     assert "not in bake's format" in output
 
 
