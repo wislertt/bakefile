@@ -98,8 +98,8 @@ def test_a_bare_refresh_prints_a_row_per_key_and_a_total() -> None:
     assert "\x1b" not in result.output
     assert _lines(result.stderr) == [
         f"{MARKS.start} DB_KEY   $ fnox get DB_KEY",
-        f"{MARKS.ok} DB_KEY   refreshed  TIME",
         f"{MARKS.start} API_KEY  $ fnox get API_KEY",
+        f"{MARKS.ok} DB_KEY   refreshed  TIME",
         f"{MARKS.ok} API_KEY  refreshed  TIME",
         f"{MARKS.skip} TYPED    {NOT_STORED_ROW}",
         f"  {MARKS.gutter} Run `bake secret set TYPED` to save a value.",
@@ -121,7 +121,7 @@ def test_a_mixed_refresh_gives_each_advice_once_and_the_commands_last() -> None:
     )
     assert lines[first + 1].startswith(f"  {MARKS.gutter} ")
     assert lines[second + 1] == lines[first + 1]
-    advice = lines[first + 2 : lines.index(f"{MARKS.ok} API_KEY  refreshed  TIME") - 1]
+    advice = lines[first + 2 : lines.index(f"{MARKS.ok} API_KEY  refreshed  TIME")]
     assert advice
     assert all(lines.count(line) == 1 for line in advice)
     assert lines[second + 2].startswith(MARKS.skip)

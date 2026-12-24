@@ -165,10 +165,10 @@ def test_a_key_refused_before_its_fetch_fails_alone_without_a_time(events: _Even
     assert events.names().count("fetch") == 2
     assert _lines(result.stderr)[:6] == [
         f"{MARKS.start} KEY_0  $ fnox get KEY_0",
+        f"{MARKS.start} KEY_1  $ fnox get KEY_1",
         f"{MARKS.ok} KEY_0  refreshed  TIME",
         f"{MARKS.fail} BAD    failed",
         f"  {MARKS.gutter} the seed store is locked",
-        f"{MARKS.start} KEY_1  $ fnox get KEY_1",
         f"{MARKS.ok} KEY_1  refreshed  TIME",
     ]
 
@@ -419,8 +419,8 @@ def test_in_a_pipe_every_row_is_whole_and_nothing_moves(app: _App) -> None:
     assert b"\r" not in stderr
     assert _lines(stderr.decode()) == [
         f"{MARKS.start} API_KEY  $ fnox get API_KEY",
-        f"{MARKS.ok} API_KEY  refreshed  TIME",
         f"{MARKS.start} DB_KEY   $ fnox get DB_KEY",
+        f"{MARKS.ok} API_KEY  refreshed  TIME",
         f"{MARKS.ok} DB_KEY   refreshed  TIME",
         "",
         f"{MARKS.ok} refresh  2 refreshed  TIME",
