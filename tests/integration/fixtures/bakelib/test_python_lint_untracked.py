@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import typer
 
 from bake import context
 from bake.utils.settings import bake_settings
@@ -101,12 +102,10 @@ def test_ruff_skips_untracked_files_and_keeps_the_pyproject_excludes(
     with (tmp_path / "pyproject.toml").open("a", encoding="utf-8") as file:
         file.write('[tool.ruff]\nexclude = ["excluded"]\nextend-exclude = ["extended"]\n')
 
-    with context(chdir=tmp_path):
-        space = PythonSpace()
-        args = space._ruff_format_args() if subcommand == "format" else space._ruff_check_args()
-    result = _run_tool(tmp_path, "ruff", [subcommand, *args])
+    with context(chdir=tmp_path), pytest.raises(typer.Exit) as exc_info:
+        PythonSpace().lint(no_tiers=True, include=[f"ruff-{subcommand}"])
 
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert exc_info.value.exit_code == 1
     fixed = {name for name in files if (tmp_path / name).read_text(encoding="utf-8") != bad}
     assert fixed == set(checked)
 

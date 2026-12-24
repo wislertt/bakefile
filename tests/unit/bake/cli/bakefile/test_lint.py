@@ -1,12 +1,11 @@
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-import typer
 
 from bake.manage.tool_pins import TOOL_PINS
 from bake.utils.constants import CMD_BAKEFILE, CMD_LINT, DEFAULT_FILE_NAME
-from bake.utils.settings import bake_settings
 from tests.conftest import RunCli
 
 RUFF_FORMAT = f"ruff@{TOOL_PINS['ruff']} format"
@@ -98,19 +97,26 @@ def test_lint_no_bakefile(tmp_path: Path, run_cli: RunCli) -> None:
     assert "Bakefile not found" in result.err
 
 
-def test_lint_reports_error_when_linter_fails(empty_project_folder: Path, run_cli: RunCli) -> None:
-    """Test that lint reports error when a linter raises typer.Exit with non-zero exit code."""
+@pytest.mark.parametrize("linter", ["run_ruff_format", "run_ruff_check", "run_ty_check"])
+def test_lint_runs_every_linter_and_exits_with_the_code_of_the_one_that_failed(
+    linter: str, empty_project_folder: Path, run_cli: RunCli
+) -> None:
+    failed = subprocess.CompletedProcess(args="", returncode=3, stdout="", stderr="")
 
-    def mock_run_ruff_check(*_, **__):
-        raise typer.Exit(code=1)
-
-    with patch("bake.cli.bakefile.lint.run_ruff_check", side_effect=mock_run_ruff_check):
+    with patch(f"bake.cli.bakefile.lint.{linter}", return_value=failed):
         result = run_cli(
             command=CMD_BAKEFILE, dir_path=empty_project_folder, args=["--dry-run", CMD_LINT]
         )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 3
     assert "Linting failed" in result.err
+    commands = {
+        "run_ruff_format": RUFF_FORMAT,
+        "run_ruff_check": RUFF_CHECK,
+        "run_ty_check": TY_CHECK,
+    }
+    others = [command for name, command in commands.items() if name != linter]
+    assert all(command in result.err for command in others)
 
 
 @pytest.mark.parametrize("only_bakefile", [False, True])
@@ -141,40 +147,38 @@ def _append(folder: Path, text: str) -> Path:
     return bakefile_path
 
 
-def test_lint_passes_on_one_run_when_ruff_fixes_the_file(
-    empty_project_folder: Path, run_cli: RunCli
+@pytest.mark.parametrize(
+    ("text", "fixed"),
+    [
+        pytest.param("\nX = [ 1,2 ]\n", "\nX = [1, 2]\n", id="ruff-format"),
+        pytest.param('\nX = str("a")\n', '\nX = "a"\n', id="ruff-check"),
+    ],
+)
+def test_lint_fails_when_ruff_fixes_the_file_and_the_next_run_passes(
+    text: str, fixed: str, empty_project_folder: Path, run_cli: RunCli
 ) -> None:
-    bakefile_path = _append(empty_project_folder, "\nX = [ 1,2 ]\n")
+    bakefile_path = _append(empty_project_folder, text)
     # the PEP 723 dependency line holds this checkout's absolute path, as long as it is
     args = [*FORMATTERS_ONLY, "--line-length", "1000"]
 
-    result = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=args)
+    first = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=args)
 
-    assert result.exit_code == 0, result.err
-    assert "X = [1, 2]" in bakefile_path.read_text(encoding="utf-8")
-    assert result.err.count(RUFF_FORMAT) >= 2
-    assert "once more" in result.err
+    assert first.exit_code == 1, first.err
+    assert "run `bakefile lint` again" in first.err
+    assert bakefile_path.read_text(encoding="utf-8").endswith(fixed)
+
+    second = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=args)
+
+    assert second.exit_code == 0, second.err
 
 
-def test_lint_fails_when_the_second_ruff_run_fails_too(
+def test_lint_keeps_failing_on_what_ruff_cannot_fix(
     empty_project_folder: Path, run_cli: RunCli
 ) -> None:
     _append(empty_project_folder, "\nX = undefined_name\n")
 
-    result = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=FORMATTERS_ONLY)
+    for _ in range(2):
+        result = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=FORMATTERS_ONLY)
 
-    assert result.exit_code == 1
-    assert "Linting failed" in result.err
-
-
-@pytest.mark.parametrize("setting", ["pre_commit", "ci", "github_actions"])
-def test_lint_fails_on_a_fix_under_pre_commit_and_in_ci(
-    setting: str, empty_project_folder: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(bake_settings, setting, True)
-    _append(empty_project_folder, "\nX = [ 1,2 ]\n")
-
-    result = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=FORMATTERS_ONLY)
-
-    assert result.exit_code == 1
-    assert "once more" not in result.err
+        assert result.exit_code == 1
+        assert "Linting failed" in result.err

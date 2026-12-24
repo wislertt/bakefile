@@ -283,7 +283,9 @@ class PythonSpace(BaseSpace):
     def _ruff_check(self) -> None:
         cmd = partial(self._python_tool_cmd, "ruff", "check")
         args, cwd = self._ruff_check_args(), project_cwd(self.python_project_dir)
-        self._check_or_fix(cmd(args), cmd(["--fix-only", *args]), cwd=cwd)
+        # a project's own `fix = true` would fix files during the check and pass it
+        check = cmd(["--no-fix", "--no-fix-only", *args])
+        self._check_or_fix(check, cmd(["--fix-only", *args]), cwd=cwd)
 
     def _get_lint_steps(self, **options: object) -> LintSteps:
         cwd = project_cwd(self.python_project_dir)

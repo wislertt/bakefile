@@ -1,0 +1,157 @@
+import subprocess
+from pathlib import Path
+
+import pytest
+import typer
+
+from bake import context
+from bake.ui.logger import strip_ansi
+from bakelib import BaseSpace, PythonSpace, RustSpace
+
+PYPROJECT = '[project]\nname = "probe"\nversion = "0"\n'
+CARGO_TOML = '[package]\nname = "probe"\nversion = "0.1.0"\nedition = "2021"\n'
+UNUSED_IMPORT = "import os\nimport sys\n\nx = sys.path\n"
+UNUSED_IMPORT_FIXED = "import sys\n\nx = sys.path\n"
+RUN_AGAIN = "Run `bake lint` again."
+
+
+def _write(folder: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text, encoding="utf-8", newline="\n")
+
+
+def _lint(space: BaseSpace, step: str) -> int:
+    try:
+        # bakelib reads the project from the process cwd, which context(chdir=) does not change
+        with context(chdir=Path.cwd()):
+            space.lint(no_tiers=True, include=[step])
+    except typer.Exit as e:
+        return int(e.exit_code)
+    return 0
+
+
+def _assert_fails_with_the_fix_then_passes(
+    space: BaseSpace, step: str, file: Path, fixed: str, capfd: pytest.CaptureFixture
+) -> None:
+    first = _lint(space, step)
+    captured = capfd.readouterr()
+    output = strip_ansi(captured.out + captured.err)
+
+    assert first == 1, output
+    assert RUN_AGAIN in output
+    assert file.name in output
+    assert file.read_text(encoding="utf-8") == fixed
+
+    second = _lint(space, step)
+    captured = capfd.readouterr()
+    output = strip_ansi(captured.out + captured.err)
+
+    assert second == 0, output
+    assert RUN_AGAIN not in output
+    assert file.read_text(encoding="utf-8") == fixed
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    # uv or oxfmt may be a mise shim, which refuses to start beside an untrusted mise.toml
+    monkeypatch.setenv("MISE_TRUSTED_CONFIG_PATHS", str(tmp_path))
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("space", "step", "name", "text", "fixed"),
+    [
+        pytest.param(BaseSpace, "oxfmt", "a.json", '{"a":1}', '{ "a": 1 }\n', id="oxfmt"),
+        pytest.param(
+            BaseSpace,
+            "toml-sort-mise",
+            "mise.toml",
+            '[env]\nB = "1"\nA = "2"\n',
+            '[env]\nA = "2"\nB = "1"\n',
+            id="toml-sort-mise",
+        ),
+        pytest.param(
+            PythonSpace,
+            "toml-sort-pyproject",
+            "pyproject.toml",
+            f"[tool.b]\nx = 1\n\n[tool.a]\nx = 1\n\n{PYPROJECT}",
+            f"{PYPROJECT}\n[tool.a]\nx = 1\n\n[tool.b]\nx = 1\n",
+            id="toml-sort-pyproject",
+        ),
+        pytest.param(PythonSpace, "ruff-format", "a.py", "x=1\n", "x = 1\n", id="ruff-format"),
+        pytest.param(
+            PythonSpace, "ruff-check", "a.py", UNUSED_IMPORT, UNUSED_IMPORT_FIXED, id="ruff-check"
+        ),
+    ],
+)
+def test_a_file_needing_a_fix_fails_lint_and_the_next_run_passes(
+    space: type[BaseSpace],
+    step: str,
+    name: str,
+    text: str,
+    fixed: str,
+    project: Path,
+    capfd: pytest.CaptureFixture,
+) -> None:
+    _write(project, {"pyproject.toml": PYPROJECT, name: text})
+
+    _assert_fails_with_the_fix_then_passes(space(), step, project / name, fixed, capfd)
+
+
+@pytest.mark.parametrize("setting", ["fix", "fix-only"])
+def test_ruff_check_fails_on_a_fix_when_the_project_turns_fixing_on(
+    setting: str, project: Path, capfd: pytest.CaptureFixture
+) -> None:
+    config = f"{PYPROJECT}\n[tool.ruff]\n{setting} = true\n"
+    _write(project, {"pyproject.toml": config, "a.py": UNUSED_IMPORT})
+
+    _assert_fails_with_the_fix_then_passes(
+        PythonSpace(), "ruff-check", project / "a.py", UNUSED_IMPORT_FIXED, capfd
+    )
+
+
+@pytest.mark.parametrize(
+    ("step", "tool", "name", "text", "fixed"),
+    [
+        pytest.param(
+            "cargo-sort",
+            "cargo sort",
+            "Cargo.toml",
+            f'{CARGO_TOML}\n[dependencies]\nb = "1"\na = "1"\n',
+            f'{CARGO_TOML}\n[dependencies]\na = "1"\nb = "1"\n',
+            id="cargo-sort-order",
+        ),
+        pytest.param(
+            "cargo-sort",
+            "cargo sort",
+            "Cargo.toml",
+            CARGO_TOML.replace("name = ", "name="),
+            CARGO_TOML,
+            id="cargo-sort-format",
+        ),
+        pytest.param(
+            "cargo-fmt",
+            "cargo +nightly fmt",
+            "src/lib.rs",
+            "pub fn f( ) { }\n",
+            "pub fn f() {}\n",
+            id="cargo-fmt",
+        ),
+    ],
+)
+def test_a_rust_file_needing_a_fix_fails_lint_and_the_next_run_passes(
+    step: str,
+    tool: str,
+    name: str,
+    text: str,
+    fixed: str,
+    project: Path,
+    capfd: pytest.CaptureFixture,
+) -> None:
+    if subprocess.run(f"{tool} --version", shell=True, capture_output=True).returncode:
+        pytest.skip(f"{tool} is not installed")
+    _write(project, {"Cargo.toml": CARGO_TOML, "src/lib.rs": "", name: text})
+
+    _assert_fails_with_the_fix_then_passes(RustSpace(), step, project / name, fixed, capfd)

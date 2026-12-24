@@ -421,7 +421,10 @@ class RustSpace(BaseSpace):
             .add(
                 {
                     "cargo-sort": formatter(
-                        lambda: self._check_or_fix("cargo sort --check", "cargo sort", cwd=cwd)
+                        # --check alone passes a file that cargo sort would reformat
+                        lambda: self._check_or_fix(
+                            "cargo sort --check --check-format", "cargo sort", cwd=cwd
+                        )
                     ),
                     "cargo-fmt": formatter(
                         lambda: self._check_or_fix(

@@ -28,7 +28,7 @@ from tests.utils.stepped import (
 
 OXFMT_CMD = 'oxfmt --no-error-on-unmatched-pattern "**/'
 RUFF_FORMAT_CMD = "ruff format"
-RUFF_CHECK_CMD = "ruff check --fix"
+RUFF_CHECK_CMD = "ruff check --no-fix"
 TY_CMD = "ty check"
 DOC = "docs/site/bakelib/spaces.mdx"
 
@@ -63,7 +63,7 @@ def test_oxfmt_leaves_the_mise_lock_dependency_folders_alone(
     err = _lint_err(BaseSpace(), mock_ctx, capsys)
 
     oxfmt_line = next(line for line in err.splitlines() if OXFMT_CMD in line)
-    assert oxfmt_line.rstrip().endswith('"!**/.mise/locks/**"')
+    assert oxfmt_line.rstrip().endswith('"!**/.mise/locks/**" --check')
 
 
 @BOTH_ORDERS
