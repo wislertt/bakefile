@@ -270,6 +270,22 @@ with waiting("DB_PASSWORD", "fnox get DB_PASSWORD") as wait:
 - Set `wait.shows_row = False` to print the row yourself after the block, with `wait.seconds`. An exception still prints one, unless you pass `result_row=False`.
 - Leave the block before a prompt, and run commands inside it with `echo=False`.
 
+### Rows, details and a total (`bake/ui/rows.py`)
+
+Use it for a command that reports on several items in its own code: one row per item, details under a row, and a total that closes the list. A command built from `ctx.step` or a batch has its rows already.
+
+```python
+started = time.monotonic()
+for name in names:
+    with waiting(name, f"npm view {name}") as wait:
+        wait.note = check(name)
+echo_total("check", f"{len(names)} checked", seconds=time.monotonic() - started)
+```
+
+- `waiting` prints the row of an item that waits. For one that does not, pass a `result_line` or `start_line` to `echo_line(row, stderr=True)`.
+- `echo_details(lines)` prints the lines under the last row, in the gutter: the cause of a failure, or a hint.
+- `echo_total(name, said, failed=..., status=..., planned=...)` prints an empty line, then the total. `planned=True` gives a dry run its `●`.
+
 ### Respect NO_COLOR Environment Variable
 
 Single gate: `bake_settings.colors_enabled()` in `bake/utils/settings.py`.
