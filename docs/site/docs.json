@@ -121,7 +121,12 @@
             },
             {
                 "group": "Usage",
-                "pages": ["usage/finding-bakefile", "usage/logging", "usage/settings"]
+                "pages": [
+                    "usage/finding-bakefile",
+                    "usage/logging",
+                    "usage/output-style",
+                    "usage/settings"
+                ]
             },
             {
                 "group": "CLI Reference",

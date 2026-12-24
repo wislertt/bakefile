@@ -1,0 +1,61 @@
+---
+title: Output Style
+description: How bake's output should look. Weight says how important a text is, the mark and its colour say how it went, and a spinner says what bake is waiting for.
+---
+
+bake's output should feel modern, calm and precise, and look the same in every command. This page is the target for every bake command, and a guide for your own.
+
+These commands follow it now: the [stepped commands](/concepts/stepped-commands) (`bake lint`, `bake setup-dev`, `bake update` and any you build), `bake secret` and `bake setup-fnox`. One part of a stepped command still differs: its total line colours the counts. The other commands still differ in places.
+
+<img
+    src="/img/usage/output-style.png"
+    alt="bake's text weights, coloured marks and spinner, then a refresh of five secrets that uses them all"
+/>
+
+## Weight: how important is it?
+
+| Weight | Use it for                | Examples                                                   |
+| ------ | ------------------------- | ---------------------------------------------------------- |
+| bold   | the name of the thing     | a step, a secret, the command on the total line            |
+| normal | what the reader must read | errors, advice, a command to copy, the counts of the total |
+| dim    | what the reader can skip  | times, sources, notes, the `│` line                        |
+
+## Colour: how did it go?
+
+| Mark | Colour | Meaning                                       |
+| ---- | ------ | --------------------------------------------- |
+| `✓`  | green  | it worked, or it is ready                     |
+| `✗`  | red    | it failed, and the reader needs to act        |
+| `!`  | yellow | it worked, but look at this                   |
+| `●`  | blue   | it is running, or it is just information      |
+| `-`  | dim    | nothing happened, such as skipped, not cached |
+
+No other colour has a meaning, so use no other. What each mark says about a step, and which one changes the exit code, is in [What a step reports](/concepts/stepped-commands#what-a-step-reports).
+
+### When to colour
+
+- Colour the mark first. Names stay bold, with no colour.
+- Colour a word only when it needs the reader (`failed`, `expires tomorrow`) or is the answer they asked for (`cached` in `bake secret list`). A warning's reason is yellow. A plain success word, such as `refreshed`, stays dim.
+- Keep whole sentences, an error's explanation and a command to copy in the normal text colour.
+- Say it in the mark or the words too, so the output still makes sense without colour.
+- Give a piped value no style at all: [Console output](/usage/logging#console-output) shows how.
+
+## Spinner: what is it doing now?
+
+Show a spinner while bake waits on something slow, such as the network or another tool. Instant work needs none.
+
+```text
+⠹ DB_PASSWORD  $ fnox get DB_PASSWORD  1.2s
+```
+
+- **Look**: the spinner is blue and sits where the mark will be. The name is bold; what it is doing and the time so far are dim.
+- **End**: it turns into one result row in the same place, with `✓`, `✗`, `!` or `-`. It never stays on screen.
+- **How many**: one for each thing being worked on, and no second, general one.
+- **Where**: only on a live terminal, and only on stderr. In CI, a pipe or a log, print plain lines instead: `●` at the start, then the result.
+- **Questions**: it stops before bake or another tool asks the user for something.
+- **Secrets**: it never shows a secret, or any text from a tool that handles secrets. Show only the command, which holds names and no values.
+- **Data**: commands that print data, such as `bake secret get`, `bakefile env` and `bakefile export`, have none.
+
+## Rows and the total
+
+The layout of the rows, the output under a failed one and the total line are in [Rows and tally](/concepts/stepped-commands#rows-and-tally). To print a line in this style from your own task, use the [`console` helpers](/usage/logging#console-output), or [`ctx.step`](/concepts/context#steps) for a named, timed row.

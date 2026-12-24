@@ -1,6 +1,6 @@
 # Console output
 
-Coding rules live in `CODING_STANDARDS.md`.
+Coding rules live in `CODING_STANDARDS.md`. Read `docs/site/usage/output-style.mdx` before choosing a colour, a weight, a mark or a spinner for new output.
 
 ## Color Output
 
