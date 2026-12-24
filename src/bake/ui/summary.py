@@ -243,7 +243,7 @@ def _print_entry(entry: SummaryEntry, *, nested: bool = False) -> None:
     else:
         # emoji follows markup, so raw text keeps a `:name:` as typed
         _PRINTERS[entry.severity](first, markup=entry.markup, emoji=entry.markup)
-    # separate from the first line, which is all a GitHub Actions annotation carries
+    # a GitHub Actions annotation gets the first line alone, so the rest prints apart
     for line in rest:
         text = console.err.render_str(
             line, markup=entry.markup, emoji=entry.markup, highlight=False

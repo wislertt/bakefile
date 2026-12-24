@@ -19,6 +19,7 @@ from bakelib.refreshable_cache import (
     RefreshableCacheRegistry,
     SecretError,
 )
+from bakelib.refreshable_cache.cache import EntryStatus
 from bakelib.refreshable_cache.registry import KeysFailedError
 
 
@@ -409,6 +410,23 @@ class TestRegistryMutation:
         registry.insert_cache("bad", fetch_fn=Offline("bad", fetch=lambda: "fake"))
         with pytest.raises(KeysFailedError, match="Could not refresh 1 of 2 secrets"):
             getattr(registry, name)()
+
+    def test_refresh_all_gives_a_declined_key_its_own_reason_when_a_failed_key_shares_it(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ):
+        cause = "store: locked"
+
+        def fail() -> str:
+            raise SecretError(cause, store_causes=[cause])
+
+        registry = make_registry("reg-refresh-shared-cause")
+        registry.insert_cache("a", fetch_fn=NullFetchFn("a"))
+        registry.insert_cache("b", fetch_fn=fail)
+        unreadable = EntryStatus(stored=False, typed=False, unreadable_causes=(cause,))
+        monkeypatch.setattr(MemoryCache, "status", lambda _: unreadable)
+        with pytest.raises(KeysFailedError, match=f"b: {cause}"):
+            registry.refresh_all()
+        assert f"the store cannot be read. {cause}\n" in capsys.readouterr().err
 
     def test_unregister_removes_handle_and_value(self):
         registry = make_registry("reg-unregister")
