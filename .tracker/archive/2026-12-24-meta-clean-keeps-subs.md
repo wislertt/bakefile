@@ -1,0 +1,4 @@
+- **Navigation**: `--include` on a stepped command adds a step to the selected tiers and does not run it alone (`src/bake/_params.py`), so an in-process `BaseSpace().setup_dev(include=["clean"])` in a test runs real brew and mise steps. `tests/README.md` does not say so; `space._get_setup_dev_steps()["clean"].run()` runs one step.
+- **Automated checks**: `tests/unit/conftest.py` keeps unit tests off the real machine, but nothing under `tests/integration/` stopped a test from running `brew upgrade` for real.
+- **Coding standards**: "Shared hooks" in `CODING_STANDARDS.md` applied: with the documented order `class RootSpace(PythonSpace, MetaBakebook)`, an override in `MetaBakebook` alone is hidden by `CleanUtils._get_default_exclude_patterns` (`src/bakelib/bakebooks/misc/clean.py`), so both take it from `src/bakelib/utils/clean_excludes.py`.
+- **Read**: `docs/agents/debrief.md`, `tests/README.md`, `.agents/skills/verify-bakefile/features/clean.md`

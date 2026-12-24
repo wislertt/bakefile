@@ -8,6 +8,7 @@ from typing import Annotated
 import typer
 
 from bake import Bakebook, Context, command, console
+from bakelib.utils.clean_excludes import CleanExcludesHook
 
 RUNNING_FILES_ARE_LOCKED = sys.platform == "win32"
 _held_until_exit: list[int] = []
@@ -151,7 +152,7 @@ def list_git_clean_candidates(ctx: Context) -> str:
     ).stdout
 
 
-class CleanUtils(Bakebook):
+class CleanUtils(Bakebook, CleanExcludesHook):
     def _get_local_files(self) -> set[str]:
         return {
             ".env",
@@ -164,7 +165,9 @@ class CleanUtils(Bakebook):
         }
 
     def _get_default_exclude_patterns(self) -> set[str]:
-        return self._get_local_files() | {
+        return {
+            *super()._get_default_exclude_patterns(),
+            *self._get_local_files(),
             ".local",
             "*.local",
             "*.local.*",

@@ -1,6 +1,7 @@
 import functools
 import glob
 import os
+import re
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -38,6 +39,7 @@ from bake.ui.summary import StepsResult
 from bake.utils._concurrency import auto_concurrency
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, ENV__BAKE_RUN_SUMMARY_FILE
+from bakelib.utils.clean_excludes import CleanExcludesHook
 from bakelib.utils.deploy_units import ENV__BAKE_DECLARED_DEPLOY_UNITS, SubDeployUnitsHook
 from bakelib.utils.repo_root import folder_in_repo
 
@@ -262,7 +264,7 @@ class _ForeachGroup(TyperGroup):
             formatter.write_text("\b\n" + "\n".join(paths))
 
 
-class MetaBakebook(Bakebook, SubDeployUnitsHook):
+class MetaBakebook(Bakebook, CleanExcludesHook, SubDeployUnitsHook):
     sub_bakebooks: Annotated[list[str | SubBakebook], Field(default_factory=list)]
     foreach_concurrency: int = 0
     foreach_commands: Annotated[Mapping[str, ForeachCommand], Field(default_factory=dict)]
@@ -422,6 +424,20 @@ class MetaBakebook(Bakebook, SubDeployUnitsHook):
             unit
             for bakefile, sub in self._reached_by().values()
             for unit in _declared_deploy_units(bakefile, sub)
+        }
+
+    def _get_default_exclude_patterns(self) -> set[str]:
+        root = Path().resolve()
+        folders = {
+            bakefile.parent.resolve()
+            for entry in self.sub_bakebooks
+            for bakefile in _find_bakefiles(_as_sub_bakebook(entry).path)
+        }
+        # a folder that holds the root would exclude the whole repo
+        subs = {folder.relative_to(root) for folder in folders if root in folder.parents}
+        # git clean lists paths from the root, and an exclude is a gitignore pattern
+        return super()._get_default_exclude_patterns() | {
+            "/" + re.sub(r"([\\*?\[\]])", r"\\\1", sub.as_posix()) for sub in subs
         }
 
     def _get_tasks(self, args: list[str]) -> list[CliTask]:
