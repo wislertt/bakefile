@@ -38,7 +38,7 @@ from bake.ui.summary import StepsResult
 from bake.utils._concurrency import auto_concurrency
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, ENV__BAKE_RUN_SUMMARY_FILE
-from bakelib.utils.clean_excludes import CleanExcludesHook, ExcludedFolder
+from bakelib.utils.clean_excludes import CleanExcludesHook
 from bakelib.utils.deploy_units import ENV__BAKE_DECLARED_DEPLOY_UNITS, SubDeployUnitsHook
 from bakelib.utils.repo_root import folder_in_repo
 
@@ -443,6 +443,9 @@ class MetaBakebook(Bakebook, CleanExcludesHook, SubDeployUnitsHook):
         }
 
     def _get_default_exclude_patterns(self) -> set[str]:
+        return super()._get_default_exclude_patterns() | self._get_excluded_folders()
+
+    def _get_excluded_folders(self) -> set[str]:
         root = Path().resolve()
         folders = {
             bakefile.parent.resolve()
@@ -455,9 +458,7 @@ class MetaBakebook(Bakebook, CleanExcludesHook, SubDeployUnitsHook):
             for folder in folders
             if root in folder.parents
         }
-        return super()._get_default_exclude_patterns() | {
-            ExcludedFolder(f"/{sub.as_posix()}") for sub in subs
-        }
+        return super()._get_excluded_folders() | {f"/{sub.as_posix()}" for sub in subs}
 
     def _get_tasks(self, args: list[str]) -> list[CliTask]:
         return [

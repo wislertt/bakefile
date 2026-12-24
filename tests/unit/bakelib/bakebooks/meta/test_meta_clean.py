@@ -38,13 +38,14 @@ def clean(
     ignored: list[str],
     monkeypatch: pytest.MonkeyPatch,
     remove_all: bool = False,
+    exclude_patterns: list[str] | None = None,
 ) -> set[str]:
     write(root, *ignored)
     monkeypatch.setattr(
         "bakelib.bakebooks.misc.clean.list_git_clean_candidates", lambda _ctx: ignored
     )
     with context(chdir=root):
-        bakebook.clean(remove_all=remove_all)
+        bakebook.clean(exclude_patterns=exclude_patterns, remove_all=remove_all)
     return {path for path in ignored if (root / path).exists()}
 
 
@@ -140,6 +141,23 @@ def test_clean_all_and_an_override_clean_the_sub_bakebooks_too(
 
     assert not clean(SpaceFirst(sub_bakebooks=["web"]), repo, ignored, monkeypatch, remove_all=True)
     assert not clean(CleansEverything(sub_bakebooks=["web"]), repo, ignored, monkeypatch)
+
+
+@pytest.mark.parametrize("folder", ["web [x]", "web"])
+def test_a_typed_exclude_keeps_its_own_meaning_beside_a_protected_folder(
+    folder: str, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(repo, f"{folder}/bakefile.py")
+
+    kept = clean(
+        SpaceFirst(sub_bakebooks=["web*"]),
+        repo,
+        [f"{folder}/out.log", "web x/out.log", "junk"],
+        monkeypatch,
+        exclude_patterns=[f"/{folder}", "/web [x]"],
+    )
+
+    assert kept == {f"{folder}/out.log", "web x/out.log"}
 
 
 def test_taking_a_folder_out_of_the_default_excludes_cleans_it(

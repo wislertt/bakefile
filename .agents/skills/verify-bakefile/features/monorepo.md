@@ -67,7 +67,7 @@ Steps, from `$RUN/mono`:
 - **Clean.** Run it last, since it deletes the root's `.venv`. Paths below are in `$RUN/mono`. Append `*.log`, `.env`, `/data/`, `/node_modules/` and `/vendor/` to `.gitignore`, and add `"vendor/c"` to `sub_bakebooks`. Create `root.log`, `packages/a/a.log`, `data/junk`, `data/.env`, a git repository `data/clone`, `node_modules/.env`, `vendor/cache/x`, and `vendor/c/` with a copy of `packages/a/bakefile.py` and a `c.log`.
     - `cd "${RUN:?}/mono" && bake -n clean` lists what goes and stays, and deletes nothing.
     - `cd "${RUN:?}/mono" && bake clean` exits `0`. Gone: `root.log`, `data/junk`, `node_modules/` whole with its `.env`, `vendor/cache/`, `.venv`. Kept: `data/.env`, `data/clone/`, `packages/a/a.log`, all of `vendor/c/`.
-    - After `cd "${RUN:?}/mono" && uv sync`, `cd "${RUN:?}/mono" && bake -C packages/a clean` removes `a.log`. `cd "${RUN:?}/mono" && bake -C vendor/c clean` exits `0`, deletes nothing and prints "git ignores this whole folder, source included".
+    - After `cd "${RUN:?}/mono" && uv sync`, `cd "${RUN:?}/mono" && bake -C packages/a clean` removes `a.log`. `cd "${RUN:?}/mono" && bake -C vendor/c clean` exits `0`, deletes nothing and prints "git ignores bakefile.py".
     - `cd "${RUN:?}/mono" && bake clean -a` removes `data/.env` and `vendor/` whole, the source of `vendor/c` included, and still keeps `data/clone/`. Restore with `git -C "${RUN:?}/mono" checkout .`, `rm -rf "${RUN:?}/mono/data"` and `cd "${RUN:?}/mono" && uv sync`.
 
 ## Gotchas

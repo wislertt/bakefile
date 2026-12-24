@@ -6,6 +6,7 @@ import pytest
 
 from bake import context
 from bake.ui.logger import strip_ansi
+from bakelib import MetaBakebook
 from bakelib.bakebooks.misc.clean import CleanUtils
 
 
@@ -94,8 +95,14 @@ def _files(repo: Path) -> set[str]:
     } - {".gitignore"}
 
 
-def _clean(folder: Path, *excludes: str, keep_running_venv: bool = False) -> None:
-    with context(chdir=folder):
+def _clean(
+    folder: Path,
+    *excludes: str,
+    keep_running_venv: bool = False,
+    file_name: str = "bakefile.py",
+) -> None:
+    with context(chdir=folder) as ctx:
+        ctx.obj.bakefile_path = folder / file_name
         CleanUtils()._clean(
             exclude_patterns=list(excludes),
             default_excludes=True,
@@ -203,14 +210,101 @@ def test_clean_in_an_untracked_folder_of_ignored_files_keeps_what_clean_keeps(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (repo / ".gitignore").write_text("*.log\n.env\nd/\n", encoding="utf-8")
-    (repo / ".git/info/exclude").write_text("bakefile.py\n", encoding="utf-8")
-    _write(repo, "w/bakefile.py", "w/.env", "w/a.log", "w/d/junk", "w/d/rep/work.py")
+    _write(repo, "w/.env", "w/a.log", "w/d/junk", "w/d/rep/work.py")
     subprocess.run(["git", "init", "--quiet"], cwd=repo / "w/d/rep", check=True)
     monkeypatch.chdir(repo / "w")
 
     _clean(repo / "w")
 
     assert _files(repo) == {"w/.env", "w/d/rep/work.py"}
+
+
+@pytest.mark.parametrize(
+    ("ignore_file", "patterns", "folder", "bakefile"),
+    [
+        (".gitignore", "w/*\n", "w", "bakefile.py"),
+        (".gitignore", "w/**\n", "w", "bakefile.py"),
+        ("w/.gitignore", "*\n", "w", "bakefile.py"),
+        (".gitignore", "*\n", ".", "bakefile.py"),
+        (".git/info/exclude", "bakefile.py\n*.log\n", ".", "bakefile.py"),
+        (".gitignore", "tasks.py\n*.log\n", ".", "tasks.py"),
+        (".gitignore", "web*/*\n", "web [x]", "bakefile.py"),
+    ],
+)
+def test_clean_removes_nothing_when_git_ignores_the_bakefile(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    ignore_file: str,
+    patterns: str,
+    folder: str,
+    bakefile: str,
+) -> None:
+    _write(repo, *(f"{folder}/{name}" for name in (bakefile, "main.py", "a.log")), ignore_file)
+    (repo / ignore_file).write_text(patterns, encoding="utf-8")
+    monkeypatch.chdir(repo / folder)
+
+    _clean(repo / folder, file_name=bakefile)
+
+    left = {path.name for path in (repo / folder).iterdir()} - {".git", ".gitignore"}
+    assert left == {bakefile, "main.py", "a.log"}
+    assert f"git ignores {bakefile}" in strip_ansi(capsys.readouterr().out)
+
+
+def test_clean_finds_an_ignored_bakefile_through_a_symlinked_folder(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / ".gitignore").write_text("w/*\n", encoding="utf-8")
+    _write(repo, "w/bakefile.py", "w/main.py")
+    (tmp_path / "link").symlink_to(repo / "w", target_is_directory=True)
+    monkeypatch.chdir(tmp_path / "link")
+
+    with context() as ctx:
+        ctx.obj.bakefile_path = tmp_path / "link" / "bakefile.py"
+        CleanUtils().clean()
+
+    assert _files(repo) == {"w/bakefile.py", "w/main.py"}
+
+
+def test_a_bakefile_name_is_not_read_as_a_glob(repo: Path) -> None:
+    (repo / ".gitignore").write_text("tasks1.py\n*.log\n", encoding="utf-8")
+    _write(repo, "tasks[1].py", "tasks1.py", "a.log")
+
+    _clean(repo, file_name="tasks[1].py")
+
+    assert _files(repo) == {"tasks[1].py"}
+
+
+@pytest.mark.parametrize("inside", [True, False])
+def test_a_bakefile_outside_the_repository_leaves_the_folder_check(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inside: bool
+) -> None:
+    (repo / ".gitignore").write_text("gen/\n*.log\n", encoding="utf-8")
+    _write(repo, "gen/main.py", "a.log")
+    _write(tmp_path, "global/bakefile.py")
+    monkeypatch.chdir(repo / "gen" if inside else repo)
+
+    with context() as ctx:
+        ctx.obj.bakefile_path = tmp_path / "global" / "bakefile.py"
+        CleanUtils().clean()
+
+    assert _files(repo) == ({"gen/main.py", "a.log"} if inside else set())
+
+
+class Root(CleanUtils, MetaBakebook):
+    pass
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows refuses a trailing space")
+@pytest.mark.parametrize("name", ["web [x]", "api ", "plain"])
+def test_a_typed_exclude_cannot_unprotect_a_sub_bakebooks_folder(repo: Path, name: str) -> None:
+    (repo / ".gitignore").write_text("gen/\n", encoding="utf-8")
+    _write(repo, f"gen/{name}/bakefile.py", f"gen/{name}/main.py", "gen/junk")
+
+    with context(chdir=repo):
+        Root(sub_bakebooks=["gen/*"]).clean(exclude_patterns=[f"/gen/{name}"])
+
+    assert _files(repo) == {f"gen/{name}/bakefile.py", f"gen/{name}/main.py"}
 
 
 OWN_ALLOW_LIST = "*\n!*.py\n!.gitignore\n"

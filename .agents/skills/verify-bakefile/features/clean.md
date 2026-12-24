@@ -6,7 +6,7 @@
 
 - `clean` removes gitignored files and the `.venv` bake runs from, and keeps the default excludes.
 - `clean-all` removes the default excludes as well.
-- `clean-folders` checks that the default excludes stay at any depth of an ignored folder, except inside `.venv`, `node_modules` and `target`, which go whole, and that in a folder git ignores as a whole `bake clean` deletes nothing and says so. Driven by the **Clean** step of [monorepo.md](./monorepo.md), with the SubBakebooks' folders.
+- `clean-folders` checks that the default excludes stay at any depth of an ignored folder, except inside `.venv`, `node_modules` and `target`, which go whole, and that `bake clean` deletes nothing and says so when git ignores the project's own untracked bakefile or the whole folder. Driven by the **Clean** step of [monorepo.md](./monorepo.md), with the SubBakebooks' folders.
 
 ## How to get to it (user POV)
 

@@ -3,14 +3,14 @@ import shutil
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from bake import Bakebook, Context, command, console
-from bakelib.utils.clean_excludes import CleanExcludesHook, ExcludedFolder
+from bakelib.utils.clean_excludes import CleanExcludesHook
 
 RUNNING_FILES_ARE_LOCKED = sys.platform == "win32"
 # removed whole, so a file inside that matches a skip pattern goes too
@@ -97,17 +97,16 @@ def _split_around_skipped(rel_path: str, is_excluded: Callable[[str], bool]) -> 
     return parts if keeps_a_part else [rel_path]
 
 
-def _exclude_matcher(exclude_patterns: set[str]) -> Callable[[str], bool]:
+def _exclude_matcher(
+    exclude_patterns: set[str], excluded_folders: Collection[str]
+) -> Callable[[str], bool]:
     # pre-3.15-lazy
     import pathspec
     from pathspec.patterns.gitignore.basic import GitIgnoreBasicPattern
 
     # compared as paths: a folder's name can hold what gitignore syntax reads otherwise
-    folders = tuple(f"{_nfc(p)}/" for p in exclude_patterns if isinstance(p, ExcludedFolder))
-    spec = pathspec.PathSpec.from_lines(
-        GitIgnoreBasicPattern,
-        (_nfc(p) for p in exclude_patterns if not isinstance(p, ExcludedFolder)),
-    )
+    folders = tuple(f"{_nfc(folder)}/" for folder in excluded_folders)
+    spec = pathspec.PathSpec.from_lines(GitIgnoreBasicPattern, map(_nfc, exclude_patterns))
 
     def is_excluded(rel_path: str) -> bool:
         path = _nfc(rel_path)
@@ -121,8 +120,9 @@ def remove_git_clean_candidates(
     exclude_patterns: set[str],
     dry_run: bool,
     keep_running_venv: bool = False,
+    excluded_folders: Collection[str] = (),
 ) -> None:
-    is_excluded = _exclude_matcher(exclude_patterns)
+    is_excluded = _exclude_matcher(exclude_patterns, excluded_folders)
     running_venv = Path(sys.prefix).resolve()
     removes_running_venv: Path | None = None
 
@@ -197,6 +197,24 @@ def _exit_without_running_venv() -> None:
     os._exit(0)
 
 
+def _is_ignored_bakefile(ctx: Context, bakefile: Path) -> bool:
+    # git refuses a path that goes through a symlinked folder
+    path = bakefile.parent.resolve() / bakefile.name
+    return bool(
+        ctx.run(
+            [
+                *("git", "--literal-pathspecs", "ls-files"),
+                *("--others", "--ignored", "--exclude-standard", "--", str(path)),
+            ],
+            stream=False,
+            echo=False,
+            capture_output=True,
+            check=False,
+            dry_run=False,
+        ).stdout
+    )
+
+
 def _is_in_ignored_folder(ctx: Context) -> bool:
     # --no-index: a tracked file in the folder would hide that git ignores the rest
     return (
@@ -214,6 +232,13 @@ def _is_in_ignored_folder(ctx: Context) -> bool:
 
 
 def list_git_clean_candidates(ctx: Context) -> list[str]:
+    bakefile = ctx.obj.resolve_bakefile_path()
+    if bakefile is not None and _is_ignored_bakefile(ctx, bakefile):
+        console.echo(
+            f"[yellow]~[/yellow] Skipping clean: git ignores {bakefile.name}, "
+            "so it can ignore other source here too"
+        )
+        return []
     if _is_in_ignored_folder(ctx):
         console.echo(
             "[yellow]~[/yellow] Skipping clean: git ignores this whole folder, source included"
@@ -271,16 +296,17 @@ class CleanUtils(Bakebook, CleanExcludesHook):
     ):
         candidates = list_git_clean_candidates(self.ctx)
 
-        exclude_patterns: set[str] = set(exclude_patterns if exclude_patterns else [])
+        typed = set(exclude_patterns or [])
+        defaults = self._get_default_exclude_patterns() if default_excludes else set()
+        # an override may have taken a folder out of the default excludes
+        excluded_folders = self._get_excluded_folders() & defaults
 
-        if default_excludes:
-            exclude_patterns |= self._get_default_exclude_patterns()
-
-        console.err.print(f"Exclude patterns: {exclude_patterns}")
+        console.err.print(f"Exclude patterns: {typed | defaults}")
 
         remove_git_clean_candidates(
             candidates=candidates,
-            exclude_patterns=exclude_patterns,
+            exclude_patterns=typed | (defaults - excluded_folders),
+            excluded_folders=excluded_folders,
             dry_run=self.ctx.dry_run,
             keep_running_venv=keep_running_venv,
         )

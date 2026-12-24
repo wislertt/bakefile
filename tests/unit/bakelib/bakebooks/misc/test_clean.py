@@ -515,10 +515,14 @@ class TestListGitCleanCandidates:
         monkeypatch.setattr(clean, "list_git_clean_candidates", list_git_clean_candidates)
 
     def test_clean_lists_candidates_even_in_dry_run(self, mock_ctx: Context) -> None:
-        result = MagicMock(stdout="build/\0logs/\0logs/a.log\0", returncode=1)
+        results = [
+            MagicMock(stdout=""),
+            MagicMock(returncode=1),
+            MagicMock(stdout="build/\0logs/\0logs/a.log\0"),
+        ]
         with (
             mock_ctx,
-            patch.object(mock_ctx, "run", return_value=result) as run,
+            patch.object(mock_ctx, "run", side_effect=results) as run,
             patch.object(clean, "remove_git_clean_candidates") as remove,
         ):
             CleanUtils().clean(exclude_patterns=["*.log"])
@@ -534,11 +538,21 @@ class TestListGitCleanCandidates:
     def test_clean_in_an_ignored_folder_lists_nothing(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
-        with mock_ctx, patch.object(mock_ctx, "run", return_value=MagicMock(returncode=0)) as run:
+        result = MagicMock(stdout="", returncode=0)
+        with mock_ctx, patch.object(mock_ctx, "run", return_value=result):
+            assert list_git_clean_candidates(mock_ctx) == []
+
+        assert "git ignores this whole folder" in strip_ansi(capsys.readouterr().out)
+
+    def test_clean_with_an_ignored_bakefile_lists_nothing(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        result = MagicMock(stdout="bakefile.py\n")
+        with mock_ctx, patch.object(mock_ctx, "run", return_value=result) as run:
             assert list_git_clean_candidates(mock_ctx) == []
 
         run.assert_called_once()
-        assert "git ignores this whole folder" in strip_ansi(capsys.readouterr().out)
+        assert "git ignores bakefile.py" in strip_ansi(capsys.readouterr().out)
 
 
 class TestCleanUtils:
