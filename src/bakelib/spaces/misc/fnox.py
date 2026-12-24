@@ -350,8 +350,10 @@ class FnoxSpace(SecretUtils, BaseSpace):
         self._keep_seed_secrets(seeds, test)
         if missing:
             names = ", ".join(missing)
-            advice = "Run `bake setup-fnox` in a terminal to paste it."
-            _warn(self._skipped_rows(missing), f"{names}: skipped", SecretError(advice))
+            where = "again" if cache_utils.can_prompt() else "in a terminal"
+            advice = f"Run `bake setup-fnox` {where} to paste it."
+            self._echo_failed_rows(missing, "not set")
+            echo_details([advice])
             error = SecretError(f"Not set: {names}. {advice}")
             error.already_shown = True
             raise error
@@ -359,11 +361,9 @@ class FnoxSpace(SecretUtils, BaseSpace):
     def _seed_name_width(self) -> int:
         return max(map(len, self.fnox_seed_secrets))
 
-    def _skipped_rows(self, names: Iterable[str]) -> list[Text]:
-        width = self._seed_name_width()
-        return [
-            result_line(name, status="skipped", state="skipped", name_width=width) for name in names
-        ]
+    def _echo_failed_rows(self, names: Iterable[str], state: str) -> None:
+        for name in names:
+            echo_failure(name, state, name_width=self._seed_name_width())
 
     def _report_seed_secrets_dry_run(self) -> None:
         for name in self.fnox_seed_secrets:
@@ -397,7 +397,8 @@ class FnoxSpace(SecretUtils, BaseSpace):
             try:
                 cache.store_again()
             except SecretError as e:
-                raise _failed(key, "not stored again", e) from None
+                _failed(key, "not stored again", e)
+                raise
 
     def _find_seed_secret(self, name: str) -> _Candidate | None:
         if exported := exported_value(name):
@@ -436,8 +437,9 @@ class FnoxSpace(SecretUtils, BaseSpace):
         answers = {name: self._ask_for_seed_secret(name) for name in stored}
         pasted = {name: seed for name, seed in answers.items() if seed}
         if not pasted:
-            for row in self._skipped_rows(stored):
-                echo_line(row, stderr=True)
+            # a rejection does not say which of several seeds was refused
+            value = "rejected value" if len(seeds) == 1 else "old value"
+            self._echo_failed_rows(stored, f"not replaced, {value} still stored")
             refused = self._refused_seeds_error(seeds, rejection)
             echo_details(_details_after(refused, cause))
             echo_commands(refused.debug_commands)
@@ -476,39 +478,47 @@ class FnoxSpace(SecretUtils, BaseSpace):
         if "pasted" in sources:
             # the debug command reads the store, which does not hold a pasted seed
             again = "Run `bake setup-fnox` again to paste another one."
-            return SecretError(f"{told}\n{again}\n{FETCH_CHECKS}")
+            return SecretError(f"{told} {again}\n{FETCH_CHECKS}")
         if "stored" in sources and not cache_utils.can_prompt():
-            told += "\nRun `bake setup-fnox` in a terminal to paste a new one."
+            told += " Run `bake setup-fnox` in a terminal to paste a new one."
         return SecretError(told, how_to_see_why=error.how_to_see_why)
 
     def _keep_seed_secrets(self, seeds: Mapping[str, _Candidate], test: _SeedTest) -> None:
-        kept: list[_KeptSeed] = []
+        any_kept = False
         for name, seed in seeds.items():
             try:
-                kept.append(self._keep_seed_secret(name, seed, tested=test.error is None))
+                kept = self._keep_seed_secret(name, seed, tested=test.error is None)
             except SecretError as e:
-                self._echo_kept(kept, test)
-                raise _failed(name, "not saved", e) from None
-        self._echo_kept(kept, test)
+                if any_kept:
+                    self._echo_why_not_tested(test)
+                _failed(name, "not saved", e)
+                raise
+            self._echo_kept(kept, test)
+            any_kept = True
+        if any_kept:
+            self._echo_why_not_tested(test)
 
-    def _echo_kept(self, kept: list[_KeptSeed], test: _SeedTest) -> None:
+    def _echo_kept(self, kept: _KeptSeed, test: _SeedTest) -> None:
         width = self._seed_name_width()
         if not test.error:
-            for seed in kept:
-                row = result_line(seed.name, 0, test.seconds, note=seed.state, name_width=width)
-                echo_line(row, stderr=True)
+            row = result_line(kept.name, 0, test.seconds, note=kept.state, name_width=width)
+            echo_line(row, stderr=True)
             return
-        rows: list[Text] = []
-        for seed in kept:
-            row = result_line(
-                seed.name, 0, test.seconds, status="warned", state=seed.state, name_width=width
+        rows: list[Text] = [
+            result_line(
+                kept.name, 0, test.seconds, status="warned", state=kept.state, name_width=width
             )
-            rows.append(row)
-            if seed.advice:
-                rows.append(GutterLine(seed.advice, gutter=True))
-        if rows:
-            told = "; ".join(seed.told() for seed in kept)
-            _warn(rows, told, test.error.without_hint())
+        ]
+        if kept.advice:
+            rows.append(GutterLine(kept.advice, gutter=True))
+        why = "\n".join(error_details(test.error.without_hint()))
+        echo_warning(rows, annotation=f"{kept.told()}: {why}")
+
+    def _echo_why_not_tested(self, test: _SeedTest) -> None:
+        if test.error:
+            error = test.error.without_hint()
+            # the annotation of each seed already says why
+            echo_warning((), error_details(error), annotation="", commands=error.debug_commands)
 
     def _keep_seed_secret(self, name: str, seed: _Candidate, *, tested: bool) -> _KeptSeed:
         if not tested and seed.source == "exported":

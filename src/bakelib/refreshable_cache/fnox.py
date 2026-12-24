@@ -202,9 +202,9 @@ FNOX_NEXT_STEPS = {
     ),
 }
 FETCH_CHECKS = (
-    "Check that the credential is complete, that this machine is online and that the fnox config "
-    "file is correct. The provider may also use a login that is not listed in `fnox_seed_secrets`. "
-    "bake may run fnox with `--if-missing error`, which also fails an optional key with no value."
+    "Check that the credential is complete, this machine is online and the fnox config is "
+    "correct.\n"
+    "A login may be missing from `fnox_seed_secrets`, or an optional key may have no value."
 )
 FNOX_ADVICE = (
     "Run `fnox --version` in a terminal to see why, or reinstall fnox (`mise install --force fnox`)"

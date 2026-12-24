@@ -513,7 +513,7 @@ class TestFailedFetchMessage:
         assert sentence in lines[0]
         assert lines[0].endswith(f" ({code})")
         extra = [FNOX_NEXT_STEPS[code]] if code in FNOX_NEXT_STEPS else []
-        assert lines[1:-2] == [*extra, FETCH_CHECKS]
+        assert lines[1:-2] == [*extra, *FETCH_CHECKS.splitlines()]
         assert "fake-" not in str(lines)
 
     def test_no_config_file_is_told_without_the_folder_fnox_names(
@@ -642,8 +642,8 @@ class TestFailedFetchMessage:
         self, code: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         message = _failed_get(monkeypatch, _explained("fake-cause", code)).message
-        assert "the fnox config file is correct" in message
-        assert "`--if-missing error`, which also fails an optional key with no value" in message
+        assert "the fnox config is correct" in message
+        assert "an optional key may have no value" in message
 
     def test_a_providers_error_line_above_fnoxs_own_error_is_not_shown(
         self, monkeypatch: pytest.MonkeyPatch

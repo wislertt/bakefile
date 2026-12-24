@@ -75,7 +75,7 @@ Preconditions:
     ls "$HOME/.config" # empty: the dry run made no age key
     try 1 bake secret get API_KEY
     try 1 bake setup-fnox
-    FNOX_BWS_ACCESS_TOKEN="  " WANT="FNOX_BWS_ACCESS_TOKEN  skipped" try 1 bake setup-fnox
+    FNOX_BWS_ACCESS_TOKEN="  " WANT="FNOX_BWS_ACCESS_TOKEN  not set" try 1 bake setup-fnox
     ANSWER=$BAD_TOKEN try 1 bake setup-fnox
     try 0 bake secret list
     ANSWER=$TOKEN try 0 bake setup-fnox
