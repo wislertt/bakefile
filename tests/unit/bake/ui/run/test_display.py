@@ -23,6 +23,15 @@ def test_running_entry_shows_spinner_name_command_and_elapsed_time() -> None:
     assert line.endswith(" 2.1s")
 
 
+def test_the_spinner_is_blue() -> None:
+    d = display("simple")
+    d.apply(EntryStarted(0, at=0.0))
+
+    (line,) = d.frame(80, 24, 1.0)
+
+    assert (line.spans[0].start, line.spans[0].end, line.spans[0].style) == (0, 1, "blue")
+
+
 def test_running_entry_shows_last_output_line_in_place_of_its_command() -> None:
     d = display("simple")
     d.apply(EntryStarted(0, at=0.0))

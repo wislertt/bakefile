@@ -123,51 +123,70 @@ def _pad(name: str, name_width: int) -> str:
     return " " * max(0, name_width - len(name))
 
 
+def _mark(exit_code: int, status: RowStatus, marks: Marks) -> tuple[str, str]:
+    if exit_code:
+        return marks.fail, "red"
+    if status == "warned":
+        return marks.warn, "yellow"
+    if status == "skipped":
+        return marks.skip, "dim"
+    return marks.ok, "green"
+
+
 def result_line(
     name: str,
-    exit_code: int,
-    seconds: float,
+    exit_code: int = 0,
+    seconds: float | None = None,
     *,
     name_width: int = 0,
     name_style: str = "bold",
     status: RowStatus = "passed",
+    state: str = "",
+    state_width: int = 0,
+    note: str = "",
+    note_style: str | None = None,
+    indent: int = 0,
+    marks: Marks = MARKS,
+) -> Text:
+    mark, colour = _mark(exit_code, status, marks)
+    if exit_code and not state:
+        state, note = f"exit {exit_code}", ""
+    if note_style is None:
+        note_style = "yellow" if status == "warned" else "dim"
+    line = Text(" " * indent)
+    line.append(mark, style=colour)
+    line.append(" ")
+    _append_name(line, name, name_style)
+    gap = _pad(name, name_width) + "  "
+    for text, width, style in (
+        (state, state_width, colour),
+        (note, 0, note_style),
+        ("" if seconds is None else format_duration(seconds), 0, "dim"),
+    ):
+        if text:
+            line.append(gap)
+            line.append(text, style=style)
+            gap = _pad(text, width) + "  "
+    return line
+
+
+def start_line(
+    name: str,
+    command: str | None,
+    *,
+    name_width: int = 0,
     note: str = "",
     indent: int = 0,
     marks: Marks = MARKS,
 ) -> Text:
     line = Text(" " * indent)
-    if exit_code:
-        line.append(marks.fail, style="red")
-    elif status == "warned":
-        line.append(marks.warn, style="yellow")
-    elif status == "skipped":
-        line.append(marks.skip, style="dim")
-    else:
-        line.append(marks.ok, style="green")
-    line.append(" ")
-    _append_name(line, name, name_style)
-    line.append(_pad(name, name_width))
-    line.append("  ")
-    if exit_code:
-        line.append(f"exit {exit_code}", style="red")
-        line.append("  ")
-    elif note:
-        line.append(note, style="dim")
-        line.append("  ")
-    line.append(format_duration(seconds), style="dim")
-    return line
-
-
-def start_line(
-    name: str, command: str | None, *, name_width: int = 0, indent: int = 0, marks: Marks = MARKS
-) -> Text:
-    line = Text(" " * indent)
     line.append(marks.start, style="blue")
     line.append(" ")
     _append_name(line, name, "bold")
-    if command is not None:
+    detail = note if command is None else f"$ {command}"
+    if detail:
         line.append(_pad(name, name_width))
-        line.append(f"  $ {command}", style="dim")
+        line.append(f"  {detail}", style="dim")
     return line
 
 

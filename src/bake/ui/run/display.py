@@ -214,7 +214,7 @@ class BatchDisplay:
         name_width = min(self._name_width, avail)
         detail_width = avail - name_width - 2
         line = Text(" " * self.indent)
-        line.append(spinner[int(now * SPINNER_FPS) % len(spinner)], style="cyan")
+        line.append(spinner[int(now * SPINNER_FPS) % len(spinner)], style="blue")
         line.append(" ")
         name = self._fit(Text(state.entry.name, style="bold"), name_width)
         line.append_text(name)
