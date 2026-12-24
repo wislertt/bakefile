@@ -10,6 +10,7 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from bake.cli.common.context import context
+from bake.steps.machine_lock import machine_locks_dir
 from bake.ui import console
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
@@ -18,6 +19,7 @@ from bakelib import FnoxSpace
 from bakelib.refreshable_cache import MemoryCache, SecretError
 from bakelib.refreshable_cache.fnox import FnoxCache, _age_pubkey, check_fnox_runs
 from bakelib.spaces.misc.fnox import SEED_SECRETS_STEP
+from tests.utils.bake_group import invoke_in_bake
 from tests.utils.fake_fnox import INVALID_CLIENT, LOST_KEY, UNREACHABLE, FakeFnox
 from tests.utils.setup_fnox import run_setup_fnox
 
@@ -1104,3 +1106,197 @@ def test_a_seed_test_whose_error_has_no_text_shows_the_errors_type(
         f"{MARKS.warn} {SEED}  kept, not tested  TIME",
         f"  {MARKS.gutter} SecretError",
     ]
+
+
+@pytest.fixture
+def memory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _store(tmp_path, **{SEED: OLD, "API_KEY": "fake-saved"})
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(home / ".cache"))
+    monkeypatch.setattr("bake.steps.machine_lock.machine_locks_dir", machine_locks_dir)
+    monkeypatch.setenv("BAKE_SECRET_CACHE_MODE", "memory")
+
+
+def _files(folder: Path) -> dict[str, tuple[int, bytes] | None]:
+    return {
+        str(path.relative_to(folder)): (path.stat().st_mtime_ns, path.read_bytes())
+        if path.is_file()
+        else None
+        for path in folder.rglob("*")
+    }
+
+
+@pytest.mark.usefixtures("memory")
+@pytest.mark.parametrize("dry_run", [False, True], ids=["real", "dry-run"])
+@pytest.mark.parametrize("variable", [SEED, FALLBACK])
+@pytest.mark.parametrize(
+    "args",
+    [["secret", "get", "API_KEY"], ["secret", "refresh", "API_KEY"], ["setup-fnox"]],
+    ids=" ".join,
+)
+def test_memory_mode_works_from_an_exported_seed_and_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    fnox: FakeFnox,
+    terminal: Terminal,
+    tmp_path: Path,
+    args: list[str],
+    variable: str,
+    dry_run: bool,
+) -> None:
+    monkeypatch.setenv(variable, GOOD)
+    MemoryCache._storage.clear()
+    fnox.calls.clear()
+    fnox.envs.clear()
+    before = _files(tmp_path)
+
+    with context(chdir=tmp_path, dry_run=dry_run) as ctx:
+        book = Book(fnox_age_key_file=tmp_path / "home" / "keys" / "age.txt")
+        result = invoke_in_bake(book, args, obj=ctx.obj)
+
+    assert result.exit_code == 0, _text(result)
+    assert _files(tmp_path) == before
+    assert terminal.asked == []
+    assert all(argv[2:] == ["get", "API_KEY"] for argv in fnox.calls)
+    assert [env[SEED] for env in _tested(fnox)] == ([] if dry_run else [GOOD])
+    assert GOOD not in result.output
+    assert OLD not in result.output
+    if args == ["secret", "get", "API_KEY"] and not dry_run:
+        assert result.stdout == "fake-api\n"
+
+
+@pytest.mark.usefixtures("memory")
+@pytest.mark.parametrize("seed", [GOOD, None], ids=["exported", "missing"])
+def test_setup_dev_in_memory_mode_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    fnox: FakeFnox,
+    terminal: Terminal,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    seed: str | None,
+) -> None:
+    if seed:
+        monkeypatch.setenv(FALLBACK, seed)
+    MemoryCache._storage.clear()
+    fnox.calls.clear()
+    before = _files(tmp_path)
+
+    with context(chdir=tmp_path):
+        Book(fnox_age_key_file=tmp_path / "home" / "keys" / "age.txt").setup_dev(
+            no_tiers=True, include=["fnox-age-key", SEED_SECRETS_STEP]
+        )
+
+    assert _files(tmp_path) == before
+    assert fnox.calls == []
+    assert terminal.asked == []
+    expected = "ready" if seed else f"not ready: export {SEED}"
+    assert expected in strip_ansi(capsys.readouterr().err)
+
+
+@pytest.mark.usefixtures("memory")
+@pytest.mark.parametrize("dry_run", [False, True], ids=["real", "dry-run"])
+def test_setup_fnox_in_memory_mode_names_each_seed_to_export(
+    monkeypatch: pytest.MonkeyPatch,
+    fnox: FakeFnox,
+    terminal: Terminal,
+    tmp_path: Path,
+    dry_run: bool,
+) -> None:
+    monkeypatch.setenv(SEED, GOOD)
+    fnox.calls.clear()
+    before = _files(tmp_path)
+
+    result = _setup_fnox(tmp_path, TwoSeeds, dry_run=dry_run)
+
+    assert result.exit_code == 1
+    assert f"{MARKS.fail} {OTHER} not set" in _text(result)
+    assert f"Export {OTHER}" in _text(result)
+    assert f"{SEED} not set" not in _text(result)
+    assert terminal.asked == []
+    assert fnox.calls == []
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.usefixtures("memory")
+def test_a_python_caller_gets_the_seeds_to_export_in_memory_mode(tmp_path: Path) -> None:
+    with context(chdir=tmp_path), pytest.raises(SecretError, match=f"Export {SEED}"):
+        Book().setup_fnox()
+
+
+@pytest.mark.usefixtures("memory")
+def test_a_rejected_seed_in_memory_mode_exits_1_without_a_question(
+    monkeypatch: pytest.MonkeyPatch, terminal: Terminal, tmp_path: Path
+) -> None:
+    monkeypatch.setenv(SEED, "fake-bad")
+    before = _files(tmp_path)
+
+    result = _setup_fnox(tmp_path)
+
+    assert result.exit_code == 1
+    assert f"{SEED} rejected" in _text(result)
+    assert terminal.asked == []
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.usefixtures("memory")
+def test_a_seed_that_cannot_be_tested_in_memory_mode_is_a_warning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv(SEED, GOOD)
+    before = _files(tmp_path)
+
+    result = _setup_fnox(tmp_path, NothingToFetch)
+
+    assert result.exit_code == 0
+    assert f"{SEED} not tested" in _text(result)
+    assert "`fnox_secrets` is empty" in _text(result)
+    assert "saved" not in _text(result)
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.usefixtures("memory")
+@pytest.mark.parametrize("dry_run", [False, True], ids=["real", "dry-run"])
+def test_setup_fnox_in_memory_mode_passes_without_seeds(tmp_path: Path, dry_run: bool) -> None:
+    class NoSeeds(Book):
+        fnox_seed_secrets: ClassVar[Mapping[str, str]] = {}
+
+    before = _files(tmp_path)
+
+    assert _setup_fnox(tmp_path, NoSeeds, dry_run=dry_run).exit_code == 0
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize("mode", ["persistent", "memory"])
+def test_check_setup_dev_needs_the_age_key_only_to_save(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str
+) -> None:
+    monkeypatch.setenv("BAKE_SECRET_CACHE_MODE", mode)
+    monkeypatch.setattr("bakelib.spaces.base.BaseSpace.check_setup_dev", lambda *_a: None)
+    book = Book(fnox_age_key_file=tmp_path / "missing.txt")
+
+    result = CliRunner().invoke(book._app, ["check-setup-dev"])
+
+    assert result.exit_code == (0 if mode == "memory" else 1)
+    assert ("age key not found" in _text(result)) == (mode == "persistent")
+
+
+@pytest.mark.parametrize("mode", ["persistent", "memory"])
+def test_a_readable_saved_value_is_taken_only_in_persistent_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str
+) -> None:
+    _store(tmp_path, **{SEED: OLD, "API_KEY": "fake-saved"})
+    MemoryCache._storage.clear()
+    monkeypatch.setenv("BAKE_SECRET_CACHE_MODE", mode)
+    monkeypatch.setenv(SEED, GOOD)
+
+    with context(chdir=tmp_path):
+        book = Book(fnox_age_key_file=tmp_path / "age.txt")
+        value = book.get_secret("API_KEY")
+        monkeypatch.delenv(SEED)
+        seeds = book.get_seed_secrets()
+
+    assert value == ("fake-saved" if mode == "persistent" else "fake-api")
+    assert seeds == ({SEED: OLD} if mode == "persistent" else {})

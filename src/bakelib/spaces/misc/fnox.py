@@ -177,7 +177,9 @@ class FnoxSpace(SecretUtils, BaseSpace):
 
     def _build_registry(self) -> RefreshableCacheRegistry[str | None]:
         return RefreshableCacheRegistry(
-            namespace=self.get_secret_namespace(), backends=[MemoryCache, self._fnox_cache_cls()]
+            namespace=self.get_secret_namespace(),
+            backends=[MemoryCache, self._fnox_cache_cls()],
+            cache_mode=self.bake_secret_cache_mode,
         )
 
     def _fnox_cache_cls(self) -> type[FnoxCache[str | None]]:
@@ -264,7 +266,8 @@ class FnoxSpace(SecretUtils, BaseSpace):
                     "fnox-age-key": SetupDevStep(
                         self._ensure_age_key,
                         at="project",
-                        machine_lock=FNOX_MACHINE_LOCK,
+                        # the lock is a file under the home folder
+                        machine_lock=FNOX_MACHINE_LOCK if self._saves_secrets() else None,
                         help="Create the age key fnox decrypts with",
                     ),
                     SEED_SECRETS_STEP: SetupDevStep(
@@ -289,7 +292,8 @@ class FnoxSpace(SecretUtils, BaseSpace):
         ] = 0,
     ) -> None:
         super().check_setup_dev(fast)
-        self._assert_age_key()
+        if self._saves_secrets():
+            self._assert_age_key()
 
     @command(help="Create the age key, test each seed secret, ask for a missing or rejected one")
     def setup_fnox(self) -> None:
@@ -300,6 +304,8 @@ class FnoxSpace(SecretUtils, BaseSpace):
             (run.action if isinstance(run, OptIn) else run)()
 
     def _ensure_age_key(self) -> None:
+        if not self._saves_secrets():
+            return
         key_file = self._age_key_file()
         if has_age_key(key_file):
             _echo_age_key(key_file)
@@ -334,6 +340,9 @@ class FnoxSpace(SecretUtils, BaseSpace):
     def _ensure_seed_secrets(self) -> None:
         # callers run _ensure_age_key() first — the store's provider needs it
         check_fnox_runs()
+        if not self._saves_secrets():
+            self._check_exported_seeds()
+            return
         if self.ctx.dry_run:
             self._report_seed_secrets_dry_run()
             return
@@ -358,6 +367,33 @@ class FnoxSpace(SecretUtils, BaseSpace):
             error.already_shown = True
             raise error
 
+    def _check_exported_seeds(self) -> None:
+        if missing := self._seeds_to_export():
+            advice = f"Export {', '.join(missing)}."
+            self._echo_failed_rows(missing, "not set")
+            echo_details([advice])
+            error = SecretError(f"Not set: {', '.join(missing)}. {advice}")
+            error.already_shown = True
+            raise error
+        if not self.fnox_seed_secrets:
+            return
+        if self.ctx.dry_run:
+            for name in self.fnox_seed_secrets:
+                self._echo_would(name, "test it from the environment")
+            return
+        exported = {
+            name: _Candidate(value, "exported")
+            for name, value in self._read_seeds().items()
+            if value
+        }
+        seeds, test = self._test_seed_secrets(exported)
+        for name in seeds:
+            self._echo_kept(_KeptSeed(name, "not tested" if test.error else "tested"), test)
+        self._echo_why_not_tested(test)
+
+    def _seeds_to_export(self) -> list[str]:
+        return [name for name in self.fnox_seed_secrets if not seed_secret_in_env(name)]
+
     def _seed_name_width(self) -> int:
         return max(map(len, self.fnox_seed_secrets))
 
@@ -373,9 +409,12 @@ class FnoxSpace(SecretUtils, BaseSpace):
                 action = "test it from the store"
             else:
                 action = "ask for it"
-            note = f"would {action} (dry run)"
-            row = start_line(name, None, name_width=self._seed_name_width(), note=note)
-            echo_line(row, stderr=True)
+            self._echo_would(name, action)
+
+    def _echo_would(self, name: str, action: str) -> None:
+        note = f"would {action} (dry run)"
+        row = start_line(name, None, name_width=self._seed_name_width(), note=note)
+        echo_line(row, stderr=True)
 
     def _store_entries_again(self) -> None:
         # an entry saved without `--env false` is handed out by `fnox exec`
@@ -541,6 +580,9 @@ class FnoxSpace(SecretUtils, BaseSpace):
         return _KeptSeed(name, f"tested, {verb}" if tested else f"{verb}, not tested")
 
     def _why_seeds_unreadable(self) -> str | None:
+        if not self._saves_secrets():
+            missing = self._seeds_to_export()
+            return f"export {', '.join(missing)}" if missing else None
         causes = self._unreadable_store_causes(self._keys_a_fetch_needs())
         if not causes:
             return None
