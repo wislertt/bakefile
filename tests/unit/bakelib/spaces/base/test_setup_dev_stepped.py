@@ -464,7 +464,7 @@ def test_setup_dev_syncs_managed_content_before_the_platform_and_tools_steps(
 
     err = strip_ansi(capsys.readouterr().err)
     assert (
-        err.index("would write oxfmt.config.ts")
+        err.index("oxfmt.config.ts   would write")
         < err.index("brew update")
         < err.index("mise install")
         < err.index("git ls-files --others")

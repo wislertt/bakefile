@@ -2,8 +2,11 @@ import hashlib
 import re
 import subprocess
 from collections.abc import Callable, Iterable
+from contextlib import nullcontext
 from dataclasses import dataclass
 
+from bake.ui.run.step import current_step
+from bake.ui.run.waiting import waiting
 from bakelib.managed_content import ManagedContentError
 
 from .fetch import Fetch
@@ -154,8 +157,9 @@ def stack_section(
         return _not_fetched(paths)
     # adding a template or repairing a hand edit keeps the other templates at their commit
     commit = _COMMIT.search(managed) if fetch is Fetch.WHEN_NEEDED else None
-    sha = commit["sha"] if commit else upstream.latest_sha()
-    return _fetch_section(sha, paths, upstream, kept=commit is not None)
+    with waiting("github/gitignore") if current_step() is None else nullcontext():
+        sha = commit["sha"] if commit else upstream.latest_sha()
+        return _fetch_section(sha, paths, upstream, kept=commit is not None)
 
 
 def render_lines(lines: Iterable[str]) -> str:
