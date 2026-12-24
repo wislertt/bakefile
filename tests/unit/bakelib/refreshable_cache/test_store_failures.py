@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 
 import keyring
 import pytest
@@ -264,7 +265,8 @@ def test_set_del_and_refresh_without_a_keyring_show_one_error(args: list[str]) -
     assert "KeyringCache: No recommended backend was available." in output
     assert f"Secret 'K' {args[0]}" not in output
     assert "saved in" not in output
-    assert "deleted." not in output
+    assert "deleted from" not in output
+    assert not re.search(r"\d deleted", output)
     assert result.stdout == ""
     assert FAKE_VALUE not in output
 

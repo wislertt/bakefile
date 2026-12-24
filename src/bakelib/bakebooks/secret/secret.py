@@ -1,7 +1,8 @@
 import sys
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from itertools import takewhile
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import typer
 from pydantic import PrivateAttr
@@ -11,8 +12,9 @@ from typing_extensions import TypedDict
 from bake import Bakebook, GroupKwargs, command, console
 from bake._typer_compat import Abort, ClickContext, Exit, UsageError
 from bake.cli.common.context import BakeCommand
-from bake.ui.look import GutterLine, RowStatus, result_line
+from bake.ui.look import GutterLine, RowStatus, result_line, start_line
 from bake.utils.exceptions import BakebookError
+from bake.utils.settings import bake_settings
 from bakelib.refreshable_cache import (
     FetchDeclinedError,
     FetchFn,
@@ -29,6 +31,15 @@ from bakelib.refreshable_cache.registry import KeysFailedError
 
 SECRET_GROUP = "secret"
 REMOVED_REGISTRY_ATTRIBUTE = "_cache_registry_cls"
+
+_Deletion = Literal["not deleted", "deleted", "may have been deleted", "would delete", "not stored"]
+_DELETION_COUNTS: dict[_Deletion, str] = {
+    "not deleted": "{} not deleted",
+    "deleted": "{} deleted",
+    "may have been deleted": "{} may have been deleted",
+    "would delete": "would delete {}",
+    "not stored": "{} not stored",
+}
 
 
 def removed_type_parameter_error(cls: type) -> BakebookError:
@@ -381,54 +392,108 @@ class SecretUtils(Bakebook):
 
         self._require_tracked_key(key)
         cache = self.vault().get_cache(key)
-        before = cache.status()
-        absent = not before.stored and not before.unreadable_causes
-        nothing = f"Nothing to delete: {cache.store_name()} holds no {key}."
+        deletion = self._deletion(key, cache.status())
         cache.check_usable("delete")
         if self.ctx.dry_run:
-            if absent:
-                _echo_line(nothing)
+            if deletion == "not stored":
+                _echo_line(f"Nothing to delete: {cache.store_name()} holds no {key}.")
             else:
                 self._echo_would("delete", [key], "from")
             return
-        # also when absent, since an empty entry of an older bake reads as absent
+        # also when not stored, since an empty entry of an older bake reads as absent
         cache.delete()
-        if absent:
-            console.info(nothing, **console.VERBATIM)
-        else:
-            console.success(f"Secret '{key}' deleted.")
+        self._echo_deletions({key: deletion}, {}, stderr=True)
 
     def _delete_all(self) -> None:
         vault = self.vault()
-        if self.ctx.dry_run:
-            vault.check_delete_all()
+        dry_run = self.ctx.dry_run
+        keys = sorted(vault.list_cache_keys())
+        if not keys:
+            console.echo("No tracked secrets.", stderr=not dry_run)
+            return
+        before = {key: vault.get_cache(key).status() for key in keys}
+        reasons: dict[str, str] = {}
+        try:
+            if dry_run:
+                vault.check_delete_all()
+            else:
+                vault.delete_all()
+        except KeysFailedError as e:
+            reasons = {
+                key: error.format_message().removeprefix(f"Could not delete '{key}'. ")
+                for key, error in e.failures.items()
+            }
+        if dry_run and not reasons:
             _echo_line(f"Would delete every tracked secret (namespace: {vault.namespace}):")
             self._echo_would("delete", vault.list_cache_keys(), "from")
             return
-        seeds = {key: vault.get_cache(key).status() for key in self._seed_keys()}
-        try:
-            vault.delete_all()
-        except KeysFailedError as e:
-            self._warn_deleted_seeds({k: s for k, s in seeds.items() if k not in e.failures})
-            raise
-        console.success(
-            f"All tracked secrets deleted (namespace: {vault.namespace}). "
-            "Only the copies on this machine are gone, no remote was changed.",
-            **console.VERBATIM,
-        )
-        self._warn_deleted_seeds(seeds)
+        deletions: dict[str, _Deletion] = {
+            key: "not deleted" if key in reasons else self._deletion(key, before[key])
+            for key in keys
+        }
+        self._echo_deletions(deletions, reasons, stderr=True)
+        total = result_line("del", 1, state="failed") if reasons else result_line("del")
+        counts = Counter(deletions.values())
+        said = ", ".join(t.format(counts[d]) for d, t in _DELETION_COUNTS.items() if counts[d])
+        total.append(f"  {said} (namespace: {vault.namespace})")
+        _echo_line(total, stderr=True)
+        _echo_details(["No remote was changed."])
+        if reasons:
+            raise Exit(1)
 
-    def _warn_deleted_seeds(self, seeds: dict[str, EntryStatus]) -> None:
-        deleted = [key for key, before in seeds.items() if before.stored]
-        unknown = [
-            key for key, before in seeds.items() if not before.stored and before.unreadable_causes
+    def _deletion(self, key: str, before: EntryStatus) -> _Deletion:
+        if not before.stored and not before.unreadable_causes:
+            return "not stored"
+        if self.ctx.dry_run:
+            return "would delete"
+        if not before.stored and key in self._seed_keys():
+            return "may have been deleted"
+        return "deleted"
+
+    def _echo_deletions(
+        self, deletions: Mapping[str, _Deletion], reasons: Mapping[str, str], *, stderr: bool
+    ) -> None:
+        last_failed = {reason: key for key in deletions if (reason := reasons.get(key))}
+        seed_keys = self._seed_keys()
+        lost_seeds = [
+            key
+            for key, deletion in deletions.items()
+            if key in seed_keys and deletion in ("deleted", "may have been deleted")
         ]
-        for what, keys in (("deleted", deleted), ("that may have been deleted", unknown)):
-            if keys:
-                console.warning(
-                    f"Seed secrets {what}: {', '.join(keys)}. "
-                    "Run `bake setup-fnox` to store them again."
-                )
+        advice = f"Run `bake setup-fnox` to store {'them' if len(lost_seeds) > 1 else 'it'} again."
+        annotate = bake_settings.github_actions_workflow_commands()
+        name_width = max(map(len, deletions))
+        for key, deletion in deletions.items():
+            lost = key in lost_seeds
+            # GitHub's annotation says the same as these rows
+            if not (lost and annotate):
+                line = self._deletion_line(key, deletion, lost=lost, name_width=name_width)
+                _echo_line(line, stderr=stderr)
+            _echo_details(reason for reason, last in last_failed.items() if last == key)
+            if not lost or key != lost_seeds[-1]:
+                continue
+            if annotate:
+                said = [f"{k} {self._deletion_note(k, deletions[k])}." for k in lost_seeds]
+                console.warning(" ".join([*said, advice]), **console.VERBATIM)
+            else:
+                _echo_details([advice])
+
+    def _deletion_line(self, key: str, deletion: _Deletion, *, lost: bool, name_width: int) -> Text:
+        if deletion == "not deleted":
+            return result_line(key, 1, state=deletion, name_width=name_width)
+        note = self._deletion_note(key, deletion)
+        if deletion == "would delete":
+            return start_line(key, None, note=note, name_width=name_width)
+        status: RowStatus = "skipped" if deletion == "not stored" else "passed"
+        if lost:
+            status = "warned"
+        return result_line(key, status=status, note=note, name_width=name_width)
+
+    def _deletion_note(self, key: str, deletion: _Deletion) -> str:
+        store = self.vault().get_cache(key).store_name()
+        if deletion == "not stored":
+            return f"not stored in {store}"
+        return f"{deletion} from {store} on this machine"
 
     def _seed_keys(self) -> list[str]:
         return [fn.key for fn in self.get_secret_fetch_fns() if isinstance(fn, SeedSecretFetchFn)]

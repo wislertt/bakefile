@@ -12,6 +12,7 @@ from typer.testing import CliRunner, Result
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
+from bake.utils.settings import bake_settings
 from bakelib import FnoxSpace
 from bakelib.refreshable_cache import (
     FetchFn,
@@ -239,7 +240,10 @@ def test_no_debug_line_holds_a_value(
 
 
 @pytest.mark.usefixtures("fnox")
-def test_del_all_names_each_stored_seed_it_deleted(space: Demo) -> None:
+def test_del_all_names_each_stored_seed_it_deleted(
+    monkeypatch: pytest.MonkeyPatch, space: Demo
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", False)
     for key in (SEED, "TYPED"):
         assert _invoke(space, "secret", "set", key, stdin="fake-one").exit_code == 0
 
@@ -247,10 +251,10 @@ def test_del_all_names_each_stored_seed_it_deleted(space: Demo) -> None:
 
     output = " ".join(strip_ansi(result.output).split())
     assert result.exit_code == 0, output
-    assert f"Seed secrets deleted: {SEED}." in output
+    assert f"{MARKS.warn} {SEED} deleted from fnox.local.toml on this machine" in output
     assert "`bake setup-fnox`" in output
     assert not space.vault().has_value(SEED)
-    assert "Seed secrets" not in _invoke(space, "secret", "del", "--all").output
+    assert "setup-fnox" not in _invoke(space, "secret", "del", "--all").output
 
 
 @pytest.mark.usefixtures("fnox")
@@ -272,22 +276,24 @@ def test_ctrl_c_during_del_all_claims_no_deleted_seed(
 
 
 def test_del_all_does_not_claim_a_seed_it_could_not_read_was_stored(
-    fnox: FakeFnox, space: Demo
+    monkeypatch: pytest.MonkeyPatch, fnox: FakeFnox, space: Demo
 ) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", False)
     fnox.fails["get"] = LOST_KEY[0]
 
     result = _invoke(space, "secret", "del", "--all")
 
     output = " ".join(strip_ansi(result.output).split())
     assert result.exit_code == 0, output
-    assert f"Seed secrets that may have been deleted: {SEED}." in output
-    assert "Seed secrets deleted" not in output
+    assert f"{MARKS.warn} {SEED} may have been deleted from fnox.local.toml" in output
+    assert f"{SEED} deleted" not in output
 
 
 def test_del_all_that_failed_for_one_key_names_the_seed_it_deleted(
     monkeypatch: pytest.MonkeyPatch, fnox: FakeFnox, space: Demo
 ) -> None:
     _ = fnox
+    monkeypatch.setattr(bake_settings, "github_actions", False)
     assert _invoke(space, "secret", "set", SEED, stdin="fake-one").exit_code == 0
     typed = space.vault().get_cache("TYPED")
 
@@ -299,8 +305,9 @@ def test_del_all_that_failed_for_one_key_names_the_seed_it_deleted(
 
     output = " ".join(strip_ansi(result.output).split())
     assert result.exit_code == 1
-    assert f"Seed secrets deleted: {SEED}." in output
-    assert "All tracked secrets deleted" not in output
+    assert f"{MARKS.warn} {SEED} deleted from fnox.local.toml on this machine" in output
+    assert f"{MARKS.fail} TYPED not deleted │ refused" in output
+    assert f"{MARKS.fail} del failed 1 not deleted, 1 deleted, 2 not stored" in output
 
 
 @pytest.mark.parametrize(
@@ -329,5 +336,5 @@ def test_del_does_not_say_a_key_it_could_not_read_was_missing(fnox: FakeFnox, sp
     result = _invoke(space, "secret", "del", "TYPED")
 
     assert result.exit_code == 0, result.output
-    assert "Secret 'TYPED' deleted." in strip_ansi(result.output)
-    assert "Nothing to delete" not in result.output
+    said = f"{MARKS.ok} TYPED  deleted from fnox.local.toml on this machine"
+    assert said in strip_ansi(result.stderr).splitlines()
