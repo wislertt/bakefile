@@ -29,7 +29,8 @@ Each helper prints one line with a mark, in the same look as a [batch](/bakelib/
 
 ```text
 ✓ Lint passed                 success
-Using Python 3.15             info
+● Using Python 3.15           info
+- Nothing to run              skip
 NOTE Using Python 3.15        info(label="NOTE")
 ! lockfile is stale           warning
 ✗ Command failed              error
@@ -40,7 +41,7 @@ DEPLOY Deployed v1.2          prefix(label="DEPLOY")
 When to use which mark, colour or weight is in [Output Style](/usage/output-style). Helpers:
 
 - `console.echo(msg)` prints to stdout (your task's normal output).
-- `console.success`, `info`, `warning`, `error(msg)` print to stderr: `✓` green, the message alone in blue (or `LABEL msg` with `label=`), `!` yellow, `✗` red. In GitHub Actions, `warning` and `error` become `::warning::` / `::error::` annotations.
+- `console.success`, `info`, `skip`, `warning`, `error(msg)` print to stderr: `✓` green, `●` blue (or `LABEL msg` with `label=`, in place of the mark), `-` dim, `!` yellow with its message, `✗` red. In GitHub Actions, `warning` and `error` become `::warning::` / `::error::` annotations.
 - `with console.step(name):` opens a named, timed block of work and ends it with a result line; see [Steps](/concepts/context#steps).
 - `console.prefix(msg, label=..., emoji_code=..., label_style=...)` prints a line with your own label, label style and emoji.
 - `console.cmd(cmd_str)` prints a command as `❯ <cmd>`, which is what [`ctx.run`](/concepts/context) prints before a command's output. The arrow accepts `arrow_style=` (default green, e.g. `arrow_style="bold red"` for failed commands). The command text always stays plain.
