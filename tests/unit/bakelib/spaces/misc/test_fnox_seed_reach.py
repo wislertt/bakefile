@@ -288,7 +288,7 @@ def test_refresh_of_a_stored_seed_keeps_it_and_exits_1(
 
     monkeypatch.delenv(SEED, raising=False)
     assert result.exit_code == 1
-    assert f"'{SEED}' refreshed" not in result.stderr
+    assert f"{MARKS.fail} {SEED}  not refreshed" in result.stderr
     assert "bake setup-fnox" in result.stderr
     assert Book().get_seed_secrets() == {SEED: "fake-stored"}
 
@@ -301,7 +301,8 @@ def test_a_bare_refresh_goes_on_past_a_seed() -> None:
     result = _bake("refresh")
 
     assert result.exit_code == 0, result.output
-    assert "Refreshed: API_KEY, DB_KEY." in result.stderr
+    assert f"{MARKS.warn} {SEED}  nothing was fetched" in result.stderr
+    assert f"{MARKS.ok} refresh  2 refreshed, 1 kept" in result.stderr
     assert "bake setup-fnox" in result.stderr
     assert _bake("get", "API_KEY").stdout.strip() == "fake-api"
     assert Book().get_seed_secrets() == {SEED: "fake-seed"}

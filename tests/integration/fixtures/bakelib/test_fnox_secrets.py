@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from tests.utils.startup_trace import installed_command
 
 KEY = "DEMO_TOKEN"
@@ -1270,7 +1271,7 @@ def test_the_command_to_see_why_runs_as_told(bws_project: FnoxProject) -> None:
     _assert_fetches_without_showing(bws_project, command)
 
 
-def test_a_failed_refresh_shows_the_command_of_each_key_below_the_panel(
+def test_a_failed_refresh_shows_the_command_of_each_key_after_the_total(
     bws_project: FnoxProject,
 ) -> None:
     other = "OTHER_TOKEN"
@@ -1279,16 +1280,17 @@ def test_a_failed_refresh_shows_the_command_of_each_key_below_the_panel(
     with (bws_project.folder / "fnox.toml").open("a") as config:
         config.write(f'{other} = {{ provider = "bws", value = "{other}" }}\n')
     bws_project.bake_ok("secret", "set", BWS_SEED, stdin=GOOD_SEED)
-    panel_at_80 = {"NO_COLOR": "", "FORCE_COLOR": "1", "COLUMNS": "80"}
+    coloured_at_80 = {"NO_COLOR": "", "FORCE_COLOR": "1", "COLUMNS": "80"}
 
-    failed = bws_project.bake("secret", "refresh", BWS_FAILS_WITH="any words", **panel_at_80)
+    failed = bws_project.bake("secret", "refresh", BWS_FAILS_WITH="any words", **coloured_at_80)
 
     _error(failed)
-    *panel, first, second = strip_ansi(failed.stderr).splitlines()
+    *rows, total, blank, intro, first, second = strip_ansi(failed.stderr).splitlines()
     read = f'{BWS_SEED}="$(bake secret get {BWS_SEED})"'
     assert [first, second] == [f"{read} fnox get {key} >/dev/null" for key in (KEY, other)]
-    assert panel[-1].startswith("╰")
-    assert BWS_SEED + "=" not in "".join(panel)
+    assert (blank, intro) == ("", "To see why, run:")
+    assert total.startswith(f"{MARKS.fail} refresh  failed  1 kept, 2 failed")
+    assert BWS_SEED + "=" not in "".join(rows)
 
 
 def test_the_command_to_see_why_a_stored_seed_failed_passes_that_seed(

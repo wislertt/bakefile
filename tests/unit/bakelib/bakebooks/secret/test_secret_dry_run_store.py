@@ -1,4 +1,5 @@
 import errno
+import re
 import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -82,7 +83,9 @@ def _run(book: SecretUtils, *args: str, dry_run: bool) -> tuple[int, str, str]:
     MemoryCache._storage.clear()
     obj = context(dry_run=dry_run).obj
     result = CliRunner().invoke(book._app, ["secret", *args], input="fake-new", obj=obj)
-    return result.exit_code, result.stdout, strip_ansi(result.stderr)
+    # the dry run and the real run may round their time differently
+    stderr = re.sub(r"  \d+\.\ds$", "  TIME", strip_ansi(result.stderr), flags=re.MULTILINE)
+    return result.exit_code, result.stdout, stderr
 
 
 @pytest.mark.parametrize("args", COMMANDS, ids=" ".join)
