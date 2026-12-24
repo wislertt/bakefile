@@ -14,14 +14,17 @@ from bake.ui import console
 from bake.ui.look import GutterLine, result_line, start_line
 from bake.ui.run.waiting import waiting
 from bake.utils.exceptions import BakebookError
-from bake.utils.settings import bake_settings
 from bakelib._settings_sources import ExcludeFieldSource
 from bakelib.bakebooks.secret import SecretUtils
-from bakelib.bakebooks.secret.secret import (
-    _echo_details,
-    _echo_line,
-    removed_type_parameter_error,
+from bakelib.bakebooks.secret._output import (
+    echo_commands,
+    echo_details,
+    echo_failure,
+    echo_line,
+    echo_warning,
+    error_details,
 )
+from bakelib.bakebooks.secret.secret import removed_type_parameter_error
 from bakelib.refreshable_cache import utils as cache_utils
 from bakelib.refreshable_cache.cache import EntryStatus, MemoryCache
 from bakelib.refreshable_cache.fnox import (
@@ -87,35 +90,27 @@ def _cause(error: SecretError) -> str:
     return error.message.splitlines()[0]
 
 
-def _echo_error(error: SecretError, *, leave_out: str = "") -> None:
-    lines = [line for line in error.message.splitlines() if line != leave_out]
-    _echo_details(line for line in lines if line not in error.debug_commands)
-    for line in error.debug_commands:
-        _echo_line(line, stderr=True)
+def _warn(rows: Iterable[Text], told: str, error: SecretError) -> None:
+    details = error_details(error)
+    annotation = f"{told}: " + "\n".join(details)
+    echo_warning(rows, details, annotation=annotation, commands=error.debug_commands)
 
 
-def _echo_warning(rows: Iterable[Text], told: str, error: SecretError) -> None:
-    if bake_settings.github_actions_workflow_commands():
-        cause = _cause(error)
-        console.warning(f"{told}: {cause}", **console.VERBATIM)
-        _echo_error(error, leave_out=cause)
-        return
-    for row in rows:
-        _echo_line(row, stderr=True)
-    _echo_error(error)
+def _details_after(error: SecretError, told: str) -> list[str]:
+    return [line for line in error_details(error) if line != told]
 
 
-def _echo_failure(
-    name: str, state: str, error: SecretError, *, seconds: float | None = None, leave_out: str = ""
+def _failed(
+    name: str, state: str, error: SecretError, *, seconds: float | None = None, told: str = ""
 ) -> SecretError:
-    _echo_line(result_line(name, 1, seconds, state=state), stderr=True)
-    _echo_error(error, leave_out=leave_out)
+    details = _details_after(error, told)
+    echo_failure(name, state, details, commands=error.debug_commands, seconds=seconds)
     error.already_shown = True
     return error
 
 
 def _echo_age_key(key_file: Path) -> None:
-    _echo_line(result_line("age key", note=str(key_file)), stderr=True)
+    echo_line(result_line("age key", note=str(key_file)), stderr=True)
 
 
 @dataclass(frozen=True)
@@ -356,7 +351,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
         if missing:
             names = ", ".join(missing)
             advice = "Run `bake setup-fnox` in a terminal to paste it."
-            _echo_warning(self._skipped_rows(missing), f"{names}: skipped", SecretError(advice))
+            _warn(self._skipped_rows(missing), f"{names}: skipped", SecretError(advice))
             error = SecretError(f"Not set: {names}. {advice}")
             error.already_shown = True
             raise error
@@ -380,7 +375,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
                 action = "ask for it"
             note = f"would {action} (dry run)"
             row = start_line(name, None, name_width=self._seed_name_width(), note=note)
-            _echo_line(row, stderr=True)
+            echo_line(row, stderr=True)
 
     def _store_entries_again(self) -> None:
         # an entry saved without `--env false` is handed out by `fnox exec`
@@ -397,12 +392,12 @@ class FnoxSpace(SecretUtils, BaseSpace):
         for cause, keys in unreadable.items():
             names, state = ", ".join(keys), "not stored again"
             row = result_line(names, status="warned", state=state)
-            _echo_warning([row], f"{names}: {state}", SecretError(cause))
+            _warn([row], f"{names}: {state}", SecretError(cause))
         for key, cache in stored.items():
             try:
                 cache.store_again()
             except SecretError as e:
-                raise _echo_failure(key, "not stored again", e) from None
+                raise _failed(key, "not stored again", e) from None
 
     def _find_seed_secret(self, name: str) -> _Candidate | None:
         if exported := exported_value(name):
@@ -420,7 +415,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
             return None
         label = self.fnox_seed_secrets[name]
         note = f"{label} will be stored age-encrypted"
-        _echo_line(start_line(name, None, note=note), stderr=True)
+        echo_line(start_line(name, None, note=note), stderr=True)
         try:
             return _Candidate(self._report(UserInputFetchFn(name, label=label)()), "pasted")
         except FetchDeclinedError:
@@ -436,22 +431,23 @@ class FnoxSpace(SecretUtils, BaseSpace):
         stored = [name for name, seed in seeds.items() if seed.source == "stored"]
         if not stored or not cache_utils.can_prompt():
             refused = self._refused_seeds_error(seeds, rejection)
-            raise _echo_failure(names, "rejected", refused, seconds=test.seconds)
-        _echo_failure(names, "rejected", SecretError(cause), seconds=test.seconds)
+            raise _failed(names, "rejected", refused, seconds=test.seconds)
+        _failed(names, "rejected", SecretError(cause), seconds=test.seconds)
         answers = {name: self._ask_for_seed_secret(name) for name in stored}
         pasted = {name: seed for name, seed in answers.items() if seed}
         if not pasted:
             for row in self._skipped_rows(stored):
-                _echo_line(row, stderr=True)
+                echo_line(row, stderr=True)
             refused = self._refused_seeds_error(seeds, rejection)
-            _echo_error(refused, leave_out=cause)
+            echo_details(_details_after(refused, cause))
+            echo_commands(refused.debug_commands)
             refused.already_shown = True
             raise refused
         seeds = seeds | pasted
         test = self._test_fetch(seeds)
         if rejection := test.rejection:
             refused = self._refused_seeds_error(seeds, rejection)
-            raise _echo_failure(names, "rejected", refused, seconds=test.seconds, leave_out=cause)
+            raise _failed(names, "rejected", refused, seconds=test.seconds, told=cause)
         return seeds, test
 
     def _test_fetch(self, seeds: Mapping[str, _Candidate]) -> _SeedTest:
@@ -492,7 +488,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
                 kept.append(self._keep_seed_secret(name, seed, tested=test.error is None))
             except SecretError as e:
                 self._echo_kept(kept, test)
-                raise _echo_failure(name, "not saved", e) from None
+                raise _failed(name, "not saved", e) from None
         self._echo_kept(kept, test)
 
     def _echo_kept(self, kept: list[_KeptSeed], test: _SeedTest) -> None:
@@ -500,7 +496,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
         if not test.error:
             for seed in kept:
                 row = result_line(seed.name, 0, test.seconds, note=seed.state, name_width=width)
-                _echo_line(row, stderr=True)
+                echo_line(row, stderr=True)
             return
         rows: list[Text] = []
         for seed in kept:
@@ -512,7 +508,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
                 rows.append(GutterLine(seed.advice, gutter=True))
         if rows:
             told = "; ".join(seed.told() for seed in kept)
-            _echo_warning(rows, told, test.error.without_hint())
+            _warn(rows, told, test.error.without_hint())
 
     def _keep_seed_secret(self, name: str, seed: _Candidate, *, tested: bool) -> _KeptSeed:
         if not tested and seed.source == "exported":

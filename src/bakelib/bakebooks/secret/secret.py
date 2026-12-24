@@ -13,12 +13,20 @@ from rich.text import Text
 from typing_extensions import TypedDict
 
 from bake import Bakebook, GroupKwargs, command, console
-from bake._typer_compat import Abort, ClickContext, Exit, UsageError
+from bake._typer_compat import Abort, ClickContext, UsageError
 from bake.cli.common.context import BakeCommand
-from bake.ui.look import GutterLine, RowStatus, result_line, start_line
+from bake.ui.look import RowStatus, result_line, start_line
 from bake.ui.run.waiting import waiting
 from bake.utils.exceptions import BakebookError
-from bake.utils.settings import bake_settings
+from bakelib.bakebooks.secret._output import (
+    echo_commands,
+    echo_details,
+    echo_failure,
+    echo_line,
+    echo_total,
+    echo_warning,
+    error_details,
+)
 from bakelib.refreshable_cache import (
     FetchDeclinedError,
     FetchFn,
@@ -33,12 +41,11 @@ from bakelib.refreshable_cache import (
 from bakelib.refreshable_cache import utils as cache_utils
 from bakelib.refreshable_cache.cache import EntryStatus
 from bakelib.refreshable_cache.fnox import (
-    SEE_WHY_INTRO,
     DeclaredFnoxFetchFn,
     FnoxFetchFn,
     SeedSecretFetchFn,
 )
-from bakelib.refreshable_cache.registry import KeysFailedError, _name_causes_once
+from bakelib.refreshable_cache.registry import KeysFailedError
 
 SECRET_GROUP = "secret"
 REMOVED_REGISTRY_ATTRIBUTE = "_cache_registry_cls"
@@ -69,20 +76,13 @@ def removed_type_parameter_error(cls: type) -> BakebookError:
     )
 
 
+def _could_not(action: str, key: str) -> str:
+    return f"Could not {action} '{key}': "
+
+
 def _error_without_text(action: str, key: str, error: Exception) -> SecretError:
     # the text of a foreign error may hold a secret value
-    return SecretError(f"Could not {action} '{key}': {type(error).__name__}")
-
-
-def _echo_line(text: str | Text, *, stderr: bool = False) -> None:
-    console.echo(text, stderr=stderr, soft_wrap=True, **console.VERBATIM)
-
-
-def _echo_details(lines: Iterable[str]) -> None:
-    for text in lines:
-        for line in text.splitlines():
-            # these go out in the gutter, even one that reads as a GitHub workflow command
-            _echo_line(GutterLine(line, gutter=True), stderr=True)
+    return SecretError(f"{_could_not(action, key)}{type(error).__name__}")
 
 
 @dataclass(slots=True)
@@ -91,9 +91,10 @@ class _RefreshReport:
     is_bare: bool
     stderr: bool = True
     counts: Counter[_RefreshOutcome] = field(default_factory=Counter)
-    failures: list[SecretError] = field(default_factory=list)
-    told_lines: set[str] = field(default_factory=set)
-    told_causes: set[str] = field(default_factory=set)
+    failures: dict[str, SecretError] = field(default_factory=dict)
+    told_advice: set[str] = field(default_factory=set)
+    # each reason and store cause, and the key it was first printed under
+    told_under: dict[str, str] = field(default_factory=dict)
 
     def is_failure(self, error: SecretError) -> bool:
         return not (self.is_bare and isinstance(error, FetchDeclinedError))
@@ -101,81 +102,95 @@ class _RefreshReport:
     def echo_refreshed(self, key: str, seconds: float | None) -> None:
         self.counts["refreshed"] += 1
         row = result_line(key, seconds=seconds, name_width=self.name_width, note="refreshed")
-        _echo_line(row, stderr=self.stderr)
+        echo_line(row, stderr=self.stderr)
 
     def echo_would_refresh(self, key: str, store: str) -> None:
         self.counts["would refresh"] += 1
         row = start_line(key, None, name_width=self.name_width, note=f"would refresh in {store}")
-        _echo_line(row, stderr=self.stderr)
+        echo_line(row, stderr=self.stderr)
 
     def echo_error(self, key: str, error: SecretError) -> None:
         if not self.is_failure(error):
             self._echo_kept(key, error)
             return
         self.counts["failed"] += 1
-        self.failures.append(error)
-        state = "failed"
-        text = error.format_message().removeprefix(f"fnox get {key} failed: ")
-        if isinstance(error, FetchDeclinedError):
-            state = "not refreshed"
-            text = text.removeprefix(_not_refreshed(key))
-        _echo_line(result_line(key, 1, name_width=self.name_width, state=state), stderr=True)
-        # the commands come last, where they can be copied
-        shown_last = {SEE_WHY_INTRO, *error.debug_commands}
-        lines = [line for line in text.splitlines() if line not in shown_last]
-        _echo_details(self._untold(lines, error))
+        self.failures[key] = error
+        advice = error_details(error)[len(error.reason.splitlines()) :]
+        echo_failure(
+            key,
+            "not refreshed" if isinstance(error, FetchDeclinedError) else "failed",
+            [self._reason(key, error), *self._untold(advice)],
+            name_width=self.name_width,
+        )
 
     def _echo_kept(self, key: str, error: SecretError) -> None:
         self.counts["kept"] += 1
-        reason = self._with_untold_causes(error.reason, error)
-        hints = self._untold((error.hint or "").splitlines(), error)
-        if bake_settings.github_actions_workflow_commands():
-            console.warning("\n".join([reason, *hints]), **console.VERBATIM)
-            return
-        note, *more = reason.removeprefix(_not_refreshed(key)).splitlines() or [""]
-        row = result_line(key, name_width=self.name_width, status="warned", note=note)
-        _echo_line(row, stderr=True)
-        _echo_details([*more, *hints])
-
-    def _untold(self, lines: Iterable[str], error: SecretError) -> list[str]:
-        new = [line for line in dict.fromkeys(lines) if line not in self.told_lines]
-        self.told_lines.update(new)
-        return self._with_untold_causes("\n".join(new), error).splitlines()
-
-    def _with_untold_causes(self, text: str, error: SecretError) -> str:
-        return _name_causes_once(
-            SecretError(text, store_causes=error.store_causes), self.told_causes
+        hints = self._untold((error.hint or "").splitlines())
+        causes = "; ".join(error.store_causes)
+        details = [f"The store cannot be read. {causes}"] if causes else []
+        row = result_line(
+            key, name_width=self.name_width, status="warned", state="kept, nothing fetched"
         )
+        echo_warning(
+            [row],
+            [*(self._name_told_causes(key, line, error) for line in details), *hints],
+            annotation="\n".join([self._name_told_causes(key, error.reason, error), *hints]),
+        )
+
+    def _reason(self, key: str, error: SecretError) -> str:
+        reason = error.reason
+        for said_by_the_row in (
+            f"fnox get {key} failed: ",
+            _could_not("refresh", key),
+            f"Secret '{key}' not refreshed: ",
+        ):
+            reason = reason.removeprefix(said_by_the_row)
+        first = self.told_under.setdefault(reason, key)
+        if first != key:
+            return f"same cause as {first}"
+        return self._name_told_causes(key, reason, error)
+
+    def _name_told_causes(self, key: str, text: str, error: SecretError) -> str:
+        for cause in error.store_causes:
+            first = self.told_under.setdefault(cause, key)
+            if first != key:
+                text = text.replace(cause, f"(same cause as {first})")
+        return text
+
+    def _untold(self, lines: Iterable[str]) -> list[str]:
+        new = [line for line in dict.fromkeys(lines) if line not in self.told_advice]
+        self.told_advice.update(new)
+        return new
 
     def echo_end(self, seconds: float) -> None:
         if self.is_bare:
-            _echo_line(self._total(seconds), stderr=self.stderr)
-        commands = dict.fromkeys(c for error in self.failures for c in error.debug_commands)
-        if commands:
-            for line in ("", "To see why, run:", *commands):
-                _echo_line(line, stderr=True)
+            said = ", ".join(
+                text.format(self.counts[outcome])
+                for outcome, text in _REFRESH_COUNTS.items()
+                if self.counts[outcome]
+            )
+            echo_total(
+                "refresh",
+                said,
+                failed=bool(self.failures),
+                status="passed" if self.counts["refreshed"] else "skipped",
+                planned=bool(self.counts["would refresh"]),
+                seconds=seconds if self.stderr else None,
+                stderr=self.stderr,
+            )
+        echo_commands(c for error in self.failures.values() for c in error.debug_commands)
 
-    def _total(self, seconds: float) -> Text:
-        said = ", ".join(
-            text.format(self.counts[outcome])
-            for outcome, text in _REFRESH_COUNTS.items()
-            if self.counts[outcome]
-        )
-        if self.counts["would refresh"] and not self.failures:
-            return start_line("refresh", None).append(f"  {said}")
-        return result_line(
-            "refresh",
-            1 if self.failures else 0,
-            seconds if self.stderr else None,
-            status="passed" if self.counts["refreshed"] else "skipped",
-            state="failed" if self.failures else "",
-            note=said,
-            note_style="",
-        )
-
-
-def _not_refreshed(key: str) -> str:
-    return f"Secret '{key}' not refreshed: "
+    def raise_failures(self) -> None:
+        if not self.failures:
+            return
+        if self.is_bare:
+            tried = sum(self.counts.values())
+            summary = f"Could not refresh {len(self.failures)} of {tried} secrets."
+            error: SecretError = KeysFailedError(summary, self.failures)
+        else:
+            (error,) = self.failures.values()
+        error.already_shown = True
+        raise error
 
 
 class _ListRow(TypedDict):
@@ -288,21 +303,24 @@ class SecretUtils(Bakebook):
 
         statuses = {key: vault.get_cache(key).status() for key in keys}
         rows = {key: self._list_row(key, status) for key, status in statuses.items()}
-        causes = _name_shared_place_once(
-            list(dict.fromkeys(c for s in statuses.values() for c in s.unreadable_causes))
+        store_causes = list(
+            dict.fromkeys(c for s in statuses.values() for c in s.unreadable_causes)
         )
+        causes = _name_shared_place_once(store_causes)
         unreadable = [key for key, row in rows.items() if row["exit_code"]]
         name_width = max(map(len, keys))
         state_width = max(len(row["state"]) for row in rows.values())
         for key, row in rows.items():
-            _echo_line(result_line(key, **row, name_width=name_width, state_width=state_width))
+            echo_line(result_line(key, **row, name_width=name_width, state_width=state_width))
             if unreadable and key == unreadable[-1]:
-                _echo_details(causes)
+                echo_details(causes)
         if not causes:
             return
         if not unreadable:
-            _echo_details(["The store cannot be read.", *causes])
-        raise Exit(1)
+            echo_details(["The store cannot be read.", *causes])
+        error = SecretError("; ".join(store_causes), store_causes=store_causes)
+        error.already_shown = True
+        raise error
 
     def _list_row(self, key: str, status: EntryStatus) -> _ListRow:
         note = "typed" if status.typed else "fetched"
@@ -399,7 +417,7 @@ class SecretUtils(Bakebook):
                 self._value_or_error(key)
             else:
                 # stdout is for the value alone
-                _echo_line(would, stderr=True)
+                echo_line(would, stderr=True)
             return
         # bytes, since text loses its colour codes in a pipe and gets \r\n line ends on Windows
         typer.echo(self._value_or_error(key).encode())
@@ -452,7 +470,7 @@ class SecretUtils(Bakebook):
         self.vault().get_cache(key).check_usable("save")
         if self.ctx.dry_run:
             note = f"would save in {self._store_on_this_machine(key)}"
-            _echo_line(start_line(key, None, note=note))
+            echo_line(start_line(key, None, note=note))
             return
         value = _read_value(key)
         if not value.strip() and not cache_utils.can_prompt():
@@ -463,8 +481,8 @@ class SecretUtils(Bakebook):
             raise cache_utils.empty_value_error(key, hint=hint)
         self.vault().set(key, value if value.strip() else "")
         saved = f"saved in {self._store_on_this_machine(key)}"
-        _echo_line(result_line(key, note=saved), stderr=True)
-        _echo_details(self._saved_notes(key))
+        echo_line(result_line(key, note=saved), stderr=True)
+        echo_details(self._saved_notes(key))
 
     def _store_on_this_machine(self, key: str) -> str:
         return f"{self.vault().get_cache(key).store_name()} on this machine"
@@ -519,12 +537,14 @@ class SecretUtils(Bakebook):
             return
         before = {key: vault.get_cache(key).status() for key in keys}
         reasons: dict[str, str] = {}
+        failed: KeysFailedError | None = None
         try:
             if dry_run:
                 vault.check_delete_all()
             else:
                 vault.delete_all()
         except KeysFailedError as e:
+            failed = e
             reasons = {
                 key: error.format_message().removeprefix(f"Could not delete '{key}'. ")
                 for key, error in e.failures.items()
@@ -536,18 +556,22 @@ class SecretUtils(Bakebook):
         # a dry run that fails ends as the real run does
         stderr = bool(reasons) or not dry_run
         self._echo_deletions(deletions, reasons, stderr=stderr)
-        if reasons:
-            total = result_line("del", 1, state="failed")
-        else:
-            total = start_line("del", None) if dry_run else result_line("del")
         counts = Counter(deletions.values())
         said = ", ".join(t.format(counts[d]) for d, t in _DELETION_COUNTS.items() if counts[d])
-        total.append(f"  {said} (namespace: {vault.namespace})")
-        _echo_line(total, stderr=stderr)
+        deleted = counts["deleted"] or counts["may have been deleted"]
+        echo_total(
+            "del",
+            f"{said} (namespace: {vault.namespace})",
+            failed=bool(reasons),
+            status="passed" if deleted else "skipped",
+            planned=bool(counts["would delete"]),
+            stderr=stderr,
+        )
         if stderr:
-            _echo_details(["No remote was changed."])
-        if reasons:
-            raise Exit(1)
+            echo_details(["No remote was changed."])
+        if failed:
+            failed.already_shown = True
+            raise failed
 
     def _deletion(self, key: str, before: EntryStatus) -> _Deletion:
         if not before.stored and not before.unreadable_causes:
@@ -569,32 +593,29 @@ class SecretUtils(Bakebook):
             if key in seed_keys and deletion in ("deleted", "may have been deleted")
         ]
         advice = f"Run `bake setup-fnox` to store {'them' if len(lost_seeds) > 1 else 'it'} again."
-        annotate = bake_settings.github_actions_workflow_commands()
+        said = [f"{key} {self._deletion_note(key, deletions[key])}." for key in lost_seeds]
         name_width = max(map(len, deletions))
         for key, deletion in deletions.items():
-            lost = key in lost_seeds
-            # GitHub's annotation says the same as these rows
-            if not (lost and annotate):
-                line = self._deletion_line(key, deletion, lost=lost, name_width=name_width)
-                _echo_line(line, stderr=stderr)
-            _echo_details(reason for reason, last in last_failed.items() if last == key)
-            if not lost or key != lost_seeds[-1]:
-                continue
-            if annotate:
-                said = [f"{k} {self._deletion_note(k, deletions[k])}." for k in lost_seeds]
-                console.warning(" ".join([*said, advice]), **console.VERBATIM)
+            if deletion == "not deleted":
+                details = [reason for reason, last in last_failed.items() if last == key]
+                echo_failure(key, deletion, details, name_width=name_width)
+            elif key in lost_seeds:
+                note = self._deletion_note(key, deletion)
+                row = result_line(key, status="warned", note=note, name_width=name_width)
+                is_last = key == lost_seeds[-1]
+                echo_warning(
+                    [row],
+                    [advice] if is_last else [],
+                    annotation=" ".join([*said, advice]) if is_last else "",
+                )
             else:
-                _echo_details([advice])
+                echo_line(self._deletion_line(key, deletion, name_width=name_width), stderr=stderr)
 
-    def _deletion_line(self, key: str, deletion: _Deletion, *, lost: bool, name_width: int) -> Text:
-        if deletion == "not deleted":
-            return result_line(key, 1, state=deletion, name_width=name_width)
+    def _deletion_line(self, key: str, deletion: _Deletion, *, name_width: int) -> Text:
         note = self._deletion_note(key, deletion)
         if deletion == "would delete":
             return start_line(key, None, note=note, name_width=name_width)
         status: RowStatus = "skipped" if deletion == "not stored" else "passed"
-        if lost:
-            status = "warned"
         return result_line(key, status=status, note=note, name_width=name_width)
 
     def _deletion_note(self, key: str, deletion: _Deletion) -> str:
@@ -636,8 +657,7 @@ class SecretUtils(Bakebook):
                 else:
                     report.echo_error(key, error)
         report.echo_end(time.monotonic() - started)
-        if report.failures:
-            raise Exit(1)
+        report.raise_failures()
 
     def _check_refresh_of(self, keys: list[str], report: "_RefreshReport") -> None:
         errors = {key: self._refresh_error(key, self.vault().check_refresh) for key in keys}
@@ -662,8 +682,7 @@ class SecretUtils(Bakebook):
         except SecretError as e:
             error = e
         except Exception as e:
-            # the text of a foreign error may hold a secret value
-            error = SecretError(type(e).__name__)
+            error = _error_without_text("refresh", key, e)
         else:
             return None
         return self._with_store_cause(error, self._keys_a_fetch_needs())

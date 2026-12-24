@@ -9,7 +9,6 @@ from typing import ClassVar
 import keyring
 import pytest
 from keyring.errors import KeyringLocked
-from typer.testing import CliRunner
 
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
@@ -22,6 +21,7 @@ from bakelib.refreshable_cache import (
     NullFetchFn,
     SecretError,
 )
+from tests.utils.bake_group import invoke_in_bake
 from tests.utils.cli import flat
 from tests.utils.fake_fnox import FakeFnox
 
@@ -82,7 +82,7 @@ def broken(
 def _run(book: SecretUtils, *args: str, dry_run: bool) -> tuple[int, str, str]:
     MemoryCache._storage.clear()
     obj = context(dry_run=dry_run).obj
-    result = CliRunner().invoke(book._app, ["secret", *args], input="fake-new", obj=obj)
+    result = invoke_in_bake(book, ["secret", *args], stdin="fake-new", obj=obj)
     # the dry run and the real run may round their time differently
     stderr = re.sub(r"  \d+\.\ds$", "  TIME", strip_ansi(result.stderr), flags=re.MULTILINE)
     return result.exit_code, result.stdout, stderr

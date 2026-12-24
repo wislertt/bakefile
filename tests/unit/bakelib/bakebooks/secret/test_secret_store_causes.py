@@ -8,7 +8,7 @@ import keyring
 import pytest
 from keyring.errors import KeyringLocked
 from pydantic import PrivateAttr
-from typer.testing import CliRunner, Result
+from typer.testing import Result
 
 from bake.cli.common.context import context
 from bakelib import FnoxSpace
@@ -19,6 +19,7 @@ from bakelib.refreshable_cache import (
     NullFetchFn,
     SecretError,
 )
+from tests.utils.bake_group import invoke_in_bake
 from tests.utils.cli import flat
 from tests.utils.fake_fnox import LOST_KEY, FakeFnox
 
@@ -94,7 +95,7 @@ def store(
 
 
 def _run(book: SecretUtils, *args: str) -> Result:
-    return CliRunner().invoke(book._app, ["secret", *args], obj=context().obj)
+    return invoke_in_bake(book, ["secret", *args], obj=context().obj)
 
 
 def _failure(result: Result) -> str:
@@ -322,7 +323,7 @@ def test_a_bare_refresh_gives_a_shared_cause_once(
     output = _failure(_run(store.book, "refresh"))
 
     assert output.count(cause) == 1
-    assert "TYPED nothing was fetched, and the store cannot be read" in output
+    assert "TYPED kept, nothing fetched The store cannot be read." in output
     for key in ("API_KEY", "DB_KEY"):
         assert f"{key} failed Could not save '{key}'." in output
 

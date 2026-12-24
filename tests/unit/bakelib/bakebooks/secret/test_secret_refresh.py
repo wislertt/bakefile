@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import PrivateAttr
-from typer.testing import CliRunner, Result
+from typer.testing import Result
 
 from bake.cli.common.context import context
 from bake.ui import console
@@ -21,12 +21,14 @@ from bakelib.refreshable_cache import (
     SecretError,
     UserInputFetchFn,
 )
+from tests.utils.bake_group import invoke_in_bake
 from tests.utils.cli import record_terminal
 from tests.utils.fake_fnox import FakeFnox
 
 VALUE = "fake-value-7f3a"
 FNOX_TEXT = "fake-fnox-text-91bc"
 STORE = "the system keyring on this machine"
+KEPT_ROW = "kept, nothing fetched"
 KEPT = "nothing was fetched, so any stored value is kept."
 SPINNER = [mark for mark in MARKS.spinner if mark not in "-|"]
 ERASE_LINE = "\x1b[2K"
@@ -64,7 +66,7 @@ def _book(*fetch_fns: FetchFn[str | None]) -> _Book:
 
 def _refresh(book: SecretUtils, *args: str, dry_run: bool = False) -> Result:
     obj = context(dry_run=dry_run).obj
-    result = CliRunner().invoke(book._app, ["secret", "refresh", *args], obj=obj)
+    result = invoke_in_bake(book, ["secret", "refresh", *args], obj=obj)
     assert VALUE not in result.output
     assert FNOX_TEXT not in result.output
     return result
@@ -93,8 +95,9 @@ def test_a_bare_refresh_prints_a_row_per_key_and_a_total() -> None:
         f"{MARKS.ok} DB_KEY   refreshed  TIME",
         f"{MARKS.start} API_KEY  $ fnox get API_KEY",
         f"{MARKS.ok} API_KEY  refreshed  TIME",
-        f"{MARKS.warn} TYPED    {KEPT}",
+        f"{MARKS.warn} TYPED    {KEPT_ROW}",
         f"  {MARKS.gutter} Run `bake secret set TYPED` to store a value.",
+        "",
         f"{MARKS.ok} refresh  2 refreshed, 1 kept  TIME",
     ]
 
@@ -110,10 +113,12 @@ def test_a_mixed_refresh_gives_each_advice_once_and_the_commands_last() -> None:
     details = [line for line in lines if line.startswith(f"  {MARKS.gutter} ")]
     assert details
     assert len(details) == len(set(details))
-    # the second key failed the same way, so its row stands alone
-    assert lines[lines.index(f"{MARKS.fail} BAD_TWO  failed") + 1].startswith(MARKS.warn)
-    assert lines[-5:] == [
-        f"{MARKS.fail} refresh  failed  1 refreshed, 1 kept, 2 failed  TIME",
+    second = lines.index(f"{MARKS.fail} BAD_TWO  failed")
+    assert lines[second + 1] == f"  {MARKS.gutter} same cause as BAD_ONE"
+    assert lines[second + 2].startswith(MARKS.warn)
+    assert lines[-6:] == [
+        "",
+        f"{MARKS.fail} refresh  1 refreshed, 1 kept, 2 failed  TIME",
         "",
         "To see why, run:",
         "fnox --if-missing error get BAD_ONE >/dev/null",
@@ -157,8 +162,8 @@ def test_a_dry_run_of_only_typed_keys_says_nothing_would_happen() -> None:
     result = _refresh(_book(NullFetchFn("TYPED")), dry_run=True)
 
     assert result.exit_code == 0
-    assert _lines(result.stdout) == [f"{MARKS.skip} refresh  1 kept"]
-    assert _lines(result.stderr)[0] == f"{MARKS.warn} TYPED  {KEPT}"
+    assert _lines(result.stdout) == ["", f"{MARKS.skip} refresh  1 kept"]
+    assert _lines(result.stderr)[0] == f"{MARKS.warn} TYPED  {KEPT_ROW}"
 
 
 def test_a_dry_run_that_fails_puts_every_row_on_stderr() -> None:
@@ -178,7 +183,8 @@ def test_a_dry_run_that_fails_puts_every_row_on_stderr() -> None:
         f"{MARKS.start} OFFLINE",
         f"{MARKS.fail} OFFLINE  failed",
         f"  {MARKS.gutter} the source is offline",
-        f"{MARKS.fail} refresh  failed  would refresh 1, 1 failed  TIME",
+        "",
+        f"{MARKS.fail} refresh  would refresh 1, 1 failed  TIME",
     ]
     dry = _refresh(book, "OFFLINE", dry_run=True)
     real = _refresh(book, "OFFLINE")
@@ -205,7 +211,7 @@ def test_colour_marks_how_each_key_went(monkeypatch: pytest.MonkeyPatch) -> None
 
     output = shown.getvalue()
     assert f"\x1b[32m{MARKS.ok}\x1b[0m \x1b[1mAPI_KEY\x1b[0m  \x1b[2mrefreshed\x1b[0m" in output
-    assert f"\x1b[33m{MARKS.warn}\x1b[0m \x1b[1mTYPED\x1b[0m    \x1b[33m{KEPT}\x1b[0m" in output
+    assert f"\x1b[33m{MARKS.warn}\x1b[0m \x1b[1mTYPED\x1b[0m    \x1b[33m{KEPT_ROW}\x1b[0m" in output
     assert f"\x1b[31m{MARKS.fail}\x1b[0m \x1b[1mBAD\x1b[0m      \x1b[31mfailed\x1b[0m" in output
     assert "\nfnox --if-missing error get BAD >/dev/null\n" in output
     assert VALUE not in output
@@ -270,3 +276,30 @@ def test_ctrl_c_during_fnox_leaves_an_interrupted_row_and_no_total(
     assert f"{MARKS.fail} API_KEY  interrupted" in left
     assert "DB_KEY" not in left
     assert "refresh" not in left
+
+
+def test_a_python_caller_catches_a_secret_error() -> None:
+    book = _book(FnoxFetchFn("API_KEY"), FnoxFetchFn("BAD"), NullFetchFn("TYPED"))
+
+    with context(), pytest.raises(SecretError, match="Could not refresh 1 of 3 secrets") as every:
+        book.secret_refresh()
+    with context(), pytest.raises(SecretError, match="fnox get BAD failed") as one:
+        book.secret_refresh("BAD")
+    with context(), pytest.raises(SecretError, match="'TYPED' not refreshed") as declined:
+        book.secret_refresh("TYPED")
+
+    assert all(raised.value.already_shown for raised in (every, one, declined))
+
+
+def test_a_failure_with_only_a_shared_reason_names_the_key_that_told_it() -> None:
+    sealed = _raises(SecretError("the vault is sealed"))
+    names = ("ONE", "TWO", "THREE")
+    result = _refresh(_book(*(CallableFetchFn(name, fetch=sealed) for name in names)))
+
+    lines = _lines(result.stderr)
+    after = [lines[lines.index(f"{MARKS.fail} {name.ljust(5)}  failed") + 1] for name in names]
+    assert after == [
+        f"  {MARKS.gutter} the vault is sealed",
+        f"  {MARKS.gutter} same cause as ONE",
+        f"  {MARKS.gutter} same cause as ONE",
+    ]

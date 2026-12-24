@@ -3,7 +3,7 @@ from collections.abc import Callable
 import keyring
 import pytest
 from keyring.errors import KeyringLocked, PasswordDeleteError
-from typer.testing import CliRunner, Result
+from typer.testing import Result
 
 from bake.cli.common.context import context
 from bake.ui import console
@@ -11,8 +11,15 @@ from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.settings import bake_settings
 from bakelib.bakebooks.secret.secret import SecretUtils
-from bakelib.refreshable_cache import CallableFetchFn, FetchFn, MemoryCache, NullFetchFn
+from bakelib.refreshable_cache import (
+    CallableFetchFn,
+    FetchFn,
+    MemoryCache,
+    NullFetchFn,
+    SecretError,
+)
 from bakelib.refreshable_cache.fnox import SeedSecretFetchFn
+from tests.utils.bake_group import invoke_in_bake
 from tests.utils.cli import record_terminal
 
 TYPED = "DEMO_TYPED"
@@ -54,7 +61,7 @@ def _full_book() -> _Book:
 
 
 def _del(bakebook: SecretUtils, *args: str) -> Result:
-    return CliRunner().invoke(bakebook._app, ["secret", "del", *args], obj=context().obj)
+    return invoke_in_bake(bakebook, ["secret", "del", *args], obj=context().obj)
 
 
 def _text(output: str) -> str:
@@ -85,6 +92,7 @@ def test_del_all_deletes_every_local_copy_and_says_so() -> None:
     assert strip_ansi(result.stderr).splitlines() == [
         f"{MARKS.ok} {FETCHED}  deleted {FROM}",
         f"{MARKS.ok} {TYPED}    deleted {FROM}",
+        "",
         f"{MARKS.ok} del  2 deleted (namespace: bakebook)",
         NO_REMOTE,
     ]
@@ -121,6 +129,7 @@ def test_del_all_warns_of_each_lost_seed_and_says_once_how_to_store_them_again()
         f"{MARKS.warn} {OTHER_SEED}  deleted {FROM}",
         f"  {MARKS.gutter} Run `bake setup-fnox` to store them again.",
         f"{MARKS.skip} {TYPED}     not stored in the system keyring",
+        "",
         f"{MARKS.ok} del  3 deleted, 1 not stored (namespace: bakebook)",
         NO_REMOTE,
     ]
@@ -198,7 +207,8 @@ def test_a_failed_del_all_says_what_became_of_each_key_and_names_a_shared_cause_
         f"{MARKS.fail} {OTHER_SEED}  not deleted",
         f"  {MARKS.gutter} KeyringCache: denied by the user",
         f"{MARKS.skip} {TYPED}     not stored in the system keyring",
-        f"{MARKS.fail} del  failed  2 not deleted, 1 deleted, 1 not stored (namespace: bakebook)",
+        "",
+        f"{MARKS.fail} del  2 not deleted, 1 deleted, 1 not stored (namespace: bakebook)",
         NO_REMOTE,
     ]
     MemoryCache._storage.clear()
@@ -233,7 +243,31 @@ def test_colour_marks_how_each_deletion_went_and_the_text_holds_without_it(
         f"{gutter}KeyringCache: denied",
         f"{sgr(dim, MARKS.skip)} {sgr(bold, TYPED)}     "
         f"{sgr(dim, 'not stored in the system keyring')}",
-        f"{sgr(red, MARKS.fail)} {sgr(bold, 'del')}  {sgr(red, 'failed')}  "
+        "",
+        f"{sgr(red, MARKS.fail)} {sgr(bold, 'del')}  "
         "1 not deleted, 2 deleted, 1 not stored (namespace: bakebook)",
         f"{gutter}No remote was changed.",
     ]
+
+
+def test_del_all_with_nothing_stored_ends_in_the_skipped_mark() -> None:
+    result = _del(_Book(), "--all")
+
+    assert result.exit_code == 0, result.output
+    assert strip_ansi(result.stderr).splitlines()[-3:] == [
+        "",
+        f"{MARKS.skip} del  2 not stored (namespace: bakebook)",
+        NO_REMOTE,
+    ]
+
+
+def test_a_python_caller_of_a_failed_del_all_catches_a_secret_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bakebook = _full_book()
+    _refuse_deletes(monkeypatch, {FETCHED: "denied"}.get)
+
+    with context(), pytest.raises(SecretError, match="denied") as raised:
+        bakebook.secret_del(delete_all=True)
+
+    assert raised.value.already_shown

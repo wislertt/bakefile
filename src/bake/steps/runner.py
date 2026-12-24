@@ -18,6 +18,7 @@ from typing_extensions import TypedDict
 
 from bake._typer_compat import ClickException
 from bake.cli.common.context import Context
+from bake.cli.common.debug_command import DebugCommandError
 from bake.steps.machine_lock import machine_lock
 from bake.steps.steps import ContextSpan, Skip, Step, Steps, StepsError, StepT, Warn, name_hint
 from bake.ui import console
@@ -449,6 +450,8 @@ def describe_phase_plan(
 
 
 def _show_error(exc: Exception) -> None:
+    if isinstance(exc, DebugCommandError) and exc.already_shown:
+        return
     if isinstance(exc, ClickException):
         lines = f"Error: {exc.format_message()}".splitlines()
     else:

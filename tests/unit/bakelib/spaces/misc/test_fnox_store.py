@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import pytest
-from typer.testing import CliRunner, Result
+from typer.testing import Result
 
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
@@ -22,6 +22,7 @@ from bakelib.refreshable_cache import (
     RefreshableCacheRegistry,
     SecretError,
 )
+from tests.utils.bake_group import invoke_in_bake
 from tests.utils.cli import flat
 from tests.utils.fake_fnox import LOST_KEY, FakeFnox
 from tests.utils.setup_fnox import run_setup_fnox
@@ -63,7 +64,7 @@ def space(tmp_path: Path) -> Demo:
 
 
 def _invoke(space: FnoxSpace, *args: str, stdin: str = "") -> Result:
-    return CliRunner().invoke(space._app, args, input=stdin, obj=context().obj)
+    return invoke_in_bake(space, list(args), stdin=stdin, obj=context().obj)
 
 
 def _invoke_setup_fnox(space: FnoxSpace, folder: Path) -> Result:
@@ -309,7 +310,7 @@ def test_del_all_that_failed_for_one_key_names_the_seed_it_deleted(
     assert result.exit_code == 1
     assert f"{MARKS.warn} {SEED} deleted from fnox.local.toml on this machine" in output
     assert f"{MARKS.fail} TYPED not deleted │ refused" in output
-    assert f"{MARKS.fail} del failed 1 not deleted, 1 deleted, 2 not stored" in output
+    assert f"{MARKS.fail} del 1 not deleted, 1 deleted, 2 not stored" in output
 
 
 @pytest.mark.parametrize(

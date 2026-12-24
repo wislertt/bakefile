@@ -11,6 +11,7 @@ from bake.ui.look import MARKS
 from bake.utils.settings import bake_settings
 from bakelib import FnoxSpace
 from bakelib.refreshable_cache import MemoryCache, SecretError
+from tests.utils.bake_group import invoke_in_bake
 from tests.utils.fake_fnox import AUTH_FAILED, LOST_KEY, FakeFnox
 
 runner = CliRunner()
@@ -44,7 +45,7 @@ def _store(name: str, value: str) -> None:
 
 def _bake(*args: str) -> Result:
     MemoryCache._storage.clear()
-    return runner.invoke(Book()._app, ["secret", *args], obj=context().obj)
+    return invoke_in_bake(Book(), ["secret", *args], obj=context().obj)
 
 
 def _changed_names(before: dict[str, str]) -> list[str]:
@@ -301,7 +302,7 @@ def test_a_bare_refresh_goes_on_past_a_seed() -> None:
     result = _bake("refresh")
 
     assert result.exit_code == 0, result.output
-    assert f"{MARKS.warn} {SEED}  nothing was fetched" in result.stderr
+    assert f"{MARKS.warn} {SEED}  kept, nothing fetched" in result.stderr
     assert f"{MARKS.ok} refresh  2 refreshed, 1 kept" in result.stderr
     assert "bake setup-fnox" in result.stderr
     assert _bake("get", "API_KEY").stdout.strip() == "fake-api"

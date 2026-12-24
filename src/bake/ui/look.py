@@ -30,6 +30,7 @@ __all__ = [
     "supports_unicode",
     "to_ansi",
     "to_plain",
+    "total_line",
     "unstyled",
     "whole_lines",
 ]
@@ -167,6 +168,21 @@ def result_line(
             line.append(gap)
             line.append(text, style=style)
             gap = _pad(text, width) + "  "
+    return line
+
+
+def total_line(
+    name: str,
+    said: str,
+    exit_code: int = 0,
+    seconds: float | None = None,
+    *,
+    status: RowStatus = "passed",
+    marks: Marks = MARKS,
+) -> Text:
+    line = Text.assemble(_mark(exit_code, status, marks), " ", (name, "bold"), f"  {said}")
+    if seconds is not None:
+        line.append(f"  {format_duration(seconds)}", style="dim")
     return line
 
 

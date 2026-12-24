@@ -8,7 +8,6 @@ import keyring
 import pytest
 from keyring.backends.fail import Keyring as NoKeyring
 from keyring.errors import KeyringLocked
-from typer.testing import CliRunner
 
 from bake.ui import console
 from bake.ui.logger import strip_ansi
@@ -18,8 +17,10 @@ from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import (
     FetchFn,
     NullFetchFn,
+    SecretError,
     UserInputFetchFn,
 )
+from tests.utils.bake_group import invoke_in_bake
 from tests.utils.cli import record_terminal
 from tests.utils.fake_fnox import LOST_KEY, FakeFnox
 
@@ -73,7 +74,7 @@ def _entry(value: str) -> str:
 
 
 def _list(book: SecretUtils) -> tuple[int, list[str], str]:
-    result = CliRunner().invoke(book._app, ["secret", "list"])
+    result = invoke_in_bake(book, ["secret", "list"])
     assert result.exception is None or isinstance(result.exception, SystemExit)
     assert "fake-" not in result.output
     return result.exit_code, strip_ansi(result.stdout).splitlines(), strip_ansi(result.stderr)
@@ -319,3 +320,12 @@ def test_list_reads_an_empty_value_of_an_older_bake_as_no_entry(
 
     assert code == 0
     assert [f"{MARKS.skip} API_KEY", "not cached", "fetched"] in _cells(lines)
+
+
+def test_a_python_caller_of_list_catches_a_secret_error_on_an_unreadable_store() -> None:
+    keyring.set_password("bakebook", "API_KEY", "fake-garbage")
+
+    with pytest.raises(SecretError, match="not in bake's format") as raised:
+        KeyringBook().secret_list()
+
+    assert raised.value.already_shown

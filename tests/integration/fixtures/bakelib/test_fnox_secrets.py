@@ -1285,11 +1285,11 @@ def test_a_failed_refresh_shows_the_command_of_each_key_after_the_total(
     failed = bws_project.bake("secret", "refresh", BWS_FAILS_WITH="any words", **coloured_at_80)
 
     _error(failed)
-    *rows, total, blank, intro, first, second = strip_ansi(failed.stderr).splitlines()
+    *rows, _above, total, blank, intro, first, second = strip_ansi(failed.stderr).splitlines()
     read = f'{BWS_SEED}="$(bake secret get {BWS_SEED})"'
     assert [first, second] == [f"{read} fnox get {key} >/dev/null" for key in (KEY, other)]
     assert (blank, intro) == ("", "To see why, run:")
-    assert total.startswith(f"{MARKS.fail} refresh  failed  1 kept, 2 failed")
+    assert total.startswith(f"{MARKS.fail} refresh  1 kept, 2 failed")
     assert BWS_SEED + "=" not in "".join(rows)
 
 

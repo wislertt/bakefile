@@ -1,5 +1,5 @@
 import pytest
-from typer.testing import CliRunner, Result
+from typer.testing import Result
 
 from bake.cli.common.context import context
 from bake.ui import console
@@ -15,6 +15,7 @@ from bakelib.refreshable_cache import (
     UserInputFetchFn,
 )
 from bakelib.refreshable_cache.fnox import SeedSecretFetchFn
+from tests.utils.bake_group import invoke_in_bake
 from tests.utils.cli import record_terminal
 
 TYPED = "DEMO_TYPED"
@@ -43,7 +44,7 @@ class _Book(SecretUtils):
 
 def _dry_run(bakebook: SecretUtils, *args: str) -> Result:
     obj = context(dry_run=True).obj
-    return CliRunner().invoke(bakebook._app, ["secret", *args], input="fake-new", obj=obj)
+    return invoke_in_bake(bakebook, ["secret", *args], stdin="fake-new", obj=obj)
 
 
 @pytest.mark.parametrize(
@@ -56,6 +57,7 @@ def _dry_run(bakebook: SecretUtils, *args: str) -> Result:
             [
                 f"{MARKS.start} {FETCHED}  would delete from {STORE}",
                 f"{MARKS.start} {TYPED}    would delete from {STORE}",
+                "",
                 f"{MARKS.start} del  would delete 2 (namespace: bakebook)",
             ],
         ),
@@ -98,6 +100,7 @@ def test_dry_run_del_all_counts_the_keys_that_are_not_stored() -> None:
     assert strip_ansi(result.stdout).splitlines() == [
         f"{MARKS.skip} {FETCHED}  not stored in the system keyring",
         f"{MARKS.start} {TYPED}    would delete from {STORE}",
+        "",
         f"{MARKS.start} del  would delete 1, 1 not stored (namespace: bakebook)",
     ]
 
@@ -127,7 +130,8 @@ def test_dry_run_del_all_that_fails_for_one_key_says_so_on_stderr(
         f"{MARKS.fail} {FETCHED}  not deleted",
         f"  {MARKS.gutter} refused",
         f"{MARKS.start} {TYPED}    would delete from {STORE}",
-        f"{MARKS.fail} del  failed  1 not deleted, would delete 1 (namespace: bakebook)",
+        "",
+        f"{MARKS.fail} del  1 not deleted, would delete 1 (namespace: bakebook)",
         f"  {MARKS.gutter} No remote was changed.",
     ]
 
@@ -154,6 +158,7 @@ def test_only_the_mark_of_a_dry_run_row_has_colour(
         f"{sgr(dim, MARKS.skip)} {sgr(bold, FETCHED)}  "
         f"{sgr(dim, 'not stored in the system keyring')}",
         f"{start} {typed}  {sgr(dim, f'  would delete from {STORE}')}",
+        "",
         f"{start} {sgr(bold, 'del')}  would delete 1, 1 not stored (namespace: bakebook)",
     ]
 
@@ -200,7 +205,7 @@ class _SeedAndAsked(_Book):
 
 def _run(bakebook: SecretUtils, *args: str, dry_run: bool) -> tuple[int, str]:
     obj = context(dry_run=dry_run).obj
-    result = CliRunner().invoke(bakebook._app, ["secret", *args], obj=obj)
+    result = invoke_in_bake(bakebook, ["secret", *args], obj=obj)
     return result.exit_code, strip_ansi(result.stderr)
 
 
@@ -279,8 +284,9 @@ def test_dry_run_bare_refresh_warns_of_each_key_with_nothing_to_fetch() -> None:
     assert result.exit_code == 0, result.output
     assert strip_ansi(result.stdout).splitlines() == [
         f"{MARKS.start} {FETCHED}  would refresh in {STORE}",
+        "",
         f"{MARKS.start} refresh  would refresh 1, 3 kept",
     ]
     warnings = " ".join(strip_ansi(result.stderr).split())
     for key in (TYPED, SEED, ASKED):
-        assert f"{MARKS.warn} {key} nothing was fetched" in warnings
+        assert f"{MARKS.warn} {key} kept, nothing fetched" in warnings

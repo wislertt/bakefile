@@ -243,6 +243,7 @@ Pieces the batch display and the console helpers share:
 - `MARKS`: one mark per meaning, `ASCII_MARKS` when the console's encoding has no Unicode (`supports_unicode()`, the rule `console.ARROW` follows): `●` (`*`) an entry or a step starts, `✓`/`✗` (`+`/`x`) a result, `!` a warning, `❯` (`>`) a shell command, `│` (`|`) gutter of captured output and of an editable block in `bake mc view`, `┌`/`└` (`/`/`\`) the frame around that block, `←` (`<-`) points at the name of an inline one.
 - `format_duration(seconds)`: `0.8s`, `1m05s`.
 - `result_line(name, exit_code, seconds, name_width=..., name_style=..., status=..., state=..., state_width=..., note=..., note_style=..., indent=...)`: `✓ name  time`, `! name  time`, `- name  note  time` or `✗ name  exit N  time`; `name_style` is `bold`, or `dim` for a command inside a step. `state` is a word in the mark's colour, printed in place of `exit N` (`✗ name  failed`, `✓ name  cached  note`). Leave out `seconds` for a row with no time.
+- `total_line(name, said, exit_code, seconds, status=...)`: `✓ name  3 refreshed, 1 kept  time`, the counts in the normal colour; a failed one has the `✗` and no `exit N`.
 - `start_line(name, command, name_width=..., note=...)`: `● name  $ command`; `command=None` prints `● name`, then the `note` if there is one.
 - `gutter_block(lines)`: captured output under ` │`; `GutterLine` wraps on an interactive terminal and goes out whole otherwise.
 - `print_lines(console, lines)`: prints them, with every style dropped on a no-colour console.

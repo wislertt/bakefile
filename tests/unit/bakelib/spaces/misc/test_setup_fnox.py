@@ -790,10 +790,12 @@ def test_a_rejected_exported_seed_is_one_red_row_with_its_advice(
 ) -> None:
     monkeypatch.setenv(SEED, "fake-expired")
     result = _setup_fnox(tmp_path)
-    _age_key, start, row, *details, command = _rows(result)
+    _age_key, start, row, *details, blank, intro, command = _rows(result)
     assert (start, row) == (START, f"{MARKS.fail} {SEED}  rejected  TIME")
     assert all(line.startswith(f"  {MARKS.gutter} ") for line in details)
     assert details[0].startswith(f"  {MARKS.gutter} {CAUSE}")
+    assert (blank, intro) == ("", "To see why, run:")
+    assert "bake leaves out" not in _text(result)
     assert command == "fnox --if-missing error get API_KEY >/dev/null"
     assert _text(result).count(CAUSE) == 1
     assert _box_free(result)

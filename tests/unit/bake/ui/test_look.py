@@ -14,6 +14,7 @@ from bake.ui.look import (
     print_lines,
     result_line,
     start_line,
+    total_line,
 )
 
 
@@ -131,6 +132,11 @@ def test_a_step_row_named_like_a_context_row_stays_bold() -> None:
             result_line("del", note="all deleted", note_style=""),
             f"{MARKS.ok} del  all deleted",
             {MARKS.ok: "green"},
+        ),
+        (
+            total_line("refresh", "1 kept, 1 failed", 1, 0.7),
+            f"{MARKS.fail} refresh  1 kept, 1 failed  0.7s",
+            {MARKS.fail: "red", "  0.7s": "dim"},
         ),
         (result_line("KEY", name_width=9), f"{MARKS.ok} KEY", {MARKS.ok: "green"}),
         (
