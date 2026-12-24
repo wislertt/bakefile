@@ -526,7 +526,7 @@ class SecretUtils(Bakebook):
 
         self._require_tracked_key(key)
         cache = self.vault().get_cache(key)
-        deletion = self._deletion(key, cache.status())
+        deletion = self._deletion(cache.presence())
         cache.check_usable("delete")
         if not self.ctx.dry_run:
             # also when not stored, since an empty entry of an older bake reads as absent
@@ -540,7 +540,7 @@ class SecretUtils(Bakebook):
         if not keys:
             console.echo("No tracked secrets.", stderr=not dry_run)
             return
-        before = {key: vault.get_cache(key).status() for key in keys}
+        before = {key: vault.get_cache(key).presence() for key in keys}
         reasons: dict[str, str] = {}
         failed: KeysFailedError | None = None
         try:
@@ -555,8 +555,7 @@ class SecretUtils(Bakebook):
                 for key, error in e.failures.items()
             }
         deletions: dict[str, _Deletion] = {
-            key: "not deleted" if key in reasons else self._deletion(key, before[key])
-            for key in keys
+            key: "not deleted" if key in reasons else self._deletion(before[key]) for key in keys
         }
         # a dry run that fails ends as the real run does
         stderr = bool(reasons) or not dry_run
@@ -578,12 +577,12 @@ class SecretUtils(Bakebook):
             failed.already_shown = True
             raise failed
 
-    def _deletion(self, key: str, before: EntryStatus) -> _Deletion:
+    def _deletion(self, before: EntryStatus) -> _Deletion:
         if not before.stored and not before.unreadable_causes:
             return "not stored"
         if self.ctx.dry_run:
             return "would delete"
-        if not before.stored and key in self._seed_keys():
+        if not before.stored:
             return "may have been deleted"
         return "deleted"
 
