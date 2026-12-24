@@ -482,6 +482,25 @@ def test_an_exported_seed_that_cannot_be_tested_never_replaces_a_stored_one(
     assert _in_file(fnox, tmp_path) == GOOD
 
 
+@pytest.mark.parametrize("exported", [None, OLD], ids=["kept", "exported-differs"])
+def test_a_not_tested_warning_keeps_its_debug_command_on_one_line(
+    exported: str | None, fnox: FakeFnox, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("bake.ui.console.err._width", 80)
+    _store(tmp_path, **{SEED: GOOD, OTHER: "fake-other"})
+    fnox.fails["fetch"] = UNREACHABLE
+    if exported:
+        monkeypatch.setenv(SEED, exported)
+
+    result = _setup_fnox(tmp_path, TwoSeeds)
+
+    stored = [OTHER] if exported else [SEED, OTHER]
+    seeds = "".join(f'{name}="$(bake secret get {name})" ' for name in stored)
+    command = f"{seeds}fnox --if-missing error get API_KEY >/dev/null"
+    assert len(command) > 80
+    assert command in strip_ansi(result.stderr).splitlines()
+
+
 def test_a_pasted_seed_replaces_a_rejected_one_when_it_cannot_be_tested(
     fnox: FakeFnox, terminal: Terminal, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

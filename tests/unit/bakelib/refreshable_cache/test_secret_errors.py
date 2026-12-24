@@ -16,6 +16,7 @@ from bakelib.refreshable_cache import (
     SecretError,
     UserInputFetchFn,
 )
+from bakelib.refreshable_cache.registry import KeysFailedError
 
 runner = CliRunner()
 
@@ -67,9 +68,50 @@ def test_secret_errors_are_click_exceptions() -> None:
 def test_only_an_error_that_says_how_to_see_why_has_a_debug_command() -> None:
     error = SecretError("failed", hint="hint", how_to_see_why="Run this:\nfnox get K")
 
-    assert error.debug_command == error.without_hint().debug_command == "fnox get K"
+    assert error.debug_commands == error.without_hint().debug_commands == ("fnox get K",)
     assert str(error).splitlines()[-1] == "fnox get K"
-    assert SecretError("failed", hint="hint").debug_command is None
+    assert SecretError("failed", hint="hint").debug_commands == ()
+
+
+def test_failed_keys_carry_each_distinct_debug_command_once() -> None:
+    def failed(command: str) -> SecretError:
+        return SecretError("failed", hint="hint", how_to_see_why=f"Run this:\n{command}")
+
+    failures = {"A": failed("fnox get A"), "B": failed("fnox get B"), "C": failed("fnox get A")}
+    error = KeysFailedError("Could not refresh 3 of 3 secrets.", failures)
+
+    assert error.debug_commands == ("fnox get A", "fnox get B")
+    assert error.without_hint().debug_commands == error.debug_commands
+    assert set(error.debug_commands) < set(str(error).splitlines())
+
+
+def test_a_store_cause_keeps_the_debug_commands_of_the_failed_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failed = SecretError("failed", how_to_see_why="Run this:\nfnox get A")
+    book = _Book()
+    monkeypatch.setattr(_Book, "_unreadable_store_causes", lambda *_: ["store: damaged"])
+
+    error = book._with_store_cause(KeysFailedError("Could not refresh.", {"A": failed}), ["A"])
+
+    assert "The store also failed: store: damaged" in str(error)
+    assert "fnox get A" in str(error).splitlines()
+    assert error.debug_commands == ("fnox get A",)
+
+
+@pytest.mark.parametrize(
+    ("key", "quoted"), [("REMOTE_KEY", "REMOTE_KEY"), ("my key; $(id)", "'my key; $(id)'")]
+)
+def test_the_debug_command_quotes_only_a_key_the_shell_would_split(
+    monkeypatch: pytest.MonkeyPatch, key: str, quoted: str
+) -> None:
+    _fail_fnox(monkeypatch, _not_found("no entry"))
+
+    with pytest.raises(SecretError) as failed:
+        FnoxFetchFn(key=key)()
+
+    (command,) = failed.value.debug_commands
+    assert command.endswith(f"get {quoted} >/dev/null")
 
 
 @pytest.mark.parametrize("args", COMMANDS)

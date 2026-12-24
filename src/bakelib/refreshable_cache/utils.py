@@ -47,7 +47,7 @@ class SecretError(DebugCommandError):
         self.reason = message
         self.hint = hint
         self.how_to_see_why = how_to_see_why
-        self.debug_command = how_to_see_why.splitlines()[-1] if how_to_see_why else None
+        self.debug_commands = tuple(how_to_see_why.splitlines()[-1:]) if how_to_see_why else ()
         self.store_causes = tuple(store_causes)
 
     def without_hint(self) -> "SecretError":

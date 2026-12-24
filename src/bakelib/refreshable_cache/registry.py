@@ -42,6 +42,8 @@ class KeysFailedError(SecretError):
         super().__init__("\n".join([summary, *lines]), store_causes=causes)
         self.summary = summary
         self.failures = failures
+        commands = [command for error in failures.values() for command in error.debug_commands]
+        self.debug_commands = tuple(dict.fromkeys(commands))
 
     def without_hint(self) -> "KeysFailedError":
         failures = {key: error.without_hint() for key, error in self.failures.items()}

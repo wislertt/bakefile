@@ -213,11 +213,13 @@ class SecretUtils(Bakebook):
         if isinstance(error, FetchDeclinedError):
             return SecretError(reason, store_causes=store_causes)
         told = f"{error.reason}\n{error.hint}" if error.hint else error.reason
-        return SecretError(
+        with_cause = SecretError(
             f"{told}\nThe store also failed: {reason}",
             how_to_see_why=error.how_to_see_why,
             store_causes=store_causes,
         )
+        with_cause.debug_commands = error.debug_commands
+        return with_cause
 
     def _require_tracked_key(self, key: str) -> None:
         if key not in self.vault():

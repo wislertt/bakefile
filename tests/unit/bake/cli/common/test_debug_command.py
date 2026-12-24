@@ -34,9 +34,9 @@ def _fail(
     return strip_ansi(result.stderr).splitlines()
 
 
-def _error(command: str | None) -> DebugCommandError:
-    error = DebugCommandError(f"{TOLD}\n{command}" if command else TOLD)
-    error.debug_command = command
+def _error(*commands: str) -> DebugCommandError:
+    error = DebugCommandError("\n".join([TOLD, *commands]))
+    error.debug_commands = commands
     return error
 
 
@@ -53,8 +53,23 @@ def test_the_command_is_one_line_below_the_panel(monkeypatch: pytest.MonkeyPatch
     assert error.message == str(error) == f"{TOLD}\n{COMMAND}"
 
 
+def test_each_command_is_one_line_below_the_panel(monkeypatch: pytest.MonkeyPatch) -> None:
+    other = COMMAND.replace("DEMO_API_KEY", "DEMO_OTHER_KEY")
+    message = f"A: {TOLD}\n{COMMAND}\nB: {TOLD}\n{other}\nC: {TOLD}\n{COMMAND}"
+    error = DebugCommandError(message)
+    error.debug_commands = (COMMAND, other)
+
+    *panel, first, second = _fail(error, monkeypatch)
+
+    assert [first, second] == [COMMAND, other]
+    assert panel[-1].startswith("╰")
+    assert "DEMO_SEED" not in "".join(panel)
+    assert all(f"{key}: fetch failed" in "".join(panel) for key in "ABC")
+    assert error.format_message() == message
+
+
 def test_an_error_without_a_command_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
-    shown = _fail(_error(None), monkeypatch)
+    shown = _fail(_error(), monkeypatch)
 
     assert shown == _fail(ClickException(TOLD), monkeypatch)
     assert shown[-1].startswith("╰")

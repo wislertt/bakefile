@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -438,7 +439,7 @@ def _fetch_failure(
     checks = [FNOX_NEXT_STEPS[code]] if code in FNOX_NEXT_STEPS else []
     if reason != FNOX_DOES_NOT_RUN:
         checks.append(FETCH_CHECKS)
-    see_why = _how_to_see_why(f"fnox {option}get {key}", passed)
+    see_why = _how_to_see_why(f"fnox {option}get {shlex.quote(key)}", passed)
     error = ProviderRejectedError if rejected else SecretError
     return error(
         "\n".join([f"fnox get {key} failed: {reason}", *_seed_lines(passed)]),

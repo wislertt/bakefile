@@ -1270,16 +1270,36 @@ def test_the_command_to_see_why_runs_as_told(bws_project: FnoxProject) -> None:
     _assert_fetches_without_showing(bws_project, command)
 
 
+def test_a_failed_refresh_shows_the_command_of_each_key_below_the_panel(
+    bws_project: FnoxProject,
+) -> None:
+    other = "OTHER_TOKEN"
+    bakefile = bws_project.folder / "bakefile.py"
+    bakefile.write_text(bakefile.read_text().replace(f'("{KEY}",)', f'("{KEY}", "{other}")'))
+    with (bws_project.folder / "fnox.toml").open("a") as config:
+        config.write(f'{other} = {{ provider = "bws", value = "{other}" }}\n')
+    bws_project.bake_ok("secret", "set", BWS_SEED, stdin=GOOD_SEED)
+    panel_at_80 = {"NO_COLOR": "", "FORCE_COLOR": "1", "COLUMNS": "80"}
+
+    failed = bws_project.bake("secret", "refresh", BWS_FAILS_WITH="any words", **panel_at_80)
+
+    _error(failed)
+    *panel, first, second = strip_ansi(failed.stderr).splitlines()
+    read = f'{BWS_SEED}="$(bake secret get {BWS_SEED})"'
+    assert [first, second] == [f"{read} fnox get {key} >/dev/null" for key in (KEY, other)]
+    assert panel[-1].startswith("╰")
+    assert BWS_SEED + "=" not in "".join(panel)
+
+
 def test_the_command_to_see_why_a_stored_seed_failed_passes_that_seed(
     bws_project: FnoxProject,
 ) -> None:
     bws_project.bake_ok("secret", "set", BWS_SEED, stdin=GOOD_SEED)
     other = {BWS_SEED_FALLBACK: "fake-other-account"}
-    setup = bws_project.bake("setup-fnox", BWS_FAILS_WITH="any words", **other)
-    told = "".join(strip_ansi(setup.stdout + setup.stderr).replace("│", "").split())
+    setup = bws_project.bake("setup-fnox", BWS_FAILS_WITH="any words", COLUMNS="80", **other)
     read = f"env -u {BWS_SEED_FALLBACK} bake secret get {BWS_SEED}"
     command = f'{BWS_SEED}="$({read})" fnox get {KEY} >/dev/null'
-    assert "".join(command.split()) in told
+    assert command in strip_ansi(setup.stderr).splitlines()
 
     _assert_fetches_without_showing(bws_project, command, **other)
 
