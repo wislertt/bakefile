@@ -13,6 +13,7 @@ import pytest
 from bake import Context, console
 from bake.cli.common.context import context
 from bake.utils.settings import bake_settings
+from bakelib.bakebooks.misc.clean import LIST_IGNORED_COMMAND
 from bakelib.managed_content.testing import STAND_IN_GITIGNORE
 from bakelib.spaces.base import BaseSpace
 from tests.utils.machine_guard import allowed_machine_commands, no_real_platform_tools
@@ -71,13 +72,9 @@ def no_local_mise_tools(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def no_git_clean_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     # clean runs its git lookup even in dry-run, so print it only, as a dry run did before
-    def print_only(ctx: Context) -> str:
-        return ctx.run(
-            "git -c core.quotePath=false clean -fdX -n",
-            stream=False,
-            capture_output=True,
-            dry_run=True,
-        ).stdout
+    def print_only(ctx: Context) -> list[str]:
+        ctx.run(LIST_IGNORED_COMMAND, stream=False, capture_output=True, dry_run=True)
+        return []
 
     monkeypatch.setattr("bakelib.bakebooks.misc.clean.list_git_clean_candidates", print_only)
 

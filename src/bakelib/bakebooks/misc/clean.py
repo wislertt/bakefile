@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
 RUNNING_FILES_ARE_LOCKED = sys.platform == "win32"
 # removed whole, so a file inside that matches a skip pattern goes too
 REBUILDABLE_FOLDERS = frozenset({".venv", "node_modules", "target"})
+LIST_IGNORED_COMMAND = "git ls-files --others --ignored --exclude-standard --directory -z"
 _held_until_exit: list[int] = []
 
 # stdlib only, run by the base Python: the venv it deletes may hold the running bake
@@ -60,19 +62,30 @@ def _is_link(path: Path) -> bool:
     return path.is_symlink() or path.resolve().parent != path.parent.resolve()
 
 
+def _is_git_repository(path: Path) -> bool:
+    return (path / ".git").exists() and not _is_link(path)
+
+
+def _holds_git_repository(folder: Path) -> bool:
+    return any(".git" in (*folders, *files) for _, folders, files in os.walk(folder))
+
+
 def _goes_or_stays_whole(path: Path) -> bool:
-    return (
-        not path.is_dir()
-        or _is_link(path)
-        or path.name in REBUILDABLE_FOLDERS
-        or (path / ".git").exists()
-        or path.resolve() == Path(sys.prefix).resolve()
+    if not path.is_dir() or _is_link(path) or _is_git_repository(path):
+        return True
+    is_venv_or_rebuildable = (
+        path.name in REBUILDABLE_FOLDERS or path.resolve() == Path(sys.prefix).resolve()
     )
+    return is_venv_or_rebuildable and not _holds_git_repository(path)
+
+
+def _nfc(text: str) -> str:
+    return unicodedata.normalize("NFC", text)
 
 
 def _split_around_skipped(rel_path: str, spec: "PathSpec") -> list[str]:
     folder = Path(rel_path)
-    if spec.match_file(rel_path) or _goes_or_stays_whole(folder):
+    if spec.match_file(_nfc(rel_path)) or _goes_or_stays_whole(folder):
         return [rel_path]
     parts = [
         part
@@ -82,11 +95,14 @@ def _split_around_skipped(rel_path: str, spec: "PathSpec") -> list[str]:
             spec,
         )
     ]
-    return parts if any(spec.match_file(part) for part in parts) else [rel_path]
+    keeps_a_part = any(
+        spec.match_file(_nfc(part)) or _is_git_repository(Path(part)) for part in parts
+    )
+    return parts if keeps_a_part else [rel_path]
 
 
 def remove_git_clean_candidates(
-    git_clean_dry_run_output: str,
+    candidates: list[str],
     exclude_patterns: set[str],
     dry_run: bool,
     keep_running_venv: bool = False,
@@ -97,22 +113,16 @@ def remove_git_clean_candidates(
 
     spec = pathspec.PathSpec.from_lines(
         GitIgnoreBasicPattern,
-        exclude_patterns,
+        map(_nfc, exclude_patterns),
     )
 
     running_venv = Path(sys.prefix).resolve()
     removes_running_venv: Path | None = None
 
-    candidates = [
-        line.strip().removeprefix("Would remove ").strip()
-        for line in git_clean_dry_run_output.splitlines()
-        if line.strip().startswith("Would remove ")
-    ]
-
     for rel_path in (part for path in candidates for part in _split_around_skipped(path, spec)):
         path = Path(rel_path)
 
-        if spec.match_file(rel_path):
+        if spec.match_file(_nfc(rel_path)):
             _skip_msg(path, "", dry_run)
             continue
 
@@ -120,11 +130,14 @@ def remove_git_clean_candidates(
             _skip_msg(path, "git repository ", dry_run)
             continue
 
-        if running_venv.is_relative_to(path.resolve()):
-            if keep_running_venv:
-                _skip_msg(path, "running venv ", dry_run)
-            else:
-                removes_running_venv = path
+        holds_venv = running_venv.is_relative_to(path.resolve())
+        in_venv = path.parent.resolve().is_relative_to(running_venv)
+        if keep_running_venv and (holds_venv or in_venv):
+            _skip_msg(path, "running venv ", dry_run)
+            continue
+
+        if holds_venv:
+            removes_running_venv = path
             continue
 
         _should_remove_path(path, dry_run)
@@ -175,17 +188,42 @@ def _exit_without_running_venv() -> None:
     os._exit(0)
 
 
-def list_git_clean_candidates(ctx: Context) -> str:
+def _is_in_ignored_folder(ctx: Context) -> bool:
+    # --no-index: a tracked file in the folder would hide that git ignores the rest
+    return (
+        ctx.run(
+            "git check-ignore --quiet --no-index .",
+            stream=False,
+            echo=False,
+            capture_output=True,
+            check=False,
+            dry_run=False,
+        ).returncode
+        == 0
+    )
+
+
+def list_git_clean_candidates(ctx: Context) -> list[str]:
+    if _is_in_ignored_folder(ctx):
+        console.echo(
+            "[yellow]~[/yellow] Skipping clean: git ignores this whole folder, source included"
+        )
+        return []
     # read-only: run even in dry-run so the preview lists each path
-    # quotePath=false keeps non-ASCII names raw; git would octal-escape and quote them
-    return ctx.run(
-        "git -c core.quotePath=false clean -fdX -n",
+    listing = ctx.run(
+        LIST_IGNORED_COMMAND,
         stream=False,
         echo=True,
         capture_output=True,
-        clean_capture_output=False,  # output is parsed as path lines
+        clean_capture_output=False,  # output is parsed as NUL-separated paths
         dry_run=False,
     ).stdout
+    candidates: list[str] = []
+    for path in filter(None, listing.split("\0")):
+        # git lists a folder that holds only ignored files, then each of those files
+        if not (candidates and candidates[-1].endswith("/") and path.startswith(candidates[-1])):
+            candidates.append(path)
+    return candidates
 
 
 class CleanUtils(Bakebook, CleanExcludesHook):
@@ -218,7 +256,7 @@ class CleanUtils(Bakebook, CleanExcludesHook):
         default_excludes: bool,
         keep_running_venv: bool,
     ):
-        git_clean_dry_run_output = list_git_clean_candidates(self.ctx)
+        candidates = list_git_clean_candidates(self.ctx)
 
         exclude_patterns: set[str] = set(exclude_patterns if exclude_patterns else [])
 
@@ -228,7 +266,7 @@ class CleanUtils(Bakebook, CleanExcludesHook):
         console.err.print(f"Exclude patterns: {exclude_patterns}")
 
         remove_git_clean_candidates(
-            git_clean_dry_run_output=git_clean_dry_run_output,
+            candidates=candidates,
             exclude_patterns=exclude_patterns,
             dry_run=self.ctx.dry_run,
             keep_running_venv=keep_running_venv,
