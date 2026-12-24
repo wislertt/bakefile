@@ -83,6 +83,36 @@ def test_a_version_missing_on_the_registry_fails_the_deploy_after_three_minutes_
     assert fake_registry.asked == [("pypi", "demo", "1.2.3")] * 13
 
 
+def test_a_registry_that_fails_for_a_while_passes_the_deploy_after_retries(
+    real_ctx: Context, fake_registry: FakeRegistry
+) -> None:
+    dist(**{WHEEL: "wheel"})
+    on_pypi(fake_registry, **{WHEEL: "wheel"})
+    fake_registry.failures["demo"] = 2
+
+    result = pypi_deploy(real_ctx, "--version", "1.2.3")
+
+    assert result.exit_code == 0, result.output
+    notice = "Lookup of demo 1.2.3 on pypi failed: connection reset. Retrying in 15s."
+    assert output(result).count(notice) == 2
+    assert fake_registry.slept == [15, 15]
+
+
+def test_a_registry_that_keeps_failing_fails_the_deploy_with_its_error(
+    real_ctx: Context, fake_registry: FakeRegistry
+) -> None:
+    crate()
+    fake_registry.failures["demo-crate"] = 13
+
+    result = deploy(RustLibSpace(), real_ctx, "--version", "1.2.3")
+
+    assert result.exit_code == 1
+    text = output(result)
+    assert text.count("Lookup of demo-crate 1.2.3 on crates failed: connection reset.") == 13
+    assert "is not on crates" not in text
+    assert fake_registry.slept == [15] * 12
+
+
 def test_slow_lookups_count_towards_the_three_minutes(
     real_ctx: Context, fake_registry: FakeRegistry, monkeypatch: pytest.MonkeyPatch
 ) -> None:

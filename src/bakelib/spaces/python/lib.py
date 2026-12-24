@@ -71,6 +71,7 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
                         self._get_package_name_from_pyproject_toml(),
                         version,
                         Path(DIST),
+                        retry=Retry(RETRY_SECONDS, RETRY_LIMIT_SECONDS),
                     ),
                     help=f"Check that the Registry has the version and every file in {DIST}/",
                 )

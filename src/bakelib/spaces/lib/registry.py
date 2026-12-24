@@ -71,6 +71,7 @@ class RegistryRelease:
 
 def _get_json(url: str) -> dict[str, object] | None:
     # pre-3.15-lazy
+    import http.client
     import json
     import urllib.error
     import urllib.request
@@ -83,6 +84,17 @@ def _get_json(url: str) -> dict[str, object] | None:
         if e.code == 404:
             return None
         raise
+    except (http.client.IncompleteRead, http.client.BadStatusLine) as e:
+        raise ConnectionError(str(e)) from e
+
+
+def _may_pass(error: OSError) -> bool:
+    # pre-3.15-lazy
+    import urllib.error
+
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500 or error.code == 429
+    return True
 
 
 def lookup_release(registry: str, package: str, version: str) -> RegistryRelease | None:
@@ -127,6 +139,39 @@ def _missing_on_registry(
     return sorted(local.keys() - release.files.keys())
 
 
+def _ask(registry: str, package: str, version: str) -> RegistryRelease | OSError | None:
+    try:
+        return lookup_release(registry, package, version)
+    except OSError as error:
+        return error
+
+
+def _release_after_retries(
+    registry: str, package: str, version: str, local: dict[str, str], retry: Retry | None
+) -> RegistryRelease | None:
+    def failed(error: OSError) -> str:
+        return f"Lookup of {package} {version} on {registry} failed: {error}."
+
+    def retry_reason(answer: RegistryRelease | OSError | None) -> str:
+        if isinstance(answer, OSError):
+            return failed(answer) if _may_pass(answer) else ""
+        missing = _missing_on_registry(answer, local, package, version)
+        return f"Not on {registry} yet: {', '.join(missing)}." if missing else ""
+
+    with nullcontext() if retry is None else retry.waiting():
+        answer = _ask(registry, package, version)
+        while (
+            (reason := retry_reason(answer))
+            and retry is not None
+            and retry.again(f"{reason} Retrying in {retry.seconds}s.")
+        ):
+            answer = _ask(registry, package, version)
+    if isinstance(answer, OSError):
+        console.error(failed(answer), markup=False)
+        raise typer.Exit(1)
+    return answer
+
+
 def check_registry_has_version(
     ctx: Context,
     registry: str,
@@ -140,16 +185,7 @@ def check_registry_has_version(
         console.echo(f"Would check {registry} for {package} {version}", highlight=False)
         return
     local = _dist_files(dist)
-    with nullcontext() if retry is None else retry.waiting():
-        release = lookup_release(registry, package, version)
-        while (
-            (missing := _missing_on_registry(release, local, package, version))
-            and retry is not None
-            and retry.again(
-                f"Not on {registry} yet: {', '.join(missing)}. Retrying in {retry.seconds}s."
-            )
-        ):
-            release = lookup_release(registry, package, version)
+    release = _release_after_retries(registry, package, version, local, retry)
     if release is None:
         console.error(f"{package} {version} is not on {registry}.", markup=False)
         raise typer.Exit(1)

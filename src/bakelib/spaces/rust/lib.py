@@ -76,7 +76,11 @@ class RustLibSpace(RustSpace, BaseLibSpace):
             {
                 "registry-has-version": Step(
                     lambda: check_registry_has_version(
-                        self.ctx, registry, self._get_package_name_from_cargo_toml(), version
+                        self.ctx,
+                        registry,
+                        self._get_package_name_from_cargo_toml(),
+                        version,
+                        retry=Retry(RETRY_SECONDS, RETRY_LIMIT_SECONDS),
                     ),
                     help="Check that the Registry has the version",
                 )

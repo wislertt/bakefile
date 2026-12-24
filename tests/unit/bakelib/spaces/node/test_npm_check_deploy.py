@@ -64,7 +64,21 @@ def test_every_package_present_passes_without_packing_or_waiting(
     assert npm.slept == []
 
 
-def test_missing_packages_are_reported_and_fail_after_one_lookup_each(
+def test_a_package_npm_serves_late_passes_after_a_retry(
+    real_ctx: Context, npm: FakeRegistry
+) -> None:
+    publish(npm, "1.2.3")
+    npm.stale[MAIN] = 1
+
+    code, lines = check(real_ctx, "1.2.3")
+
+    assert code == 0, lines
+    assert starting(lines, "Present ") == [f"Present {name}@1.2.3" for name in PACKAGES]
+    assert npm.asked.count(("npm", MAIN, "1.2.3")) == 2
+    assert npm.slept == [15]
+
+
+def test_missing_packages_are_reported_and_fail_after_three_minutes_of_retries(
     real_ctx: Context, npm: FakeRegistry
 ) -> None:
     publish(npm, "1.2.3", [MAIN])
@@ -74,8 +88,9 @@ def test_missing_packages_are_reported_and_fail_after_one_lookup_each(
     assert code == 1
     assert starting(lines, "Present ") == [f"Present {MAIN}@1.2.3"]
     assert starting(lines, "Missing ") == [f"Missing {name}@1.2.3" for name in PLATFORMS]
-    assert sorted(npm.asked) == sorted(("npm", name, "1.2.3") for name in PACKAGES)
-    assert npm.slept == []
+    assert npm.asked.count(("npm", MAIN, "1.2.3")) == 1
+    assert [npm.asked.count(("npm", name, "1.2.3")) for name in PLATFORMS] == [13, 13]
+    assert npm.slept == [15] * 12
 
 
 @pytest.mark.parametrize(
@@ -88,11 +103,11 @@ def test_missing_packages_are_reported_and_fail_after_one_lookup_each(
         (urllib.error.URLError("network unreachable"), "<urlopen error network unreachable>"),
     ],
 )
-def test_a_failed_lookup_fails_at_once_with_its_error(
+def test_a_lookup_that_keeps_failing_fails_with_its_error_after_three_minutes(
     real_ctx: Context, npm: FakeRegistry, failure: OSError, error: str
 ) -> None:
     publish(npm, "1.2.3")
-    npm.failures[MAIN] = 1
+    npm.failures[MAIN] = 13
     npm.failure = failure
 
     code, lines = check(real_ctx, "1.2.3")
@@ -100,7 +115,7 @@ def test_a_failed_lookup_fails_at_once_with_its_error(
     assert code == 1
     assert len(starting(lines, "Present ")) == 2
     assert starting(lines, "Lookup failed ") == [f"Lookup failed {MAIN}@1.2.3: {error}"]
-    assert npm.slept == []
+    assert npm.slept == [15] * 12
 
 
 def test_checks_the_semver_version_npm_publishes(real_ctx: Context, npm: FakeRegistry) -> None:

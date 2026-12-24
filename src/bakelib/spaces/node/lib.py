@@ -11,7 +11,13 @@ from bake.utils.settings import bake_settings
 from bakelib.spaces.base import RegistryJob, TokenPermission
 from bakelib.spaces.base.deployable import SETTLE_PHASE
 from bakelib.spaces.lib import BaseLibSpace, Publisher
-from bakelib.spaces.lib.registry import NPM_REGISTRY, Retry, check_registry_has_packages
+from bakelib.spaces.lib.registry import (
+    NPM_REGISTRY,
+    RETRY_LIMIT_SECONDS,
+    RETRY_SECONDS,
+    Retry,
+    check_registry_has_packages,
+)
 
 from .npm import (
     LOCAL_NPM,
@@ -37,7 +43,7 @@ NPM_JOB = RegistryJob(
     dist="by-target",
     # npm trusted publishing checks only the calling workflow, so ci and cd share one upload
     reusable=True,
-    # room for setup, uploads, 10 minutes of npm waits and 5 of recording the deploy event
+    # room for setup, uploads, 13 minutes of npm waits and 5 of recording the deploy event
     timeout_minutes=25,
 )
 # a scoped package is private on its first publish unless told otherwise
@@ -203,6 +209,7 @@ class NodeLibSpace(BaseLibSpace):
                         NPM,
                         [name for phase in self._npm_packages() for name in phase],
                         version,
+                        retry=Retry(RETRY_SECONDS, RETRY_LIMIT_SECONDS),
                     ),
                     help="Check that npm has every package of every Publish phase at the version",
                 )

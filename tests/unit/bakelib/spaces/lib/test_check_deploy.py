@@ -1,7 +1,9 @@
 import email.message
 import hashlib
+import http.client
 import io
 import json
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -45,18 +47,100 @@ def check(space: Bakebook, registry_name: str, ctx: Context) -> Any:
     )
 
 
-def test_a_version_missing_on_the_registry_fails_after_one_lookup(
+def test_a_version_pypi_serves_late_passes_after_a_retry(
+    real_ctx: Context, fake_registry: FakeRegistry
+) -> None:
+    fake_registry.releases[("pypi", "demo", "1.2.3")] = RegistryRelease(files={})
+    fake_registry.stale_lookups = 1
+
+    result = check(PythonLibSpace(), "pypi", real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert output(result).count("Not on pypi yet: demo 1.2.3. Retrying in 15s.") == 1
+    assert fake_registry.slept == [15]
+
+
+def test_a_version_missing_on_pypi_fails_after_three_minutes_of_retries(
     real_ctx: Context, fake_registry: FakeRegistry
 ) -> None:
     result = check(PythonLibSpace(), "pypi", real_ctx)
 
     assert result.exit_code == 1
     assert "demo 1.2.3 is not on pypi." in output(result)
-    assert fake_registry.asked == [("pypi", "demo", "1.2.3")]
+    assert fake_registry.asked == [("pypi", "demo", "1.2.3")] * 13
+    assert fake_registry.slept == [15] * 12
+
+
+def http_error(code: int, reason: str) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("url", code, reason, email.message.Message(), None)
+
+
+PASSING_FAILURES = [
+    (http_error(503, "Unavailable"), "HTTP Error 503: Unavailable"),
+    (http_error(429, "Too Many Requests"), "HTTP Error 429: Too Many Requests"),
+    (urllib.error.URLError("network unreachable"), "<urlopen error network unreachable>"),
+    (ConnectionResetError("connection reset"), "connection reset"),
+    (TimeoutError("timed out"), "timed out"),
+]
+
+
+@pytest.mark.parametrize(("failure", "error"), PASSING_FAILURES)
+def test_a_passing_lookup_failure_is_retried(
+    real_ctx: Context, fake_registry: FakeRegistry, failure: OSError, error: str
+) -> None:
+    fake_registry.releases[("pypi", "demo", "1.2.3")] = RegistryRelease(files={})
+    fake_registry.failures["demo"] = 1
+    fake_registry.failure = failure
+
+    result = check(PythonLibSpace(), "pypi", real_ctx)
+
+    assert result.exit_code == 0, result.output
+    notice = f"Lookup of demo 1.2.3 on pypi failed: {error}. Retrying in 15s."
+    assert output(result).count(notice) == 1
+    assert fake_registry.slept == [15]
+
+
+@pytest.mark.parametrize(
+    ("space", "name", "package"),
+    [
+        (PythonLibSpace, "pypi", "demo"),
+        (PythonLibSpace, "test-pypi", "demo"),
+        (RustLibSpace, "crates", "demo-crate"),
+    ],
+)
+def test_a_lookup_that_keeps_failing_fails_with_its_last_error_after_three_minutes(
+    real_ctx: Context, fake_registry: FakeRegistry, space: type[Bakebook], name: str, package: str
+) -> None:
+    Path("Cargo.toml").write_text('[package]\nname = "demo-crate"\nversion = "1.0.0"\n')
+    fake_registry.failures[package] = 13
+    fake_registry.failure = http_error(503, "Unavailable")
+
+    result = check(space(), name, real_ctx)
+
+    assert result.exit_code == 1
+    text = output(result)
+    assert text.count(f"Lookup of {package} 1.2.3 on {name} failed: HTTP Error 503") == 13
+    assert f"is not on {name}" not in text
+    assert fake_registry.slept == [15] * 12
+
+
+@pytest.mark.parametrize("code", [400, 403, 410])
+def test_another_4xx_fails_after_one_lookup(
+    real_ctx: Context, fake_registry: FakeRegistry, code: int
+) -> None:
+    fake_registry.failures["demo"] = 1
+    fake_registry.failure = http_error(code, "Refused")
+
+    result = check(PythonLibSpace(), "pypi", real_ctx)
+
+    assert result.exit_code == 1
+    text = output(result)
+    assert text.count(f"Lookup of demo 1.2.3 on pypi failed: HTTP Error {code}: Refused.") == 1
+    assert "Retrying" not in text
     assert fake_registry.slept == []
 
 
-def test_a_dist_file_the_registry_lists_late_fails_after_one_lookup(
+def test_a_dist_file_the_registry_lists_late_passes_after_a_retry(
     real_ctx: Context, fake_registry: FakeRegistry
 ) -> None:
     dist(**{WHEEL: "wheel", SDIST: "sdist"})
@@ -70,10 +154,9 @@ def test_a_dist_file_the_registry_lists_late_fails_after_one_lookup(
 
     result = check(PythonLibSpace(), "pypi", real_ctx)
 
-    assert result.exit_code == 1
-    assert f"{SDIST} is in dist/ but not on pypi." in output(result)
-    assert "Retrying" not in output(result)
-    assert fake_registry.slept == []
+    assert result.exit_code == 0, result.output
+    assert output(result).count(f"Not on pypi yet: {SDIST}. Retrying in 15s.") == 1
+    assert fake_registry.slept == [15]
 
 
 def test_dist_matching_the_registry_passes(real_ctx: Context, fake_registry: FakeRegistry) -> None:
@@ -86,6 +169,8 @@ def test_dist_matching_the_registry_passes(real_ctx: Context, fake_registry: Fak
 
     assert result.exit_code == 0, result.output
     assert "checked the version only" not in output(result)
+    assert fake_registry.asked == [("test-pypi", "demo", "1.2.3")]
+    assert fake_registry.slept == []
 
 
 def test_a_dist_file_missing_on_the_registry_fails_naming_it(
@@ -153,9 +238,25 @@ def test_crates_is_always_version_only(real_ctx: Context, fake_registry: FakeReg
 
     assert result.exit_code == 0, result.output
     assert "crates lists no files to compare: checked the version only." in output(result)
+    assert fake_registry.asked == [("crates", "demo-crate", "1.2.3")]
+    assert fake_registry.slept == []
 
 
-def test_a_crate_version_missing_on_crates_fails(
+def test_a_crate_version_crates_serves_late_passes_after_a_retry(
+    real_ctx: Context, fake_registry: FakeRegistry
+) -> None:
+    Path("Cargo.toml").write_text('[package]\nname = "demo-crate"\nversion = "1.0.0"\n')
+    fake_registry.releases[("crates", "demo-crate", "1.2.3")] = RegistryRelease(files=None)
+    fake_registry.stale_lookups = 1
+
+    result = check(RustLibSpace(), "crates", real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert fake_registry.asked == [("crates", "demo-crate", "1.2.3")] * 2
+    assert fake_registry.slept == [15]
+
+
+def test_a_crate_version_missing_on_crates_fails_after_three_minutes_of_retries(
     real_ctx: Context, fake_registry: FakeRegistry
 ) -> None:
     Path("Cargo.toml").write_text('[package]\nname = "demo-crate"\nversion = "1.0.0"\n')
@@ -164,8 +265,8 @@ def test_a_crate_version_missing_on_crates_fails(
 
     assert result.exit_code == 1
     assert "demo-crate 1.2.3 is not on crates." in output(result)
-    assert fake_registry.asked == [("crates", "demo-crate", "1.2.3")]
-    assert fake_registry.slept == []
+    assert fake_registry.asked == [("crates", "demo-crate", "1.2.3")] * 13
+    assert fake_registry.slept == [15] * 12
 
 
 def test_check_deploy_rejects_a_registry_no_space_owns(
@@ -266,6 +367,22 @@ def test_a_lookup_answered_with_another_http_error_raises_it(
         registry.lookup_release("pypi", "demo", "1.2.3")
 
     assert error.value.code == 503
+
+
+@pytest.mark.parametrize(
+    "dropped", [http.client.IncompleteRead(b"{"), http.client.BadStatusLine("garbled")]
+)
+def test_a_lookup_whose_answer_is_cut_off_raises_a_connection_error(
+    monkeypatch: pytest.MonkeyPatch, dropped: http.client.HTTPException
+) -> None:
+    def cut_off(request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        _ = request, timeout
+        raise dropped
+
+    monkeypatch.setattr(urllib.request, "urlopen", cut_off)
+
+    with pytest.raises(ConnectionError, match=re.escape(str(dropped))):
+        registry.lookup_release("pypi", "demo", "1.2.3")
 
 
 def test_a_lookup_on_a_registry_with_no_api_raises() -> None:
