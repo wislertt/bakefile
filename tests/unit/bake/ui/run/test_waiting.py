@@ -163,3 +163,12 @@ def test_inside_a_collapsing_step_the_rows_go_to_its_window(terminal: io.StringI
     assert after[0].startswith(f"{MARKS.fail} outer")
     assert after[1].endswith(f"{MARKS.start} DB_PASSWORD  $ {COMMAND}")
     assert f"{MARKS.fail} DB_PASSWORD  failed" in after[2]
+
+
+def test_a_wait_that_may_ask_for_input_never_animates(terminal: io.StringIO) -> None:
+    with waiting("DB_PASSWORD", animated=False):
+        assert strip_ansi(terminal.getvalue()) == f"{MARKS.start} DB_PASSWORD\n"
+
+    lines = strip_ansi(terminal.getvalue()).splitlines()
+    assert re.fullmatch(rf"{MARKS.ok} DB_PASSWORD  \d+\.\ds", lines[1])
+    assert ERASE_LINE not in terminal.getvalue()
