@@ -1,4 +1,3 @@
-import io
 import json
 import re
 from collections.abc import Callable, Mapping
@@ -21,6 +20,7 @@ from bakelib.refreshable_cache import (
     NullFetchFn,
     UserInputFetchFn,
 )
+from tests.utils.cli import record_terminal
 from tests.utils.fake_fnox import LOST_KEY, FakeFnox
 
 pytestmark = pytest.mark.usefixtures("scratch_machine")
@@ -104,19 +104,6 @@ def test_keyring_list_prints_one_unwrapped_line_per_secret(monkeypatch: pytest.M
     ]
 
 
-def _terminal(*, coloured: bool) -> tuple[io.StringIO, console.Console]:
-    shown = io.StringIO()
-    return shown, console.Console(
-        file=shown,
-        force_terminal=True,
-        force_interactive=False,
-        color_system="standard" if coloured else None,
-        no_color=not coloured,
-        width=20,
-        legacy_windows=False,
-    )
-
-
 @pytest.mark.parametrize("coloured", [True, False])
 def test_the_mark_and_state_of_a_secret_have_colour_and_its_source_is_dim(
     monkeypatch: pytest.MonkeyPatch, coloured: bool
@@ -129,7 +116,7 @@ def test_the_mark_and_state_of_a_secret_have_colour_and_its_source_is_dim(
                 RemoteFetchFn("KEY_[bold]:key:_1"),
             )
 
-    shown, terminal = _terminal(coloured=coloured)
+    shown, terminal = record_terminal(coloured=coloured)
     monkeypatch.setattr(console, "out", terminal)
     keyring.set_password("bakebook", "API_KEY", _entry("fake-value"))
 
@@ -154,7 +141,7 @@ def test_an_unreadable_secret_is_red_with_its_cause_uncoloured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     keyring.set_keyring(NoKeyring())
-    shown, terminal = _terminal(coloured=True)
+    shown, terminal = record_terminal(coloured=True)
     monkeypatch.setattr(console, "out", terminal)
     monkeypatch.setattr(console, "err", terminal)
 
@@ -281,7 +268,7 @@ def test_on_one_screen_the_cause_follows_the_last_secret_it_stopped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     keyring.set_password("bakebook", "API_KEY", "fake-garbage")
-    shown, terminal = _terminal(coloured=False)
+    shown, terminal = record_terminal(coloured=False)
     monkeypatch.setattr(console, "out", terminal)
     monkeypatch.setattr(console, "err", terminal)
 

@@ -1,3 +1,4 @@
+import io
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -9,6 +10,7 @@ from _pytest.capture import CaptureFixture
 
 from bake.cli.bake.main import main as bake_main
 from bake.cli.bakefile.main import main as bakefile_main
+from bake.ui import console
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.constants import CMD_BAKE, CMD_BAKEFILE
@@ -23,6 +25,19 @@ COMMANDS: dict[str, Callable[[], None]] = {
 def flat(text: str) -> str:
     # the error box wraps a sentence at any space, by how long the test's own paths are
     return " ".join(strip_ansi(text).replace("│", " ").split())
+
+
+def record_terminal(*, coloured: bool) -> tuple[io.StringIO, console.Console]:
+    shown = io.StringIO()
+    return shown, console.Console(
+        file=shown,
+        force_terminal=True,
+        force_interactive=False,
+        color_system="standard" if coloured else None,
+        no_color=not coloured,
+        width=20,
+        legacy_windows=False,
+    )
 
 
 class CaptureOutput(NamedTuple):

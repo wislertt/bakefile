@@ -38,7 +38,9 @@ def _print(row: Text) -> None:
 
 
 @contextmanager
-def waiting(name: str, command: str | None = None, *, name_width: int = 0) -> Generator[Wait]:
+def waiting(
+    name: str, command: str | None = None, *, name_width: int = 0, animated: bool = True
+) -> Generator[Wait]:
     display = BatchDisplay([Entry(name, command)], name_width=name_width)
     display.apply(EntryStarted(0, 0.0))
     t0 = time.monotonic()
@@ -47,7 +49,7 @@ def waiting(name: str, command: str | None = None, *, name_width: int = 0) -> Ge
     wait = Wait()
     try:
         # a collapsing step owns the live area, so the rows fold into its window
-        if console.err.is_interactive and (step is None or step.window is None):
+        if animated and console.err.is_interactive and (step is None or step.window is None):
             live.start()
         else:
             _print(start_line(name, command, name_width=name_width))

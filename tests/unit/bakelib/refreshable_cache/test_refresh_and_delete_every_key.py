@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 from bake._typer_compat import Abort, Exit
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import (
     CallableFetchFn,
@@ -61,7 +62,10 @@ def test_del_tries_every_key_and_names_each_that_failed(monkeypatch: pytest.Monk
     assert code == 1
     assert "denied for A" in output
     assert "denied for C" in output
-    assert "deleted." not in output
+    for key in ("A", "C"):
+        assert f"{MARKS.fail} {key} not deleted" in output
+    assert f"{MARKS.ok} B deleted from the system keyring on this machine" in output
+    assert f"{MARKS.fail} del failed 2 not deleted, 1 deleted (namespace: bakebook)" in output
     assert keyring.get_password("bakebook", "B") is None
 
 
