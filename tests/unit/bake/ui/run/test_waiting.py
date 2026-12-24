@@ -457,3 +457,15 @@ def test_sigterm_kills_the_commands_of_calls_made_together(tmp_path: Path) -> No
     code, ended = sigterm_bake_while_it_runs(body, tmp_path)
 
     assert (code, ended) == (143, [True, True])
+
+
+def test_no_line_of_a_row_is_a_live_command(
+    log: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    with pytest.raises(OSError), waiting("a\n::error::x", "rm ##[error]y"):
+        raise OSError
+
+    shown = strip_ansi(log.getvalue()).splitlines()
+    assert sum("::error::x" in line for line in shown) == 2
+    assert not [line for line in shown if line.lstrip().startswith("::") or "##[" in line]

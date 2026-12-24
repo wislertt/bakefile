@@ -1,12 +1,13 @@
 import io
 
 import pytest
+from rich.table import Table
 from rich.text import Text
 
 from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS, RowStatus, result_line, start_line
-from bake.ui.rows import echo_details, echo_error, echo_line, echo_total
+from bake.ui.rows import echo_details, echo_error, echo_line, echo_rendered, echo_total
 from bake.utils.settings import bake_settings
 
 Capture = pytest.CaptureFixture[str]
@@ -194,3 +195,21 @@ def test_a_github_annotation_holds_the_first_line_of_the_cause(
     echo_error("it failed", "50% of\nthe rest")
 
     assert _err(capsys) == "::error::it failed: 50%25 of\n  │ 50% of\n  │ the rest\n"
+
+
+@pytest.mark.parametrize("text", ["a\n::error::x ##[error]y", f"{'a' * 75} ::error::x ##[error]y"])
+def test_no_line_of_a_table_or_rule_is_a_live_command(
+    capsys: Capture, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    table = Table(box=None)
+    table.add_column("Env")
+    table.add_row(Text(text))
+
+    echo_rendered(table)
+    console.line(text, stderr=False)
+
+    shown = strip_ansi(capsys.readouterr().out)
+    assert "::error::x" in shown
+    assert "##[" not in shown
+    assert not [line for line in shown.splitlines() if line.lstrip().startswith("::")]

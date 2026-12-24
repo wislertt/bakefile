@@ -13,6 +13,7 @@ import typer
 from typing_extensions import Unpack
 
 from bake import Context, console
+from bake.ui.rows import echo_line
 from bake.ui.run import StrOrNoneCompletedProcess
 from bake.ui.run.main import RunKwargs
 
@@ -168,11 +169,9 @@ def lock_mise_release_age(ctx: Context, config: Path) -> None:
     except typer.Exit:
         # asked while the line is still there: without it, mise may accept the config
         if _mise_refuses(ctx, config):
-            console.echo(
+            echo_line(
                 f"Run `mise trust`, then run this again: mise needs it for {config} with "
-                f"[settings] {MISE_RELEASE_AGE}",
-                highlight=False,
-                markup=False,
+                f"[settings] {MISE_RELEASE_AGE}"
             )
         raise
 

@@ -52,9 +52,11 @@ def print_help_panel(title: str, lines: list[str]) -> None:
     from rich.text import Text
     from typer import rich_utils
 
+    from bake.ui.look import defuse_commands
+
     rich_utils._get_rich_console().print(
         Panel(
-            Text("\n".join(lines)),
+            defuse_commands(Text("\n".join(lines))),
             border_style=rich_utils.STYLE_OPTIONS_PANEL_BORDER,
             title=title,
             title_align=rich_utils.ALIGN_OPTIONS_PANEL,

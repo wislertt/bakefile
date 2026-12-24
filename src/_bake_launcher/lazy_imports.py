@@ -86,6 +86,28 @@ def enable() -> None:
             sys.set_lazy_imports("all")
 
 
+def _guard_traceback() -> None:
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    import contextlib
+    import io
+    import re
+    import types
+
+    hook = sys.excepthook
+
+    def guarded(
+        kind: type[BaseException], error: BaseException, trace: types.TracebackType | None
+    ) -> None:
+        with contextlib.redirect_stderr(io.StringIO()) as held:
+            hook(kind, error, trace)
+        # as bake.ui.look.defuse_commands does: bake itself may be what failed to load
+        said = re.sub(r"(?m)(^|\r)(?=[^\S\r\n]*::.*?::)", r"\1| ", held.getvalue())
+        sys.stderr.write(said.replace("##[", "## ["))
+
+    sys.excepthook = guarded
+
+
 def main(argv: list[str]) -> None:
     import runpy
 
@@ -93,6 +115,8 @@ def main(argv: list[str]) -> None:
     try:
         runpy.run_module(argv.pop(1), run_name="__main__", alter_sys=True)
     except Exception as e:
+        # the interpreter prints a raised one through the same hook
+        _guard_traceback()
         if BAKEFILE_MODULE in sys.modules:
             raise
         sys.excepthook(type(e), e, e.__traceback__)

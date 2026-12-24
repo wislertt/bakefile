@@ -6,6 +6,7 @@ from rich.text import Text
 
 from bake import console
 from bake.ui.look import supports_unicode
+from bake.ui.rows import echo_rendered
 from bakelib.utils.data_branch import shown_path
 
 from .record import STORAGE_FOLDER
@@ -24,7 +25,7 @@ def _echo(renderable: Text | Table) -> None:
     shown = (
         renderable if isinstance(renderable, Text) else Padding(renderable, _INDENT, expand=False)
     )
-    console.echo(shown, highlight=False, crop=False)
+    echo_rendered(shown)
 
 
 def _title(report: Report) -> Text:

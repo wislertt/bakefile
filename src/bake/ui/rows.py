@@ -2,18 +2,35 @@ import contextlib
 import io
 from collections.abc import Generator, Iterable
 
+from rich.console import RenderableType
 from rich.text import Text
 
 from bake.ui import console
 from bake.ui.look import GutterLine, RowStatus, defuse_commands, start_line, total_line
 from bake.utils.settings import bake_settings
 
-__all__ = ["echo_details", "echo_error", "echo_line", "echo_total", "guarded_stderr"]
+__all__ = [
+    "echo_details",
+    "echo_error",
+    "echo_line",
+    "echo_rendered",
+    "echo_total",
+    "guarded_stderr",
+]
 
 
 def echo_line(text: str | Text, *, stderr: bool = False) -> None:
     row = defuse_commands(Text(text) if isinstance(text, str) else text)
     console.echo(row, stderr=stderr, soft_wrap=True, **console.VERBATIM)
+
+
+def echo_rendered(renderable: RenderableType) -> None:
+    # drawn first: a table's cell or its wrap can put a command at the start of a line
+    options = console.out.options.update(overflow="ignore", highlight=False)
+    drawn = console.out.render(renderable, options)
+    rows = Text.assemble(*((part.text, part.style or "") for part in drawn))
+    rows.right_crop(1)
+    echo_line(rows)
 
 
 @contextlib.contextmanager

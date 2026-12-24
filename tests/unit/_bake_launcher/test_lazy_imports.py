@@ -106,6 +106,7 @@ def run_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callab
     # forced eager so enable() leaves this test process alone on 3.15
     monkeypatch.setenv("PYTHON_LAZY_IMPORTS", "normal")
     monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(sys, "excepthook", sys.__excepthook__)
     # other tests may leave a loaded bakefile behind, which main reads as "already loaded"
     monkeypatch.delitem(sys.modules, lazy_imports.BAKEFILE_MODULE, raising=False)
 
@@ -143,6 +144,21 @@ def test_main_raises_the_error_of_a_cli_that_fails_after_the_bakefile_loads(
             import missing_dependency_of_bake
             """
         )
+
+
+@pytest.mark.parametrize("in_github", [True, False])
+def test_main_prints_a_traceback_that_is_no_live_command_in_github_actions(
+    run_main: Callable[[str], None],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    in_github: bool,
+) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true" if in_github else "")
+    with pytest.raises(SystemExit):
+        run_main("raise ValueError('a\\n  ::error::x ##[error]y')\n")
+
+    said = "|   ::error::x ## [error]y" if in_github else "  ::error::x ##[error]y"
+    assert capsys.readouterr().err.splitlines()[-1] == said
 
 
 def test_main_passes_a_task_exit_code_through(run_main: Callable[[str], None]) -> None:

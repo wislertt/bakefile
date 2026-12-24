@@ -9,6 +9,8 @@ from rich.console import Console, ConsoleOptions
 from rich.segment import Segment
 from rich.text import Text
 
+from bake.utils.settings import bake_settings
+
 UNICODE_ENCODINGS = {"utf-8", "utf-16", "utf-32", "utf-16-le", "utf-16-be"}
 
 __all__ = [
@@ -231,7 +233,24 @@ def escape_command_data(text: str) -> str:
 _LIVE_COMMAND = re.compile(r"\s*::.*?::")
 
 
+# GitHub runs an old-style command (`##[error]x`) anywhere in a line, so a gutter does not stop one
+_OLD_COMMAND = re.compile(r"##(?=\[)")
+_MASK = re.compile(r"\s*::add-mask::", re.IGNORECASE)
+
+
+def _break_old_commands(text: Text, *, keep_first: bool) -> Text:
+    if not bake_settings.github_actions or "##[" not in text.plain:
+        return text
+    # a changed mask would hide another string
+    start = text.plain.find("\n") if keep_first and _MASK.match(text.plain) else 0
+    if start < 0:
+        return text
+    cuts = [found.end() for found in _OLD_COMMAND.finditer(text.plain, start)]
+    return text.blank_copy(" ").join(text.divide(cuts)) if cuts else text
+
+
 def defuse_commands(text: Text, *, keep_first: bool = False) -> Text:
+    text = _break_old_commands(text, keep_first=keep_first)
     if "::" not in Text.from_ansi(text.plain).plain:
         return text
     lines = text.split("\n", allow_blank=True)

@@ -15,8 +15,8 @@ from bake.cli.utils.version import (
     _get_version,
     _parse_version_string,
 )
-from bake.ui import console
 from bake.ui.console import ARROW
+from bake.ui.rows import echo_line
 from bake.ui.run.waiting import waiting
 from bake.ui.style import BOLD_GREEN
 
@@ -250,7 +250,7 @@ def _emit(parts: list[Text | str]) -> None:
         if len(acc):
             acc.append("\n")
         acc.append(part)
-    console.echo(acc, highlight=False)
+    echo_line(acc)
 
 
 def _print_which(bakefile_path: Path | None) -> None:

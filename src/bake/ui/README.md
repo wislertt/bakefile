@@ -251,7 +251,8 @@ Pieces the batch display and the console helpers share:
 - `start_line(name, command, name_width=..., note=...)`: `● name  $ command`; `command=None` prints `● name`, then the `note` if there is one.
 - `gutter_block(lines)`: captured output under ` │`; `GutterLine` wraps on an interactive terminal and goes out whole otherwise.
 - `print_lines(console, lines)`: prints them, with every style dropped on a no-colour console.
-- `defuse_commands(text)` puts `│` before each line GitHub Actions would run as a command (`::name::`, an indent does not stop it), and `escape_command_data(text)` keeps text inside the one command line bake prints. The message helpers, `cmd`, `block`, `script_block` (in GitHub Actions only), `print_lines`, `echo_line` and the summary do this themselves; `console.echo` prints its text as given.
+- `defuse_commands(text)` puts `│` before each line GitHub Actions would run as a command (`::name::`, an indent does not stop it) and, in GitHub Actions only, writes `##[` as `## [`, since GitHub runs the old `##[name]` form anywhere in a line, a gutter line too; only the value of an `::add-mask::` line keeps it. `escape_command_data(text)` keeps text inside the one command line bake prints. The message helpers, `cmd`, `block`, `script_block` (in GitHub Actions only), `print_lines`, `line`, `echo_line`, `echo_rendered` and the summary call `defuse_commands` themselves; `console.echo` prints its text as given.
+- Print bake's own lines with `echo_line(text)`, and a table with `echo_rendered(renderable)` (both in `bake/ui/rows.py`). `tests/unit/bake/ui/test_guarded_prints.py` fails on a raw print of outside text and lists the allowed ones, each with its reason.
 
 Names are bold; commands and times are dimmed; a note is dimmed, or yellow in a warned row; `exit N` is red; the spinner is blue; the counts of a total have the normal colour, and the output a summary repeats is behind the gutter.
 

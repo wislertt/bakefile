@@ -13,6 +13,7 @@ from bake._typer_compat import (
     PacifyFlushWrapper,
     echo,
 )
+from bake.ui.rows import guarded_stderr
 
 
 @contextmanager
@@ -36,9 +37,11 @@ def typer_exception_handler(  # noqa: complexipy
             if HAS_RICH and rich_markup_mode is not None:
                 import typer.rich_utils
 
-                typer.rich_utils.rich_format_error(e)
+                with guarded_stderr():
+                    typer.rich_utils.rich_format_error(e)
             else:
-                e.show()
+                with guarded_stderr():
+                    e.show()
             sys.exit(e.exit_code)
         except OSError as e:
             if e.errno == errno.EPIPE:

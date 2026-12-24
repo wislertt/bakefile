@@ -274,11 +274,9 @@ class _ToolsSpace(_LintSpace):
             file.add_line_and_relock()
             console.success(f"Added {line} to {path}", markup=False)
             if file.path == mise_config() and needs_trust_only_for_bake_settings(file.path):
-                console.echo(
+                echo_line(
                     f"Run `mise trust` to use mise by hand here: it asks for trust now that "
-                    f"{path} has [settings]",
-                    highlight=False,
-                    markup=False,
+                    f"{path} has [settings]"
                 )
 
     def _get_install_commands(self) -> list[str]:
@@ -529,7 +527,7 @@ class _ToolsSpace(_LintSpace):
         if json:
             console.echo(to_json_text(tools, indent=2))
         else:
-            console.echo("\n".join(sorted(tools.keys())))
+            echo_line("\n".join(sorted(tools.keys())))
 
     @command(help="Check that the development setup is complete")
     def check_setup_dev(

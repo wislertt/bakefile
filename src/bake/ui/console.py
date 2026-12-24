@@ -447,6 +447,8 @@ def _rule(title: Text, *, char: str, style: str, stderr: bool, no_color: bool) -
     console = _get_console(stderr, no_color=no_color)
     if console.no_color:
         title = to_plain(title)
+    # a rule draws its title on one line, after the rule characters
+    title = defuse_commands(title, keep_first=True)
     rule = Rule(title, characters=char, style=unstyled(console, style))
     console.print(rule, width=_block_width(console))
 

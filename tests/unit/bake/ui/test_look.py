@@ -18,6 +18,7 @@ from bake.ui.look import (
     start_line,
     total_line,
 )
+from bake.utils.settings import bake_settings
 
 
 def printed(*, terminal: bool, interactive: bool | None = None) -> list[str]:
@@ -192,4 +193,33 @@ def test_defused_text_keeps_its_styles_and_blank_lines() -> None:
 
 def test_text_with_no_command_is_left_alone() -> None:
     text = Text("std::vector\n  a::b")
+    assert defuse_commands(text) is text
+
+
+@pytest.fixture
+def in_github(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+
+
+@pytest.mark.usefixtures("in_github")
+def test_an_old_style_command_is_broken_anywhere_in_a_line() -> None:
+    text = Text.assemble("a ", ("##[error]x", "red"), "\n##[group]b ##[debug]c")
+    defused = defuse_commands(text)
+    assert defused.plain == "a ## [error]x\n## [group]b ## [debug]c"
+    assert _styles(defused)["[error]x"] == "red"
+    assert _printed_plain(GutterLine("a ##\x1b[31m[error]x")) == [f"  {MARKS.gutter} a ## [error]x"]
+
+
+@pytest.mark.usefixtures("in_github")
+def test_a_mask_keeps_its_value() -> None:
+    raw = "::add-mask::a##[b"
+    assert _printed_plain(GutterLine(raw)) == [raw]
+    assert _printed_plain(GutterLine(f"{raw}\n##[error]x")) == [raw, "## [error]x"]
+
+
+def test_an_old_style_command_is_left_alone_outside_github(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", False)
+    text = Text("a ##[error]x")
     assert defuse_commands(text) is text

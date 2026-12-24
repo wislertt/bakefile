@@ -6,6 +6,7 @@ from typing import Annotated, ClassVar, Literal
 import typer
 
 from bake import Step, Steps, command, console
+from bake.ui.rows import echo_line
 from bakelib.spaces.base.deployable import _DeployUnitSpace
 from bakelib.utils.data_branch import DataBranchError, write_data_branch
 from bakelib.utils.deploy_units import SubDeployUnitsHook, require_valid_deploy_units
@@ -47,7 +48,7 @@ def _publish(
     dry_run: bool,
 ) -> None:
     if output_format == "markdown":
-        console.echo(markdown, end="", soft_wrap=True, **console.VERBATIM)
+        echo_line(markdown.removesuffix("\n"))
     else:
         pretty()
     if summary is not None and not dry_run:

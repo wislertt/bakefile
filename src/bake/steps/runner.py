@@ -33,6 +33,7 @@ from bake.ui.look import (
     supports_unicode,
     total_line,
 )
+from bake.ui.rows import echo_line
 from bake.ui.run.main import wait_interruptibly
 from bake.ui.run.step import (
     INTERRUPTED_EXIT_CODE,
@@ -736,7 +737,7 @@ class _PhaseLine:
         outer = current_step()
         # a step's window lines up its own rows; an open step indents them
         indent = 0 if outer is None or outer.window is not None else ROW_INDENT * step_depth()
-        console.echo(" " * indent + self.phase, stderr=True, style="dim", **console.VERBATIM)
+        echo_line(Text(" " * indent + self.phase, style="dim"), stderr=True)
         self.shown = self.phase
 
 
@@ -957,7 +958,7 @@ class SteppedPlan(Generic[StepT]):
         )
         if self.steps.tiers:
             table = Text("\n\n").join([_describe_tiers(self.steps.tiers, self.tiers or ()), table])
-        console.echo(table, soft_wrap=True, **console.VERBATIM)
+        echo_line(table)
 
 
 def plan_stepped_or_exit(

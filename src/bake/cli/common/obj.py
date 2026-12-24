@@ -204,10 +204,10 @@ class BakefileObject:
         if self.bakebook is None:
             console.warning(f"Bakebook `{self.bakebook_name}` not found in `{self.file_name}`")
             if self.resolution is not None and not self.resolution.found:
-                console.echo(self.resolution.not_found_message(), markup=False, highlight=False)
+                echo_line(self.resolution.not_found_message())
             else:
-                console.echo(f"Searched in: {self.search_dir}")
-            console.echo("Run `bake -vvv <command>` for details if the bakefile failed to load.\n")
+                echo_line(f"Searched in: {self.search_dir}")
+            echo_line("Run `bake -vvv <command>` for details if the bakefile failed to load.\n")
 
     def bootstrap_logging(self) -> None:
         bake_settings.bootstrap_bake_logging(

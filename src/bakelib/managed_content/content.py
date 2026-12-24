@@ -133,7 +133,7 @@ class ManagedContent:
             else:
                 spans = reading.spans
             for line in draw_blocks(text, spans):
-                console.echo(line, **console.VERBATIM, soft_wrap=True)
+                echo_line(line)
 
     def _as_bake_writes_it(self, path: str, template: Template, current: str | None) -> WrittenFile:
         entry = read_lock(self.root).get(path)
@@ -167,7 +167,7 @@ class ManagedContent:
             for path in self.managed_files
         }
         for line in draw_index(counts):
-            console.echo(line, **console.VERBATIM, soft_wrap=True)
+            echo_line(line)
 
     def _managed_path(self, path: str) -> str:
         root, given = self.root.resolve(), (self.root / path).resolve()
