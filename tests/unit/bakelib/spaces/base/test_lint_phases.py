@@ -117,6 +117,7 @@ SLOW_CHECK = ("check", "slow", "batch")
 BASE_STEPS = {
     "expired-migrations": FAST_PRE_FORMAT,
     "pending-migrations": FAST_PRE_FORMAT,
+    "uv-lock": FAST_FORMAT,
     "oxfmt": FAST_FORMAT,
     "toml-sort-mise": FAST_FORMAT,
 }

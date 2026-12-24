@@ -6,6 +6,7 @@ import typer
 
 from bake import CmdType, SteppedOptions, console, stepped_command
 from bakelib.utils._release_age import ReleaseAgeFile
+from bakelib.utils.project_dir import in_project_dir, project_cwd
 
 from ._migrations import _MigrationsSpace
 from .steps import LINT_DEFAULT_TIER, LINT_PHASES, LINT_TIERS, LintStep, LintSteps
@@ -85,6 +86,8 @@ class _LintSpace(_MigrationsSpace):
                 "pending-migrations": pre_format(
                     self._fail_on_pending_migrations, help="Fail while a Migration waits to apply"
                 ),
+                # first of the writers: a later `uv run` would update a stale uv.lock and pass
+                "uv-lock": formatter(self._uv_lock),
                 "oxfmt": formatter(self._oxfmt),
                 "toml-sort-mise": formatter(self._toml_sort_mise),
                 **(
@@ -111,6 +114,14 @@ class _LintSpace(_MigrationsSpace):
             tiers=LINT_TIERS,
             default_tier=LINT_DEFAULT_TIER,
         )
+
+    def _get_uv_lock_dirs(self) -> list[str]:
+        return ["."]
+
+    def _uv_lock(self) -> None:
+        for folder in self._get_uv_lock_dirs():
+            if Path(in_project_dir(folder, "uv.lock")).exists():
+                self._check_or_fix("uv lock --check", "uv lock", cwd=project_cwd(folder))
 
     def _oxfmt(self) -> None:
         # oxfmt rewrites the dependency locks there and mise then rejects their digests

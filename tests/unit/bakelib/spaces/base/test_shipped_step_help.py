@@ -25,6 +25,7 @@ from tests.utils.stepped import (
 
 # named for the tool it runs, or the tool and its subcommand: the name says what it does
 TOOL_NAMED = {
+    "uv-lock",
     "oxfmt",
     "toml-sort-mise",
     "toml-sort-pyproject",

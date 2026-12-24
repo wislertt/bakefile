@@ -287,6 +287,9 @@ class PythonSpace(BaseSpace):
         check = cmd(["--no-fix", "--no-fix-only", *args])
         self._check_or_fix(check, cmd(["--fix-only", *args]), cwd=cwd)
 
+    def _get_uv_lock_dirs(self) -> list[str]:
+        return list(dict.fromkeys([*super()._get_uv_lock_dirs(), self._uv_root()]))
+
     def _get_lint_steps(self, **options: object) -> LintSteps:
         cwd = project_cwd(self.python_project_dir)
         formatter = partial(LintStep, tier="fast", at="format")

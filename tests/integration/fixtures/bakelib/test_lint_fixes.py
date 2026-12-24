@@ -6,6 +6,7 @@ import typer
 
 from bake import context
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib import BaseSpace, PythonSpace, RustSpace
 
 PYPROJECT = '[project]\nname = "probe"\nversion = "0"\n'
@@ -22,10 +23,10 @@ def _write(folder: Path, files: dict[str, str]) -> None:
         (folder / name).write_text(text, encoding="utf-8", newline="\n")
 
 
-def _lint(space: BaseSpace, step: str) -> int:
+def _lint(space: BaseSpace, *steps: str) -> int:
     try:
         with context(chdir=Path.cwd()):
-            space.lint(no_tiers=True, include=[step])
+            space.lint(no_tiers=True, include=list(steps))
     except typer.Exit as e:
         return int(e.exit_code)
     return 0
@@ -114,6 +115,36 @@ def test_a_fix_command_that_fails_still_says_what_to_do(
     assert RUN_AGAIN in output
     assert BY_HAND in output
     assert (project / "a.json").read_text(encoding="utf-8") == '{ "a": 1 }\n'
+
+
+def test_a_stale_uv_lock_fails_lint_once_and_the_later_steps_still_report(
+    project: Path, capfd: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    steps = ["uv-lock", "toml-sort-pyproject"]
+    package = "[tool.uv]\npackage = false\n"
+    _write(project, {"pyproject.toml": PYPROJECT, "dep/pyproject.toml": f"{PYPROJECT}\n{package}"})
+    subprocess.run(["uv", "lock"], check=True)
+    assert _lint(PythonSpace(), *steps) == 0
+    dependency = 'dependencies = ["dep"]\n\n[tool.uv.sources]\ndep = { path = "dep" }\n'
+    _write(
+        project,
+        {
+            "pyproject.toml": f"[tool.a]\nx = 1\n\n{PYPROJECT}{dependency}",
+            "dep/pyproject.toml": f"{PYPROJECT}\n{package}".replace("probe", "dep"),
+        },
+    )
+    capfd.readouterr()
+
+    first = _lint(PythonSpace(), *steps)
+    captured = capfd.readouterr()
+    output = " ".join(strip_ansi(captured.out + captured.err).split())
+
+    assert first == 1, output
+    assert "The lockfile at `uv.lock` needs to be updated" in output
+    assert all(f"{MARKS.fail} {step} exit 1" in output for step in steps), output
+    assert 'name = "dep"' in (project / "uv.lock").read_text(encoding="utf-8")
+    assert _lint(PythonSpace(), *steps) == 0
 
 
 @pytest.mark.parametrize("setting", ["fix", "fix-only"])

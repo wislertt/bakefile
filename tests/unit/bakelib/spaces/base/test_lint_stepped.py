@@ -467,6 +467,7 @@ RUFF = f"uv tool run ruff@{TOOL_PINS['ruff']}"
 FORMATTERS = pytest.mark.parametrize(
     ("space", "step", "check_cmd", "fix"),
     [
+        (BaseSpace, "uv-lock", "uv lock --check", "uv lock"),
         (BaseSpace, "oxfmt", f"{OXFMT} --check", OXFMT),
         (
             BaseSpace,
@@ -517,7 +518,7 @@ def test_a_format_step_fixes_and_fails_only_when_its_check_finds_something(
     capsys: pytest.CaptureFixture,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    for name in (".mise.toml", "mise.toml", "pyproject.toml"):
+    for name in (".mise.toml", "mise.toml", "pyproject.toml", "uv.lock"):
         (tmp_path / name).write_text("", encoding="utf-8")
     ran: list[str] = []
 
