@@ -1,7 +1,6 @@
 import functools
 import glob
 import os
-import re
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -444,6 +443,9 @@ class MetaBakebook(Bakebook, CleanExcludesHook, SubDeployUnitsHook):
         }
 
     def _get_default_exclude_patterns(self) -> set[str]:
+        return super()._get_default_exclude_patterns() | self._get_excluded_folders()
+
+    def _get_excluded_folders(self) -> set[str]:
         root = Path().resolve()
         folders = {
             bakefile.parent.resolve()
@@ -456,10 +458,7 @@ class MetaBakebook(Bakebook, CleanExcludesHook, SubDeployUnitsHook):
             for folder in folders
             if root in folder.parents
         }
-        # clean lists paths from the root, and an exclude is a gitignore pattern
-        return super()._get_default_exclude_patterns() | {
-            "/" + re.sub(r"([\\*?\[\]])", r"\\\1", sub.as_posix()) for sub in subs
-        }
+        return super()._get_excluded_folders() | {f"/{sub.as_posix()}" for sub in subs}
 
     def _get_tasks(self, args: list[str]) -> list[CliTask]:
         return [

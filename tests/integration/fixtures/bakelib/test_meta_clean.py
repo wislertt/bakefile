@@ -1,4 +1,5 @@
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -111,5 +112,20 @@ def test_root_clean_keeps_a_sub_bakebook_declared_in_another_spelling(
 
     with context(chdir=repo):
         RootSpace(sub_bakebooks=[declared]).clean()
+
+    assert {path for path in kept | {"gen/junk"} if (repo / path).exists()} == kept
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows refuses these names")
+@pytest.mark.parametrize("name", ["api ", "api  ", "a\nb", "a*b\\", "!api"])
+def test_root_clean_keeps_a_sub_bakebook_whatever_its_name(repo: Path, name: str) -> None:
+    (repo / ".gitignore").write_text("gen/\n", encoding="utf-8")
+    kept = {f"gen/{name}/bakefile.py", f"gen/{name}/main.py"}
+    for path in kept | {"gen/junk"}:
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("", encoding="utf-8")
+
+    with context(chdir=repo):
+        RootSpace(sub_bakebooks=["gen/*"]).clean()
 
     assert {path for path in kept | {"gen/junk"} if (repo / path).exists()} == kept

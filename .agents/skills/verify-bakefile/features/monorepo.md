@@ -44,25 +44,31 @@ Steps, from `$RUN/mono`:
     - `bake foreach -c 1 --include b hello` exits `0` and runs `packages/b` alone; with `--exclude b` it runs `packages/a` and `apps/a`.
     - `bake foreach --include a hello` exits `1` with "Filter 'a' matches several SubBakebooks: packages/a, apps/a. Use the full path", and `--include apps/a` runs that one.
     - `bake foreach --include a mc` exits `1` with "Filter 'a' also matches a SubBakebook this command does not cover: apps/a", and `--include nope hello` exits `1` with "matches no SubBakebook".
-- **Plan keeps the defaults.** Add `"update": ForeachCommand(args=["-f"], verbose=True)`. `bake foreach -v -c 1 --include b update --plan` exits `0`, its header reads `$ bake -C packages/b update -f --plan -v`, and the plan selects the project tier alone. With `update -s --plan` the header has no `-f` and all three tiers are selected. Undo the edits and delete `apps/`.
+- **Plan keeps the defaults.** Add `"update": ForeachCommand(args=["-f"], verbose=True)`. `bake foreach -v -c 1 --include b update --plan` exits `0`, its header reads `$ bake -C packages/b update -f --plan -v`, and the plan selects the project tier alone. With `update -s --plan` the header has no `-f` and all three tiers are selected. Undo the edits with `git -C "${RUN:?}/mono" checkout bakefile.py` and `rm -rf "${RUN:?}/mono/apps"`.
 - **Discovery.** From `packages/b/src`, `bake hello` prints `hello from b`, and `bake --help` shows `Using: .../packages/b/bakefile.py`. From `$RUN/mono`, `bake --help` lists `foreach` and the root's commands.
 - **Managed content.** `bake foreach -c 1 mc` exits `0`. Each SubBakebook prints "managed content up to date", after "bake.lock: written" when it wrote its lock, and `git status --short` shows no new file under `packages/` apart from ignored ones.
 - **Units.** `bake foreach check-deploy-units` exits `0`, and each SubBakebook prints "The root bakebook declares this bakebook's Deploy units: packages/<p>". `bake check-deploy-units` at the root exits `2` with "No such command", since a root has no such command, and in `packages/a` it exits `1` pointing at `bake foreach`. Then, in the root list, replace `"packages/*"` with `SubBakebook("packages/b", deploy_units=["bee"])` (imported from `bakelib`), keeping `"packages/a"`. A second entry for `packages/b` beside the glob would fail the run before any SubBakebook starts, since the two entries differ in `deploy_units`. `bake foreach check-deploy-units` then fails `packages/b` with "Deploy unit 'packages/b' is not declared by the root bakebook ... (it declares: bee)". Restore the file.
 - **Regressed-in.** Tag `v1.0.0` and fetch tags into the bare repo. Guard before each run. With `PR_TITLE="fix: x" PR_NUMBER=7`, `PR_BODY=$'Fix.\n\nRegressed-in: packages/a@v1.0.0' bake check-regressed-in` passes; a bare `v1.0.0` fails naming `packages/a, packages/b`; `packages/c@v1.0.0` fails as not a Deploy unit.
 - **Per-unit events.** Guard. With the fake CI and `GITHUB_RUN_ID=201`, run `bake foreach -c 1 deploy`. Each SubBakebook runs `fake-deploy` then `record-event`, and pushes one event, `unit` `packages/<p>`, `env` `default`: `git -C "$RUN/mono-origin.git" ls-tree -r --name-only bake-data` lists `deploys/packages/a/default/...` and `deploys/packages/b/default/...`. Guard, then `bake deploy-report --month "$(date -u +%Y-%m)"` prints a "Repo total" table, one table per unit (`packages/a / default`, `packages/b / default`), and "Deploy breakdown" with a Deploy unit column.
-- **Shared uv workspace.** Build a second repo at `$RUN/ws`, `git init -q -b main`:
+- **Shared uv workspace.** Build a second repo with `git init -q -b main "${RUN:?}/ws"`. Paths below are in it:
     - `pyproject.toml`: project `ws`, `requires-python = ">=3.12"`, `[tool.uv] package = false`, `[tool.uv.workspace] members = ["packages/*"]`. `.gitignore` as above.
-    - `uv init -q --lib --name svc-<p> packages/<p>` for `a` and `b`, each with a `bakefile.py` holding `bakebook = PythonSpace()`.
+    - `cd "${RUN:?}/ws" && uv init -q --lib --name svc-<p> packages/<p>` for `a` and `b`, each with a `bakefile.py` holding `bakebook = PythonSpace()`.
     - Root `bakefile.py`: `class Root(PythonSpace, MetaBakebook): ...` with `sub_bakebooks=["packages/*"]` and `foreach_commands={"setup-dev": ForeachCommand(args=["--no-tiers", "--include", "install-dependencies"]), "update": ForeachCommand(args=["--no-tiers", "--include", "uv-upgrade"])}`, which keeps the drive to the sync steps.
-    - `uv add --dev "bakefile[lib] @ $(cat "$RUN/wheel.txt")"`, `uv sync`, and commit. `uv pip list` shows no `svc-` package yet.
+    - `cd "${RUN:?}/ws" && uv add --dev "bakefile[lib] @ $(cat "$RUN/wheel.txt")"`, `cd "${RUN:?}/ws" && uv sync`, and commit with `git -C "${RUN:?}/ws"`. `cd "${RUN:?}/ws" && uv pip list` shows no `svc-` package yet.
 
-    Run `bake foreach -v -c 1 setup-dev`, then `bake foreach -v -c 1 update`, then `bake setup-dev --no-tiers --include install-dependencies` at the root. Each exits `0`, every `uv sync` line ends with `--all-packages` (a member's also has `--directory ../..`), and after each run `uv pip list` at the root shows both `svc-a` and `svc-b`. No `.venv` or `uv.lock` appears under `packages/`.
+    Run these in order, the first two for the members and the last two for the root:
+    - `cd "${RUN:?}/ws" && bake foreach -v -c 1 setup-dev`
+    - `cd "${RUN:?}/ws" && bake foreach -v -c 1 update`
+    - `cd "${RUN:?}/ws" && bake setup-dev --no-tiers --include install-dependencies`
+    - `cd "${RUN:?}/ws" && bake update --no-tiers --include uv-upgrade`
 
-- **Clean.** Run it last in `$RUN/mono`, since it deletes the root's `.venv`. Append `*.log`, `.env`, `/data/`, `/node_modules/` and `/vendor/` to `.gitignore`, and add `"vendor/c"` to `sub_bakebooks`. Create `root.log`, `packages/a/a.log`, `data/junk`, `data/.env`, a git repository `data/clone`, `node_modules/.env`, `vendor/cache/x`, and `vendor/c/` with a copy of `packages/a/bakefile.py` and a `c.log`.
-    - `bake -n clean` lists what goes and stays, and deletes nothing.
-    - `bake clean` exits `0`. Gone: `root.log`, `data/junk`, `node_modules/` whole with its `.env`, `vendor/cache/`, `.venv`. Kept: `data/.env`, `data/clone/`, `packages/a/a.log`, all of `vendor/c/`.
-    - After `uv sync`, `bake -C packages/a clean` removes `a.log`. `bake -C vendor/c clean` exits `0`, deletes nothing and prints "git ignores this whole folder, source included".
-    - `bake clean -a` removes `data/.env` and `vendor/` whole, the source of `vendor/c` included, and still keeps `data/clone/`. Restore with `git checkout .`, `rm -rf data` and `uv sync`.
+    Each exits `0`, every `uv sync` line ends with `--all-packages` (a member's also has `--directory ../..`), and after each run `cd "${RUN:?}/ws" && uv pip list` shows both `svc-a` and `svc-b`. No `.venv` or `uv.lock` appears under `packages/`.
+
+- **Clean.** Run it last, since it deletes the root's `.venv`. Paths below are in `$RUN/mono`. Append `*.log`, `.env`, `/data/`, `/node_modules/` and `/vendor/` to `.gitignore`, and add `"vendor/c"` to `sub_bakebooks`. Create `root.log`, `packages/a/a.log`, `data/junk`, `data/.env`, a git repository `data/clone`, `node_modules/.env`, `vendor/cache/x`, and `vendor/c/` with a copy of `packages/a/bakefile.py` and a `c.log`.
+    - `cd "${RUN:?}/mono" && bake -n clean` lists what goes and stays, and deletes nothing.
+    - `cd "${RUN:?}/mono" && bake clean` exits `0`. Gone: `root.log`, `data/junk`, `node_modules/` whole with its `.env`, `vendor/cache/`, `.venv`. Kept: `data/.env`, `data/clone/`, `packages/a/a.log`, all of `vendor/c/`.
+    - After `cd "${RUN:?}/mono" && uv sync`, `cd "${RUN:?}/mono" && bake -C packages/a clean` removes `a.log`. `cd "${RUN:?}/mono" && bake -C vendor/c clean` exits `0`, deletes nothing and prints "git ignores bakefile.py".
+    - `cd "${RUN:?}/mono" && bake clean -a` removes `data/.env` and `vendor/` whole, the source of `vendor/c` included, and still keeps `data/clone/`. Restore with `git -C "${RUN:?}/mono" checkout .`, `rm -rf "${RUN:?}/mono/data"` and `cd "${RUN:?}/mono" && uv sync`.
 
 ## Gotchas
 
