@@ -158,9 +158,9 @@ class TestSetupDevMigrations:
     @pytest.mark.parametrize(
         ("level", "later"),
         [
-            ({"slow": 1}, ["brew update", "mise install", "clean -fdX"]),
-            ({}, ["mise install", "clean -fdX"]),
-            ({"fast": 1}, ["clean -fdX"]),
+            ({"slow": 1}, ["brew update", "mise install", "git ls-files --others"]),
+            ({}, ["mise install", "git ls-files --others"]),
+            ({"fast": 1}, ["git ls-files --others"]),
         ],
         ids=["-s", "default", "-f"],
     )

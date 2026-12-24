@@ -27,6 +27,28 @@ bake foreach --include 'services/*' --exclude '*/legacy' update
 bake foreach --no-fail-fast lint        # start the remaining SubBakebooks after a failure
 ```
 
+## Organise the repo
+
+Each project owns itself: its commands and steps live in its own `bakefile.py`. The root's `bake <command>` handles the root, and `bake foreach <command>` runs each SubBakebook's own `bake <command>`.
+
+Every SubBakebook gets the same arguments, so put what differs in its own `bakefile.py`, such as its [default tier](/bakelib/spaces#running-setup-dev). The environment can differ too, with an entry's [`env_vars`](#subbakebooks).
+
+A uv workspace is optional, and bake never creates one:
+
+- **Separate projects** are the simpler default: each has its own `uv.lock` and `.venv`.
+- **A uv workspace** fits projects that import each other or must share versions. They then share one environment, synced as a whole. See [Project folder](/bakelib/spaces#project-folder).
+
+### Set up a new clone
+
+Commit the lock files. In a new clone, [install the root's tools with mise](/getting-started/installation#set-up-a-fresh-clone), then set up the root before the SubBakebooks:
+
+```bash
+bake setup-dev          # the root
+bake foreach setup-dev  # every SubBakebook
+```
+
+The order matters: bake adds a mise tool only when no mise config in the current folder or its parents lists it, so every SubBakebook under the root shares the tools in the root's config.
+
 ## SubBakebooks
 
 `sub_bakebooks` lists paths relative to the root `bakefile.py`, globs allowed:
@@ -46,9 +68,11 @@ A SubBakebook can be a `MetaBakebook` itself, so `bake foreach` nests.
 `bake foreach [flags] <command> [args]` runs `bake -C <dir> <command> [args]` for each SubBakebook. `bake foreach` is a command group and each [foreach command](#foreach-commands) is one of its subcommands. foreach's own flags go before the command name; everything after the name, unknown options included, goes to each SubBakebook, so the SubBakebook's flags never clash with them:
 
 - `--include <glob>`, `--exclude <glob>`: run only, or skip, SubBakebooks whose path matches; repeatable. When no path matches, the last path segment works as a short name: `--include billing` picks `services/billing`. A short name that several SubBakebooks share fails the run and lists their paths, and so does a pattern that matches none.
-- `-c N`, `--concurrency N`: how many SubBakebooks run at once, with the meaning it has in [`bake lint`](/bakelib/spaces#running-lint): `0` is one per CPU (the default), `1` runs them one at a time with live output, `N` is that many.
+- `-c N`, `--concurrency N`: how many SubBakebooks run at once, with the meaning it has in [`bake lint`](/bakelib/spaces#running-lint): `0` is one per CPU (the default), `1` runs them one at a time with live output, `N` is that many. From bakefile 0.0.141, bakes that install or upgrade mise tools wait for each other. When any project is on an older version, use `-c 1` for `setup-dev` and `update`.
 - `--fail-fast` / `--no-fail-fast`: with `--fail-fast` (the default), no SubBakebook starts after one fails; those already running finish, and the summary names each one not started (`- infra (not started)`). `--no-fail-fast` starts the remaining ones too.
 - `-v`, `--verbose`: show each SubBakebook's output, passing ones included, under its result line. A foreach command declared [`verbose`](#foreach-commands) also gets `-v` appended, so its own steps unfold inside each SubBakebook; any other command gets no `-v`, so `bake foreach -v hello` does not fail with "No such option". This `-v` goes after `foreach`; the global `bake -v` sets the log level only.
+
+To see what a [stepped command](/concepts/stepped-commands) will run, put `--plan` after its name: `bake foreach -v update --plan` prints each SubBakebook's plan, with the command's [default arguments](#foreach-commands), and runs nothing. On a terminal the plans need the `-v` (or `-c 1`). `bake foreach` itself has no `--plan`.
 
 A SubBakebook that lacks the command fails like any other failure. The run ends with a summary and exits non-zero when any SubBakebook failed.
 
@@ -156,7 +180,7 @@ bakebook = MetaBakebook(
 ```bash
 bake foreach update            # bake update -f in every SubBakebook
 bake foreach update -s         # bake update -s: your arguments replace the defaults whole
-bake foreach update --plan     # bake update -f --plan: --plan alone keeps the defaults
+bake foreach -v update --plan  # bake update -f --plan -v: --plan alone keeps the defaults
 bake foreach -v update         # bake update -f -v, every SubBakebook's output shown
 bake foreach -v lint           # bake lint (lint is not verbose), every SubBakebook's output shown
 bake foreach lint              # one SubBakebook at a time
@@ -175,8 +199,8 @@ bake foreach update -- --help  # bake update --help in every SubBakebook
 When the root is [also a Space](#with-a-root-space), the usual command is `bake update && bake foreach update`. The root upgrades the machine-wide tools once, and `args=["-f"]` keeps each SubBakebook to its project steps.
 
 - `-f` steps down from each SubBakebook's own default tier. When those defaults or the bakefile versions differ, declare `args=["--tier", "project"]`, which selects exactly that tier.
-- mise reads the config of the current folder and its parents, never of subfolders. The root's `bake update` therefore misses a SubBakebook's own mise config, and so does a project-only foreach: those tools fall behind with no warning.
-- Set up the root before you run `bake foreach setup-dev`. bake adds a mise tool only when no mise config in the current folder or its parents lists it, so every SubBakebook under the root shares the tools in the root's config.
+- A SubBakebook uses the root's mise tools unless its own mise config pins them. mise reads the config of the current folder and its parents, never of subfolders, so the root's `bake update` upgrades only the root's tools.
+- `-f` also leaves out the tools a SubBakebook pins, and they fall behind with no warning. When most SubBakebooks pin their own, leave out `args=["-f"]`: a plain `bake foreach update` runs the tools tier in each, which upgrades them. When only one or two do, use the override below.
 
 Keep tool versions in the root's mise config, where the root's `bake update` upgrades them. A repo moved in as a SubBakebook still has its own mise config: delete it, with its `mise.lock`, so the root's applies, or keep it and use the override below. A SubBakebook that needs a mise config of its own moves `mise-upgrade` to the project tier in its own `bakefile.py`:
 
@@ -355,14 +379,21 @@ The root's `bake clean` and the `clean` step of its `bake setup-dev` delete noth
 - For an entry that is a path to a `.py` file, the folder is the one that holds the file.
 - An entry whose `bakefile.py` is in the root's own folder protects nothing, so the root's files are cleaned as usual.
 - An entry that matches no `bakefile.py` protects nothing.
-- A SubBakebook inside a gitignored parent folder is kept too, and clean removes the rest of the parent. The exception is a parent named `.venv`, `node_modules` or `target`, which clean removes whole.
+- A SubBakebook inside a gitignored parent folder is kept too, and clean removes the rest of the parent. The exception is a parent named `.venv`, `node_modules` or `target`, which clean removes whole, apart from git repositories in it.
+- A SubBakebook inside a gitignored parent folder has no clean of its own: its `clean` deletes nothing and says so, because git ignores its source too.
 
-`bake clean -a` cleans the SubBakebooks' folders too. To make `setup-dev` do the same, override `_get_default_exclude_patterns()` in the root and return your own list:
+`bake clean -a` cleans the SubBakebooks' folders too. It also deletes the source of a SubBakebook whose folder is gitignored. To have plain `bake clean` and `setup-dev` clean them as well, take their folders out of the default excludes in the root, with the globs of your `sub_bakebooks`. The other default excludes, such as `.env`, still hold inside those folders:
 
 ```python
+from pathlib import Path
+
+from bakelib import MetaBakebook, PythonSpace
+
+
 class RootSpace(PythonSpace, MetaBakebook):
     def _get_default_exclude_patterns(self) -> set[str]:
-        return {*self._get_local_files(), ".scratch"}
+        subs = {f"/{folder.as_posix()}" for folder in Path().glob("packages/*")}
+        return super()._get_default_exclude_patterns() - subs
 ```
 
 ## Before the SubBakebooks start

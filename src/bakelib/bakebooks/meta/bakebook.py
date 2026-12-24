@@ -116,6 +116,18 @@ def _find_bakefiles(pattern: str) -> list[Path]:
     return found
 
 
+def _as_stored(folder: Path, root: Path) -> Path:
+    # macOS opens a folder by another letter case or Unicode form of its name
+    if folder == root:
+        return root
+    found = folder.stat()
+    return next(
+        child
+        for child in _as_stored(folder.parent, root).iterdir()
+        if os.path.samestat(child.lstat(), found)
+    )
+
+
 def _sub_bakebook_name(bakefile: Path) -> str:
     if bakefile.name == DEFAULT_FILE_NAME:
         return bakefile.parent.as_posix()
@@ -439,8 +451,12 @@ class MetaBakebook(Bakebook, CleanExcludesHook, SubDeployUnitsHook):
             for bakefile in _find_bakefiles(_as_sub_bakebook(entry).path)
         }
         # a folder that holds the root would exclude the whole repo
-        subs = {folder.relative_to(root) for folder in folders if root in folder.parents}
-        # git clean lists paths from the root, and an exclude is a gitignore pattern
+        subs = {
+            _as_stored(folder, root).relative_to(root)
+            for folder in folders
+            if root in folder.parents
+        }
+        # clean lists paths from the root, and an exclude is a gitignore pattern
         return super()._get_default_exclude_patterns() | {
             "/" + re.sub(r"([\\*?\[\]])", r"\\\1", sub.as_posix()) for sub in subs
         }

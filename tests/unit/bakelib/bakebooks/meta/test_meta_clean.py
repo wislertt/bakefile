@@ -40,9 +40,8 @@ def clean(
     remove_all: bool = False,
 ) -> set[str]:
     write(root, *ignored)
-    listing = "\n".join(f"Would remove {path}" for path in ignored)
     monkeypatch.setattr(
-        "bakelib.bakebooks.misc.clean.list_git_clean_candidates", lambda _ctx: listing
+        "bakelib.bakebooks.misc.clean.list_git_clean_candidates", lambda _ctx: ignored
     )
     with context(chdir=root):
         bakebook.clean(remove_all=remove_all)

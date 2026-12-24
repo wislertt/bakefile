@@ -438,13 +438,17 @@ def test_a_sibling_space_places_setup_dev_steps_by_phase_whatever_the_base_order
         space().setup_dev()
 
     err = strip_ansi(capsys.readouterr().err)
-    assert err.index("mise install") < err.index("uv python install") < err.index("clean -fdX")
+    assert (
+        err.index("mise install")
+        < err.index("uv python install")
+        < err.index("git ls-files --others")
+    )
     order = [
         "echo at-pre",
         "mise install",
         "echo at-tools",
         "echo before-clean",
-        "clean -fdX",
+        "git ls-files --others",
         UV_SYNC,
         "echo at-project",
         "echo at-post",
@@ -463,7 +467,7 @@ def test_setup_dev_syncs_managed_content_before_the_platform_and_tools_steps(
         err.index("would write oxfmt.config.ts")
         < err.index("brew update")
         < err.index("mise install")
-        < err.index("clean -fdX")
+        < err.index("git ls-files --others")
     )
     assert [path.name for path in project.iterdir()] == ["pyproject.toml"]
 
@@ -475,7 +479,11 @@ def test_setup_dev_runs_the_built_in_project_steps_in_order(
         PythonSpace().setup_dev(fast=2)
 
     err = strip_ansi(capsys.readouterr().err)
-    assert err.index("clean -fdX") < err.index("bakefile sync --frozen") < err.index(UV_SYNC)
+    assert (
+        err.index("git ls-files --others")
+        < err.index("bakefile sync --frozen")
+        < err.index(UV_SYNC)
+    )
 
 
 def test_setup_dev_clean_keeps_the_running_venv(mock_ctx: Context) -> None:
@@ -509,7 +517,13 @@ def test_setup_dev_runs_the_platform_then_the_tools_steps(
         BaseSpace().setup_dev(slow=1)
 
     err = strip_ansi(capsys.readouterr().err)
-    order = ["brew update", "brew cleanup", "brew install mise", "mise install", "clean -fdX"]
+    order = [
+        "brew update",
+        "brew cleanup",
+        "brew install mise",
+        "mise install",
+        "git ls-files --others",
+    ]
     assert [err.index(text) for text in order] == sorted(err.index(text) for text in order)
 
 

@@ -98,7 +98,7 @@ Available commands:
 - `bake lint` - Run oxfmt, toml-sort, ruff format, ruff check, ty, deptry
 - `bake test` - Run pytest with coverage on `tests/unit/`; `-s` adds `tests/integration/`, `-a` adds `tests/e2e/` ([Test steps](#test-steps))
 - `bake test-integration`, `bake test-e2e`, `bake test-all` - Shortcuts for `bake test --tier integration`, `--tier e2e` and `-a` ([Test steps](#test-steps))
-- `bake clean` - Clean gitignored files, keeping git repositories and the default excludes. The default excludes hold the [local files](/bakelib/managed-content#local-files-in-new-worktrees) that new worktrees receive (`.env`, `.env.local`, `*.local.toml`, `*.local.md`, `fnox.local.toml`, `.claude/settings.local.json`). They also hold `.scratch`, `.local`, `*.local`, `*.local.*`, `.worktrees` and `.claude/worktrees`. In the root of a [MetaBakebook](/bakelib/meta-bakebook#cleaning-the-root), they also hold each SubBakebook's folder. An excluded path stays at any depth of an ignored folder, except inside a `.venv`, `node_modules` or `target` folder, which goes whole. `bake clean -a` removes the default excludes too. Bake removes the venv it runs from last and exits right after, so on macOS and Linux a task that calls `clean()` stops there. Windows locks a running Python, so there a helper removes that venv once bake has exited and the task carries on.
+- `bake clean` - Clean gitignored files, keeping git repositories and the default excludes. The default excludes hold the [local files](/bakelib/managed-content#local-files-in-new-worktrees) that new worktrees receive (`.env`, `.env.local`, `*.local.toml`, `*.local.md`, `fnox.local.toml`, `.claude/settings.local.json`). They also hold `.scratch`, `.local`, `*.local`, `*.local.*`, `.worktrees` and `.claude/worktrees`. In the root of a [MetaBakebook](/bakelib/meta-bakebook#cleaning-the-root), they also hold each SubBakebook's folder. An excluded path stays at any depth of an ignored folder, except inside a `.venv`, `node_modules` or `target` folder, which goes whole apart from git repositories in it. In a folder that git ignores as a whole, `bake clean` deletes nothing and says so. `bake clean -a` removes the default excludes too, and with them the source of a SubBakebook whose folder is gitignored. Bake removes the venv it runs from last and exits right after, so on macOS and Linux a task that calls `clean()` stops there. Windows locks a running Python, so there a helper removes that venv once bake has exited and the task carries on.
 - `bake setup-dev` - Setup Python development environment
 - `bake tools` - List development tools
 - `bake update` - Upgrade dependencies (includes uv lock --upgrade)
@@ -767,7 +767,9 @@ class MySpace(PythonSpace):
 
 ### Files setup-dev deletes
 
-`bake setup-dev` leaves the repo like a new clone: its `clean` step deletes every gitignored file, local data and state files such as `dev.sqlite3` or `terraform.tfstate` included. It keeps what [`bake clean`](#pythonspace) keeps, and the venv bake runs from. To keep another file, add it to the default excludes:
+`bake setup-dev` leaves the repo like a new clone: its `clean` step deletes every gitignored file, then `install-dependencies` installs exactly what the lock files say (`uv sync --frozen`, `npm ci`, `bun install --frozen-lockfile`). Local data and state go too, such as `data/`, `.env.sit`, `dev.sqlite3` or `terraform.tfstate`. It keeps what [`bake clean`](#pythonspace) keeps, `.env` and `.env.local` among them, and the venv bake runs from. `bake setup-dev -f` cleans too; `bake update` does not.
+
+To keep another file, add it to the default excludes:
 
 ```python
 from bakelib import PythonSpace
@@ -777,6 +779,8 @@ class MySpace(PythonSpace):
     def _get_default_exclude_patterns(self) -> set[str]:
         return super()._get_default_exclude_patterns() | {"data/dev.sqlite3"}
 ```
+
+To keep something inside a `.venv`, `node_modules` or `target` folder, exclude the folder itself: otherwise it goes whole.
 
 To skip the step once, run `bake setup-dev --exclude clean`.
 
@@ -835,6 +839,8 @@ class MySpace(PythonSpace):
 | `bake setup-dev -f` | the tools already installed              | the project tier                      |
 
 Plain `bake setup-dev` runs no brew step, so it leaves the machine's Homebrew packages alone. [Set up a fresh clone](/getting-started/installation#set-up-a-fresh-clone) has the commands from only mise installed.
+
+A repo changes its default tier with `set_default_tier`, in `_get_setup_dev_steps()` for setup-dev and in `_get_update_steps()` for update. With `set_default_tier("project")`, the plain command runs only the project tier, and `-s` adds the tools tier. [Running update](#running-update) has an example.
 
 | Flag                             | Effect                                                                                                                  |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -1011,7 +1017,7 @@ bake has no exemption option. Use the tool itself:
 ### Limits of the delay
 
 - **Locked versions**: when the line is added, uv moves a locked version that is too new back at once. npm, bun and cargo keep it until `bake update`.
-- **A bakebook inside a workspace member**: bake looks for the workspace root no higher than the bakebook's folder, so the line goes into the member, where the tool ignores it when it runs at the root (npm and bun ignore it from the member too). `bake lint` still passes. Set `release_age_days` in the bakebook at the workspace root.
+- **A bakebook inside a workspace member**: bake writes the line no higher than the bakebook's folder, so it goes into the member. For npm, bun and cargo, bake does not look for a workspace root above that folder. For uv it finds the root but leaves the root's file alone, because members set up at the same time would all edit it. The tool ignores the member's line when it runs at the root (uv, npm and bun ignore it from the member too). `bake lint` still passes. Set `release_age_days` in the bakebook at the workspace root.
 - **Old tools**: cargo 1.99.1, npm 10 and bun 1.2.0 accept the line and apply no delay; only cargo warns. cargo 1.100.1, npm 11.21.3 and bun 1.5.0 apply it.
 
 ### Trusting the mise config
