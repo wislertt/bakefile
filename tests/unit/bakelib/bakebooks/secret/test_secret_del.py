@@ -144,7 +144,34 @@ def test_del_of_a_seed_says_how_to_store_it_again() -> None:
     ]
 
 
-def test_del_all_does_not_claim_an_unreadable_seed_was_stored(
+@pytest.mark.parametrize("dry_run", [False, True], ids=["real", "dry-run"])
+@pytest.mark.parametrize("target", [TYPED, "--all"])
+def test_del_in_github_actions_never_prints_a_stored_value(
+    target: str, dry_run: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bakebook = _full_book()
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+
+    result = invoke_in_bake(bakebook, ["secret", "del", target], obj=context(dry_run=dry_run).obj)
+
+    assert result.exit_code == 0, result.output
+    assert ("would delete" if dry_run else "deleted") in result.output
+    assert "fake-stored" not in result.stdout
+    assert "fake-stored" not in result.stderr
+
+
+def test_del_does_not_claim_an_unreadable_key_was_stored() -> None:
+    keyring.set_password("bakebook", TYPED, "fake-garbage")
+
+    result = _del(_Book(), TYPED)
+
+    assert result.exit_code == 0, result.output
+    assert strip_ansi(result.stderr).splitlines() == [
+        f"{MARKS.ok} {TYPED}  may have been deleted {FROM}"
+    ]
+
+
+def test_del_all_does_not_claim_an_unreadable_key_was_stored(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def locked(*_: str) -> None:
@@ -158,7 +185,8 @@ def test_del_all_does_not_claim_an_unreadable_seed_was_stored(
     assert result.exit_code == 0, result.output
     lines = strip_ansi(result.stderr).splitlines()
     assert f"{MARKS.warn} {SEED}      may have been deleted {FROM}" in lines
-    total = f"{MARKS.ok} del  2 deleted, 2 may have been deleted (namespace: bakebook)"
+    assert f"{MARKS.ok} {TYPED}     may have been deleted {FROM}" in lines
+    total = f"{MARKS.ok} del  4 may have been deleted (namespace: bakebook)"
     assert total in lines
 
 

@@ -339,5 +339,5 @@ def test_del_does_not_say_a_key_it_could_not_read_was_missing(fnox: FakeFnox, sp
     result = _invoke(space, "secret", "del", "TYPED")
 
     assert result.exit_code == 0, result.output
-    said = f"{MARKS.ok} TYPED  deleted from fnox.local.toml on this machine"
+    said = f"{MARKS.ok} TYPED  may have been deleted from fnox.local.toml on this machine"
     assert said in strip_ansi(result.stderr).splitlines()

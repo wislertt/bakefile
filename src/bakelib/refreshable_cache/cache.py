@@ -201,15 +201,24 @@ class RefreshableCache(ABC, Generic[CachedT]):
         return self._read_entry() is not None
 
     def status(self) -> EntryStatus:
+        entry, status = self._read_status()
+        if entry is not None:
+            self._report_value(entry.value)
+        return status
+
+    def presence(self) -> EntryStatus:
+        # in GitHub Actions, reporting a value prints it in a mask command
+        return self._read_status()[1]
+
+    def _read_status(self) -> tuple[CacheEntry[CachedT] | None, EntryStatus]:
         try:
             entry, causes = self._read_with_causes()
         except Exception as e:
             entry, causes = None, [self._name_failure(e)]
-        if entry is not None:
-            self._report_value(entry.value)
-        return EntryStatus(
+        status = EntryStatus(
             stored=entry is not None, typed=self._is_typed(), unreadable_causes=tuple(causes)
         )
+        return entry, status
 
     def can_fetch(self) -> bool:
         fetch_fn = self._fetch_fn
