@@ -36,11 +36,11 @@ from bake.ui.look import (
 from bake.ui.rows import echo_line
 from bake.ui.run.main import wait_interruptibly
 from bake.ui.run.step import (
-    INTERRUPTED_EXIT_CODE,
     ROW_INDENT,
     Window,
     current_step,
     exit_code_of,
+    interrupted_exit_code,
     mark_step,
     step_depth,
 )
@@ -600,7 +600,7 @@ def _run_one(
     try:
         code, status, output = _run_alone(ctx, item.name, item.step, width=width)
     except KeyboardInterrupt:
-        result.failed.append((item.name, INTERRUPTED_EXIT_CODE))
+        result.failed.append((item.name, interrupted_exit_code()))
         raise
     result.record(item.name, code, status, warning_output("\n".join(output)))
 
@@ -654,7 +654,7 @@ def _record_together(
         if name not in codes:
             result.skipped.append(name)
         elif (code := codes[name]) is None:
-            result.failed.append((name, INTERRUPTED_EXIT_CODE))
+            result.failed.append((name, interrupted_exit_code()))
         else:
             output = warning_output("\n".join(outputs.get(name, [])))
             result.record(name, code, statuses.get(name, "passed"), output)

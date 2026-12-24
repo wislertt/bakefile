@@ -1,6 +1,8 @@
 import _thread
 import io
 import os
+import signal
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -14,6 +16,7 @@ from bake import Context, console
 from bake.steps.steps import StepFunction
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
+from bake.utils._sigterm import sigterm_interrupts
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, bake_settings
 from bakelib import BaseSpace, LintStep, LintSteps
 from tests.utils.stepped import (
@@ -447,6 +450,34 @@ def test_lint_ctrl_c_in_a_batch_ends_its_commands_and_adds_an_interrupted_tally(
     assert first.startswith("lint  0 passed, 2 failed, 1 skipped  ")
     assert first.endswith(" (interrupted)")
     assert rest == ["  ✗ interrupts (exit 130)", "  ✗ sleeps (exit 130)"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_lint_sigterm_in_a_batch_shows_its_exit_code_for_each_running_step(
+    real_ctx: Context, capfd: pytest.CaptureFixture[str]
+) -> None:
+    _ = capfd
+    both_run = _meeting(2)
+
+    class Space(BaseSpace):
+        def _get_lint_steps(self, **_: object) -> LintSteps:
+            def terminate() -> None:
+                both_run()
+                os.kill(os.getpid(), signal.SIGTERM)
+                self.ctx.run("sleep 30")
+
+            def sleep() -> None:
+                both_run()
+                self.ctx.run("sleep 30")
+
+            return lint_steps({"terminates": _check(terminate), "sleeps": _check(sleep)})
+
+    with pytest.raises(SystemExit) as exc_info, sigterm_interrupts(), real_ctx:
+        Space().lint(concurrency=2)
+
+    assert exc_info.value.code == 143
+    _, *rest = _tally(real_ctx)
+    assert rest == ["  ✗ terminates (exit 143)", "  ✗ sleeps (exit 143)"]
 
 
 def test_lint_cli_takes_concurrency_and_plans_the_same_order_with_it(real_ctx: Context) -> None:
