@@ -75,24 +75,6 @@ class TestShouldRemovePath:
 
 
 class TestRemoveGitCleanCandidates:
-    def test_skips_lines_not_starting_with_would_remove(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        import os
-
-        os.chdir(tmp_path)
-        test_file = tmp_path / "test.txt"
-        test_file.write_text("content")
-
-        output = "random line\nanother random line"
-        remove_git_clean_candidates(output, set(), dry_run=True)
-
-        captured = capsys.readouterr()
-        assert "Skipping" not in captured.out
-        assert "Would skip" not in captured.out
-        assert "Would remove" not in captured.out
-        assert test_file.exists()
-
     def test_skips_git_repository(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         import os
 
@@ -102,9 +84,9 @@ class TestRemoveGitCleanCandidates:
         (git_dir / ".git").mkdir()
 
         rel_path = str(git_dir.relative_to(tmp_path))
-        output = f"Would remove {rel_path}"
+        candidates = [rel_path]
 
-        remove_git_clean_candidates(output, set(), dry_run=True)
+        remove_git_clean_candidates(candidates, set(), dry_run=True)
 
         captured = capsys.readouterr()
         assert "git repository" in captured.out
@@ -118,9 +100,7 @@ class TestRemoveGitCleanCandidates:
         (venv / "bin").mkdir(parents=True)
         monkeypatch.setattr("sys.prefix", str(venv))
 
-        remove_git_clean_candidates(
-            "Would remove .venv/", set(), dry_run=False, keep_running_venv=True
-        )
+        remove_git_clean_candidates([".venv/"], set(), dry_run=False, keep_running_venv=True)
 
         captured = capsys.readouterr()
         assert "running venv" in captured.out
@@ -138,9 +118,7 @@ class TestRemoveGitCleanCandidates:
         exits: list[int] = []
         monkeypatch.setattr(clean.os, "_exit", exits.append)
 
-        remove_git_clean_candidates(
-            "Would remove .venv/\nWould remove build/", set(), dry_run=False
-        )
+        remove_git_clean_candidates([".venv/", "build/"], set(), dry_run=False)
 
         out = capsys.readouterr().out
         assert out.index("build") < out.index(".venv")
@@ -160,7 +138,7 @@ class TestRemoveGitCleanCandidates:
         monkeypatch.setattr(clean.os, "_exit", exits.append)
 
         with patch.object(clean.subprocess, "Popen") as popen:
-            remove_git_clean_candidates("Would remove .venv/", set(), dry_run=False)
+            remove_git_clean_candidates([".venv/"], set(), dry_run=False)
 
         assert venv.exists()
         assert str(venv.resolve()) in popen.call_args.args[0]
@@ -179,7 +157,7 @@ class TestRemoveGitCleanCandidates:
         monkeypatch.setattr(clean.os, "_exit", exits.append)
 
         with patch.object(clean.subprocess, "Popen") as popen:
-            remove_git_clean_candidates("Would remove .venv", set(), dry_run=False)
+            remove_git_clean_candidates([".venv"], set(), dry_run=False)
 
         assert not (tmp_path / ".venv").is_symlink()
         assert (target / "bin").is_dir()
@@ -209,7 +187,7 @@ class TestRemoveGitCleanCandidates:
         exits: list[int] = []
         monkeypatch.setattr(clean.os, "_exit", exits.append)
 
-        remove_git_clean_candidates("Would remove .venv/", set(), dry_run=True)
+        remove_git_clean_candidates([".venv/"], set(), dry_run=True)
 
         assert "Would remove .venv" in capsys.readouterr().out
         assert venv.exists()
@@ -222,9 +200,7 @@ class TestRemoveGitCleanCandidates:
         (tmp_path / ".venv").mkdir()
         monkeypatch.setattr("sys.prefix", str(tmp_path / "elsewhere"))
 
-        remove_git_clean_candidates(
-            "Would remove .venv/", set(), dry_run=False, keep_running_venv=True
-        )
+        remove_git_clean_candidates([".venv/"], set(), dry_run=False, keep_running_venv=True)
 
         assert not (tmp_path / ".venv").exists()
 
@@ -236,9 +212,9 @@ class TestRemoveGitCleanCandidates:
         test_file.write_text("content")
 
         rel_path = str(test_file.relative_to(tmp_path))
-        output = f"Would remove {rel_path}"
+        candidates = [rel_path]
 
-        remove_git_clean_candidates(output, {"*.log"}, dry_run=True)
+        remove_git_clean_candidates(candidates, {"*.log"}, dry_run=True)
 
         captured = capsys.readouterr()
         assert "Skipping" in captured.out or "Would skip" in captured.out
@@ -254,9 +230,9 @@ class TestRemoveGitCleanCandidates:
         test_file.write_text("content")
 
         rel_path = str(test_file.relative_to(tmp_path))
-        output = f"Would remove {rel_path}"
+        candidates = [rel_path]
 
-        remove_git_clean_candidates(output, set(), dry_run=True)
+        remove_git_clean_candidates(candidates, set(), dry_run=True)
 
         captured = capsys.readouterr()
         assert "Would remove" in captured.out
@@ -272,9 +248,9 @@ class TestRemoveGitCleanCandidates:
         test_file.write_text("content")
 
         rel_path = str(test_file.relative_to(tmp_path))
-        output = f"Would remove {rel_path}"
+        candidates = [rel_path]
 
-        remove_git_clean_candidates(output, set(), dry_run=False)
+        remove_git_clean_candidates(candidates, set(), dry_run=False)
 
         captured = capsys.readouterr()
         assert "Removing" in captured.out
@@ -291,9 +267,9 @@ class TestRemoveGitCleanCandidates:
         (test_dir / "file.txt").write_text("content")
 
         rel_path = str(test_dir.relative_to(tmp_path))
-        output = f"Would remove {rel_path}"
+        candidates = [rel_path]
 
-        remove_git_clean_candidates(output, set(), dry_run=False)
+        remove_git_clean_candidates(candidates, set(), dry_run=False)
 
         captured = capsys.readouterr()
         assert "Removing" in captured.out
@@ -306,13 +282,10 @@ class TestRemoveGitCleanCandidates:
         (tmp_path / ".worktrees" / "task").mkdir(parents=True)
         (tmp_path / ".worktrees" / "task" / "note.txt").write_text("unlanded")
         (tmp_path / ".claude" / "worktrees" / "task").mkdir(parents=True)
-        output = (
-            "Would remove .worktrees/\nWould remove .worktrees/task/note.txt\n"
-            "Would remove .claude/worktrees/task/"
-        )
+        candidates = [".worktrees/", ".worktrees/task/note.txt", ".claude/worktrees/task/"]
 
         remove_git_clean_candidates(
-            output, CleanUtils()._get_default_exclude_patterns(), dry_run=False
+            candidates, CleanUtils()._get_default_exclude_patterns(), dry_run=False
         )
 
         assert (tmp_path / ".worktrees" / "task" / "note.txt").exists()
@@ -328,9 +301,9 @@ class TestRemoveGitCleanCandidates:
         test_file.write_text("content")
 
         rel_path = str(test_file.relative_to(tmp_path))
-        output = f"Would remove {rel_path}"
+        candidates = [rel_path]
 
-        remove_git_clean_candidates(output, {"*.log"}, dry_run=False)
+        remove_git_clean_candidates(candidates, {"*.log"}, dry_run=False)
 
         captured = capsys.readouterr()
         assert "Skipping" in captured.out
@@ -347,9 +320,9 @@ class TestRemoveGitCleanCandidates:
 
         rel1 = str(file1.relative_to(tmp_path))
         rel2 = str(file2.relative_to(tmp_path))
-        output = f"Would remove {rel1}\nWould remove {rel2}\nrandom line"
+        candidates = [rel1, rel2]
 
-        remove_git_clean_candidates(output, {"*.log"}, dry_run=True)
+        remove_git_clean_candidates(candidates, {"*.log"}, dry_run=True)
 
         captured = capsys.readouterr()
         assert "Would remove" in captured.out
@@ -365,13 +338,174 @@ class TestRemoveGitCleanCandidates:
         test_file = tmp_path / "test.txt"
 
         rel_path = str(test_file.relative_to(tmp_path))
-        output = f"Would remove {rel_path}"
+        candidates = [rel_path]
 
-        remove_git_clean_candidates(output, set(), dry_run=False)
+        remove_git_clean_candidates(candidates, set(), dry_run=False)
 
         captured = capsys.readouterr()
         assert "Removing" in captured.out
         assert not test_file.exists()
+
+
+class TestSkippedPathsInsideAnIgnoredFolder:
+    @pytest.fixture
+    def project(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        project = tmp_path / "project"
+        project.mkdir()
+        monkeypatch.chdir(project)
+        return project
+
+    def _write(self, project: Path, *names: str) -> None:
+        for name in names:
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text("content")
+
+    def _files(self, project: Path) -> set[str]:
+        return {p.relative_to(project).as_posix() for p in project.rglob("*") if p.is_file()}
+
+    @pytest.mark.parametrize(
+        ("folder", "pattern", "kept"),
+        [
+            ("certs", "certs/dev.pem", "certs/dev.pem"),
+            ("secrets", ".env", "secrets/.env"),
+            ("secrets", ".env", "secrets/deep/er/.env"),
+            ("data", "seed/", "data/seed/rows.csv"),
+            ("services", "/services/svc-a", "services/svc-a/app.py"),
+        ],
+    )
+    def test_skipped_path_survives_and_the_rest_goes(
+        self, project: Path, folder: str, pattern: str, kept: str
+    ) -> None:
+        self._write(project, kept, f"{folder}/junk", f"{folder}/other/deep/junk")
+
+        remove_git_clean_candidates([f"{folder}/"], {pattern}, dry_run=False)
+
+        assert self._files(project) == {kept}
+        assert not (project / folder / "other").exists()
+
+    @pytest.mark.parametrize("name", [".venv", "node_modules", "target"])
+    def test_rebuildable_folder_goes_whole_at_any_depth(
+        self,
+        project: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+        name: str,
+    ) -> None:
+        self._write(project, f"{name}/lib/.env", f"apps/{name}/lib/.env", "apps/.env")
+        read: list[str] = []
+        iterdir = Path.iterdir
+        monkeypatch.setattr(Path, "iterdir", lambda p: read.append(p.name) or iterdir(p))
+
+        remove_git_clean_candidates([f"{name}/", "apps/"], {".env"}, dry_run=False)
+
+        assert self._files(project) == {"apps/.env"}
+        assert "lib" not in capsys.readouterr().out
+        assert name not in read
+
+    def test_skipped_rebuildable_folder_stays(self, project: Path) -> None:
+        self._write(project, "apps/target/a", "apps/junk")
+
+        remove_git_clean_candidates(["apps/"], {"/apps/target"}, dry_run=False)
+
+        assert self._files(project) == {"apps/target/a"}
+
+    def test_folder_holding_nothing_skipped_goes_as_one_line(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        self._write(project, "build/a", "build/deep/b")
+
+        remove_git_clean_candidates(["build/"], {".env"}, dry_run=False)
+
+        assert not (project / "build").exists()
+        assert strip_ansi(capsys.readouterr().out) == "- Removing build\n"
+
+    def test_dry_run_prints_what_the_run_does(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        self._write(project, "secrets/.env", "secrets/junk", "secrets/deep/junk")
+
+        remove_git_clean_candidates(["secrets/"], {".env"}, dry_run=True)
+        planned = strip_ansi(capsys.readouterr().out).replace("\\", "/")
+        assert self._files(project) == {"secrets/.env", "secrets/junk", "secrets/deep/junk"}
+
+        remove_git_clean_candidates(["secrets/"], {".env"}, dry_run=False)
+        done = strip_ansi(capsys.readouterr().out).replace("\\", "/")
+
+        assert planned == (
+            "~ Would skip secrets/.env\n- Would remove secrets/deep\n- Would remove secrets/junk\n"
+        )
+        assert done == planned.replace("Would skip", "Skipping").replace("Would remove", "Removing")
+
+    @pytest.mark.parametrize("target", ["../outside", "real"])
+    def test_symlinked_folder_is_unlinked_never_entered(
+        self, project: Path, capsys: pytest.CaptureFixture, target: str
+    ) -> None:
+        self._write(project, "../outside/.env", "../outside/keep", "data/.env")
+        (project / "data" / "real").mkdir()
+        self._write(project, "data/real/junk")
+        (project / "data" / "link").symlink_to(
+            project / target if target.startswith("..") else target, target_is_directory=True
+        )
+
+        remove_git_clean_candidates(["data/"], {".env"}, dry_run=False)
+
+        assert not (project / "data" / "link").is_symlink()
+        assert self._files(project) == {"data/.env"}
+        assert (project / "../outside/.env").exists()
+        assert (project / "../outside/keep").exists()
+        assert "link/" not in capsys.readouterr().out.replace("\\", "/")
+
+    def test_junction_that_is_no_symlink_is_never_entered(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        self._write(project, "../outside/.env", "../outside/keep", "data/.env")
+        (project / "data" / "link").symlink_to(project / "../outside", target_is_directory=True)
+        # a Windows junction reports is_symlink() False
+        monkeypatch.setattr(Path, "is_symlink", lambda _: False)
+
+        remove_git_clean_candidates(["data/"], {".env"}, dry_run=True)
+
+        assert "link/" not in capsys.readouterr().out.replace("\\", "/")
+
+    @pytest.mark.parametrize("keep", [True, False])
+    def test_running_venv_of_any_name_is_never_split(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch, keep: bool
+    ) -> None:
+        self._write(project, "tools/env/lib/.env", "tools/env/bin/python", "tools/.env", "tools/a")
+        monkeypatch.setattr("sys.prefix", str(project / "tools" / "env"))
+        monkeypatch.setattr(clean, "RUNNING_FILES_ARE_LOCKED", False)
+        exits: list[int] = []
+        monkeypatch.setattr(clean.os, "_exit", exits.append)
+
+        remove_git_clean_candidates(["tools/"], {".env"}, dry_run=False, keep_running_venv=keep)
+
+        venv_files = {"tools/env/lib/.env", "tools/env/bin/python"} if keep else set()
+        assert self._files(project) == {"tools/.env", *venv_files}
+        assert exits == ([] if keep else [0])
+
+    def test_kept_running_venv_holding_a_git_repository_stays_whole(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        files = {"env/lib/a.py", "env/src/dep/.git/HEAD", "env/src/dep/m.py", "env/src/x"}
+        self._write(project, *files)
+        monkeypatch.setattr("sys.prefix", str(project / "env"))
+
+        remove_git_clean_candidates(["env/"], set(), dry_run=False, keep_running_venv=True)
+
+        assert self._files(project) == files
+
+    def test_git_repository_beside_a_skipped_file_stays_whole(self, project: Path) -> None:
+        self._write(project, "data/clone/.git/HEAD", "data/clone/.env", "data/clone/a", "data/.env")
+        self._write(project, "data/junk")
+
+        remove_git_clean_candidates(["data/"], {".env"}, dry_run=False)
+
+        assert self._files(project) == {
+            "data/clone/.git/HEAD",
+            "data/clone/.env",
+            "data/clone/a",
+            "data/.env",
+        }
 
 
 class TestListGitCleanCandidates:
@@ -381,21 +515,53 @@ class TestListGitCleanCandidates:
         monkeypatch.setattr(clean, "list_git_clean_candidates", list_git_clean_candidates)
 
     def test_clean_lists_candidates_even_in_dry_run(self, mock_ctx: Context) -> None:
-        result = MagicMock(stdout="Would remove build/\n")
+        results = [
+            MagicMock(stdout=""),
+            MagicMock(returncode=1),
+            MagicMock(stdout="build/\0logs/\0logs/a.log\0"),
+        ]
         with (
             mock_ctx,
-            patch.object(mock_ctx, "run", return_value=result) as run,
+            patch.object(mock_ctx, "run", side_effect=results) as run,
             patch.object(clean, "remove_git_clean_candidates") as remove,
         ):
             CleanUtils().clean(exclude_patterns=["*.log"])
 
-        assert run.call_args.args == ("git -c core.quotePath=false clean -fdX -n",)
+        assert run.call_args.args == (clean.LIST_IGNORED_COMMAND,)
         assert run.call_args.kwargs["dry_run"] is False
-        assert remove.call_args.kwargs["git_clean_dry_run_output"] == "Would remove build/\n"
+        assert remove.call_args.kwargs["candidates"] == ["build/", "logs/"]
         assert remove.call_args.kwargs["exclude_patterns"] == {
             "*.log",
             *CleanUtils()._get_default_exclude_patterns(),
         }
+
+    def test_clean_never_lists_the_folder_it_runs_in(self, mock_ctx: Context) -> None:
+        results = [
+            MagicMock(stdout=""),
+            MagicMock(returncode=1),
+            MagicMock(stdout="./\0a.log\0"),
+        ]
+        with mock_ctx, patch.object(mock_ctx, "run", side_effect=results):
+            assert list_git_clean_candidates(mock_ctx) == ["a.log"]
+
+    def test_clean_in_an_ignored_folder_lists_nothing(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        result = MagicMock(stdout="", returncode=0)
+        with mock_ctx, patch.object(mock_ctx, "run", return_value=result):
+            assert list_git_clean_candidates(mock_ctx) == []
+
+        assert "git ignores this whole folder" in strip_ansi(capsys.readouterr().out)
+
+    def test_clean_with_an_ignored_bakefile_lists_nothing(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        result = MagicMock(stdout="bakefile.py\n")
+        with mock_ctx, patch.object(mock_ctx, "run", return_value=result) as run:
+            assert list_git_clean_candidates(mock_ctx) == []
+
+        run.assert_called_once()
+        assert "git ignores bakefile.py" in strip_ansi(capsys.readouterr().out)
 
 
 class TestCleanUtils:
@@ -434,7 +600,7 @@ class TestCleanUtils:
 
         captured = capsys.readouterr()
         err = strip_ansi(captured.err)
-        assert "git -c core.quotePath=false clean -fdX -n" in err
+        assert clean.LIST_IGNORED_COMMAND in err
         assert ".env" in err
         assert ".scratch" in err
         assert ".local" in err
@@ -452,7 +618,7 @@ class TestCleanUtils:
 
         captured = capsys.readouterr()
         err = strip_ansi(captured.err)
-        assert "git -c core.quotePath=false clean -fdX -n" in err
+        assert clean.LIST_IGNORED_COMMAND in err
         assert "*.log" in err
         assert "*.tmp" in err
         assert ".env" in err  # default excludes still applied

@@ -82,7 +82,8 @@ def retry_load_module_with_uv_sync(
 
     try:
         run_uv(
-            ("sync", "--frozen", "--all-groups", "--all-extras"),
+            # --inexact keeps the other members of a uv workspace in the shared venv
+            ("sync", "--frozen", "--inexact", "--all-groups", "--all-extras"),
             cwd=parent_dir,
             capture_output=True,
             stream=True,

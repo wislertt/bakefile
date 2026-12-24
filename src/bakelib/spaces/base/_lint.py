@@ -111,7 +111,7 @@ class _LintSpace(_MigrationsSpace):
         # oxfmt rewrites the dependency locks there and mise then rejects their digests
         self.ctx.run(
             "oxfmt --no-error-on-unmatched-pattern "
-            f'"**/*.{{{",".join(OXFMT_SUFFIXES)}}}" "!.mise/locks/**"'
+            f'"**/*.{{{",".join(OXFMT_SUFFIXES)}}}" "!**/.mise/locks/**"'
         )
 
     def _toml_sort_mise(self) -> None:

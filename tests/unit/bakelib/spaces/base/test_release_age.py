@@ -20,6 +20,7 @@ from bakelib.spaces.rust import RustSpace
 from bakelib.utils._release_age import ScriptReleaseAge
 from tests.utils.cli import exit_code
 from tests.utils.runs import Run, record_runs
+from tests.utils.stepped import is_machine_lock_held
 
 PROJECT = '# keep\n[project]\nname = "t"\nversion = "0"\n'
 SCRIPT = '# /// script\n# dependencies = ["bakefile[lib]"]\n# ///\nimport bake\n'
@@ -143,6 +144,23 @@ def test_setup_dev_adds_the_line_keeps_the_rest_and_relocks_once(
     assert file.read_text() == tool.after
     assert len(runs) == len(tool.relock)
     assert "s3cret" not in "".join(capsys.readouterr())
+
+
+def test_setup_dev_holds_the_mise_lock_while_it_relocks_mise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held: dict[str, bool] = {}
+
+    def run(_self: Context, cmd: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        held[cmd] = is_machine_lock_held("mise")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(Context, "run", run)
+    write("mise.toml", TOOLS["mise"].before)
+    setup_dev(BaseSpace)
+
+    assert held == dict.fromkeys(TOOLS["mise"].relock, True)
+    assert not is_machine_lock_held("mise")
 
 
 @pytest.mark.parametrize(

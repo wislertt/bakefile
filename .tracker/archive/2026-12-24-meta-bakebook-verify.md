@@ -1,0 +1,4 @@
+- **Stale steering**: `.agents/skills/verify-bakefile/features/clean.md` said `bake clean --all` removes everything `bake clean` keeps, but both keep git repositories inside ignored folders. Fixed in this change.
+- **Repeated work**: `.agents/skills/verify-bakefile/scripts/` has no helper that builds the monorepo and uv workspace fixtures of `features/monorepo.md`, so each drive writes about 10 files by hand from the prose.
+- **Automated checks**: `tests/e2e/bakelib/` has no monorepo test, so `bake foreach` and the root's `bake clean` against the built wheel are checked only by the `drive` marks in `.agents/skills/verify-bakefile/features/README.md`.
+- **Read**: `docs/agents/debrief.md`, `.agents/skills/verify-bakefile/SKILL.md`

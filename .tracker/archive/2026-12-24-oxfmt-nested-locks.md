@@ -1,0 +1,2 @@
+- **Automated checks**: `test_oxfmt_leaves_the_mise_lock_dependency_folders_alone` in `tests/unit/bakelib/spaces/base/test_lint_phases.py` compares only the command text, so it passed while `!.mise/locks/**` in `src/bakelib/spaces/base/_lint.py` matched only at the folder oxfmt runs in. No test runs the real oxfmt on that pattern.
+- **Read**: `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`
