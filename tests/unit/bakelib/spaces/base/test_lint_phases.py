@@ -63,7 +63,7 @@ def test_oxfmt_leaves_the_mise_lock_dependency_folders_alone(
     err = _lint_err(BaseSpace(), mock_ctx, capsys)
 
     oxfmt_line = next(line for line in err.splitlines() if OXFMT_CMD in line)
-    assert oxfmt_line.rstrip().endswith('"!.mise/locks/**"')
+    assert oxfmt_line.rstrip().endswith('"!**/.mise/locks/**"')
 
 
 @BOTH_ORDERS
