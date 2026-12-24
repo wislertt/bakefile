@@ -40,7 +40,7 @@ from bake.ui.run import main
 from bake.ui.run.main import RunKwargs, RunScriptKwargs, RunUvKwargs
 from bake.ui.run.step import step as run_step
 from bake.utils._sigterm import SigtermInterrupt
-from tests.utils.interrupt import sigterm_bake_while_it_runs
+from tests.utils.interrupt import signal_bake_while_it_runs, sigterm_bake_while_it_runs, wait_until
 from tests.utils.misc import flaky_on_macos_ci
 
 
@@ -2069,9 +2069,6 @@ class TestKeyboardInterrupt:
         with (
             mock.patch.object(main.subprocess, "Popen", return_value=mock_proc),
             mock.patch.object(main, "_kill_process_tree") as mock_kill,
-            mock.patch.object(
-                main, "_sigint_guard", side_effect=lambda _: contextlib.nullcontext()
-            ),
         ):
             with pytest.raises(KeyboardInterrupt):
                 run(["echo", "test"], stream=True, capture_output=True, echo=False)
@@ -2090,15 +2087,49 @@ class TestKeyboardInterrupt:
         with (
             mock.patch.object(main.subprocess, "Popen", return_value=mock_proc),
             mock.patch.object(main, "_kill_process_tree") as mock_kill,
-            mock.patch.object(
-                main, "_sigint_guard", side_effect=lambda _: contextlib.nullcontext()
-            ),
         ):
             with pytest.raises(KeyboardInterrupt):
                 run(["echo", "test"], stream=False, capture_output=True, echo=False)
 
             mock_kill.assert_called_once_with(mock_proc)
             mock_proc.wait.assert_called_once()
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    @pytest.mark.usefixtures("default_sigint")
+    @pytest.mark.parametrize(
+        "options",
+        ["stream=True", "capture_output=True", "stream=False, capture_output=True"],
+    )
+    def test_ctrl_c_kills_the_command_and_its_helpers(self, tmp_path: Path, options: str) -> None:
+        code, ended = signal_bake_while_it_runs(signal.SIGINT, f"run(COMMAND, {options})", tmp_path)
+
+        # Python ends itself by SIGINT after an uncaught KeyboardInterrupt
+        assert (code, ended) == (-signal.SIGINT, [True, True])
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    @pytest.mark.usefixtures("default_sigint")
+    @pytest.mark.parametrize("capture_output", [False, True])
+    def test_a_second_ctrl_c_leaves_the_command_its_cleanup(
+        self, tmp_path: Path, capture_output: bool
+    ) -> None:
+        ready, stopping, cleaned = (tmp_path / name for name in ("ready", "stopping", "cleaned"))
+        script = (
+            f"trap 'touch {stopping}; sleep 1; touch {cleaned}; exit 0' TERM; "
+            f"touch {ready}; sleep 20 & wait"
+        )
+
+        def interrupt_twice() -> None:
+            for reached in (ready, stopping):
+                if wait_until(reached.exists):
+                    os.kill(os.getpid(), signal.SIGINT)
+
+        interrupter = threading.Thread(target=interrupt_twice, daemon=True)
+        interrupter.start()
+        with pytest.raises(KeyboardInterrupt):
+            run(["sh", "-c", script], stream=True, capture_output=capture_output, echo=False)
+        interrupter.join(timeout=20)
+
+        assert cleaned.exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
@@ -2231,53 +2262,16 @@ class TestSigterm:
 
 
 class TestSigintGuard:
-    def test_sigint_guard_calls_kill_process_tree(self) -> None:
-        mock_proc = mock.Mock(spec=subprocess.Popen)
-        mock_proc.poll.return_value = None
-
-        with (
-            mock.patch.object(main, "_kill_process_tree") as mock_kill,
-            mock.patch.object(main, "signal") as mock_signal,
-        ):
-            installed_handler = None
-
-            def capture_handler(sig, handler):
-                _ = sig
-                nonlocal installed_handler
-                installed_handler = handler
-                return mock.Mock()
-
-            mock_signal.signal.side_effect = capture_handler
-
-            with main._sigint_guard(mock_proc):
-                assert installed_handler is not None
-                with pytest.raises(KeyboardInterrupt):
-                    installed_handler(signal.SIGINT, None)
-
-            mock_kill.assert_called_once_with(mock_proc)
-            mock_signal.signal.assert_called()
-
-    def test_sigint_guard_idempotent_on_dead_process(self) -> None:
-        mock_proc = mock.Mock(spec=subprocess.Popen)
-        mock_proc.poll.return_value = 0
-
-        with mock.patch.object(main, "signal") as mock_signal:
-            installed_handler = None
-
-            def capture_handler(sig, handler):
-                _ = sig
-                nonlocal installed_handler
-                installed_handler = handler
-                return mock.Mock()
-
-            mock_signal.signal.side_effect = capture_handler
-
-            with main._sigint_guard(mock_proc), pytest.raises(KeyboardInterrupt):
-                assert installed_handler is not None
-                installed_handler(signal.SIGINT, None)
+    def test_sigint_guard_raises_whatever_the_handler_before(self) -> None:
+        before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            with pytest.raises(KeyboardInterrupt), main._sigint_guard():
+                signal.raise_signal(signal.SIGINT)
+            assert signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+        finally:
+            signal.signal(signal.SIGINT, before)
 
     def test_sigint_guard_restores_old_handler(self) -> None:
-        mock_proc = mock.Mock(spec=subprocess.Popen)
         old_handler = mock.Mock()
         call_order = []
 
@@ -2289,7 +2283,7 @@ class TestSigintGuard:
             mock_signal.SIGINT = signal.SIGINT
             mock_signal.signal.side_effect = mock_signal_fn
 
-            with main._sigint_guard(mock_proc):
+            with main._sigint_guard():
                 pass
 
         assert call_order[0][0] == "install"
@@ -2297,13 +2291,12 @@ class TestSigintGuard:
         assert call_order[1][2] is old_handler
 
     def test_sigint_guard_restores_handler_on_exception(self) -> None:
-        mock_proc = mock.Mock(spec=subprocess.Popen)
         old_handler = mock.Mock()
 
         with mock.patch.object(main, "signal") as mock_signal:
             mock_signal.signal.return_value = old_handler
 
-            with pytest.raises(RuntimeError), main._sigint_guard(mock_proc):
+            with pytest.raises(RuntimeError), main._sigint_guard():
                 raise RuntimeError("test")
 
             last_call = mock_signal.signal.call_args_list[-1]
