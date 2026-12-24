@@ -1,0 +1,3 @@
+- **Coding standards**: no rule says a parallel run ends its commands on every exception. `src/bake/ui/run/batch.py` and `src/bake/ui/run/step_batch.py` did so only on `KeyboardInterrupt`, and `_run_captured` in `batch.py` and `_run_together` in `src/bake/steps/runner.py` still cancel their queue only then.
+- **Automated checks**: the first commit failed the `lint` hook on `complexipy` twice, since each run reports one failing check and stops. `uv run complexipy src --failed` alone takes under a second.
+- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `src/bake/ui/README.md`
