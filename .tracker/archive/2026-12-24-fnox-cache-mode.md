@@ -1,0 +1,2 @@
+- **Navigation**: `isolate_machine_locks` in `tests/unit/conftest.py` moves `machine_locks_dir()` out of every unit test's home folder, so a test that compares files before and after cannot see a lock file unless it puts the real function back, as the `memory` fixture in `tests/unit/bakelib/spaces/misc/test_setup_fnox.py` does.
+- **Read**: `docs/agents/debrief.md`
