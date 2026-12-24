@@ -40,6 +40,7 @@ from tests.unit.bakelib.spaces.base import managed_fixtures
 from tests.utils.cli import exit_code
 from tests.utils.misc import write_pyproject
 from tests.utils.post_update import PostUpdateProcess
+from tests.utils.runs import passing_tools
 
 HEADER = "managed by bakefile; run `bake mc view <path>` to see what you may edit"
 DETACH_HINT = (
@@ -240,13 +241,8 @@ def _sync_exit_code(space: BaseSpace, **kwargs: bool) -> int:
     return exit_code(lambda: space.managed_content_sync(**kwargs))
 
 
-def _passing_tools(ctx: Context) -> Any:
-    passed = subprocess.CompletedProcess(args="", returncode=0, stdout="", stderr="")
-    return patch.object(ctx, "run", return_value=passed)
-
-
 def _lint_exit_code(space: BaseSpace, ctx: Context) -> int:
-    with _passing_tools(ctx):
+    with passing_tools(ctx):
         return exit_code(space.lint)
 
 
@@ -532,7 +528,7 @@ class TestDroppedFile:
         with ctx:
             TwoFileSpace().managed_content_sync()
             capsys.readouterr()
-            with _passing_tools(ctx), pytest.raises(typer.Exit) as exc_info:
+            with passing_tools(ctx), pytest.raises(typer.Exit) as exc_info:
                 ManagedSpace().lint()
 
         assert exc_info.value.exit_code == 1
@@ -787,7 +783,7 @@ class TestLock:
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         (project / "bake.lock").write_text("<<<<<<< HEAD\n")
-        with ctx, _passing_tools(ctx), pytest.raises(typer.Exit) as exc_info:
+        with ctx, passing_tools(ctx), pytest.raises(typer.Exit) as exc_info:
             ManagedSpace().lint()
 
         assert exc_info.value.exit_code == 1
@@ -837,7 +833,7 @@ class TestLint:
 
     def test_relocks_a_stale_lock(self, ctx: Context, project: Path) -> None:
         (project / "oxfmt.config.ts").write_text(OXFMT_CONFIG.read_text())
-        with ctx, _passing_tools(ctx):
+        with ctx, passing_tools(ctx):
             OxfmtSpace().lint()
 
         assert "oxfmt.config.ts" in (project / "bake.lock").read_text()
@@ -2449,7 +2445,7 @@ class TestRenovateBump:
         with ctx:
             BlocksSpace().managed_content_sync()
             bumped = self._bump(project)
-            with _passing_tools(ctx):
+            with passing_tools(ctx):
                 BlocksSpace().lint()
 
         assert (project / "ci.yml").read_text() == bumped
@@ -3146,7 +3142,7 @@ class TestWorkflows:
             space().managed_content_sync()
             bumped = PINNED_SHA.sub("@" + "a" * 40, workflow.read_text())
             workflow.write_text(bumped)
-            with _passing_tools(ctx):
+            with passing_tools(ctx):
                 getattr(space(), command)()
 
         assert "a" * 40 in bumped
@@ -3315,7 +3311,7 @@ class TestBakefileValues:
             ValueSpace(jobs="lint: {}\n").managed_content_sync()
             written = ci.read_text()
             ci.write_text(written.replace("name: demo", "name: mine"))
-            with _passing_tools(ctx), pytest.raises(typer.Exit) as exc_info:
+            with passing_tools(ctx), pytest.raises(typer.Exit) as exc_info:
                 ValueSpace(jobs="lint: {}\n").lint()
             capsys.readouterr()
             ValueSpace(jobs="lint: {}\n").managed_content_sync()

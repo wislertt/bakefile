@@ -1,7 +1,6 @@
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from typer.testing import CliRunner, Result
@@ -11,6 +10,7 @@ from bake.ui.logger import strip_ansi
 from bakelib import BaseFactory, LocalMarkdownTrackerFactory
 from tests.utils.cli import exit_code
 from tests.utils.markdown import section
+from tests.utils.runs import passing_tools
 
 DEBRIEF = "docs/agents/debrief.md"
 FAKE_LABEL = "Custom note"
@@ -42,7 +42,7 @@ def _bake(project: Path, *args: str, bakebook: type[BaseFactory] = MyBakebook) -
 
 def _lint(project: Path, bakebook: type[BaseFactory] = MyBakebook) -> int:
     ctx = context(chdir=project, dry_run=False)
-    with ctx, patch.object(ctx, "run"):
+    with ctx, passing_tools(ctx):
         return exit_code(bakebook().lint)
 
 

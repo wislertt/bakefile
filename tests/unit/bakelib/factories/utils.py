@@ -1,7 +1,6 @@
 import tomllib
 from pathlib import Path
 from typing import ClassVar
-from unittest.mock import patch
 
 from typer.testing import CliRunner, Result
 
@@ -18,6 +17,7 @@ from bakelib.factories import (
 )
 from bakelib.managed_content import ManagedFile
 from tests.utils.cli import exit_code
+from tests.utils.runs import passing_tools
 
 HEADER = "<!-- managed by bakefile; run `bake mc view <path>` to see what you may edit -->\n\n"
 TITLE = "# AGENTS.md\n\n"
@@ -155,7 +155,7 @@ class SilentTrackerBakebook(SilentTracker, BaseFactory):
 
 def _lint(project: Path, bakebook: type[BaseFactory] = MyBakebook) -> int:
     ctx = context(chdir=project, dry_run=False)
-    with ctx, patch.object(ctx, "run"):
+    with ctx, passing_tools(ctx):
         return exit_code(bakebook().lint)
 
 
