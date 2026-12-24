@@ -535,6 +535,15 @@ class TestListGitCleanCandidates:
             *CleanUtils()._get_default_exclude_patterns(),
         }
 
+    def test_clean_never_lists_the_folder_it_runs_in(self, mock_ctx: Context) -> None:
+        results = [
+            MagicMock(stdout=""),
+            MagicMock(returncode=1),
+            MagicMock(stdout="./\0a.log\0"),
+        ]
+        with mock_ctx, patch.object(mock_ctx, "run", side_effect=results):
+            assert list_git_clean_candidates(mock_ctx) == ["a.log"]
+
     def test_clean_in_an_ignored_folder_lists_nothing(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:

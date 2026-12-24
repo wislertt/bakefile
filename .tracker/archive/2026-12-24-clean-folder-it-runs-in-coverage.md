@@ -1,0 +1,2 @@
+- **Automated checks**: only `tests/integration/fixtures/bakelib/test_clean.py` reached the skip of `./` in `list_git_clean_candidates` (`src/bakelib/bakebooks/misc/clean.py`). Integration tests upload no coverage, so `codecov/patch` failed on the PR. `tests/unit/bakelib/bakebooks/misc/test_clean.py` now covers it.
+- **Read**: `docs/agents/debrief.md`, `CODING_STANDARDS.md`, `tests/README.md`
