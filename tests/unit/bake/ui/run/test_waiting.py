@@ -1,0 +1,165 @@
+import io
+import re
+
+import pytest
+import typer
+
+from bake.ui import console
+from bake.ui.logger.capsys import strip_ansi
+from bake.ui.look import MARKS
+from bake.ui.run import run
+from bake.ui.run.waiting import waiting
+from bake.utils.settings import bake_settings
+
+COMMAND = "fnox get DB_PASSWORD"
+ERASE_LINE, SHOW_CURSOR = "\x1b[2K", "\x1b[?25h"
+
+
+def _console(monkeypatch: pytest.MonkeyPatch, *, live: bool, coloured: bool = True) -> io.StringIO:
+    shown = io.StringIO()
+    err = console.Console(
+        file=shown,
+        force_terminal=True,
+        force_interactive=live,
+        color_system="standard" if coloured else None,
+        no_color=not coloured,
+        width=80,
+        legacy_windows=False,
+    )
+    monkeypatch.setattr(console, "err", err)
+    monkeypatch.setattr(bake_settings, "github_actions", False)
+    return shown
+
+
+@pytest.fixture
+def terminal(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
+    return _console(monkeypatch, live=True)
+
+
+@pytest.fixture
+def log(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
+    return _console(monkeypatch, live=False)
+
+
+def _spun(shown: str) -> bool:
+    return any(f"{mark} " in strip_ansi(shown) for mark in MARKS.spinner if mark not in "-|")
+
+
+def _left_on_screen(shown: str) -> str:
+    # the live area is one line, so what follows its last erase is what stays
+    return re.sub(r"\d+\.\ds", "TIME", strip_ansi(shown.rpartition(ERASE_LINE)[2])).strip()
+
+
+def test_on_a_terminal_the_spinner_line_turns_into_the_result_row(terminal: io.StringIO) -> None:
+    with waiting("DB_PASSWORD", COMMAND) as wait:
+        wait.note = "refreshed"
+
+    shown = terminal.getvalue()
+    assert re.search(
+        rf"\x1b\[34m[{re.escape(''.join(MARKS.spinner))}]\x1b\[0m \x1b\[1mDB_PASSWORD\x1b\[0m  "
+        rf"\x1b\[2m\$ {COMMAND}\x1b\[0m +\x1b\[2m +0\.\ds\x1b\[0m",
+        shown,
+    )
+    assert _left_on_screen(shown) == f"{MARKS.ok} DB_PASSWORD  refreshed  TIME"
+    assert MARKS.start not in shown
+    assert SHOW_CURSOR in shown
+
+
+def test_without_a_live_terminal_a_start_row_and_a_result_row_print(log: io.StringIO) -> None:
+    with waiting("DB_PASSWORD", COMMAND, name_width=13) as wait:
+        assert strip_ansi(log.getvalue()) == f"{MARKS.start} DB_PASSWORD    $ {COMMAND}\n"
+        wait.status, wait.note = "warned", "expires tomorrow"
+
+    lines = strip_ansi(log.getvalue()).splitlines()
+    assert len(lines) == 2
+    assert re.fullmatch(rf"{MARKS.warn} DB_PASSWORD    expires tomorrow  \d+\.\ds", lines[1])
+    assert ERASE_LINE not in log.getvalue()
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_with_no_colour_no_style_is_written(monkeypatch: pytest.MonkeyPatch, live: bool) -> None:
+    shown = _console(monkeypatch, live=live, coloured=False)
+    with waiting("DB_PASSWORD", COMMAND):
+        pass
+    assert re.search(r"\x1b\[[\d;]*m", shown.getvalue()) is None
+    assert f"{MARKS.ok} DB_PASSWORD" in shown.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("raised", "state"),
+    [
+        (ValueError("fake-secret"), "failed"),
+        (KeyboardInterrupt(), "interrupted"),
+        (typer.Exit(3), "failed"),
+    ],
+    ids=["error", "ctrl-c", "exit"],
+)
+@pytest.mark.parametrize("live", [True, False])
+def test_an_exception_ends_the_spinner_in_a_failed_row(
+    monkeypatch: pytest.MonkeyPatch, live: bool, raised: BaseException, state: str
+) -> None:
+    shown = _console(monkeypatch, live=live)
+
+    with pytest.raises(type(raised)), waiting("DB_PASSWORD", COMMAND) as wait:
+        wait.note, wait.shows_row = "refreshed", False
+        raise raised
+
+    text = shown.getvalue()
+    last = _left_on_screen(text).splitlines()[-1]
+    assert last == f"{MARKS.fail} DB_PASSWORD  {state}  TIME"
+    assert f"\x1b[31m{state}\x1b[0m" in text
+    assert "fake-secret" not in text
+    assert (SHOW_CURSOR in text) == live
+
+
+def test_a_failure_may_name_its_own_state(log: io.StringIO) -> None:
+    with pytest.raises(ValueError), waiting("DB_PASSWORD") as wait:
+        wait.state = "rejected"
+        raise ValueError
+    assert f"{MARKS.fail} DB_PASSWORD  rejected  " in strip_ansi(log.getvalue())
+
+
+def test_an_exit_with_code_0_is_no_failure(log: io.StringIO) -> None:
+    with pytest.raises(typer.Exit), waiting("DB_PASSWORD"):
+        raise typer.Exit(0)
+    assert f"{MARKS.ok} DB_PASSWORD  " in strip_ansi(log.getvalue())
+
+
+def test_a_caller_may_print_the_row_itself_after_the_wait(terminal: io.StringIO) -> None:
+    with waiting("DB_PASSWORD", COMMAND) as wait:
+        wait.shows_row = False
+
+    assert _spun(terminal.getvalue())
+    assert _left_on_screen(terminal.getvalue()) == ""
+    assert wait.seconds > 0
+
+
+def test_a_quiet_command_inside_starts_no_second_spinner(terminal: io.StringIO) -> None:
+    with waiting("DB_PASSWORD", COMMAND):
+        run(
+            ["echo", "fake-secret"],
+            stream=False,
+            capture_output=True,
+            echo=False,
+            redact=True,
+            check=False,
+        )
+
+    shown = strip_ansi(terminal.getvalue())
+    assert "echo" not in shown
+    assert "fake-secret" not in shown
+    assert _left_on_screen(terminal.getvalue()) == f"{MARKS.ok} DB_PASSWORD  TIME"
+
+
+def test_inside_a_collapsing_step_the_rows_go_to_its_window(terminal: io.StringIO) -> None:
+    with (
+        pytest.raises(typer.Exit),
+        console.step("outer", collapse=True),
+        waiting("DB_PASSWORD", COMMAND),
+    ):
+        raise typer.Exit(1)
+
+    after = strip_ansi(terminal.getvalue().rpartition(ERASE_LINE)[2]).splitlines()
+    assert after[0].startswith(f"{MARKS.fail} outer")
+    assert after[1].endswith(f"{MARKS.start} DB_PASSWORD  $ {COMMAND}")
+    assert f"{MARKS.fail} DB_PASSWORD  failed" in after[2]

@@ -249,6 +249,21 @@ Pieces the batch display and the console helpers share:
 
 Names are bold; commands, times and the ` in Ns` of the summary are dimmed; a note is dimmed, or yellow in a warned row; `exit N` is red; the spinner is blue; summary counts are green, red and yellow.
 
+### Waiting on one slow thing (`bake/ui/run/waiting.py`)
+
+`waiting(name, command=None, name_width=0)` shows a spinner on stderr while its body runs, then one result row in its place:
+
+```python
+with waiting("DB_PASSWORD", "fnox get DB_PASSWORD") as wait:
+    fetch()
+    wait.note = "refreshed"
+```
+
+- Without an interactive terminal, and inside a collapsing step, it prints `● name  $ command` in place of the spinner.
+- An exception, Ctrl-C included, ends it in `✗ name  failed` (`interrupted` for Ctrl-C) and passes on. Set `wait.state` first for another word. The exception's text is never printed.
+- Set `wait.shows_row = False` to print the row yourself after the block, with `wait.seconds`. An exception still prints one.
+- Leave the block before a prompt, and run commands inside it with `echo=False`.
+
 ### Respect NO_COLOR Environment Variable
 
 Single gate: `bake_settings.colors_enabled()` in `bake/utils/settings.py`.
