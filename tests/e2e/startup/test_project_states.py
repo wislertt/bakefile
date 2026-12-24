@@ -18,6 +18,7 @@ from tests.utils.startup_e2e import (
 )
 
 USES_INICONFIG = f"import iniconfig\n\n{MATRIX_BAKEFILE}"
+IMPORT_RETRY_SYNC = echoed("uv sync --frozen --inexact --all-groups --all-extras")
 
 
 @pytest.fixture(scope="module")
@@ -150,7 +151,7 @@ def test_bake_heals_a_project_venv_missing_a_dependency(
 
     assert run.result.returncode == 0, run.result.stderr
     assert run.result.stdout.count("Hello world!") == 1
-    assert run.result.stderr.count(echoed("uv sync --frozen --all-groups --all-extras")) == 1
+    assert run.result.stderr.count(IMPORT_RETRY_SYNC) == 1
     assert len(run.subprocesses("reinvoke")) == 1
 
 
@@ -174,6 +175,6 @@ def test_bake_reports_a_project_lock_behind_pyproject(
     # today the frozen re-sync keeps the stale lock, so the run fails once, with one clear error
     assert run.result.returncode == 1
     assert "Hello world!" not in run.result.stdout
-    assert run.result.stderr.count(echoed("uv sync --frozen --all-groups --all-extras")) == 1
+    assert run.result.stderr.count(IMPORT_RETRY_SYNC) == 1
     assert run.result.stderr.count("Failed to load bakebook after dependency sync") == 1
     assert len(run.subprocesses("reinvoke")) == 1
