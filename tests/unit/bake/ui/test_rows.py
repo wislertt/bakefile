@@ -1,7 +1,11 @@
-import pytest
+import io
 
+import pytest
+from rich.text import Text
+
+from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
-from bake.ui.look import MARKS, RowStatus
+from bake.ui.look import MARKS, RowStatus, result_line
 from bake.ui.rows import echo_details, echo_line, echo_total
 
 Capture = pytest.CaptureFixture[str]
@@ -58,3 +62,59 @@ def test_total_can_show_its_time_and_go_to_stdout(capsys: Capture) -> None:
 
     out, err = capsys.readouterr()
     assert (strip_ansi(out), err) == (f"\n{MARKS.ok} check  2 checked  1m05s\n", "")
+
+
+@pytest.fixture
+def colour_terminal(terminal: io.StringIO, monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
+    monkeypatch.setattr(console.err, "no_color", False)
+    return terminal
+
+
+def _shown_by_a_failed_step(terminal: io.StringIO, *rows: Text, details: list[str]) -> list[str]:
+    with pytest.raises(ValueError, match="stop"), console.step("deploy", collapse=True):
+        for row in rows:
+            echo_line(row, stderr=True)
+        echo_details(details)
+        raise ValueError("stop")
+    return terminal.getvalue().splitlines()[1:]
+
+
+def test_a_row_in_a_failed_folded_step_keeps_the_colours_of_its_parts(
+    colour_terminal: io.StringIO,
+) -> None:
+    row = result_line("[bold]a[/bold]", 1, state="failed")
+
+    (shown,) = _shown_by_a_failed_step(colour_terminal, row, details=[])
+
+    assert strip_ansi(shown) == f"  {MARKS.gutter} {MARKS.fail} [bold]a[/bold]  failed"
+    assert f"\x1b[31m{MARKS.fail}\x1b[0m" in shown
+    assert "\x1b[1m[bold]a[/bold]\x1b[0m" in shown
+    assert "\x1b[31mfailed\x1b[0m" in shown
+
+
+def test_details_in_a_failed_folded_step_are_behind_one_gutter(
+    colour_terminal: io.StringIO,
+) -> None:
+    shown = _shown_by_a_failed_step(colour_terminal, details=["one\n  \x1b[31mtwo\x1b[0m"])
+
+    gutter = f"  {MARKS.gutter} "
+    assert [strip_ansi(line) for line in shown] == [f"{gutter}one", f"{gutter}  two"]
+    assert "\x1b[31mtwo\x1b[0m" in shown[1]
+
+
+def test_a_style_passed_with_a_folded_row_stays_under_its_own(
+    colour_terminal: io.StringIO,
+) -> None:
+    with pytest.raises(ValueError, match="stop"), console.step("deploy", collapse=True):
+        console.echo(Text("own", style="red"), stderr=True, style="blue")
+        raise ValueError("stop")
+
+    assert "\x1b[31mown\x1b[0m" in colour_terminal.getvalue()
+
+
+def test_a_workflow_command_in_the_details_stays_dead_in_a_failed_folded_step(
+    colour_terminal: io.StringIO,
+) -> None:
+    (shown,) = _shown_by_a_failed_step(colour_terminal, details=["::error::x"])
+
+    assert strip_ansi(shown) == f"  {MARKS.gutter} {MARKS.gutter} ::error::x"

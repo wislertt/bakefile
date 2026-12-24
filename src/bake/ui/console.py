@@ -16,6 +16,7 @@ from typing_extensions import TypedDict, Unpack
 
 from bake.ui.look import (
     MARKS,
+    GutterLine,
     defuse_commands,
     escape_command_data,
     supports_unicode,
@@ -275,16 +276,20 @@ def _fold_into_step(
     if window is None:
         return False
     # a step that shows as one row keeps its messages with its output: gone on a pass
-    text = console.render_str(
-        str(message),
-        style=kwargs.get("style") or "",
-        emoji=kwargs.get("emoji"),
-        markup=kwargs.get("markup"),
-        highlight=kwargs.get("highlight"),
-    )
+    if isinstance(message, GutterLine):
+        # the window adds the gutter
+        text = message.body()
+    elif isinstance(message, Text):
+        text = message.copy()
+    else:
+        text = _rendered(console, str(message), kwargs)
+    # the style passed in is the base, under the text's own
+    text.stylize_before(text.style)
+    text.style = kwargs.get("style") or ""
     said = Text(" ").join([*chrome, text])
     # no chrome is echo: its text is data and prints as written
-    for line in (defuse_commands(said) if chrome else said).split():
+    defused = chrome or isinstance(message, GutterLine)
+    for line in (defuse_commands(said) if defused else said).split():
         window.wrote(line.plain if console.no_color else to_ansi(line))
     return True
 
