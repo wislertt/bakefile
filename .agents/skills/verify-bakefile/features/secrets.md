@@ -47,6 +47,7 @@ Preconditions:
     ANSWER="$TYPED"$'\n'"$BAD_TOKEN" try 1 bake secret set TYPED_KEY
     try 2 bake secret set TYPED_KEY "$BAD_TOKEN"
     printf '' | try 1 bake secret set TYPED_KEY
+    printf '  \n' | try 1 bake secret set TYPED_KEY
     same refused-saves-nothing "$(bake secret get TYPED_KEY)" "$TYPED"
     printf '%s\n b \n\n' "$TYPED" | try 0 bake secret set TYPED_KEY
     same pipe "$(bake secret get TYPED_KEY; echo .)" "$(printf '%s\n b \n\n.' "$TYPED")"
@@ -80,6 +81,7 @@ Preconditions:
     try 0 bake setup-fnox
     printf %s "$NEW_TOKEN" >"$RUN/secrets/stand-in/token" # the stored one is now rejected
     try 1 bake setup-fnox
+    ANSWER="  " try 1 bake setup-fnox
     ANSWER=$BAD_TOKEN try 1 bake setup-fnox
     same rejected-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$TOKEN"
     try 1 bake secret get DEFAULTED_KEY

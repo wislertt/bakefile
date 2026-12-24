@@ -216,7 +216,7 @@ class UserInputFetchFn(FetchFn[str]):
     """FetchFn whose source is the env var named ``key`` when it is set,
     otherwise the user typing the value (hidden input).
 
-    With no env value, empty input or no terminal declines, so refresh keeps
+    With no env value, blank input or no terminal declines, so refresh keeps
     the stored value. ``label`` defaults to the ``key``.
     """
 
@@ -238,6 +238,6 @@ class UserInputFetchFn(FetchFn[str]):
             )
             raise FetchDeclinedError(self.key)
         value = ask_hidden(self.key, f"Paste your {label} (empty to skip)")
-        if not value:
+        if not value.strip():
             raise FetchDeclinedError(self.key)
         return value

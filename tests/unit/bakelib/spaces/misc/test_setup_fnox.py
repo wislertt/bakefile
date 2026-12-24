@@ -179,7 +179,9 @@ def test_a_rejected_stored_seed_is_replaced_and_the_failed_read_works_again(
 
 
 @pytest.mark.parametrize(
-    ("answer", "fetches"), [("", 1), ("fake-mistyped", 2)], ids=["empty", "rejected"]
+    ("answer", "fetches"),
+    [("", 1), (" \t ", 1), ("fake-mistyped", 2)],
+    ids=["empty", "blank", "rejected"],
 )
 def test_a_rejected_stored_seed_stays_without_a_working_new_one(
     answer: str, fetches: int, fnox: FakeFnox, terminal: Terminal, tmp_path: Path
@@ -211,7 +213,9 @@ def test_a_missing_seed_is_asked_for_tested_and_stored(
     assert _in_file(fnox, tmp_path) == GOOD
 
 
-@pytest.mark.parametrize("answer", ["", "fake-mistyped"], ids=["empty", "rejected"])
+@pytest.mark.parametrize(
+    "answer", ["", " \t ", "fake-mistyped"], ids=["empty", "blank", "rejected"]
+)
 def test_a_missing_seed_stays_missing_without_a_working_new_one(
     answer: str, fnox: FakeFnox, terminal: Terminal, tmp_path: Path
 ) -> None:
@@ -222,7 +226,7 @@ def test_a_missing_seed_stays_missing_without_a_working_new_one(
     assert len(terminal.asked) == 1
     assert _in_file(fnox, tmp_path) is None
     again = "Run `bake setup-fnox` again to paste another one."
-    assert (again in _text(result)) == bool(answer)
+    assert (again in _text(result)) == bool(answer.strip())
 
 
 @pytest.mark.parametrize("stored", [None, OLD], ids=["missing", "rejected"])

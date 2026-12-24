@@ -291,7 +291,8 @@ class SecretUtils(Bakebook):
         if self.ctx.dry_run:
             self._echo_would("save", [key])
             return
-        self.vault().set(key, _read_value(key))
+        value = _read_value(key)
+        self.vault().set(key, value if value.strip() else "")
         console.success(self._saved_message(key), **console.VERBATIM)
 
     def _echo_would(self, verb: str, keys: Iterable[str], preposition: str = "in") -> None:

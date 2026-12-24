@@ -63,16 +63,17 @@ def test_set_asks_with_a_hidden_prompt_on_a_terminal(monkeypatch: pytest.MonkeyP
     assert bakebook.get_secret(KEY) == " fake-typed "
 
 
+@pytest.mark.parametrize("value", ["", "  ", " \t\r\n "], ids=["empty", "spaces", "lines"])
 @pytest.mark.parametrize("terminal", [True, False], ids=["prompt", "stdin"])
-def test_set_refuses_an_empty_value_and_keeps_the_old_one(
-    monkeypatch: pytest.MonkeyPatch, terminal: bool
+def test_set_refuses_a_blank_value_and_keeps_the_old_one(
+    monkeypatch: pytest.MonkeyPatch, terminal: bool, value: str
 ) -> None:
     bakebook = _Typed()
     bakebook.vault().set(KEY, "fake-old")
     monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: terminal)
-    monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", lambda *_: "")
+    monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", lambda *_: value)
 
-    result = _set(bakebook, KEY, stdin="\n")
+    result = _set(bakebook, KEY, stdin=f"{value}\n")
 
     assert result.exit_code == 1
     assert "the value is empty" in _text(result.stderr)
