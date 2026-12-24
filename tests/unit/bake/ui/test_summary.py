@@ -180,11 +180,11 @@ def test_a_warning_given_a_step_prints_under_the_tally_that_counts_the_step(
 
     assert strip_ansi(buf.getvalue()).splitlines() == [
         "",
-        "before",
+        f"{MARKS.start} before",
         f"{MARKS.warn} update  1 warned",
         f"  {MARKS.warn} mise-upgrade: upgrade failed",
         "    see the docs",
-        "    error: why",
+        f"    {MARKS.gutter} error: why",
     ]
 
 
@@ -227,7 +227,18 @@ def test_warning_output_prints_dimmed_in_its_own_colours(monkeypatch: pytest.Mon
 
     summary.print()
 
-    assert "  \x1b[2;31mred error\x1b[0m\n" in buf.getvalue()
+    assert f"  \x1b[2m{MARKS.gutter} \x1b[0m\x1b[2;31mred error\x1b[0m\n" in buf.getvalue()
+
+
+def test_a_warned_tally_colours_its_mark_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    buf = _console(monkeypatch, interactive=False, color_system="standard", no_color=False)
+    summary = RunSummary()
+    summary.tally("[bold]lint[/bold]  1 warned", StepsResult(warned=["ty"]))
+
+    summary.print()
+
+    line = buf.getvalue().splitlines()[1]
+    assert line == f"\x1b[1;33m{MARKS.warn}\x1b[0m \x1b[1mlint\x1b[0m  1 warned"
 
 
 @pytest.mark.parametrize("interactive", [True, False], ids=["terminal", "log"])
@@ -246,7 +257,7 @@ def test_a_long_output_line_ends_at_the_edge_of_a_terminal_and_stays_whole_in_a_
         assert len(line) == 40
         assert line.endswith(MARKS.ellipsis)
     else:
-        assert line == f"  {long}"
+        assert line == f"  {MARKS.gutter} {long}"
 
 
 def test_a_long_nested_warning_wraps_under_its_step_on_a_terminal(

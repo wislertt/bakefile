@@ -242,3 +242,26 @@ class TestWindow:
 
         assert len(lines) == 3
         assert all(line.split()[2:4] == [line.split()[1], "line"] for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("code", "skipped", "expected", "colour"),
+    [
+        (0, 1, "✓ 1 passed, 1 skipped  2.4s", "green"),
+        (3, 0, "✗ 0 passed, 1 failed  2.4s", "red"),
+    ],
+)
+def test_the_total_colours_its_mark_and_leaves_the_counts_plain(
+    code: int, skipped: int, expected: str, colour: str
+) -> None:
+    d = display("simple")
+    d.apply(EntryStarted(0, at=0.0))
+    d.apply(EntryEnded(0, code, at=2.4))
+
+    total = d.summary(2.4, skipped=skipped)[1]
+
+    assert total.plain == expected
+    assert [(span.start, span.style) for span in total.spans] == [
+        (0, colour),
+        (expected.index("  2.4s"), "dim"),
+    ]

@@ -174,7 +174,11 @@ def total_line(
     status: RowStatus = "passed",
     marks: Marks = MARKS,
 ) -> Text:
-    line = Text.assemble(_mark(exit_code, status, marks), " ", (name, "bold"), f"  {said}")
+    line = Text.assemble(_mark(exit_code, status, marks), " ")
+    if name:
+        line.append(name, style="bold")
+        line.append("  ")
+    line.append(said)
     if seconds is not None:
         line.append(f"  {format_duration(seconds)}", style="dim")
     return line

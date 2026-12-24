@@ -230,13 +230,17 @@ class TestStepCollapse:
 
     @pytest.mark.usefixtures("live")
     @pytest.mark.parametrize(
-        "say",
-        [console.echo, lambda message: console.info(message, stderr=False)],
+        ("say", "mark"),
+        [
+            (console.echo, ""),
+            (lambda message: console.info(message, stderr=False), f"{MARKS.start} "),
+        ],
         ids=["echo", "info"],
     )
     def test_a_terminal_stdout_message_joins_the_step_output(
         self,
         say: Callable[[str], None],
+        mark: str,
         monkeypatch: pytest.MonkeyPatch,
         err: io.StringIO,
         capfd: pytest.CaptureFixture[str],
@@ -246,7 +250,7 @@ class TestStepCollapse:
             say("gate: fresh")
             raise typer.Exit(2)
 
-        assert f"  {MARKS.gutter} gate: fresh" in _lines(err)
+        assert f"  {MARKS.gutter} {mark}gate: fresh" in _lines(err)
         assert capfd.readouterr().out == ""
 
     @pytest.mark.usefixtures("live")

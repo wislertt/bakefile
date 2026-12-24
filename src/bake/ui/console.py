@@ -68,6 +68,7 @@ __all__ = [
     "plain_out",
     "prefix",
     "script_block",
+    "skip",
     "step",
     "success",
     "thin_line",
@@ -312,12 +313,38 @@ def info(
     no_color: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
-    console = _get_console(stderr, no_color=no_color)
     if label:
+        console = _get_console(stderr, no_color=no_color)
         label_text = _get_prefix(console, emoji_code=None, label=label, label_style=BLUE)
         _print_message(console, [label_text], message, no_color=no_color, fold=True, **kwargs)
         return
-    _print_message(console, [], message, no_color=no_color, message_style=BLUE, fold=True, **kwargs)
+    _marked(
+        message,
+        mark=MARKS.start,
+        mark_style=BLUE,
+        stderr=stderr,
+        no_color=no_color,
+        fold=True,
+        **kwargs,
+    )
+
+
+def skip(
+    message: str,
+    *,
+    stderr: bool = True,
+    no_color: bool = False,
+    **kwargs: Unpack[PrintKwargs],
+) -> None:
+    _marked(
+        message,
+        mark=MARKS.skip,
+        mark_style="dim",
+        stderr=stderr,
+        no_color=no_color,
+        fold=True,
+        **kwargs,
+    )
 
 
 def _in_step() -> bool:

@@ -39,7 +39,7 @@ def test_entries_print_last_in_the_order_added_after_one_blank_line(
         "\n"
         f"{MARKS.warn} 2 packages held back\n"
         f"{MARKS.ok} published\n"
-        "docs at dist/\n"
+        f"{MARKS.start} docs at dist/\n"
         f"{MARKS.fail} lint  6 passed, 1 failed\n"
         "    ruff-check (exit 1)\n"
     )
@@ -55,7 +55,7 @@ def test_nothing_prints_when_no_entry_was_added(project: Path, run_cli: RunCli) 
 def test_nested_commands_share_one_summary(project: Path, run_cli: RunCli) -> None:
     captured = run_cli(command=CMD_BAKE, dir_path=project, args=["outer"])
 
-    assert captured.err == f"quiet body\n\nouter entry\n{MARKS.ok} inner entry\n"
+    assert captured.err == f"quiet body\n\n{MARKS.start} outer entry\n{MARKS.ok} inner entry\n"
 
 
 def test_chained_commands_share_one_summary_printed_after_the_last(
@@ -65,7 +65,7 @@ def test_chained_commands_share_one_summary_printed_after_the_last(
 
     assert captured.exit_code == 0
     assert captured.err.endswith(
-        f"quiet body\n\n{MARKS.ok} inner entry\nouter entry\n{MARKS.ok} inner entry\n"
+        f"quiet body\n\n{MARKS.ok} inner entry\n{MARKS.start} outer entry\n{MARKS.ok} inner entry\n"
     )
     assert captured.err.count("inner entry") == 2
 
@@ -106,7 +106,7 @@ def test_ctrl_c_still_prints_the_summary(project: Path, run_cli: RunCli) -> None
     captured = run_cli(command=CMD_BAKE, dir_path=project, args=["interrupt"])
 
     assert captured.exit_code == 130
-    assert captured.err.endswith("\ninterrupt entry\n")
+    assert captured.err.endswith(f"\n{MARKS.start} interrupt entry\n")
 
 
 def test_the_summary_comes_after_the_traceback_of_an_unhandled_exception(
@@ -117,14 +117,14 @@ def test_the_summary_comes_after_the_traceback_of_an_unhandled_exception(
     assert captured.exit_code == 1
     assert "RuntimeError" in captured.err
     assert "crash boom" in captured.err
-    assert captured.err.endswith("\n\ncrash entry\n")
+    assert captured.err.endswith(f"\n\n{MARKS.start} crash entry\n")
     assert captured.err.index("crash boom") < captured.err.rindex("crash entry")
 
 
 def test_markup_flag_decides_whether_tags_are_read(project: Path, run_cli: RunCli) -> None:
     captured = run_cli(command=CMD_BAKE, dir_path=project, args=["raw"])
 
-    assert captured.err == "\n[bold]kept[/bold] [as] typed\nstyled\n"
+    assert captured.err == (f"\n{MARKS.start} [bold]kept[/bold] [as] typed\n{MARKS.start} styled\n")
 
 
 def test_github_actions_annotates_warning_and_error_with_the_first_line(
@@ -139,7 +139,7 @@ def test_github_actions_annotates_warning_and_error_with_the_first_line(
         "\n"
         "::warning::2 packages held back\n"
         f"{MARKS.ok} published\n"
-        "docs at dist/\n"
+        f"{MARKS.start} docs at dist/\n"
         "::error::lint  6 passed, 1 failed\n"
         "    ruff-check (exit 1)\n"
     )
@@ -156,7 +156,7 @@ def test_a_tally_prints_as_an_entry_with_the_severity_of_its_steps(
         f"{MARKS.warn} held [bold]back[/bold]\n"
         "  second line\n"
         f"{MARKS.fail} steps  1 passed, 1 failed, 1 skipped\n"
-        "after the tally\n"
+        f"{MARKS.start} after the tally\n"
     )
 
 

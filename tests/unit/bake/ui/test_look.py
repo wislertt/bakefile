@@ -138,6 +138,11 @@ def test_a_step_row_named_like_a_context_row_stays_bold() -> None:
             f"{MARKS.fail} refresh  1 kept, 1 failed  0.7s",
             {MARKS.fail: "red", "  0.7s": "dim"},
         ),
+        (
+            total_line("", "2 passed", 0, 1.2),
+            f"{MARKS.ok} 2 passed  1.2s",
+            {MARKS.ok: "green", "  1.2s": "dim"},
+        ),
         (result_line("KEY", name_width=9), f"{MARKS.ok} KEY", {MARKS.ok: "green"}),
         (
             result_line("ruff", 2, 0.4, status="warned", note="hidden", name_width=5),
