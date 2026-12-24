@@ -24,6 +24,12 @@ cargo build          # once, so `bake build` finishes fast
 vhs bakefile.tape    # writes bakefile-preview.gif in this directory
 ```
 
+On macOS arm64, this records with no global install of `vhs`, `ttyd`, `ffmpeg` or `bat`:
+
+```bash
+mise x aqua:charmbracelet/vhs conda:ttyd conda:ffmpeg aqua:sharkdp/bat -- vhs bakefile.tape
+```
+
 ## Still PNG
 
 `bakefile-preview.png` is a two-column still rendered by separate tapes (not

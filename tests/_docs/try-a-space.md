@@ -20,4 +20,5 @@ Run it with `bake -b bakebook2 foo-setup` (or any `bakebook2` command, e.g. `bak
 Use another repo when the behaviour depends on what that repo loads, such as a minimal `PythonSpace` bakefile that imports less than this repo's `bakefile.py`, or a downstream project's own managed files.
 
 - Install this checkout into the other repo's `.venv`. From a git worktree, `uv pip install -e "<worktree>[lib]"` fails with `Empty field is not allowed for PEP508`; install from `git archive HEAD` unpacked into a temp folder instead.
+- To try a MetaBakebook, the root and each SubBakebook each need a `.venv` with this checkout installed.
 - In a downstream clone, run `bake update -f --exclude uv-upgrade`. Its `uv-upgrade` step would reinstall the locked bakefile over yours.
