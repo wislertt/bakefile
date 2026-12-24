@@ -40,12 +40,18 @@ DEPLOY Deployed v1.2          prefix(label="DEPLOY")
 
 When to use which mark, colour or weight is in [Output Style](/usage/output-style). Helpers:
 
-- `console.echo(msg)` prints to stdout (your task's normal output).
+- `console.echo(msg)` prints to stdout, with rich markup read. Use it for the answer of your command.
 - `console.success`, `info`, `skip`, `warning`, `error(msg)` print to stderr: `✓` green, `●` blue (or `LABEL msg` with `label=`, in place of the mark), `-` dim, `!` yellow with its message, `✗` red. In GitHub Actions, `warning` and `error` become `::warning::` / `::error::` annotations.
-- `console.row(name, note, status=...)` prints one line of a list: `✓ name  note`, with `!` for `warned`, `-` for `skipped`, `✗` for `failed` and `●` for `planned`. `name_width=` lines up the notes, `seconds=` adds a time.
-- `console.details(text)` prints a text, or a list of them, behind `│` under the last line, and `console.total(name, said, status=...)` closes a list after an empty line.
-- `console.error(msg, cause=text)` ends the error in the first line of `text` and prints a longer `text` in full behind `│`.
-- `console.text(msg)` prints a line as written. It and the row, details and total helpers are safe for text from outside: in GitHub Actions no line of it runs as a workflow command, as it could through `console.echo`.
+- `console.row(name, note, status=...)` prints one line of a list, such as `✓ name  note`. The mark is `!` for `warned`, `-` for `skipped`, `✗` for `failed` and `●` for `planned`. `name_width=` lines up the notes, `state=` adds a word in the colour of the mark, and `seconds=` adds a time. A `planned` row shows no `state` or `seconds`.
+- `console.details(text)` prints a text, or a list of them, behind `│` under the last line.
+- `console.total(name, said, status=...)` prints an empty line, then the line that closes a list. `seconds=` adds a time, except to a `planned` total.
+- `console.error(msg, cause=...)` takes a text or an exception. The error ends in the first line of the cause. A longer cause also prints in full behind `│`. With `cause=`, `msg` prints as written, so `markup`, `highlight` and `emoji` have no effect.
+- `console.text(msg)` prints a line as written, with no markup read. Use it for a line that is not the answer of your command.
+
+`text`, `row`, `details` and `total` print to stderr unless you pass `stderr=False`. They are safe for text from outside. In GitHub Actions, no line they print runs as a workflow command. `console.echo` has no such guard and prints its text as given.
+
+More helpers:
+
 - `with console.step(name):` opens a named, timed block of work and ends it with a result line; see [Steps](/concepts/context#steps).
 - `console.prefix(msg, label=..., emoji_code=..., label_style=...)` prints a line with your own label, label style and emoji.
 - `console.cmd(cmd_str)` prints a command as `❯ <cmd>`, which is what [`ctx.run`](/concepts/context) prints before a command's output. The arrow accepts `arrow_style=` (default green, e.g. `arrow_style="bold red"` for failed commands). The command text always stays plain.

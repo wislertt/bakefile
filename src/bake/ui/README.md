@@ -285,11 +285,11 @@ console.total("check", f"{len(names)} checked", seconds=time.monotonic() - start
 
 All of them print to stderr. Pass `stderr=False` for the command's answer, such as the rows of `check-deploy` and `clean`, and give a row's details the same stream.
 
-- `waiting` prints the row of an item that waits. For one that does not, call `console.row(name, note, status=..., state=..., seconds=..., name_width=...)`. `status` is `passed`, `warned`, `skipped`, `failed` or `planned`. `state` is a word in the mark's colour, `failed` for a failed row that names none. A `planned` row has the `●` and shows only its name and note.
+- `waiting` prints the row of an item that waits. For one that does not, call `console.row(name, note, status=..., state=..., seconds=..., name_width=...)`. `status` is `passed`, `warned`, `skipped`, `failed` or `planned`. `state` is a word in the mark's colour, `failed` for a failed row that names none. A `planned` row has the `●` and shows no `state` or `seconds`.
 - `console.details(text_or_lines)` prints a text, or several, under the last row, in the gutter: the cause of a failure, or a hint.
-- `console.error(message, cause=...)` ends the error in the first line of the cause, so a GitHub annotation names it. A longer cause also prints in full in the gutter. With `cause`, the message prints as written, with no markup read.
+- `console.error(message, cause=...)` takes a text or an exception. It ends the error in the first line of the cause, so a GitHub annotation names it. A longer cause also prints in full in the gutter, and always goes where the message goes. With `cause`, the message prints as written, so `markup`, `highlight` and `emoji` have no effect.
 - `console.total(name, said, status=..., seconds=...)` prints an empty line, then the total. `status="planned"` gives a dry run its `●`, and no time.
-- `console.text(text)` prints any other line: a hint, or a `Text` you built.
+- `console.text(text)` prints any other line, such as a hint or a `Text` you built. It goes to stderr, reads no markup and is guarded. `console.echo` goes to stdout, reads markup and prints its text as given, so use `echo` for the command's answer.
 - `with console.guarded_stderr():` guards what other code writes to stderr, such as a traceback, in GitHub Actions. Elsewhere it goes out as written.
 
 ### Respect NO_COLOR Environment Variable
