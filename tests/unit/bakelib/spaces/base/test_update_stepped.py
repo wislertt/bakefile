@@ -1,7 +1,9 @@
 import io
 import re
 import shlex
+import signal
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -14,6 +16,7 @@ from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.ui.run.step import widen_step
 from bake.ui.summary import SummaryEntry
+from bake.utils._sigterm import sigterm_interrupts
 from bake.utils.settings import (
     ENV__BAKE_CONCURRENCY_BUDGET,
     ENV__BAKE_ROW_WIDTH,
@@ -592,6 +595,25 @@ def test_an_interrupted_post_update_ends_the_one_tally_as_interrupted(real_ctx: 
     first = plain_text(entry).splitlines()[0]
     assert first.startswith("update  5 passed, 1 failed, 1 skipped, 1 not run  ")
     assert first.endswith(" (interrupted)")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_a_post_update_ended_by_sigterm_names_the_exit_code_of_bake(real_ctx: Context) -> None:
+    def run(cmd: str, **_: Any) -> None:
+        if "post-update" in cmd:
+            signal.raise_signal(signal.SIGTERM)
+
+    with (
+        pytest.raises(SystemExit) as exc_info,
+        sigterm_interrupts(),
+        real_ctx,
+        patch.object(real_ctx, "run", side_effect=run),
+    ):
+        HandoverSpace().update()
+
+    assert exc_info.value.code == 143
+    unreported = real_ctx.summary.entries[0]
+    assert "without reporting its steps (exit 143)" in unreported.message
 
 
 class FailingHandoverSpace(HandoverSpace):
