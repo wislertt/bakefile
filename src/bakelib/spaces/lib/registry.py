@@ -9,8 +9,6 @@ from pathlib import Path
 import typer
 
 from bake import Context, console
-from bake.ui.look import result_line
-from bake.ui.rows import echo_details, echo_error, echo_line
 
 USER_AGENT = "bakefile check-deploy"
 PYPI_JSON = {
@@ -53,7 +51,7 @@ class Retry:
         if self.waited >= self.limit_seconds:
             return False
         console.info(notice, markup=False)
-        echo_details([cause])
+        console.details(cause)
         _sleep(self.seconds)
         self.waited += self.seconds
         if self._counted_until is not None:
@@ -167,7 +165,7 @@ def _release_after_retries(
         ):
             answer = _ask(registry, package, version)
     if isinstance(answer, OSError):
-        echo_error(failed, cause(answer))
+        console.error(failed, cause=cause(answer))
         raise typer.Exit(1)
     return answer
 
@@ -226,11 +224,10 @@ class _Lookup:
     def echo(self, package: str, version: str) -> None:
         name = f"{package}@{version}"
         if self.state is _State.PRESENT:
-            row = result_line(name, note=self.state.value)
+            console.row(name, self.state.value, stderr=False)
         else:
-            row = result_line(name, 1, state=self.state.value)
-        echo_line(row)
-        echo_details([self.error], stderr=False)
+            console.row(name, status="failed", state=self.state.value, stderr=False)
+        console.details(self.error, stderr=False)
 
 
 _PRESENT = _Lookup(_State.PRESENT)

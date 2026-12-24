@@ -15,8 +15,7 @@ from bake.cli.utils.version import (
     _get_version,
     _parse_version_string,
 )
-from bake.ui.console import ARROW
-from bake.ui.rows import echo_line
+from bake.ui import console
 from bake.ui.run.waiting import waiting
 from bake.ui.style import BOLD_GREEN
 
@@ -117,7 +116,7 @@ def _invoked_line(invoked: _Invoked) -> Text:
 
 
 def _summary_line(body: Text | str) -> Text:
-    line = Text.assemble((ARROW, BOLD_GREEN), (" ", ""))
+    line = Text.assemble((console.ARROW, BOLD_GREEN), (" ", ""))
     line.append(body)
     return line
 
@@ -250,7 +249,7 @@ def _emit(parts: list[Text | str]) -> None:
         if len(acc):
             acc.append("\n")
         acc.append(part)
-    echo_line(acc)
+    console.text(acc, stderr=False)
 
 
 def _print_which(bakefile_path: Path | None) -> None:

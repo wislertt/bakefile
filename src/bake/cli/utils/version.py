@@ -7,7 +7,6 @@ import typer
 from rich.text import Text
 
 from bake.ui import console
-from bake.ui.rows import echo_line
 
 _VERSION_RE = re.compile(
     r"^(?P<label>\S+) (?P<version>\S+) from (?P<path>[^()]+) \(python (?P<pyver>[^)]+)\)$"
@@ -63,7 +62,7 @@ def make_version_callback(label: str) -> Callable[[bool], None]:
     def _version_callback(value: bool) -> None:
         if value:
             raw = _format_version(label)
-            echo_line(_colorize_version_string(raw) or raw)
+            console.text(_colorize_version_string(raw) or raw, stderr=False)
             console.err.print(
                 "Run `bakefile which` to see which Python each command uses.",
                 style="dim",

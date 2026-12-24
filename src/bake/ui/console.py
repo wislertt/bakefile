@@ -1,14 +1,16 @@
+import io
 import os
 import sys
 import textwrap
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import Generator, Iterable
+from contextlib import AbstractContextManager, contextmanager, redirect_stderr
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TextIO
 
 import rich
 import rich.style
 import typer
 from rich.console import Console as RichConsole
-from rich.console import JustifyMethod, OverflowMethod
+from rich.console import JustifyMethod, OverflowMethod, RenderableType
 from rich.emoji import Emoji
 from rich.rule import Rule
 from rich.text import Text
@@ -17,11 +19,15 @@ from typing_extensions import TypedDict, Unpack
 from bake.ui.look import (
     MARKS,
     GutterLine,
+    RowStatus,
     defuse_commands,
     escape_command_data,
+    result_line,
+    start_line,
     supports_unicode,
     to_ansi,
     to_plain,
+    total_line,
     unstyled,
 )
 from bake.ui.style import BLUE, BOLD_BLUE, BOLD_GREEN
@@ -61,10 +67,14 @@ ARROW = MARKS.cmd
 
 BLOCK_WIDTH = 70
 
+LineStatus = RowStatus | Literal["failed", "planned"]
+
 __all__ = [
     "VERBATIM",
+    "LineStatus",
     "block",
     "cmd",
+    "details",
     "echo",
     "err",
     "error",
@@ -76,11 +86,14 @@ __all__ = [
     "plain_err",
     "plain_out",
     "prefix",
+    "row",
     "script_block",
     "skip",
     "step",
     "success",
+    "text",
     "thin_line",
+    "total",
     "warning",
 ]
 
@@ -402,6 +415,86 @@ def echo(
     console.print(message, **kwargs)
 
 
+def text(message: str | Text, *, stderr: bool = True, no_color: bool = False) -> None:
+    said = defuse_commands(Text(message) if isinstance(message, str) else message)
+    echo(said, stderr=stderr, no_color=no_color, soft_wrap=True, **VERBATIM)
+
+
+def row(
+    name: str,
+    note: str = "",
+    *,
+    status: LineStatus = "passed",
+    state: str = "",
+    seconds: float | None = None,
+    name_width: int = 0,
+    stderr: bool = True,
+    no_color: bool = False,
+) -> None:
+    if status == "planned":
+        said = start_line(name, None, name_width=name_width, note=note)
+    elif status == "failed":
+        said = result_line(
+            name, 1, seconds, name_width=name_width, state=state or "failed", note=note
+        )
+    else:
+        said = result_line(
+            name, 0, seconds, name_width=name_width, status=status, state=state, note=note
+        )
+    text(said, stderr=stderr, no_color=no_color)
+
+
+def details(
+    text_or_lines: str | Iterable[str], *, stderr: bool = True, no_color: bool = False
+) -> None:
+    texts = [text_or_lines] if isinstance(text_or_lines, str) else text_or_lines
+    for lines in texts:
+        for said in lines.splitlines():
+            # these go out in the gutter, even one that reads as a GitHub workflow command
+            text(GutterLine(said, gutter=True), stderr=stderr, no_color=no_color)
+
+
+def total(
+    name: str,
+    said: str,
+    *,
+    status: LineStatus = "passed",
+    seconds: float | None = None,
+    stderr: bool = True,
+    no_color: bool = False,
+) -> None:
+    if status == "planned":
+        shown = start_line(name, None).append(f"  {said}")
+    elif status == "failed":
+        shown = total_line(name, said, 1, seconds)
+    else:
+        shown = total_line(name, said, 0, seconds, status=status)
+    text("", stderr=stderr, no_color=no_color)
+    text(shown, stderr=stderr, no_color=no_color)
+
+
+def echo_rendered(renderable: RenderableType) -> None:
+    # drawn first: a table's cell or its wrap can put a command at the start of a line
+    options = out.options.update(overflow="ignore", highlight=False)
+    drawn = out.render(renderable, options)
+    rows = Text.assemble(*((part.text, part.style or "") for part in drawn))
+    rows.right_crop(1)
+    text(rows, stderr=False)
+
+
+@contextmanager
+def guarded_stderr() -> Generator[None]:
+    if not bake_settings.github_actions:
+        yield
+        return
+    held = io.StringIO()
+    try:
+        with redirect_stderr(held):
+            yield
+    finally:
+        text(Text.from_ansi(held.getvalue()))
+
+
 def cmd(
     cmd_str: str,
     *,
@@ -560,23 +653,32 @@ def warning(
 def error(
     message: str,
     *,
+    cause: str | None = None,
     stderr: bool = True,
     no_color: bool = False,
     fold: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
+    rest: list[str] = []
+    if cause is not None:
+        # a GitHub annotation shows only the error itself, so it names the cause too
+        first, *rest = cause.strip().splitlines() or [""]
+        message = f"{message}: {first}" if first else message
+        kwargs = {**kwargs, **VERBATIM}
     if bake_settings.github_actions_workflow_commands():
         _annotation("error", message, stderr=stderr, no_color=no_color, **kwargs)
-        return
-    _marked(
-        message,
-        mark=MARKS.fail,
-        mark_style="bold red",
-        stderr=stderr,
-        no_color=no_color,
-        fold=fold,
-        **kwargs,
-    )
+    else:
+        _marked(
+            message,
+            mark=MARKS.fail,
+            mark_style="bold red",
+            stderr=stderr,
+            no_color=no_color,
+            fold=fold,
+            **kwargs,
+        )
+    if cause is not None and rest:
+        details(cause, stderr=stderr, no_color=no_color)
 
 
 def flush() -> None:

@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import typer
 
 from bake import Context, Step, Steps, StrOrNoneCompletedProcess, console, style
-from bake.ui.rows import echo_details
 from bakelib.spaces.base import (
     BaseSpace,
     CiStep,
@@ -213,7 +212,7 @@ def run_rustup_update(
         f"{style.code('rustup update')} failed with exit code {result.returncode}",
         highlight=False,
     )
-    echo_details([stderr])
+    console.details(stderr)
     raise typer.Exit(result.returncode)
 
 

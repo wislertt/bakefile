@@ -28,7 +28,6 @@ from bake.cli.common.params import (
 )
 from bake.manage.script_envs import warn_if_many_script_envs
 from bake.ui import console, style
-from bake.ui.rows import echo_line
 from bake.utils._sigterm import sigterm_interrupts
 from bake.utils.constants import (
     DEFAULT_BAKE_LOG,
@@ -98,7 +97,7 @@ def _print_using_bakefile(obj: BakefileObject, subcommand: str | None) -> None:
         return
     if obj.resolution is None or not obj.resolution.found:
         return
-    echo_line(Text(f"Using: {obj.resolution.path}", style="dim"), stderr=True)
+    console.text(Text(f"Using: {obj.resolution.path}", style="dim"))
 
 
 def create_bakefile_app(bakefile_obj: BakefileObject) -> BakefileApp:

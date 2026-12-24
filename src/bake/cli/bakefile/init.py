@@ -8,8 +8,6 @@ from bake.cli.common.params import ForceOption
 from bake.manage.add_inline import add_inline_metadata
 from bake.manage.write_bakefile import write_bakefile
 from bake.ui import console
-from bake.ui.look import result_line
-from bake.ui.rows import echo_line
 from bake.ui.run.waiting import waiting
 from bake.utils.exceptions import BakebookError
 
@@ -61,4 +59,4 @@ def init(
         created = "created with PEP 723 metadata"
 
     note = f"{created} at {ctx.obj.bakefile_path}"
-    echo_line(result_line(ctx.obj.bakefile_path.name, note=note), stderr=True)
+    console.row(ctx.obj.bakefile_path.name, note)

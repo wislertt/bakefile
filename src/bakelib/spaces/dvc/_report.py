@@ -2,7 +2,6 @@ from rich.text import Text
 
 from bake import console, style
 from bake.ui.look import result_line
-from bake.ui.rows import echo_line
 
 
 def _emit(items: list[tuple[str, str]], *, warned: bool = False) -> None:
@@ -12,13 +11,13 @@ def _emit(items: list[tuple[str, str]], *, warned: bool = False) -> None:
             row = result_line(path, status="warned", note=label, indent=2, name_width=width)
         else:
             row = result_line(path, 1, state=label, indent=2, name_width=width)
-        echo_line(row)
+        console.text(row, stderr=False)
 
 
 def _emit_remedies(items: list[tuple[str, str]]) -> None:
     width = max(len(label) for label, _ in items)
     for label, remedy in items:
-        echo_line(Text.assemble((f"    {label.ljust(width)}  ", "dim"), remedy))
+        console.text(Text.assemble((f"    {label.ljust(width)}  ", "dim"), remedy), stderr=False)
 
 
 def _emit_report(

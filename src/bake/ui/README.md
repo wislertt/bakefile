@@ -251,8 +251,8 @@ Pieces the batch display and the console helpers share:
 - `start_line(name, command, name_width=..., note=...)`: `● name  $ command`; `command=None` prints `● name`, then the `note` if there is one.
 - `gutter_block(lines)`: captured output under ` │`; `GutterLine` wraps on an interactive terminal and goes out whole otherwise.
 - `print_lines(console, lines)`: prints them, with every style dropped on a no-colour console.
-- `defuse_commands(text)` puts `│` before each line GitHub Actions would run as a command (`::name::`, an indent does not stop it) and, in GitHub Actions only, writes `##[` as `## [`, since GitHub runs the old `##[name]` form anywhere in a line, a gutter line too; only the value of an `::add-mask::` line keeps it. `escape_command_data(text)` keeps text inside the one command line bake prints. The message helpers, `cmd`, `block`, `script_block` (in GitHub Actions only), `print_lines`, `line`, `echo_line`, `echo_rendered` and the summary call `defuse_commands` themselves; `console.echo` prints its text as given.
-- Print bake's own lines with `echo_line(text)`, and a table with `echo_rendered(renderable)` (both in `bake/ui/rows.py`). `tests/unit/bake/ui/test_guarded_prints.py` fails on a raw print of outside text and lists the allowed ones, each with its reason.
+- `defuse_commands(text)` puts `│` before each line GitHub Actions would run as a command (`::name::`, an indent does not stop it) and, in GitHub Actions only, writes `##[` as `## [`, since GitHub runs the old `##[name]` form anywhere in a line, a gutter line too; only the value of an `::add-mask::` line keeps it. `escape_command_data(text)` keeps text inside the one command line bake prints. The message helpers, `cmd`, `block`, `script_block` (in GitHub Actions only), `print_lines`, `line`, `text`, `row`, `details`, `total`, `echo_rendered` and the summary call `defuse_commands` themselves; `console.echo` prints its text as given.
+- Print bake's own lines with `console.text(text)`, and a table with `console.echo_rendered(renderable)`, which goes to stdout. `tests/unit/bake/ui/test_guarded_prints.py` fails on a raw print of outside text and lists the allowed ones, each with its reason.
 
 Names are bold; commands and times are dimmed; a note is dimmed, or yellow in a warned row; `exit N` is red; the spinner is blue; the counts of a total have the normal colour, and the output a summary repeats is behind the gutter.
 
@@ -271,23 +271,26 @@ with waiting("DB_PASSWORD", "fnox get DB_PASSWORD") as wait:
 - Set `wait.shows_row = False` to print the row yourself after the block, with `wait.seconds`. An exception still prints one, unless you pass `result_row=False`.
 - Leave the block before a prompt, and run commands inside it with `echo=False`.
 
-### Rows, details and a total (`bake/ui/rows.py`)
+### Rows, details and a total
 
-Use it for a command that reports on several items in its own code: one row per item, details under a row, and a total that closes the list. A command built from `ctx.step` or a batch has its rows already.
+Use them for a command that reports on several items in its own code: one row per item, details under a row, and a total that closes the list. A command built from `ctx.step` or a batch has its rows already.
 
 ```python
 started = time.monotonic()
 for name in names:
     with waiting(name, f"npm view {name}") as wait:
         wait.note = check(name)
-echo_total("check", f"{len(names)} checked", seconds=time.monotonic() - started)
+console.total("check", f"{len(names)} checked", seconds=time.monotonic() - started)
 ```
 
-- `waiting` prints the row of an item that waits. For one that does not, pass a `result_line` or `start_line` to `echo_line(row, stderr=True)`. Rows that are the command's answer, such as those of `check-deploy` and `clean`, go to stdout: leave `stderr` out.
-- `with guarded_stderr():` guards what other code writes to stderr, such as a traceback, in GitHub Actions. Elsewhere it goes out as written.
-- `echo_details(lines)` prints the lines under the last row, in the gutter: the cause of a failure, or a hint. Pass `stderr=False` under a row on stdout.
-- `echo_error(message, cause)` prints a `console.error` that ends in the first line of the cause, so a GitHub annotation names it. A longer cause also prints in full in the gutter.
-- `echo_total(name, said, failed=..., status=..., planned=...)` prints an empty line, then the total. `planned=True` gives a dry run its `●`.
+All of them print to stderr. Pass `stderr=False` for the command's answer, such as the rows of `check-deploy` and `clean`, and give a row's details the same stream.
+
+- `waiting` prints the row of an item that waits. For one that does not, call `console.row(name, note, status=..., state=..., seconds=..., name_width=...)`. `status` is `passed`, `warned`, `skipped`, `failed` or `planned`. `state` is a word in the mark's colour, `failed` for a failed row that names none. A `planned` row has the `●` and shows only its name and note.
+- `console.details(text_or_lines)` prints a text, or several, under the last row, in the gutter: the cause of a failure, or a hint.
+- `console.error(message, cause=...)` ends the error in the first line of the cause, so a GitHub annotation names it. A longer cause also prints in full in the gutter. With `cause`, the message prints as written, with no markup read.
+- `console.total(name, said, status=..., seconds=...)` prints an empty line, then the total. `status="planned"` gives a dry run its `●`, and no time.
+- `console.text(text)` prints any other line: a hint, or a `Text` you built.
+- `with console.guarded_stderr():` guards what other code writes to stderr, such as a traceback, in GitHub Actions. Elsewhere it goes out as written.
 
 ### Respect NO_COLOR Environment Variable
 

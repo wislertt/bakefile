@@ -8,7 +8,7 @@ import bake
 import bakelib
 
 SOURCES = [Path(bake.__file__).parent, Path(bakelib.__file__).parent]
-GUARDS = {"bake/ui/console.py", "bake/ui/look.py", "bake/ui/rows.py"}
+GUARDS = {"bake/ui/console.py", "bake/ui/look.py"}
 # file and function -> why its print may stay raw
 ALLOWED = {
     "bake/_typer_compat.py::print_help_panel": "a panel around text already defused",
@@ -67,7 +67,7 @@ def test_every_print_of_outside_text_is_guarded() -> None:
         if (name := path.relative_to(source.parent).as_posix()) not in GUARDS
         for function in _raw_prints(ast.parse(path.read_text(encoding="utf-8")))
     }
-    assert found - ALLOWED.keys() == set(), "print it with bake.ui.rows.echo_line"
+    assert found - ALLOWED.keys() == set(), "print it with bake.ui.console.text"
     assert ALLOWED.keys() - found == set(), "no longer prints raw: drop its entry"
 
 
@@ -80,7 +80,7 @@ def test_every_print_of_outside_text_is_guarded() -> None:
         ("typer.echo(text)", True),
         ("print(text)", True),
         ("sys.stderr.write(text)", True),
-        ("echo_line(name)", False),
+        ("console.text(name)", False),
         ("console.info(name)", False),
         ('console.echo("No checks.")', False),
         ("console.echo(NO_CHECKS, stderr=not dry_run)", False),

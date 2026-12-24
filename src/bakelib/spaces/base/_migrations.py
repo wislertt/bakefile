@@ -5,8 +5,6 @@ from pathlib import Path
 import typer
 
 from bake import console
-from bake.ui.look import start_line
-from bake.ui.rows import echo_error, echo_line
 from bakelib.managed_content import EXIT_DRIFT, EXIT_ERROR
 
 from ._versioning import _VersioningSpace
@@ -94,9 +92,9 @@ class _MigrationsSpace(_VersioningSpace):
 
     def _apply_pending_migrations(self) -> None:
         for key, migration in self._pending_migrations().items():
-            echo_line(start_line(key, None, note=migration.description), stderr=True)
+            console.row(key, migration.description, status="planned")
             try:
                 migration.apply(self.ctx)
             except Exception as e:
-                echo_error(f"Migration {key} failed", str(e), fold=True)
+                console.error(f"Migration {key} failed", cause=str(e), fold=True)
                 raise typer.Exit(EXIT_ERROR) from e

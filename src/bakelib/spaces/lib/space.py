@@ -8,7 +8,6 @@ import typer
 from pydantic import SecretStr
 
 from bake import Context, Step, SteppedOptions, Steps, console, stepped_command
-from bake.ui.rows import echo_details
 from bake.utils.settings import bake_settings
 from bakelib._params import (
     BdVersionOption,
@@ -57,7 +56,7 @@ class ReplaceBakePublish(Migration):
 
 
 def print_subprocess_output(result: subprocess.CompletedProcess[str]) -> None:
-    echo_details([result.stdout or "", result.stderr or ""])
+    console.details([result.stdout or "", result.stderr or ""])
 
 
 class BaseLibSpace(BaseVersionedDeployableSpace):

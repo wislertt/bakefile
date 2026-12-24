@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, ClassVar, Literal, get_args
 import typer
 
 from bake import console
-from bake.ui.rows import echo_error, echo_line
 from bake.utils.settings import bake_settings
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.registry import Retry
@@ -146,10 +145,10 @@ class NpmPublisher(Publisher):
         stderr = (result.stderr or "").strip()
         if NOT_FOUND in stderr:
             return False
-        echo_error(
+        console.error(
             f"Looking up {name}@{version} on {self.registry} failed, so whether to upload it is "
             "unknown",
-            stderr or f"npm view exited {result.returncode}",
+            cause=stderr or f"npm view exited {result.returncode}",
         )
         raise typer.Exit(1)
 
@@ -198,7 +197,7 @@ class NpmPublisher(Publisher):
         command = ["npm", "publish", tarball.resolve().as_posix(), "--tag", tag, *npm_args]
         if dry_run:
             console.info(f"Would publish {spec} under {tag}", markup=False)
-            echo_line(f"  {shlex.join(command)}", stderr=True)
+            console.text(f"  {shlex.join(command)}")
             report.planned.append(spec)
             return name
         if not self.has_version(ctx, name, version, npm_args):

@@ -3,8 +3,6 @@ import typer
 from bake.cli.common.context import Context
 from bake.manage.add_inline import add_inline_metadata
 from bake.ui import console, style
-from bake.ui.look import result_line
-from bake.ui.rows import echo_line
 from bake.ui.run.waiting import waiting
 from bake.utils.exceptions import BakebookError
 
@@ -31,4 +29,4 @@ def add_inline(
         raise typer.Exit(code=1) from None
 
     note = f"PEP 723 metadata added to {ctx.obj.bakefile_path}"
-    echo_line(result_line(ctx.obj.bakefile_path.name, note=note), stderr=True)
+    console.row(ctx.obj.bakefile_path.name, note)
