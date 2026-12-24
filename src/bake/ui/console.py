@@ -468,7 +468,9 @@ def _annotation(
 ) -> None:
     # The highlighter would colour numbers inside a path, and GitHub shows the codes raw.
     kwargs.setdefault("highlight", False)
-    _get_console(stderr, no_color=no_color).print(f"::{kind}::{message}", **kwargs)
+    # GitHub ends a workflow command at a raw line break
+    escaped = str(message).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    _get_console(stderr, no_color=no_color).print(f"::{kind}::{escaped}", **kwargs)
 
 
 def warning(

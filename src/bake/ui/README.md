@@ -29,7 +29,7 @@ console.echo("Processing data")
 console.echo({"key": "value"})  # prints dict
 ```
 
-The marks come from `MARKS` in `bake/ui/look.py` (see Shared look below), so a helper and a batch result look the same. No emoji and no built-in words (`SUCCESS`, `INFO`, ...). In GitHub Actions, `warning` and `error` print the `::warning::` / `::error::` annotations instead, unhighlighted, since GitHub shows an ANSI code in an annotation as text.
+The marks come from `MARKS` in `bake/ui/look.py` (see Shared look below), so a helper and a batch result look the same. No emoji and no built-in words (`SUCCESS`, `INFO`, ...). In GitHub Actions, `warning` and `error` print the `::warning::` / `::error::` annotations instead, unhighlighted, since GitHub shows an ANSI code in an annotation as text. They escape `%`, `\r` and `\n` in the message, so pass it unescaped: the annotation then holds every line of it.
 
 **Rich Markup in Messages:**
 

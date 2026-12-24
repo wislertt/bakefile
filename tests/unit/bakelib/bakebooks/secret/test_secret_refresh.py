@@ -237,7 +237,7 @@ def test_in_github_actions_an_annotation_replaces_the_row_of_a_kept_key(
 
     assert result.exit_code == 0
     hint = "Run `bake secret set TYPED` to store a value."
-    assert f"::warning::TYPED: {NOT_STORED_ROW}\n{hint}\n" in strip_ansi(result.stderr)
+    assert f"::warning::TYPED: {NOT_STORED_ROW}%0A{hint}\n" in strip_ansi(result.stderr)
     assert f"{MARKS.skip} TYPED" not in strip_ansi(result.stderr)
     assert "kept" not in result.stderr
 

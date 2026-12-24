@@ -12,7 +12,7 @@ from rich.text import Text
 
 from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
-from bake.ui.look import ASCII_MARKS
+from bake.ui.look import ASCII_MARKS, is_lifted_command
 from bake.utils.settings import BakeSettings, bake_settings
 
 
@@ -222,6 +222,16 @@ class TestGitHubActions:
         captured = capsys.readouterr()
         assert captured.err == f"{annotation}File not found\n"
         assert captured.out == ""
+
+    @pytest.mark.parametrize("func_name", ["error", "warning"])
+    def test_annotation_holds_every_line_of_the_message(
+        self, local_run: BakeSettings, capsys: pytest.CaptureFixture[str], func_name: str
+    ) -> None:
+        local_run.github_actions = True
+        getattr(console, func_name)("50% done\r\nliteral %0A\nlast")
+        line = f"::{func_name}::50%25 done%0D%0Aliteral %250A%0Alast"
+        assert capsys.readouterr().err == f"{line}\n"
+        assert is_lifted_command(line)
 
     @pytest.mark.parametrize(
         "func_name,annotation", [("error", "::error::"), ("warning", "::warning::")]
