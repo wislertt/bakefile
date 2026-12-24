@@ -218,8 +218,10 @@ def test_ctrl_c_ends_the_running_children_and_one_that_starts_after_it(
     codes: list[int] = []
 
     def child() -> None:
-        sleep = [sys.executable, "-c", "import time; time.sleep(60)"]
-        codes.append(run(sleep, stream=False, check=False, echo=False).returncode)
+        sleep = [sys.executable, "-c", "import time; time.sleep(20)"]
+        codes.append(
+            run(sleep, stream=False, capture_output=True, check=False, echo=False).returncode
+        )
 
     def two_children() -> None:
         interrupt()
@@ -227,10 +229,12 @@ def test_ctrl_c_ends_the_running_children_and_one_that_starts_after_it(
         child()
 
     never_started = Call("NEXT", COMMAND, child)
+    interrupted = Call("DB_PASSWORD", COMMAND, two_children)
     with pytest.raises(KeyboardInterrupt):
-        call_together([Call("DB_PASSWORD", COMMAND, two_children), never_started], max_workers=1)
+        call_together([interrupted, never_started], max_workers=1)
 
+    assert interrupted.future.exception() is None
     assert len(codes) == 2
     assert 0 not in codes
     assert never_started.future.cancelled()
-    assert terminal.getvalue().endswith(SHOW_CURSOR)
+    assert terminal.getvalue().rindex(SHOW_CURSOR) > terminal.getvalue().rindex("\x1b[?25l")

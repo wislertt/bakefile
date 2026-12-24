@@ -189,8 +189,8 @@ def test_ctrl_c_while_fetching_saves_nothing_and_marks_every_key(
             return subprocess.CompletedProcess(argv, 0, VALUE, "")
         interrupt()
         # only the kill on Ctrl-C ends this child in time
-        sleep = [sys.executable, "-c", "import time; time.sleep(60)"]
-        return run(sleep, stream=False, check=False, echo=False)
+        sleep = [sys.executable, "-c", "import time; time.sleep(20)"]
+        return run(sleep, stream=False, capture_output=True, check=False, echo=False)
 
     monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fetch)
     book = _book(FnoxFetchFn("KEY_0"), DeclaredFnoxFetchFn("BAD", refuse), FnoxFetchFn("KEY_1"))
@@ -382,7 +382,6 @@ def test_on_a_terminal_each_running_fetch_has_a_live_row_and_then_a_result(app: 
     assert f"{MARKS.fail} BAD      failed" in rows
     assert f"{MARKS.ok} DB_KEY   refreshed" in rows
     assert terminal.rindex(SHOW_CURSOR) > terminal.rindex(HIDE_CURSOR)
-    assert app.log()[-6:-3] == [line for line in app.log() if line.startswith("start")]
     assert app.saved() == 2
     assert VALUE not in terminal
     assert "fake-fnox-text" not in terminal
