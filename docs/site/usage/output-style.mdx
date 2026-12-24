@@ -68,9 +68,9 @@ A command run through [`ctx.run`](/concepts/context#output) is the exception: it
 | `NullFetchFn`, `UserInputFetchFn`    | nothing, since the first fetches nothing and the second may ask you |
 | any other, such as one you write     | a `●` row, since it may ask a question                              |
 
-The spinner runs only while the fetch function runs, never while bake looks up or saves the value in its store, because a keyring may ask for a password. `DeclaredFnoxFetchFn` reads the stored seed secrets as part of its fetch, so the spinner covers that read.
+The spinner runs only while the fetch function runs, never while bake looks up or saves the value in its store, because a keyring may ask for a password. `DeclaredFnoxFetchFn` reads the stored seed secrets as part of its fetch, so the spinner of a single fetch covers that read.
 
-A `refresh` of several keys fetches the `FnoxFetchFn` and `DeclaredFnoxFetchFn` keys together first, at most 4 at once, each with its own spinner and clock, and reads the stored seed secrets before the spinners start. Their result rows come once all these fetches have ended. Where the terminal is not live, as in CI, nothing is animated, and each `●` row prints then too, just before its result row.
+A `refresh` of several keys fetches the `FnoxFetchFn` and `DeclaredFnoxFetchFn` keys together first, at most 4 at once, each with its own spinner and clock. It reads the stored seed secrets before the spinners start, so no spinner covers that read. The row of a fetch that has ended stays and says `fetched` until bake starts to save, and then the result rows come. Where the terminal is not live, as in CI, nothing is animated: the `●` rows of these keys print when the fetches start, and their result rows during the saves.
 
 ## Rows and the total
 
