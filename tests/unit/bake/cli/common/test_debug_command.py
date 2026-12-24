@@ -1,0 +1,66 @@
+import pytest
+import typer
+from typer.testing import CliRunner
+
+from bake._typer_compat import ClickException, MarkupMode
+from bake.cli.common.debug_command import DebugCommandError, DebugCommandGroup
+from bake.ui.logger import strip_ansi
+
+COMMAND = (
+    'DEMO_SEED="$(env -u OTHER_SEED bake secret get DEMO_SEED)" '
+    "fnox --profile [bold] get DEMO_API_KEY >/dev/null"
+)
+TOLD = "fetch failed\nTo see why, run the command below."
+
+
+def _fail(
+    error: ClickException, monkeypatch: pytest.MonkeyPatch, markup_mode: MarkupMode = "rich"
+) -> list[str]:
+    monkeypatch.setattr("typer.rich_utils.MAX_WIDTH", 80)
+    monkeypatch.setattr("bake.ui.console.err._width", 80)
+    app = typer.Typer(cls=DebugCommandGroup, rich_markup_mode=markup_mode)
+    group = typer.Typer()
+    app.callback()(lambda: None)
+    app.add_typer(group, name="secret")
+
+    @group.command()
+    def get() -> None:
+        raise error
+
+    result = CliRunner().invoke(app, ["secret", "get"])
+
+    assert result.exit_code == error.exit_code
+    assert result.stdout == ""
+    return strip_ansi(result.stderr).splitlines()
+
+
+def _error(command: str | None) -> DebugCommandError:
+    error = DebugCommandError(f"{TOLD}\n{command}" if command else TOLD)
+    error.debug_command = command
+    return error
+
+
+def test_the_command_is_one_line_below_the_panel(monkeypatch: pytest.MonkeyPatch) -> None:
+    error = _error(COMMAND)
+
+    *panel, command = _fail(error, monkeypatch)
+
+    assert command == COMMAND
+    assert panel[0].startswith("╭─ Error")
+    assert "To see why, run the command below." in panel[-2]
+    assert panel[-1].startswith("╰")
+    assert "DEMO_SEED" not in "".join(panel)
+    assert error.message == str(error) == f"{TOLD}\n{COMMAND}"
+
+
+def test_an_error_without_a_command_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    shown = _fail(_error(None), monkeypatch)
+
+    assert shown == _fail(ClickException(TOLD), monkeypatch)
+    assert shown[-1].startswith("╰")
+
+
+def test_without_a_panel_the_message_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    shown = _fail(_error(COMMAND), monkeypatch, markup_mode=None)
+
+    assert shown == [*f"Error: {TOLD}".splitlines(), COMMAND]

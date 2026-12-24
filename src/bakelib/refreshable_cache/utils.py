@@ -8,7 +8,8 @@ from typing import Generic, TypeVar, cast
 
 import typer
 
-from bake._typer_compat import Abort, ClickException
+from bake._typer_compat import Abort
+from bake.cli.common.debug_command import DebugCommandError
 from bake.ui import console
 
 if sys.platform != "win32":
@@ -33,7 +34,7 @@ class RefreshNeededError(Exception):
     """Raised when a cached value needs to be refreshed."""
 
 
-class SecretError(ClickException):
+class SecretError(DebugCommandError):
     def __init__(
         self,
         message: str,
@@ -46,6 +47,7 @@ class SecretError(ClickException):
         self.reason = message
         self.hint = hint
         self.how_to_see_why = how_to_see_why
+        self.debug_command = how_to_see_why.splitlines()[-1] if how_to_see_why else None
         self.store_causes = tuple(store_causes)
 
     def without_hint(self) -> "SecretError":

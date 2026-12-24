@@ -19,6 +19,7 @@ from bake.cli.common.app import (
     show_help_if_no_command,
 )
 from bake.cli.common.context import Context
+from bake.cli.common.debug_command import DebugCommandGroup
 from bake.cli.common.obj import (
     BakefileObject,
     is_bakebook_optional,
@@ -143,6 +144,7 @@ def main(handover: "Handover | None" = None):
         help_text += "\n\n" + style.dim(using)
 
     bake_app = typer.Typer(
+        cls=DebugCommandGroup,
         help=help_text,
         epilog=AGENT_DOCS_EPILOG,
         add_completion=add_completion,

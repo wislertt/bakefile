@@ -64,6 +64,14 @@ def test_secret_errors_are_click_exceptions() -> None:
     assert issubclass(FetchDeclinedError, SecretError)
 
 
+def test_only_an_error_that_says_how_to_see_why_has_a_debug_command() -> None:
+    error = SecretError("failed", hint="hint", how_to_see_why="Run this:\nfnox get K")
+
+    assert error.debug_command == error.without_hint().debug_command == "fnox get K"
+    assert str(error).splitlines()[-1] == "fnox get K"
+    assert SecretError("failed", hint="hint").debug_command is None
+
+
 @pytest.mark.parametrize("args", COMMANDS)
 def test_failed_fetch_shows_one_error_without_fnoxs_text(
     monkeypatch: pytest.MonkeyPatch, args: list[str]
