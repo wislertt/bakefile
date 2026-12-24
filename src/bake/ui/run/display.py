@@ -14,6 +14,7 @@ from bake.ui.look import (
     result_line,
     start_line,
     to_plain,
+    total_line,
     whole_lines,
 )
 
@@ -168,16 +169,13 @@ class BatchDisplay:
         passed = sum(1 for s in states if s.exit_code == 0)
         not_started = [s for s in states if s.started_at is None]
         skipped += len(not_started)
-        line = Text()
-        line.append(f"{passed} passed", style="green")
+        counts = [f"{passed} passed"]
         if failed:
-            line.append(", ")
-            line.append(f"{len(failed)} failed", style="red")
+            counts.append(f"{len(failed)} failed")
         if skipped:
-            line.append(", ")
-            line.append(f"{skipped} skipped", style="yellow")
-        line.append(f" in {format_duration(now)}", style="dim")
-        lines = [Text(), line]
+            counts.append(f"{skipped} skipped")
+        total = total_line("", ", ".join(counts), int(bool(failed)), now, marks=self.marks)
+        lines = [Text(), total]
         for state in failed:
             row = Text("  ")
             row.append(self.marks.fail, style="red")

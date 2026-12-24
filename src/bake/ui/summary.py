@@ -104,7 +104,7 @@ class SummaryEntry:
     steps: StepsResult | None = field(default=None, compare=False)
     # set by the caller: the entry prints under the tally that counts this name, named after it
     under: str | None = None
-    # command output, colour codes kept: printed dimmed under the message
+    # command output, colour codes kept: printed dimmed under the message, behind the gutter
     output: tuple[str, ...] = ()
 
 
@@ -242,7 +242,9 @@ def _print_entry(entry: SummaryEntry, *, nested: bool = False) -> None:
         _print_nested_first(entry, first)
     else:
         # emoji follows markup, so raw text keeps a `:name:` as typed
-        _PRINTERS[entry.severity](first, markup=entry.markup, emoji=entry.markup)
+        # a tally's counts keep the normal colour: only its mark says how the run went
+        plain = {} if entry.steps is None else {"style": ""}
+        _PRINTERS[entry.severity](first, markup=entry.markup, emoji=entry.markup, **plain)
     # a GitHub Actions annotation gets the first line alone, so the rest prints apart
     for line in rest:
         text = console.err.render_str(
@@ -250,10 +252,11 @@ def _print_entry(entry: SummaryEntry, *, nested: bool = False) -> None:
         )
         for part in _wrapped(text, indent):
             _echo(Text(indent).append_text(part))
+    gutter = f"{indent}{MARKS.gutter} "
     for line in entry.output:
-        text = _cut(Text.from_ansi(line), indent)
+        text = _cut(Text.from_ansi(line), gutter)
         text.stylize("dim")
-        _echo(Text(indent).append_text(text))
+        _echo(Text.assemble(indent, (f"{MARKS.gutter} ", "dim"), text))
 
 
 def _print_nested_first(entry: SummaryEntry, first: str) -> None:

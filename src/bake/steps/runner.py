@@ -26,8 +26,9 @@ from bake.ui.look import (
     MARKS,
     RowName,
     RowStatus,
-    format_duration,
+    print_lines,
     supports_unicode,
+    total_line,
 )
 from bake.ui.run.main import wait_interruptibly
 from bake.ui.run.step import (
@@ -464,7 +465,7 @@ def _show_error(exc: Exception) -> None:
 
 
 def _say_outside_the_row(message: str) -> None:
-    console.err.print(message, style=BLUE, **console.VERBATIM)
+    print_lines(console.err, [Text.assemble((MARKS.start, BLUE), " ", message)])
 
 
 def warning_output(output: str) -> list[str]:
@@ -861,18 +862,18 @@ def run_steps(
 
 
 def tally_message(command: str, result: StepsResult, *, name_warned: bool = False) -> str:
-    counts = [f"[green]{len(result.passed)} passed[/green]"]
-    if result.warned:
-        counts.append(f"[yellow]{len(result.warned)} warned[/yellow]")
-    if result.failed:
-        counts.append(f"[red]{len(result.failed)} failed[/red]")
-    if result.skipped:
-        counts.append(f"[yellow]{len(result.skipped)} skipped[/yellow]")
-    if result.not_run:
-        counts.append(f"[dim]{len(result.not_run)} not run[/dim]")
-    first = (
-        f"{escape(command)}  {', '.join(counts)}[dim] in {format_duration(result.seconds)}[/dim]"
-    )
+    counts = [f"{len(result.passed)} passed"]
+    for names, said in (
+        (result.warned, "warned"),
+        (result.failed, "failed"),
+        (result.skipped, "skipped"),
+        (result.not_run, "not run"),
+    ):
+        if names:
+            counts.append(f"{len(names)} {said}")
+    total = total_line(command, ", ".join(counts), seconds=result.seconds)
+    # the summary prints the mark, or an annotation in its place
+    first = total[len(MARKS.ok) + 1 :].markup
     if result.interrupted:
         first += " (interrupted)"
     lines = [first]
@@ -881,7 +882,7 @@ def tally_message(command: str, result: StepsResult, *, name_warned: bool = Fals
             f"  [red]{MARKS.fail}[/red] [bold]{escape(name)}[/bold][dim] (exit {code})[/dim]"
         )
         lines += [
-            f"      [dim]{escape(_visible(line))}[/dim]"
+            f"    [dim]{MARKS.gutter}[/dim] {escape(_visible(line))}"
             for line in result.failed_output.get(name, ())
         ]
     if name_warned:
@@ -995,7 +996,7 @@ def run_stepped(
         stepped.show()
         return
     if not any(item.selected for item in stepped.planned):
-        console.info(f"Nothing to run: no step of {command} is selected.", **console.VERBATIM)
+        console.skip(f"Nothing to run: no step of {command} is selected.", **console.VERBATIM)
         return
     options = StepRunOptions(fail_fast=fail_fast, concurrency=concurrency)
     run_stepped_command(

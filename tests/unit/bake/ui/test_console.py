@@ -114,7 +114,8 @@ HELPER_LINES = [
     ("success", "✓ Lint passed\n"),
     ("error", "✗ Lint passed\n"),
     ("warning", "! Lint passed\n"),
-    ("info", "Lint passed\n"),
+    ("info", "● Lint passed\n"),
+    ("skip", "- Lint passed\n"),
 ]
 
 
@@ -141,6 +142,8 @@ class TestHelperLines:
             ("error", "x done\n"),
             ("warning", "! done\n"),
             ("cmd", "> done\n"),
+            ("info", "* done\n"),
+            ("skip", "- done\n"),
         ],
     )
     def test_ascii_marks_without_unicode(
@@ -175,7 +178,17 @@ class TestHelperLines:
 
     def test_markup_false_prints_message_literally(self, colour_err: io.StringIO) -> None:
         console.info("would write tests[unit]", markup=False)
-        assert _text(colour_err) == "would write tests[unit]\n"
+        assert _text(colour_err) == "● would write tests[unit]\n"
+
+    @pytest.mark.parametrize(
+        ("func_name", "expected"),
+        [("info", "\x1b[34m●\x1b[0m Lint passed\n"), ("skip", "\x1b[2m-\x1b[0m Lint passed\n")],
+    )
+    def test_only_the_mark_of_a_plain_message_is_styled(
+        self, colour_err: io.StringIO, func_name: str, expected: str
+    ) -> None:
+        getattr(console, func_name)("Lint passed")
+        assert colour_err.getvalue() == expected
 
 
 class TestPrefix:
