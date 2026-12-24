@@ -2455,6 +2455,11 @@ class TestIgnoredSigint:
             os.kill(int(pid.read_text()), 0)
 
 
+def _signal_held_then_raise(error: Exception) -> None:
+    signal.raise_signal(signal.SIGINT)
+    raise error
+
+
 class TestSigintGuard:
     @pytest.mark.usefixtures("default_sigint")
     def test_sigint_guard_raises_in_place_of_the_handler_before(self) -> None:
@@ -2466,6 +2471,33 @@ class TestSigintGuard:
 
         assert signal.getsignal(signal.SIGINT) is handler
         handler.assert_not_called()
+
+    @pytest.mark.usefixtures("default_sigint")
+    def test_ctrl_c_during_a_spawn_that_fails_wins_over_the_spawn_error(self) -> None:
+        error = FileNotFoundError("no such command")
+
+        with pytest.raises(KeyboardInterrupt) as raised, main._sigint_guard():
+            # the guard still holds the signal, as it does until the command has started
+            _signal_held_then_raise(error)
+
+        assert raised.value.__context__ is error
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    @pytest.mark.usefixtures("default_sigint")
+    def test_a_later_ctrl_c_does_not_replace_the_sigterm_on_its_way_out(self) -> None:
+        with (
+            pytest.raises(SystemExit),
+            sigterm_interrupts(),
+            pytest.raises(KeyboardInterrupt) as raised,
+            main._sigint_guard() as once,
+        ):
+            once.release()
+            try:
+                signal.raise_signal(signal.SIGTERM)
+            finally:
+                signal.raise_signal(signal.SIGINT)
+
+        assert isinstance(raised.value, SigtermInterrupt)
 
     def test_sigint_guard_restores_old_handler(self) -> None:
         old_handler = mock.Mock()

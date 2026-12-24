@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import ClassVar, Unpack
@@ -6,6 +8,9 @@ import pytest
 import typer
 
 from bake import Bakebook, Context, Step, SteppedOptions, Steps, stepped_command
+from bake.steps import runner as step_runner
+from bake.ui.run.step_batch import StepBatch
+from tests.utils.interrupt import SecondCtrlC
 from tests.utils.stepped import (
     commands_ran,
     echo,
@@ -221,6 +226,36 @@ class Interrupted(Witness):
             .replace("assert-digest", run=_interrupt)
             .add_context("port-forward", self._port_forward, phases=("verify",))
         )
+
+
+class Sleeping(Bakebook):
+    @stepped_command(help="Sleep twice at once")
+    def rest(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
+        return self._get_rest_steps()
+
+    def _get_rest_steps(self) -> Steps[Step]:
+        def sleep() -> None:
+            self.ctx.run(["sleep", "20"])
+
+        return Steps({"a": Step(sleep, parallel=True), "b": Step(sleep, parallel=True)})
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.usefixtures("default_sigint")
+def test_a_second_ctrl_c_cannot_leave_a_parallel_step_running(
+    real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    interrupts = SecondCtrlC(monkeypatch, step_runner, 2)
+    process_started = StepBatch._process_started
+
+    def started(batch: StepBatch, proc: subprocess.Popen[bytes]) -> None:
+        process_started(batch, proc)
+        interrupts.started(proc)
+
+    monkeypatch.setattr(StepBatch, "_process_started", started)
+
+    with real_ctx:
+        interrupts.check(lambda: Sleeping().rest(concurrency=2))
 
 
 def test_ctrl_c_closes_every_open_context_innermost_first_with_keyboard_interrupt(

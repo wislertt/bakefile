@@ -15,7 +15,7 @@ from typing import Generic, TypeVar
 from bake.ui import console
 from bake.ui.look import RowStatus, result_line, start_line
 from bake.ui.run.display import BatchDisplay, Entry, EntryEnded, EntryStarted, LiveFrame
-from bake.ui.run.main import _kill_all, _sigint_deferred, wait_interruptibly
+from bake.ui.run.main import _kill_all, _sigint_guard, wait_interruptibly
 from bake.ui.run.step import Window, _current, _make_live, _Step, current_step, exit_code_of
 
 __all__ = ["Call", "Wait", "call_together", "can_animate", "waiting"]
@@ -242,17 +242,16 @@ def call_together(calls: Sequence[Call[T]], *, max_workers: int, name_width: int
     children = _Children(None if step is None else step.window)
     workers = _Workers(calls, display, children)
     live = _make_live(LiveFrame(display, workers.lock, workers.now))
-    # Ctrl-C only sets a flag here, so a second one cannot cut the kill short
-    with _sigint_deferred() as interrupted:
 
-        def check_interrupt() -> None:
-            if interrupted.is_set() or children.interrupted:
-                raise KeyboardInterrupt
+    def check_interrupt() -> None:
+        if children.interrupted:
+            raise KeyboardInterrupt
 
-        def wait_for(call: Call[T], timeout: float) -> None:
-            check_interrupt()
-            call.future.exception(timeout)
+    def wait_for(call: Call[T], timeout: float) -> None:
+        check_interrupt()
+        call.future.exception(timeout)
 
+    with _sigint_guard() as once:
         try:
             if can_animate():
                 live.start()
@@ -260,9 +259,14 @@ def call_together(calls: Sequence[Call[T]], *, max_workers: int, name_width: int
                 for call in calls:
                     row = start_line(call.name, call.command, name_width=name_width)
                     console.text(row)
-            workers.start(min(max_workers, len(calls)))
-            for call in calls:
-                wait_interruptibly(partial(wait_for, call))
+            try:
+                once.release()
+                workers.start(min(max_workers, len(calls)))
+                for call in calls:
+                    wait_interruptibly(partial(wait_for, call))
+            finally:
+                # a signal must not cut short the kill or the end of the live area
+                once.hold()
         except BaseException:
             workers.end()
             raise
