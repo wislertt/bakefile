@@ -4,7 +4,7 @@ import signal
 import subprocess
 import sys
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -12,10 +12,11 @@ from typing import Any
 import keyring
 import pytest
 
+from bake._typer_compat import Abort
 from bake.ui.look import MARKS
 from bake.ui.run import run
 from bake.utils.settings import bake_settings
-from bakelib.refreshable_cache import CallableFetchFn, FnoxFetchFn, SecretError
+from bakelib.refreshable_cache import CallableFetchFn, FnoxFetchFn, NullFetchFn, SecretError
 from bakelib.refreshable_cache.fnox import DeclaredFnoxFetchFn
 from tests.unit.bakelib.bakebooks.secret.test_secret_refresh import (
     ERASE_LINE,
@@ -32,6 +33,7 @@ from tests.utils.fake_fnox import FakeFnox
 from tests.utils.interrupt import interrupt_once_waiting
 
 KEYS = tuple(f"KEY_{number}" for number in range(8))
+BAD_KEYS = ("BAD_0", "BAD_1")
 HIDE_CURSOR, SHOW_CURSOR = "\x1b[?25l", "\x1b[?25h"
 
 
@@ -153,34 +155,61 @@ def test_the_seeds_are_read_once_in_the_main_thread(events: _Events) -> None:
     assert "fake-seed" not in result.output
 
 
-def test_a_key_refused_before_its_fetch_fails_alone_without_a_time(events: _Events) -> None:
+@pytest.mark.parametrize(
+    ("error", "reasons"),
+    [
+        (SecretError("the seed store is locked"), ["the seed store is locked"] * 2),
+        (
+            SystemExit(0),
+            [f"Could not fetch '{key}': its fetch function raised SystemExit" for key in BAD_KEYS],
+        ),
+    ],
+)
+def test_a_failed_seed_read_fails_each_key_that_uses_it_and_is_not_repeated(
+    events: _Events, error: BaseException, reasons: list[str]
+) -> None:
     def refuse() -> dict[str, str | None]:
-        raise SecretError("the seed store is locked")
+        events.add("seeds")
+        raise error
 
-    result = _refresh(
-        _book(FnoxFetchFn("KEY_0"), DeclaredFnoxFetchFn("BAD", refuse), FnoxFetchFn("KEY_1"))
-    )
+    bad = [DeclaredFnoxFetchFn(key, refuse) for key in BAD_KEYS]
+    result = _refresh(_book(FnoxFetchFn("KEY_0"), *bad))
 
     assert result.exit_code == 1
-    assert events.names().count("fetch") == 2
-    assert _lines(result.stderr)[:6] == [
-        f"{MARKS.start} KEY_0  $ fnox get KEY_0",
-        f"{MARKS.ok} KEY_0  refreshed  TIME",
-        f"{MARKS.fail} BAD    failed",
-        f"  {MARKS.gutter} the seed store is locked",
-        f"{MARKS.start} KEY_1  $ fnox get KEY_1",
-        f"{MARKS.ok} KEY_1  refreshed  TIME",
-    ]
+    assert events.names().count("seeds") == 1
+    assert events.names().count("fetch") == 1
+    lines = _lines(result.stderr)
+    for key, reason in zip(BAD_KEYS, reasons, strict=True):
+        assert f"{MARKS.start} {key}  $ fnox get {key}" in lines
+        failed = lines.index(f"{MARKS.fail} {key}  failed  TIME")
+        assert lines[failed + 1] == f"  {MARKS.gutter} {reason}"
 
 
+def test_an_abort_while_reading_the_seeds_stops_the_refresh(events: _Events) -> None:
+    def abort() -> dict[str, str | None]:
+        raise Abort
+
+    result = _refresh(_book(FnoxFetchFn("KEY_0"), DeclaredFnoxFetchFn("KEY_1", abort)))
+
+    assert result.exit_code != 0
+    assert events.names() == []
+    rows = [line for line in _lines(result.stderr) if line.startswith(MARKS.fail)]
+    assert rows == [f"{MARKS.fail} KEY_{number}  interrupted  TIME" for number in range(2)]
+
+
+@pytest.mark.usefixtures("default_sigint")
 def test_ctrl_c_while_fetching_saves_nothing_and_marks_every_key(
     monkeypatch: pytest.MonkeyPatch, events: _Events
 ) -> None:
     shown = _live_terminal(monkeypatch)
     interrupt = interrupt_once_waiting(monkeypatch)
 
-    def refuse() -> dict[str, str | None]:
-        raise SecretError("the seed store is locked")
+    def check(key: str) -> Callable[[], None]:
+        def refuse_bad() -> None:
+            if key == "BAD":
+                raise SecretError("the store is locked")
+
+        return refuse_bad
 
     def fetch(argv: list[str], **_: Any) -> Any:
         if "get" not in argv:
@@ -193,20 +222,23 @@ def test_ctrl_c_while_fetching_saves_nothing_and_marks_every_key(
         return run(sleep, stream=False, capture_output=True, check=False, echo=False)
 
     monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fetch)
-    book = _book(FnoxFetchFn("KEY_0"), DeclaredFnoxFetchFn("BAD", refuse), FnoxFetchFn("KEY_1"))
+    book = _book(*map(FnoxFetchFn, ("KEY_0", "BAD", "KEY_1")), NullFetchFn("TYPED"))
+    for key in ("KEY_0", "BAD", "KEY_1"):
+        monkeypatch.setattr(book.vault().get_cache(key), "check_refresh", check(key))
     result = _refresh(book)
 
     assert result.exit_code == 130
     assert events.names() == []
-    assert _lines(shown.getvalue().rpartition(SHOW_CURSOR)[2])[-4:] == [
+    assert _lines(shown.getvalue().rpartition(SHOW_CURSOR)[2])[-5:] == [
         f"{MARKS.fail} KEY_0  interrupted  TIME",
         f"{MARKS.fail} BAD    failed",
-        f"  {MARKS.gutter} the seed store is locked",
+        f"  {MARKS.gutter} the store is locked",
         f"{MARKS.fail} KEY_1  interrupted  TIME",
+        f"{MARKS.fail} TYPED  interrupted",
     ]
 
 
-@pytest.mark.usefixtures("events")
+@pytest.mark.usefixtures("events", "default_sigint")
 def test_ctrl_c_while_saving_keeps_the_keys_already_saved(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -388,6 +420,7 @@ def test_on_a_terminal_each_running_fetch_has_a_live_row_and_then_a_result(app: 
 
 
 @needs_posix
+@pytest.mark.usefixtures("default_sigint")
 @pytest.mark.parametrize("slow_config_files", [False, True])
 def test_ctrl_c_on_a_terminal_ends_every_child_and_saves_nothing(
     app: _App, slow_config_files: bool

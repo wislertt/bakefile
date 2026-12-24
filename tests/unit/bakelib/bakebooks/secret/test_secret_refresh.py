@@ -394,16 +394,19 @@ def test_the_spinner_never_draws_over_a_keyrings_question(tmp_path: Path) -> Non
     assert _lines(after_fetch)[-1] == f"{MARKS.ok} API_KEY  refreshed  TIME"
 
 
-def test_ctrl_c_at_a_keyrings_question_leaves_an_interrupted_row(
+def test_ctrl_c_at_a_keyrings_question_marks_every_key_interrupted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(keyring, "get_password", _raises(KeyboardInterrupt()))
 
-    result = _refresh(_book(FnoxFetchFn("API_KEY"), FnoxFetchFn("DB_KEY")))
+    result = _refresh(_book(NullFetchFn("TYPED"), FnoxFetchFn("API_KEY"), FnoxFetchFn("DB_KEY")))
 
     assert result.exit_code == 130
-    assert _lines(result.stderr)[0] == f"{MARKS.fail} API_KEY  interrupted  TIME"
-    assert "DB_KEY" not in result.stderr
+    assert _lines(result.stderr)[:3] == [
+        f"{MARKS.fail} TYPED    interrupted",
+        f"{MARKS.fail} API_KEY  interrupted  TIME",
+        f"{MARKS.fail} DB_KEY   interrupted",
+    ]
     assert "$ fnox get" not in result.stderr
 
 
