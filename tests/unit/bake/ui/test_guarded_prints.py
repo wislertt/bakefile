@@ -27,7 +27,7 @@ ALLOWED = {
     "bake/cli/bakefile/export.py::console.echo(content)": (
         "values a shell or a file reads, so they stay exact"
     ),
-    "bake/cli/bakefile/find_python.py::console.echo(python_path.as_posix())": (
+    "bake/cli/bakefile/find_python.py::typer.echo(python_path.as_posix())": (
         "a path a script reads, so it stays exact"
     ),
     "bake/cli/bakefile/run.py::typer.echo(ctx.get_help())": "click's help",
