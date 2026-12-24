@@ -5,6 +5,7 @@
 ## Sub-features
 
 - `secret-keyring` drives `set` (prompt and pipe), `get`, `list`, `refresh`, `del`, `del --all` and the dry run with `SecretUtils`.
+- `secret-cache-mode` drives the same commands with `BAKE_SECRET_CACHE_MODE` set to `memory` and to an invalid value.
 - `secret-fnox` drives the same commands with `FnoxSpace`, the real `fnox` and a fake `bws`.
 - `secret-setup-fnox` drives `bake setup-fnox` with a missing, good, rejected, untestable and exported seed secret.
 - `secret-errors` reads each error as a user: it says what went wrong and what to do next.
@@ -66,6 +67,32 @@ Preconditions:
     ```
 
     `list` shows one line per secret: first `not saved yet, bake fetches it on first use` for `API_KEY` and ``not saved, run `bake secret set TYPED_KEY` `` for `TYPED_KEY`, so the dry runs saved nothing, then `saved on this machine` and `saved on this machine, set by you`, then the first state again. `refresh` with no key ends with a total, shows `TYPED_KEY`, which has nothing to fetch, as `kept, nothing fetched`, and still exits `0`. `refresh TYPED_KEY` shows it as `not refreshed`.
+
+- **Cache mode**, in `keyring/`, after the step above:
+
+    ```sh
+    printf %s "$TYPED" | try 0 bake secret set TYPED_KEY
+    export BAKE_SECRET_CACHE_MODE=memory
+    printf %s "$NEW_TOKEN" | WANT="BAKE_SECRET_CACHE_MODE is" try 1 bake secret set TYPED_KEY
+    WANT="BAKE_SECRET_CACHE_MODE is" try 1 bake secret del TYPED_KEY
+    WANT="BAKE_SECRET_CACHE_MODE is" try 1 bake secret del --all
+    WANT="fetched, not saved" try 0 bake secret refresh API_KEY
+    WANT="fetched and not saved" try 0 bake secret refresh
+    WANT="BAKE_SECRET_CACHE_MODE is" try 0 bake secret list
+    same memory-fetches "$(bake secret get API_KEY)" "$(cat "$RUN/secrets/stand-in/API_KEY")"
+    try 1 bake secret get TYPED_KEY
+    for mode in "" MEMORY; do
+        for args in list "get API_KEY" "del --all" refresh; do
+            BAKE_SECRET_CACHE_MODE=$mode WANT="bake_secret_cache_mode" try 1 sh -c "bake secret $args"
+        done
+    done
+    unset BAKE_SECRET_CACHE_MODE
+    same memory-keeps-the-store "$(bake secret get TYPED_KEY)" "$TYPED"
+    WANT="Values are kept in the system keyring" try 0 bake secret list
+    try 0 bake secret del --all
+    ```
+
+    In `memory`, `list` shows `API_KEY` as `not saved, bake fetches it on each run that needs it` and `TYPED_KEY` as `not set`, although the store holds a value for `TYPED_KEY`.
 
 - **Set up fnox**, in `fnox/`:
 
