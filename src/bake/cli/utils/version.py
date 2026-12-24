@@ -1,5 +1,6 @@
 import platform
 import re
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -63,7 +64,11 @@ def make_version_callback(label: str) -> Callable[[bool], None]:
     def _version_callback(value: bool) -> None:
         if value:
             raw = _format_version(label)
-            echo_line(_colorize_version_string(raw) or raw)
+            styled = _colorize_version_string(raw) if sys.stdout.isatty() else None
+            if styled is None:
+                typer.echo(raw)
+            else:
+                echo_line(styled)
             console.err.print(
                 "Run `bakefile which` to see which Python each command uses.",
                 style="dim",

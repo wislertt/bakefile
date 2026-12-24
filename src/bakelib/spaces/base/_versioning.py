@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 
 from bake import command
-from bake.ui.rows import echo_line
 
 from ._core import _CoreSpace
 
@@ -102,7 +101,7 @@ class _VersioningSpace(_CoreSpace):
         ] = None,
     ) -> None:
         if version is None:
-            echo_line(str(self._version))
+            typer.echo(str(self._version))
         else:
             self._version = version
 
