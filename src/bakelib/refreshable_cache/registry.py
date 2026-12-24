@@ -1,5 +1,5 @@
 from collections.abc import Callable, KeysView
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeVar, get_args
 
 from bake._typer_compat import Abort
 from bake.ui import console
@@ -19,6 +19,8 @@ if TYPE_CHECKING:
     from tenacity.wait import WaitBaseT
 
 T = TypeVar("T")
+
+CacheMode = Literal["persistent", "memory"]
 
 
 def _drop_none(**kwargs: Any) -> dict[str, Any]:
@@ -57,10 +59,15 @@ class RefreshableCacheRegistry(Generic[T]):
         stop: "StopBaseT | None" = None,
         wait: "WaitBaseT | None" = None,
         cached_type: Any = None,
+        cache_mode: CacheMode = "persistent",
     ) -> None:
+        if cache_mode not in get_args(CacheMode):
+            raise ValueError(f"cache_mode must be 'persistent' or 'memory', not {cache_mode!r}")
         if namespace is not None:
             self.namespace = namespace
         self.backends = backends if backends is not None else self.__class__._backends
+        if cache_mode == "memory":
+            self.backends = [b for b in self.backends if not b.persistent] or [MemoryCache]
         if ttl is not None:
             self.ttl = ttl
         if stop is not None:
