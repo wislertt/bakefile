@@ -722,6 +722,51 @@ class TestSequentialCaptured:
         assert late_done.wait(5)
         assert printed(capsys) == []
 
+    def test_ctrl_c_in_a_parallel_step_ends_the_running_entry_and_starts_no_other(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        running, second = tmp_path / "running", tmp_path / "second"
+        procs: list[subprocess.Popen[bytes]] = []
+        raised: list[BaseException] = []
+
+        def _run_lines(cmd, *, on_start, **kwargs):
+            def recorded(proc: subprocess.Popen[bytes]) -> None:
+                procs.append(proc)
+                on_start(proc)
+
+            return main_module.run_lines(cmd, on_start=recorded, **kwargs)
+
+        monkeypatch.setattr(rc, "run_lines", _run_lines)
+        wait = f"import pathlib, time; pathlib.Path({str(running)!r}).touch(); time.sleep(15)"
+        touch = f"import pathlib; pathlib.Path({str(second)!r}).touch()"
+        runner_tasks = [
+            CliTask("first", [sys.executable, "-c", wait]),
+            CliTask("second", [sys.executable, "-c", touch]),
+        ]
+
+        def in_step(batch: StepBatch) -> None:
+            with batch.step("outer"):
+                try:
+                    SequentialCliTaskRunner(runner_tasks, stream=False).run()
+                except KeyboardInterrupt as exc:
+                    raised.append(exc)
+
+        with pytest.raises(KeyboardInterrupt), StepBatch(["outer"]) as batch:
+            worker = threading.Thread(target=in_step, args=(batch,))
+            worker.start()
+            deadline = time.monotonic() + 10
+            while not running.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            raise KeyboardInterrupt
+        worker.join(timeout=10)
+
+        assert running.exists()
+        assert not worker.is_alive()
+        assert len(raised) == 1
+        assert [proc.poll() is not None for proc in procs] == [True]
+        assert not second.exists()
+        assert printed(capsys) == []
+
     @pytest.mark.parametrize("flag", ["show_fail_output", "show_success_output"])
     def test_output_flags_need_stream_false(self, flag: str) -> None:
         with pytest.raises(ValueError, match="stream=False"):
