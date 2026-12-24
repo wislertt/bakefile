@@ -347,6 +347,23 @@ bakebook = RootSpace(sub_bakebooks=["packages/*"])
 
 `bake lint` lints the root project; `bake foreach lint` lints every SubBakebook.
 
+### Cleaning the root
+
+The root's `bake clean` and the `clean` step of its `bake setup-dev` delete nothing in the folder of a declared SubBakebook, whatever its language. Each SubBakebook's own `clean` and `setup-dev` still clean its folder.
+
+- For an entry that is a path to a `.py` file, the folder is the one that holds the file.
+- An entry whose `bakefile.py` is in the root's own folder protects nothing, so the root's files are cleaned as usual.
+- An entry that matches no `bakefile.py` protects nothing.
+- A SubBakebook inside a gitignored parent folder is not protected: git lists only the parent, and clean removes it whole. Ignore the SubBakebook's folder itself instead.
+
+`bake clean -a` cleans the SubBakebooks' folders too. To make `setup-dev` do the same, override `_get_default_exclude_patterns()` in the root and return your own list:
+
+```python
+class RootSpace(PythonSpace, MetaBakebook):
+    def _get_default_exclude_patterns(self) -> set[str]:
+        return {*self._get_local_files(), ".scratch"}
+```
+
 ## Before the SubBakebooks start
 
 Override `_before_foreach(name, tasks)` to prepare the SubBakebooks of a run. foreach calls it once in the root's process, before any SubBakebook starts, with the foreach command's name and one `CliTask` per SubBakebook that is about to run: `--include`, `--exclude` and an Env one does not offer have already left the others out. A task's `name` is the SubBakebook's folder (its file, for one not named `bakefile.py`). By default it does nothing.
