@@ -1025,6 +1025,25 @@ def test_an_error_names_the_first_line_of_its_cause(
     assert _err(capsys) == shown
 
 
+@pytest.mark.parametrize("fold", [False, True])
+def test_the_cause_of_an_error_goes_where_the_message_goes_in_a_step_that_passes(
+    terminal: io.StringIO, fold: bool
+) -> None:
+    with console.step("deploy", collapse=True):
+        console.error("it failed", cause="one\ntwo", fold=fold)
+
+    *shown, _ = strip_ansi(terminal.getvalue()).splitlines()
+    whole = [f"{MARKS.fail} it failed: one", f"  {MARKS.gutter} one", f"  {MARKS.gutter} two"]
+    assert shown == ([] if fold else whole)
+
+
+def test_the_cause_of_an_error_can_be_an_exception(capsys: Capture) -> None:
+    console.error("it failed", cause=ValueError("one\ntwo"))
+
+    gutter = f"  {MARKS.gutter} "
+    assert _err(capsys) == f"{MARKS.fail} it failed: one\n{gutter}one\n{gutter}two\n"
+
+
 def test_a_github_annotation_holds_the_first_line_of_the_cause(
     monkeypatch: pytest.MonkeyPatch, capsys: Capture
 ) -> None:
@@ -1063,3 +1082,14 @@ def test_guarded_stderr_shows_what_was_written_before_an_error(
         raise ValueError("stop")
 
     assert _err(capsys) == f"a\n{MARKS.gutter} ::error::x\n"
+
+
+def test_guarded_stderr_prints_nothing_for_an_error_before_any_output(
+    monkeypatch: pytest.MonkeyPatch, capsys: Capture
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+
+    with pytest.raises(ValueError, match="stop"), console.guarded_stderr():
+        raise ValueError("stop")
+
+    assert _err(capsys) == ""

@@ -2,7 +2,7 @@ import io
 import os
 import sys
 import textwrap
-from collections.abc import Generator, Iterable
+from collections.abc import Generator, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager, redirect_stderr
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TextIO
 
@@ -246,8 +246,7 @@ def _print_message(
         kwargs.setdefault("style", message_style)
     if fold and _fold_into_step(console, chrome, message, kwargs):
         return
-    # the live area redraws around err's prints only, and on one terminal the streams look alike
-    target = err if _shares_live_area(console) else console
+    target = _loose_target(console)
     if isinstance(message, BaseException):
         message = Text(str(message))
     if not isinstance(message, (str, Text)):
@@ -280,6 +279,11 @@ def _shares_live_area(console: Console) -> bool:
         return False
     window = _step_window()
     return window is not None and window.live
+
+
+def _loose_target(console: Console) -> Console:
+    # the live area redraws around err's prints only, and on one terminal the streams look alike
+    return err if _shares_live_area(console) else console
 
 
 def _fold_into_step(
@@ -444,14 +448,17 @@ def row(
     text(said, stderr=stderr, no_color=no_color)
 
 
+def _gutter_lines(texts: Iterable[str]) -> Iterator[GutterLine]:
+    # these go out in the gutter, even one that reads as a GitHub workflow command
+    return (GutterLine(said, gutter=True) for lines in texts for said in lines.splitlines())
+
+
 def details(
     text_or_lines: str | Iterable[str], *, stderr: bool = True, no_color: bool = False
 ) -> None:
     texts = [text_or_lines] if isinstance(text_or_lines, str) else text_or_lines
-    for lines in texts:
-        for said in lines.splitlines():
-            # these go out in the gutter, even one that reads as a GitHub workflow command
-            text(GutterLine(said, gutter=True), stderr=stderr, no_color=no_color)
+    for said in _gutter_lines(texts):
+        text(said, stderr=stderr, no_color=no_color)
 
 
 def total(
@@ -492,7 +499,8 @@ def guarded_stderr() -> Generator[None]:
         with redirect_stderr(held):
             yield
     finally:
-        text(Text.from_ansi(held.getvalue()))
+        if said := held.getvalue():
+            text(Text.from_ansi(said))
 
 
 def cmd(
@@ -653,19 +661,21 @@ def warning(
 def error(
     message: str,
     *,
-    cause: str | None = None,
+    cause: str | BaseException | None = None,
     stderr: bool = True,
     no_color: bool = False,
     fold: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
     rest: list[str] = []
+    reason = "" if cause is None else str(cause)
     if cause is not None:
         # a GitHub annotation shows only the error itself, so it names the cause too
-        first, *rest = cause.strip().splitlines() or [""]
+        first, *rest = reason.strip().splitlines() or [""]
         message = f"{message}: {first}" if first else message
         kwargs = {**kwargs, **VERBATIM}
     if bake_settings.github_actions_workflow_commands():
+        fold = False
         _annotation("error", message, stderr=stderr, no_color=no_color, **kwargs)
     else:
         _marked(
@@ -677,8 +687,14 @@ def error(
             fold=fold,
             **kwargs,
         )
-    if cause is not None and rest:
-        details(cause, stderr=stderr, no_color=no_color)
+    if not rest:
+        return
+    if fold:
+        details(reason, stderr=stderr, no_color=no_color)
+        return
+    target = _loose_target(_get_console(stderr, no_color=no_color))
+    for said in _gutter_lines([reason]):
+        target.print(said, soft_wrap=True, **VERBATIM)
 
 
 def flush() -> None:
