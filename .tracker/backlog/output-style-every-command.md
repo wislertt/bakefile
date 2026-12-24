@@ -15,6 +15,7 @@ Known starting points, from a search of `src/` on 2026-12-24:
 - **Cyan**: `src/bake/ui/style.py` (`code()`), `src/bake/ui/logger/utils.py`, `src/bake/cli/utils/version.py`, the help texts in `src/bake/cli/bakefile/run.py` and `uv.py`, `src/bakelib/spaces/rust/space.py` and `src/bakelib/spaces/deploy_events/terminal.py`. `src/bake/ui/README.md` lists `[cyan]` as a common tag.
 - **Whole sentences in colour**: `console.info` prints its message in blue, with no `●`.
 - **Total lines**: a stepped command (`tally_message()` in `src/bake/steps/runner.py`) and a batch (`src/bake/ui/run/display.py`) colour their counts and make skipped ones yellow. The page keeps counts normal and skipped things dim. `tally_message()` also leaves the command's name out of bold, and dims the failed output it repeats.
+- **Dry run of `get`**: `bake -n secret get` prints a plain line, without the blue `●` that the other dry runs have.
 
 ## 2. Change
 

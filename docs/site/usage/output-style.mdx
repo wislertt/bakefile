@@ -60,7 +60,7 @@ A command run through [`ctx.run`](/concepts/context#output) is the exception: it
 
 ### While bake fetches a secret
 
-`bake secret refresh` shows the spinner while it waits on a fetch, and `bake setup-fnox` while it tests a seed secret. `bake secret get` shows it while it waits on fnox, and prints no `●` or result row, since scripts read its output. In `refresh`, the fetch function decides what you see:
+`bake secret refresh` shows the spinner while it waits on a fetch, and `bake setup-fnox` while it tests a seed secret. `bake secret get` shows it while it fetches from fnox, and prints no `●` or result row, since scripts read its output. In `refresh`, the fetch function decides what you see:
 
 | Fetch function                       | While it runs                                                       |
 | ------------------------------------ | ------------------------------------------------------------------- |
@@ -68,7 +68,7 @@ A command run through [`ctx.run`](/concepts/context#output) is the exception: it
 | `NullFetchFn`, `UserInputFetchFn`    | nothing, since the first fetches nothing and the second may ask you |
 | any other, such as one you write     | a `●` row, since it may ask a question                              |
 
-The spinner runs only while the fetch function runs, never while bake opens a store, because a keyring may ask for a password.
+The spinner runs only while the fetch function runs, never while bake looks up or saves the value in its store, because a keyring may ask for a password. `DeclaredFnoxFetchFn` reads the stored seed secrets as part of its fetch, so the spinner covers that read.
 
 ## Rows and the total
 

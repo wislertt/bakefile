@@ -15,6 +15,7 @@ from bakelib.refreshable_cache import FetchFn, FnoxFetchFn, KeyringCache
 from tests.utils.cli import read_terminal, record_terminal
 
 VALUE = "fake-value-7f3a"
+AFTER_GET = "after-get"
 SPINNER = [mark for mark in MARKS.spinner if mark not in "-|"]
 ERASE_LINE, HIDE_CURSOR, SHOW_CURSOR = "\x1b[2K", "\x1b[?25l", "\x1b[?25h"
 
@@ -44,15 +45,26 @@ class DictKeyring(KeyringBackend):
     def set_password(self, service, username, password):
         stored[service, username] = password
 
+    def delete_password(self, service, username):
+        del stored[service, username]
+
+
+class AskingFnoxFetchFn(FnoxFetchFn):
+    pass
+
 
 class Book(SecretUtils):
     def get_secret_fetch_fns(self):
+        if case == "declared":
+            return (fnox.DeclaredFnoxFetchFn("API_KEY", read_seeds=dict),)
+        if case == "subclass":
+            return (AskingFnoxFetchFn("API_KEY"),)
         if case == "custom":
             return (CallableFetchFn("API_KEY", fetch=lambda: fetch("API_KEY")),)
         return (FnoxFetchFn("API_KEY"),)
 
 
-def fetch(key):
+def fetch(key, seeds=None):
     time.sleep(30 if case == "interrupted" else 0.3)
     if case == "failed":
         raise SecretError("the vault is sealed")
@@ -66,7 +78,13 @@ if case == "cached":
     book.vault().set("API_KEY", "{VALUE}")
 app = typer.Typer(cls=DebugCommandGroup)
 app.add_typer(book._app)
-app(["secret", "get", "API_KEY"], obj=context().obj)
+try:
+    app(["secret", "get", "API_KEY"], obj=context().obj)
+finally:
+    if case == "python-after-get":
+        book.vault().delete("API_KEY")
+        print("{AFTER_GET}", file=sys.stderr, flush=True)
+        book.get_secret("API_KEY")
 """
 
 
@@ -91,7 +109,17 @@ class _App:
 
     def _start(self, case: str, stdout: int, stderr: int) -> subprocess.Popen[bytes]:
         folder = self.script.parent
-        env = {"HOME": str(folder), "PATH": os.defpath, "TERM": "xterm", "PYTHONUTF8": "1"}
+        env = {
+            "HOME": str(folder),
+            "USERPROFILE": str(folder),
+            "XDG_CONFIG_HOME": str(folder / ".config"),
+            "XDG_CACHE_HOME": str(folder / ".cache"),
+            "PATH": os.defpath,
+            "TERM": "xterm",
+            "PYTHONUTF8": "1",
+        }
+        if "SYSTEMROOT" in os.environ:
+            env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
         return subprocess.Popen(
             [sys.executable, str(self.script), case],
             stdin=subprocess.DEVNULL,
@@ -138,8 +166,11 @@ needs_pty = pytest.mark.skipif(os.name != "posix", reason="PTY only on Unix")
 
 
 @needs_pty
-def test_a_captured_get_spins_on_the_terminal_and_captures_only_the_value(app: _App) -> None:
-    shown = app.on_terminal("fetched")
+@pytest.mark.parametrize("case", ["fetched", "declared"])
+def test_a_captured_get_spins_on_the_terminal_and_captures_only_the_value(
+    app: _App, case: str
+) -> None:
+    shown = app.on_terminal(case)
 
     assert (shown.exit_code, shown.stdout) == (0, f"{VALUE}\n".encode())
     assert shown.spun()
@@ -178,7 +209,7 @@ def test_ctrl_c_during_the_fetch_restores_the_cursor_and_leaves_no_row(app: _App
 
 
 @needs_pty
-@pytest.mark.parametrize("case", ["cached", "custom"])
+@pytest.mark.parametrize("case", ["cached", "custom", "subclass"])
 def test_no_spinner_for_a_cached_value_or_a_fetch_function_that_may_ask(
     app: _App, case: str
 ) -> None:
@@ -192,6 +223,16 @@ def test_a_piped_get_prints_the_value_and_nothing_on_stderr(app: _App, case: str
     exit_code, stdout, stderr = app.piped(case)
 
     assert (exit_code, stdout.splitlines(), stderr) == (0, [VALUE.encode()], b"")
+
+
+@needs_pty
+def test_a_python_fetch_after_a_get_in_the_same_process_has_no_spinner(app: _App) -> None:
+    shown = app.on_terminal("python-after-get")
+    during_get, _, after_get = shown.terminal.partition(f"{AFTER_GET}\r\n")
+
+    assert (shown.exit_code, shown.stdout) == (0, f"{VALUE}\n".encode())
+    assert "fnox get API_KEY" in during_get
+    assert after_get == ""
 
 
 def test_a_python_caller_gets_no_spinner(monkeypatch: pytest.MonkeyPatch) -> None:
