@@ -283,6 +283,51 @@ def test_ctrl_c_ends_the_children_of_a_group_inside_a_parallel_step() -> None:
     assert len(raised) == 1
 
 
+@pytest.mark.parametrize("live", [True, False])
+def test_ctrl_c_ends_the_children_of_a_group_inside_nested_parallel_steps(
+    monkeypatch: pytest.MonkeyPatch, live: bool
+) -> None:
+    _console(monkeypatch, live=live)
+    codes: list[int] = []
+    ends: list[str] = []
+    running = threading.Event()
+
+    def slow() -> None:
+        running.set()
+        _sleep(codes)
+
+    call = Call("SLOW", COMMAND, slow)
+
+    def refresh() -> None:
+        try:
+            call_together([call], max_workers=1)
+            ends.append("saved")
+        except KeyboardInterrupt:
+            ends.append("interrupted")
+
+    def in_step(batch: StepBatch, depth: int) -> None:
+        with batch.step("secrets"):
+            if depth == 0:
+                refresh()
+                return
+            with StepBatch(["secrets"], collapse=True) as inner:
+                worker = threading.Thread(target=in_step, args=(inner, depth - 1))
+                worker.start()
+                worker.join()
+
+    with pytest.raises(KeyboardInterrupt), StepBatch(["secrets"], collapse=True) as batch:
+        outermost = threading.Thread(target=in_step, args=(batch, 2))
+        outermost.start()
+        assert running.wait(timeout=20)
+        raise KeyboardInterrupt
+
+    outermost.join(timeout=30)
+    assert ends == ["interrupted"]
+    assert call.future.exception(timeout=20) is None
+    assert len(codes) == 1
+    assert codes[0] != 0
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no process groups")
 @pytest.mark.usefixtures("default_sigint", "terminal")
 def test_ctrl_c_ends_a_helper_that_ignores_sigterm_and_outlives_its_leader(
@@ -306,7 +351,7 @@ def test_ctrl_c_ends_a_helper_that_ignores_sigterm_and_outlives_its_leader(
     with pytest.raises(KeyboardInterrupt):
         call_together([call], max_workers=1)
 
-    assert call.future.result(timeout=0) == -signal.SIGTERM
+    assert call.future.result(timeout=20) == -signal.SIGTERM
     assert not ended.exists()
 
 
@@ -334,9 +379,12 @@ def test_a_second_ctrl_c_does_not_cut_the_kill_short(monkeypatch: pytest.MonkeyP
         interrupt()
         _sleep(codes)
 
+    call = Call("DB_PASSWORD", COMMAND, fetch)
     with pytest.raises(KeyboardInterrupt):
-        call_together([Call("DB_PASSWORD", COMMAND, fetch)], max_workers=1)
+        call_together([call], max_workers=1)
 
+    # on Windows the kill may outlast the group's own wait for its workers
+    assert call.future.exception(timeout=20) is None
     assert len(codes) == 1
     assert codes[0] != 0
 

@@ -121,7 +121,8 @@ class StepBatch:
 
     @property
     def interrupted(self) -> bool:
-        return self._interrupted
+        # a Ctrl-C on an outer batch reaches this one only through the row it folds into
+        return self._interrupted or (self._folded is not None and self._folded.interrupted)
 
     def __enter__(self) -> Self:
         if self._live is not None:
@@ -159,7 +160,7 @@ class StepBatch:
             self._lock,
             trim=self._drawn is not None and fold,
             on_process_started=self._process_started,
-            is_interrupted=lambda: self._interrupted,
+            is_interrupted=lambda: self.interrupted,
         )
         started = self._now()
         with self._lock:
@@ -223,7 +224,7 @@ class StepBatch:
     def _process_started(self, proc: subprocess.Popen) -> None:
         with self._lock:
             self._procs.add(proc)
-            if not self._interrupted:
+            if not self.interrupted:
                 return
         _kill_process_tree(proc)
 

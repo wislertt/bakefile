@@ -12,6 +12,7 @@ import typer
 from bake.ui import console, run
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
+from bake.ui.run.batch import CliTask, ParallelCliTaskRunner
 from bake.ui.run.step import Window, current_step
 from bake.ui.run.step_batch import StepBatch
 
@@ -260,3 +261,24 @@ class TestStepBatch:
         assert exit_codes and exit_codes[0] != 0
         assert "slept" not in err.getvalue()
         assert "late" not in _lines(err)
+
+    @pytest.mark.usefixtures("err")
+    def test_a_parallel_run_inside_a_step_does_not_pass_after_ctrl_c(self) -> None:
+        interrupted = threading.Event()
+        raised: list[BaseException] = []
+
+        def late_tasks(batch: StepBatch) -> None:
+            with batch.step("outer"):
+                assert interrupted.wait(5)
+                with pytest.raises(KeyboardInterrupt) as stopped:
+                    ParallelCliTaskRunner([CliTask("late", _SLEEP_THEN_SAY_SLEPT)]).run()
+                raised.append(stopped.value)
+
+        with pytest.raises(KeyboardInterrupt), StepBatch(["outer"], collapse=True) as batch:
+            worker = threading.Thread(target=late_tasks, args=(batch,))
+            worker.start()
+            raise KeyboardInterrupt
+        interrupted.set()
+        worker.join(timeout=20)
+
+        assert len(raised) == 1
