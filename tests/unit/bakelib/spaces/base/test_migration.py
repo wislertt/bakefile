@@ -238,7 +238,7 @@ class TestSetupDevMigrations:
 
         assert exc_info.value.exit_code == 1
         err = _err(capsys)
-        assert "Migration fail failed: boom" in err
+        assert "✗ Migration fail failed\n  │ boom\n" in err
         assert "mise unuse old-tool" not in err
         assert not old_cfg.exists()
 
@@ -311,6 +311,7 @@ class TestUpdateMigrations:
             space.post_update()
 
         err = _err(capsys)
+        assert "● unuse-old-tool  Remove old-tool from mise.toml\n" in err
         assert err.index("Remove old-tool from mise.toml") < err.index("mise unuse old-tool")
         assert err.index("mise unuse old-tool") < err.index("would write oxfmt.config.ts")
         assert list(tmp_path.iterdir()) == []
@@ -337,7 +338,7 @@ class TestUpdateMigrations:
 
         assert exc_info.value.exit_code == 1
         err = _err(capsys)
-        assert "Migration fail failed: boom" in err
+        assert "✗ Migration fail failed\n  │ boom\n" in err
         assert "would write" not in err
 
     def test_post_update_is_hidden_from_help(self) -> None:

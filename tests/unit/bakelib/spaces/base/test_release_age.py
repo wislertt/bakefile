@@ -452,11 +452,14 @@ def test_lint_passes_on_the_written_line_and_fails_without_it(
     assert "s3cret" not in output
 
 
-def test_dry_run_writes_nothing(tool: Tool, runs: list[Run]) -> None:
+def test_dry_run_writes_nothing(
+    tool: Tool, runs: list[Run], capsys: pytest.CaptureFixture[str]
+) -> None:
     _ = runs
     file = write(tool.path, tool.before)
     setup_dev(tool.space, dry_run=True)
     assert file.read_text() == tool.before
+    assert strip_ansi(capsys.readouterr().out).startswith("● Would add ")
 
 
 def test_unset_adds_no_step(tool: Tool, mock_ctx: Context) -> None:

@@ -567,7 +567,7 @@ def test_an_unsupported_platform_runs_the_platform_phase_dry_inside_open_and_clo
     assert _started_rows(captured.err) == UNSUPPORTED_STARTS
     assert step_rows(captured.err) == UNSUPPORTED_ROWS
     # the warned open row unfolds, so its line shows
-    assert captured.out.count("Detected platform: linux") == 1
+    assert strip_ansi(captured.out).splitlines().count("● Detected platform: linux") == 1
     warning, tally = real_ctx.summary.entries
     assert (warning.severity, plain_text(warning)) == ("warning", UNSUPPORTED_WARNING)
     assert plain_text(tally).startswith("setup-dev  5 passed  ")

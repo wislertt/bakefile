@@ -181,7 +181,7 @@ def test_a_dry_run_of_get_names_no_store_in_memory_mode() -> None:
     result = _secret(Book(), "get", KEY, dry_run=True)
 
     assert result.exit_code == 0, result.output
-    assert flat(result.stderr) == f"Would fetch {KEY} and print it, and save nothing"
+    assert flat(result.stderr) == f"● Would fetch {KEY} and print it, and save nothing"
 
 
 @pytest.mark.usefixtures("memory")

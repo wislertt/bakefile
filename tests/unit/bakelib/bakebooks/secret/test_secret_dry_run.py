@@ -166,9 +166,9 @@ def test_only_the_mark_of_a_dry_run_row_has_colour(
 @pytest.mark.parametrize(
     ("key", "stored", "said"),
     [
-        (TYPED, True, f"Would print {TYPED} from the system keyring"),
-        (FETCHED, True, f"Would print {FETCHED} from the system keyring"),
-        (FETCHED, False, f"Would fetch {FETCHED}, save it in the system keyring and print it"),
+        (TYPED, True, f"● Would print {TYPED} from the system keyring"),
+        (FETCHED, True, f"● Would print {FETCHED} from the system keyring"),
+        (FETCHED, False, f"● Would fetch {FETCHED}, save it in the system keyring and print it"),
     ],
     ids=["typed", "cached", "not-cached"],
 )

@@ -598,7 +598,7 @@ class SecretUtils(Bakebook):
                 self._value_or_error(key)
             else:
                 # stdout is for the value alone
-                echo_line(would, stderr=True)
+                console.info(would, stderr=True, soft_wrap=True, **console.VERBATIM)
             return
         command = self._fnox_command(key)
         spinner = partial(waiting, key, command, start_row=False, result_row=False)

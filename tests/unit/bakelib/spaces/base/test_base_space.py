@@ -466,7 +466,7 @@ class TestNoTestsByExclusion:
 
         mock_lint.assert_called_once_with(all_tiers=True)
         err = strip_ansi(capsys.readouterr().err)
-        assert "Skipping tests" in err
+        assert "- Testing  skipped  `test` is excluded" in err.splitlines()
         assert "not available" not in err
 
     def test_command_name_in_exclude_list_fails_at_load(self) -> None:

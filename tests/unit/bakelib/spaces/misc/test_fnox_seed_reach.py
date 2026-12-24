@@ -326,5 +326,5 @@ def test_a_dry_run_get_names_the_variable_an_exported_seed_comes_from(
     result = runner.invoke(Book()._app, ["secret", "get", SEED], obj=context(dry_run=True).obj)
 
     assert (result.exit_code, result.stdout) == (0, ""), result.output
-    said = f"Would print {SEED} from the environment variable {variable}\n"
+    said = f"● Would print {SEED} from the environment variable {variable}\n"
     assert strip_ansi(result.stderr) == said
