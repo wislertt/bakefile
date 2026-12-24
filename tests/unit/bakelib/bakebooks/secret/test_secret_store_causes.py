@@ -261,6 +261,19 @@ def test_a_fetch_that_needs_an_unreadable_seed_gives_the_stores_cause(
     assert "not set" not in output
 
 
+def test_a_bare_refresh_gives_the_stores_cause_under_each_key_that_failed(
+    fnox: FakeFnox, tmp_path: Path
+) -> None:
+    class Book(SeededBook):
+        fnox_secrets = ("REMOTE_KEY", "OTHER_KEY")
+
+    fnox.entries[f"bakebook__{SEED}"] = "fake-garbage"
+
+    output = _failure(_run(Book(fnox_age_key_file=tmp_path / "age.txt"), "refresh"))
+
+    assert output.count("The store also failed:") == 2
+
+
 def _get_remote_key_from_an_unreadable_store(fnox: FakeFnox, tmp_path: Path) -> str:
     fnox.fails["get"] = LOST_KEY[0]
     book = SeededBook(fnox_age_key_file=tmp_path / "age.txt")
@@ -310,7 +323,7 @@ def test_an_entry_fnox_cannot_decrypt_names_the_delete_command(
     assert output.count("`bake secret del KEY`") == 1
 
 
-def test_a_bare_refresh_gives_a_shared_cause_once(
+def test_a_bare_refresh_gives_a_shared_cause_under_each_key(
     store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cause = store.make_unreadable()
@@ -322,7 +335,7 @@ def test_a_bare_refresh_gives_a_shared_cause_once(
 
     output = _failure(_run(store.book, "refresh"))
 
-    assert output.count(cause) == 1
+    assert output.count(cause) == 3
     assert "TYPED not refreshed The store cannot be read." in output
     for key in ("API_KEY", "DB_KEY"):
         assert f"{key} failed Could not save '{key}'." in output

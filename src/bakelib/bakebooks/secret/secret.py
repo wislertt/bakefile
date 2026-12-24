@@ -95,8 +95,6 @@ class _RefreshReport:
     counts: Counter[_RefreshOutcome] = field(default_factory=Counter)
     failures: dict[str, SecretError] = field(default_factory=dict)
     told_advice: set[str] = field(default_factory=set)
-    # each reason and store cause, and the key it was first printed under
-    told_under: dict[str, str] = field(default_factory=dict)
 
     def is_failure(self, error: SecretError) -> bool:
         return self._as_declined(error) is None
@@ -143,8 +141,8 @@ class _RefreshReport:
         row = result_line(key, name_width=self.name_width, status=status, state=state)
         echo_warning(
             [row],
-            [*(self._name_told_causes(key, line, error) for line in details), *hints],
-            annotation="\n".join([self._name_told_causes(key, error.reason, error), *hints]),
+            [*details, *hints],
+            annotation="\n".join([f"{key}: {state}", *details, *hints]),
         )
 
     def _reason(self, key: str, error: SecretError) -> str:
@@ -155,17 +153,7 @@ class _RefreshReport:
             f"Secret '{key}' not refreshed: ",
         ):
             reason = reason.removeprefix(said_by_the_row)
-        first = self.told_under.setdefault(reason, key)
-        if first != key:
-            return f"same cause as {first}"
-        return self._name_told_causes(key, reason, error)
-
-    def _name_told_causes(self, key: str, text: str, error: SecretError) -> str:
-        for cause in error.store_causes:
-            first = self.told_under.setdefault(cause, key)
-            if first != key:
-                text = text.replace(cause, f"(same cause as {first})")
-        return text
+        return reason
 
     def _untold(self, lines: Iterable[str]) -> list[str]:
         new = [line for line in dict.fromkeys(lines) if line not in self.told_advice]
@@ -595,7 +583,6 @@ class SecretUtils(Bakebook):
     def _echo_deletions(
         self, deletions: Mapping[str, _Deletion], reasons: Mapping[str, str], *, stderr: bool
     ) -> None:
-        last_failed = {reason: key for key in deletions if (reason := reasons.get(key))}
         seed_keys = self._seed_keys()
         lost_seeds = [
             key
@@ -607,8 +594,7 @@ class SecretUtils(Bakebook):
         name_width = max(map(len, deletions))
         for key, deletion in deletions.items():
             if deletion == "not deleted":
-                details = [reason for reason, last in last_failed.items() if last == key]
-                echo_failure(key, deletion, details, name_width=name_width)
+                echo_failure(key, deletion, [reasons[key]], name_width=name_width)
             elif key in lost_seeds:
                 note = self._deletion_note(key, deletion)
                 row = result_line(key, status="warned", note=note, name_width=name_width)

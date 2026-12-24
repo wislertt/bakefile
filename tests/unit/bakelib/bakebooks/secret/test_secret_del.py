@@ -189,7 +189,7 @@ def _refuse_deletes(monkeypatch: pytest.MonkeyPatch, why: Callable[[str], str | 
     monkeypatch.setattr(keyring.get_keyring(), "delete_password", refuse)
 
 
-def test_a_failed_del_all_says_what_became_of_each_key_and_names_a_shared_cause_once(
+def test_a_failed_del_all_says_what_became_of_each_key_and_why_it_failed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     bakebook = _fill(_SeedBook(), SEED, OTHER_SEED, FETCHED)
@@ -202,6 +202,7 @@ def test_a_failed_del_all_says_what_became_of_each_key_and_names_a_shared_cause_
     assert result.stdout == ""
     assert strip_ansi(result.stderr).splitlines() == [
         f"{MARKS.fail} {FETCHED}   not deleted",
+        f"  {MARKS.gutter} KeyringCache: denied by the user",
         f"{MARKS.warn} {SEED}      deleted {FROM}",
         f"  {MARKS.gutter} Run `bake setup-fnox` to store it again.",
         f"{MARKS.fail} {OTHER_SEED}  not deleted",

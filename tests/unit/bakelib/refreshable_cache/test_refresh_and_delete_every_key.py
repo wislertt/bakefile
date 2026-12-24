@@ -147,7 +147,6 @@ def _declines() -> str:
     raise FetchDeclinedError("K")
 
 
-NOTHING_FETCHED = "nothing was fetched, so any stored value is kept."
 KEPT = "kept, nothing fetched"
 
 
@@ -162,7 +161,8 @@ def test_a_refresh_with_nothing_to_fetch_keeps_the_value_and_says_so(
 
     code, output = _run(book, "refresh", "K")
     assert code == 1
-    assert f"{MARKS.fail} K not refreshed {NOTHING_FETCHED}" in output
+    kept = ", so any stored value is kept" if stored else ""
+    assert f"{MARKS.fail} K not refreshed nothing was fetched{kept}. " in f"{output} "
 
     code, output = _run(book, "refresh")
     assert code == 0

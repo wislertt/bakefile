@@ -38,7 +38,6 @@ FNOX_TEXT = "fake-fnox-text-91bc"
 STORE = "the system keyring on this machine"
 KEPT_ROW = "kept, nothing fetched"
 NOT_STORED_ROW = "not refreshed, nothing stored"
-KEPT = "nothing was fetched, so any stored value is kept."
 SPINNER = [mark for mark in MARKS.spinner if mark not in "-|"]
 ERASE_LINE = "\x1b[2K"
 
@@ -119,11 +118,12 @@ def test_a_mixed_refresh_gives_each_advice_once_and_the_commands_last() -> None:
     assert (result.exit_code, result.stdout) == (1, "")
     for key in ("BAD_ONE", "BAD_TWO"):
         assert lines.count(f"{MARKS.fail} {key}  failed") == 1
-    details = [line for line in lines if line.startswith(f"  {MARKS.gutter} ")]
-    assert details
-    assert len(details) == len(set(details))
-    second = lines.index(f"{MARKS.fail} BAD_TWO  failed")
-    assert lines[second + 1] == f"  {MARKS.gutter} same cause as BAD_ONE"
+    first, second = (lines.index(f"{MARKS.fail} {key}  failed") for key in ("BAD_ONE", "BAD_TWO"))
+    assert lines[first + 1].startswith(f"  {MARKS.gutter} ")
+    assert lines[second + 1] == lines[first + 1]
+    advice = lines[first + 2 : lines.index(f"{MARKS.ok} API_KEY  refreshed  TIME") - 1]
+    assert advice
+    assert all(lines.count(line) == 1 for line in advice)
     assert lines[second + 2].startswith(MARKS.skip)
     assert lines[-6:] == [
         "",
@@ -154,7 +154,7 @@ def test_refresh_of_one_declined_key_fails() -> None:
     assert (result.exit_code, result.stdout) == (1, "")
     assert _lines(result.stderr) == [
         f"{MARKS.fail} TYPED  not refreshed",
-        f"  {MARKS.gutter} {KEPT}",
+        f"  {MARKS.gutter} nothing was fetched.",
         f"  {MARKS.gutter} Run `bake secret set TYPED` to store a value.",
     ]
 
@@ -236,8 +236,23 @@ def test_in_github_actions_an_annotation_replaces_the_row_of_a_kept_key(
     result = _refresh(_book(NullFetchFn("TYPED")))
 
     assert result.exit_code == 0
-    assert f"::warning::Secret 'TYPED' not refreshed: {KEPT}" in strip_ansi(result.stderr)
-    assert f"{MARKS.warn} TYPED" not in strip_ansi(result.stderr)
+    hint = "Run `bake secret set TYPED` to store a value."
+    assert f"::warning::TYPED: {NOT_STORED_ROW}\n{hint}\n" in strip_ansi(result.stderr)
+    assert f"{MARKS.skip} TYPED" not in strip_ansi(result.stderr)
+    assert "kept" not in result.stderr
+
+
+def test_in_github_actions_an_annotation_says_a_stored_value_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    book = _book(NullFetchFn("TYPED"))
+    book.vault().set("TYPED", VALUE)
+
+    # not `_refresh`: GitHub's mask command holds the value
+    result = invoke_in_bake(book, ["secret", "refresh"], obj=context().obj)
+
+    assert f"::warning::TYPED: {KEPT_ROW}\n" in strip_ansi(result.stderr)
 
 
 def test_colour_marks_how_each_key_went(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -444,15 +459,24 @@ def test_a_python_caller_catches_a_secret_error() -> None:
     assert all(raised.value.already_shown for raised in (every, one, declined))
 
 
-def test_a_failure_with_only_a_shared_reason_names_the_key_that_told_it() -> None:
-    sealed = _raises(SecretError("the vault is sealed"))
-    names = ("ONE", "TWO", "THREE")
-    result = _refresh(_book(*(CallableFetchFn(name, fetch=sealed) for name in names)))
+def test_different_errors_in_the_same_words_each_show_under_their_key() -> None:
+    result = _refresh(
+        _book(
+            CallableFetchFn("ONE", fetch=_raises(SecretError("the vault is sealed"))),
+            CallableFetchFn("TWO", fetch=_raises(FileNotFoundError("the vault is sealed"))),
+            CallableFetchFn("THREE", fetch=_raises(SecretError("the vault is sealed"))),
+            CallableFetchFn("FOUR", fetch=_raises(FileNotFoundError("another text"))),
+        )
+    )
 
     lines = _lines(result.stderr)
-    after = [lines[lines.index(f"{MARKS.fail} {name.ljust(5)}  failed") + 1] for name in names]
-    assert after == [
-        f"  {MARKS.gutter} the vault is sealed",
-        f"  {MARKS.gutter} same cause as ONE",
-        f"  {MARKS.gutter} same cause as ONE",
-    ]
+    reasons = {
+        name: lines[lines.index(f"{MARKS.fail} {name.ljust(5)}  failed") + 1].split(maxsplit=1)[1]
+        for name in ("ONE", "TWO", "THREE", "FOUR")
+    }
+    assert reasons == {
+        "ONE": "the vault is sealed",
+        "TWO": "FileNotFoundError",
+        "THREE": "the vault is sealed",
+        "FOUR": "FileNotFoundError",
+    }

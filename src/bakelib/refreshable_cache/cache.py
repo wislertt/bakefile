@@ -312,26 +312,29 @@ class RefreshableCache(ABC, Generic[CachedT]):
             value = None
             hint, hint_when_stored = e.hint, e.hint_when_stored
         if value is None or _is_empty(value):
-            status = self.status()
-            if status.stored and hint_when_stored:
-                hint = hint_when_stored
-            causes = status.unreadable_causes
-            if hint is None and not status.stored and not self.can_fetch():
-                hint = f"Run `bake secret set {self._key}` to store a value."
-            outcome = (
-                f"and the store cannot be read. {'; '.join(causes)}"
-                if causes
-                else "so any stored value is kept."
-            )
-            msg = f"Secret '{self._key}' not refreshed: nothing was fetched, {outcome}"
-            raise FetchDeclinedError(
-                self._key,
-                msg,
-                hint=None if causes else hint,
-                store_causes=causes,
-                stored=status.stored,
-            )
+            raise self._declined_refresh(hint, hint_when_stored)
         return value
+
+    def _declined_refresh(
+        self, hint: str | None, hint_when_stored: str | None
+    ) -> FetchDeclinedError:
+        status = self.status()
+        if status.stored and hint_when_stored:
+            hint = hint_when_stored
+        if hint is None and not status.stored and not self.can_fetch():
+            hint = f"Run `bake secret set {self._key}` to store a value."
+        causes = status.unreadable_causes
+        if causes:
+            outcome = f", and the store cannot be read. {'; '.join(causes)}"
+        else:
+            outcome = ", so any stored value is kept." if status.stored else "."
+        return FetchDeclinedError(
+            self._key,
+            f"Secret '{self._key}' not refreshed: nothing was fetched{outcome}",
+            hint=None if causes else hint,
+            store_causes=causes,
+            stored=status.stored,
+        )
 
     def catch_refresh(self, func: Callable[P, T]) -> Callable[P, T]:
         # pre-3.15-lazy

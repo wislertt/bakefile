@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import (
     ChainedCache,
@@ -263,7 +264,7 @@ def test_set_del_and_refresh_without_a_keyring_show_one_error(args: list[str]) -
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert "KeyringCache: No recommended backend was available." in output
-    assert f"Secret 'K' {args[0]}" not in output
+    assert f"{MARKS.ok} K" not in output
     assert "saved in" not in output
     assert "deleted from" not in output
     assert not re.search(r"\d deleted", output)
