@@ -15,6 +15,7 @@ from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
 from bake.ui.run import run
+from bake.ui.run.main import _sigint_deferred
 from bake.ui.run.step_batch import StepBatch
 from bake.ui.run.waiting import Call, call_together, waiting
 from bake.utils.settings import bake_settings
@@ -338,6 +339,26 @@ def test_a_second_ctrl_c_does_not_cut_the_kill_short(monkeypatch: pytest.MonkeyP
 
     assert len(codes) == 1
     assert codes[0] != 0
+
+
+@pytest.mark.usefixtures("default_sigint")
+def test_a_ctrl_c_inside_the_handler_of_another_does_not_hang() -> None:
+    inside: list[str] = []
+
+    def interrupt_again(_frame: object, event: str, _arg: object) -> None:
+        if event == "return" and not inside:
+            inside.append(event)
+            signal.raise_signal(signal.SIGINT)
+
+    with _sigint_deferred() as interrupted:
+        sys.setprofile(interrupt_again)
+        try:
+            signal.raise_signal(signal.SIGINT)
+        finally:
+            sys.setprofile(None)
+
+    assert inside
+    assert interrupted.is_set()
 
 
 def test_an_ended_call_keeps_its_live_row_until_the_group_ends(terminal: io.StringIO) -> None:

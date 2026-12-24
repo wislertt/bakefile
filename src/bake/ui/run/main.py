@@ -925,14 +925,23 @@ def _run_collapsed(
 _INTERRUPTED_CODES = frozenset({-signal.SIGINT, 128 + signal.SIGINT, 0xC000013A})
 
 
+@dataclass(slots=True)
+class _Interrupt:
+    # no `threading.Event`: a second Ctrl-C inside `Event.set` waits for the lock its thread holds
+    seen: bool = False
+
+    def is_set(self) -> bool:
+        return self.seen
+
+
 @contextlib.contextmanager
-def _sigint_deferred() -> Generator[threading.Event]:
+def _sigint_deferred() -> Generator[_Interrupt]:
     # the command gets the same Ctrl-C and ends first; bake stops after it, whatever its exit code
-    interrupted = threading.Event()
+    interrupted = _Interrupt()
 
     def _on_sigint(signum: int, frame: types.FrameType | None) -> None:
         _ = signum, frame
-        interrupted.set()
+        interrupted.seen = True
 
     if threading.current_thread() is not threading.main_thread():
         yield interrupted
