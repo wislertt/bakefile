@@ -39,7 +39,12 @@ def _print(row: Text) -> None:
 
 @contextmanager
 def waiting(
-    name: str, command: str | None = None, *, name_width: int = 0, animated: bool = True
+    name: str,
+    command: str | None = None,
+    *,
+    name_width: int = 0,
+    animated: bool = True,
+    result_row: bool = True,
 ) -> Generator[Wait]:
     display = BatchDisplay([Entry(name, command)], name_width=name_width)
     display.apply(EntryStarted(0, 0.0))
@@ -60,7 +65,7 @@ def waiting(
     finally:
         live.stop()
         wait.seconds = time.monotonic() - t0
-        if wait.shows_row:
+        if result_row and wait.shows_row:
             row = result_line(
                 name,
                 wait.exit_code,

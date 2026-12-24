@@ -323,7 +323,7 @@ def test_a_bare_refresh_gives_a_shared_cause_once(
     output = _failure(_run(store.book, "refresh"))
 
     assert output.count(cause) == 1
-    assert "TYPED kept, nothing fetched The store cannot be read." in output
+    assert "TYPED not refreshed The store cannot be read." in output
     for key in ("API_KEY", "DB_KEY"):
         assert f"{key} failed Could not save '{key}'." in output
 

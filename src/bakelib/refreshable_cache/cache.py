@@ -4,6 +4,7 @@ import logging
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Coroutine, Iterable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, ParamSpec, TypeVar
 
@@ -136,6 +137,7 @@ class RefreshableCache(ABC, Generic[CachedT]):
 
         self._adapter = TypeAdapter(CacheEntry[return_type])
         self.on_value: Callable[[CachedT], None] | None = None
+        self._while_fetching: Callable[[], AbstractContextManager[object]] = nullcontext
 
     def _report_value(self, value: CachedT) -> None:
         if self.on_value is not None and not _is_empty(value):
@@ -227,7 +229,8 @@ class RefreshableCache(ABC, Generic[CachedT]):
 
     def _call_fetch_fn(self) -> CachedT:
         try:
-            value = self._fetch_fn()
+            with self._while_fetching():
+                value = self._fetch_fn()
         except (SystemExit, Exit) as e:
             # sys.exit(0) would pass for success, and an exit message may hold a value
             stop = type(e).__name__
@@ -322,7 +325,11 @@ class RefreshableCache(ABC, Generic[CachedT]):
             )
             msg = f"Secret '{self._key}' not refreshed: nothing was fetched, {outcome}"
             raise FetchDeclinedError(
-                self._key, msg, hint=None if causes else hint, store_causes=causes
+                self._key,
+                msg,
+                hint=None if causes else hint,
+                store_causes=causes,
+                stored=status.stored,
             )
         return value
 

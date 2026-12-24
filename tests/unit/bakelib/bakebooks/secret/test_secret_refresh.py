@@ -1,9 +1,16 @@
 import io
+import os
 import re
+import select
+import subprocess
+import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
+import keyring
 import pytest
+from keyring.errors import KeyringError
 from pydantic import PrivateAttr
 from typer.testing import Result
 
@@ -17,6 +24,7 @@ from bakelib.refreshable_cache import (
     CallableFetchFn,
     FetchFn,
     FnoxFetchFn,
+    KeyringCache,
     NullFetchFn,
     SecretError,
     UserInputFetchFn,
@@ -29,6 +37,7 @@ VALUE = "fake-value-7f3a"
 FNOX_TEXT = "fake-fnox-text-91bc"
 STORE = "the system keyring on this machine"
 KEPT_ROW = "kept, nothing fetched"
+NOT_STORED_ROW = "not refreshed, nothing stored"
 KEPT = "nothing was fetched, so any stored value is kept."
 SPINNER = [mark for mark in MARKS.spinner if mark not in "-|"]
 ERASE_LINE = "\x1b[2K"
@@ -95,10 +104,10 @@ def test_a_bare_refresh_prints_a_row_per_key_and_a_total() -> None:
         f"{MARKS.ok} DB_KEY   refreshed  TIME",
         f"{MARKS.start} API_KEY  $ fnox get API_KEY",
         f"{MARKS.ok} API_KEY  refreshed  TIME",
-        f"{MARKS.warn} TYPED    {KEPT_ROW}",
+        f"{MARKS.skip} TYPED    {NOT_STORED_ROW}",
         f"  {MARKS.gutter} Run `bake secret set TYPED` to store a value.",
         "",
-        f"{MARKS.ok} refresh  2 refreshed, 1 kept  TIME",
+        f"{MARKS.ok} refresh  2 refreshed, 1 not refreshed  TIME",
     ]
 
 
@@ -115,10 +124,10 @@ def test_a_mixed_refresh_gives_each_advice_once_and_the_commands_last() -> None:
     assert len(details) == len(set(details))
     second = lines.index(f"{MARKS.fail} BAD_TWO  failed")
     assert lines[second + 1] == f"  {MARKS.gutter} same cause as BAD_ONE"
-    assert lines[second + 2].startswith(MARKS.warn)
+    assert lines[second + 2].startswith(MARKS.skip)
     assert lines[-6:] == [
         "",
-        f"{MARKS.fail} refresh  1 refreshed, 1 kept, 2 failed  TIME",
+        f"{MARKS.fail} refresh  1 refreshed, 1 not refreshed, 2 failed  TIME",
         "",
         "To see why, run:",
         "fnox --if-missing error get BAD_ONE >/dev/null",
@@ -162,8 +171,8 @@ def test_a_dry_run_of_only_typed_keys_says_nothing_would_happen() -> None:
     result = _refresh(_book(NullFetchFn("TYPED")), dry_run=True)
 
     assert result.exit_code == 0
-    assert _lines(result.stdout) == ["", f"{MARKS.skip} refresh  1 kept"]
-    assert _lines(result.stderr)[0] == f"{MARKS.warn} TYPED  {KEPT_ROW}"
+    assert _lines(result.stdout) == ["", f"{MARKS.skip} refresh  1 not refreshed"]
+    assert _lines(result.stderr)[0] == f"{MARKS.skip} TYPED  {NOT_STORED_ROW}"
 
 
 def test_a_dry_run_that_fails_puts_every_row_on_stderr() -> None:
@@ -180,7 +189,6 @@ def test_a_dry_run_that_fails_puts_every_row_on_stderr() -> None:
     assert checks == ["OFFLINE"]
     assert _lines(result.stderr) == [
         f"{MARKS.start} API_KEY  would refresh in {STORE}",
-        f"{MARKS.start} OFFLINE",
         f"{MARKS.fail} OFFLINE  failed",
         f"  {MARKS.gutter} the source is offline",
         "",
@@ -189,6 +197,35 @@ def test_a_dry_run_that_fails_puts_every_row_on_stderr() -> None:
     dry = _refresh(book, "OFFLINE", dry_run=True)
     real = _refresh(book, "OFFLINE")
     assert (dry.exit_code, dry.stdout, dry.stderr) == (real.exit_code, real.stdout, real.stderr)
+
+
+def test_only_a_value_that_is_there_counts_as_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    book = _book(*map(NullFetchFn, ("EMPTY", "LOCKED", "STORED")))
+    for key in ("LOCKED", "STORED"):
+        KeyringCache(key, NullFetchFn[str | None](key), namespace="bakebook", cached_type=str).set(
+            VALUE
+        )
+    read = keyring.get_password
+
+    def get_password(service: str, name: str) -> str | None:
+        if name == "LOCKED":
+            raise KeyringError("the keyring is locked")
+        return read(service, name)
+
+    monkeypatch.setattr(keyring, "get_password", get_password)
+
+    result = _refresh(book)
+
+    assert result.exit_code == 0
+    assert _lines(result.stderr) == [
+        f"{MARKS.skip} EMPTY   {NOT_STORED_ROW}",
+        f"  {MARKS.gutter} Run `bake secret set EMPTY` to store a value.",
+        f"{MARKS.warn} LOCKED  not refreshed",
+        f"  {MARKS.gutter} The store cannot be read. KeyringCache: the keyring is locked",
+        f"{MARKS.warn} STORED  {KEPT_ROW}",
+        "",
+        f"{MARKS.skip} refresh  1 kept, 2 not refreshed  TIME",
+    ]
 
 
 def test_in_github_actions_an_annotation_replaces_the_row_of_a_kept_key(
@@ -207,7 +244,9 @@ def test_colour_marks_how_each_key_went(monkeypatch: pytest.MonkeyPatch) -> None
     shown, terminal = record_terminal(coloured=True)
     monkeypatch.setattr(console, "err", terminal)
 
-    _refresh(_book(FnoxFetchFn("API_KEY"), NullFetchFn("TYPED"), FnoxFetchFn("BAD")))
+    book = _book(FnoxFetchFn("API_KEY"), NullFetchFn("TYPED"), FnoxFetchFn("BAD"))
+    book.vault().set("TYPED", VALUE)
+    _refresh(book)
 
     output = shown.getvalue()
     assert f"\x1b[32m{MARKS.ok}\x1b[0m \x1b[1mAPI_KEY\x1b[0m  \x1b[2mrefreshed\x1b[0m" in output
@@ -252,6 +291,120 @@ def test_no_spinner_is_live_while_a_fetch_function_may_ask(
     assert ERASE_LINE not in shown.getvalue()
     assert _lines(shown.getvalue())[0] == f"{MARKS.ok} ASKED   refreshed"
     assert VALUE not in shown.getvalue()
+
+
+ASKING_KEYRING_APP = """
+import getpass
+import time
+
+import keyring
+import typer
+from keyring.backend import KeyringBackend
+
+from bake.cli.common.context import context
+from bake.cli.common.debug_command import DebugCommandGroup
+from bakelib.bakebooks.secret import SecretUtils
+from bakelib.refreshable_cache import FnoxFetchFn, fnox
+
+
+class AskingKeyring(KeyringBackend):
+    priority = 1
+
+    def get_password(self, service, username):
+        getpass.getpass("Keyring password: ")
+
+    def set_password(self, service, username, password):
+        getpass.getpass("Keyring password: ")
+
+
+class Book(SecretUtils):
+    def get_secret_fetch_fns(self):
+        return (FnoxFetchFn("API_KEY"),)
+
+
+def fetch(key):
+    time.sleep(0.3)
+    return "fake-value-7f3a"
+
+
+fnox.fetch_from_fnox = fetch
+FnoxFetchFn.check_fetch = lambda _: None
+keyring.set_keyring(AskingKeyring())
+app = typer.Typer(cls=DebugCommandGroup)
+app.add_typer(Book()._app)
+app(["secret", "refresh", "API_KEY"], obj=context().obj)
+"""
+
+
+def _read_terminal(fd: int, *, until: bytes = b"", seconds: float = 30) -> bytes:
+    shown = b""
+    deadline = time.monotonic() + seconds
+    while not (until and until in shown):
+        if not select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
+            break
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        shown += chunk
+    return shown
+
+
+@pytest.mark.skipif(os.name != "posix", reason="PTY only on Unix")
+def test_the_spinner_never_draws_over_a_keyrings_question(tmp_path: Path) -> None:
+    import pty
+
+    question = b"Keyring password: "
+    script = tmp_path / "asking_keyring_app.py"
+    script.write_text(ASKING_KEYRING_APP, encoding="utf-8")
+    env = {"HOME": str(tmp_path), "PATH": os.defpath, "TERM": "xterm", "PYTHONUTF8": "1"}
+    ours, theirs = pty.openpty()
+    with subprocess.Popen(
+        [sys.executable, str(script)],
+        stdin=theirs,
+        stdout=theirs,
+        stderr=theirs,
+        cwd=tmp_path,
+        env=env,
+        start_new_session=True,
+    ) as bake:
+        os.close(theirs)
+        shown: list[str] = []
+        try:
+            for _ in ("check the store", "save the value"):
+                before_answer = _read_terminal(ours, until=question)
+                # several spinner frames long
+                before_answer += _read_terminal(ours, seconds=0.5)
+                assert before_answer.endswith(question)
+                shown.append(before_answer.decode())
+                os.write(ours, b"fake-password\n")
+            shown.append(_read_terminal(ours).decode())
+        finally:
+            bake.kill()
+            os.close(ours)
+
+    before_fetch, during_fetch, after_fetch = shown
+    assert not any(mark in before_fetch + after_fetch for mark in SPINNER)
+    assert any(
+        f"{mark} API_KEY  $ fnox get API_KEY" in strip_ansi(during_fetch) for mark in SPINNER
+    )
+    assert during_fetch.rpartition(ERASE_LINE)[2] == question.decode()
+    assert _lines(after_fetch)[-1] == f"{MARKS.ok} API_KEY  refreshed  TIME"
+
+
+def test_ctrl_c_at_a_keyrings_question_leaves_an_interrupted_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(keyring, "get_password", _raises(KeyboardInterrupt()))
+
+    result = _refresh(_book(FnoxFetchFn("API_KEY"), FnoxFetchFn("DB_KEY")))
+
+    assert result.exit_code == 130
+    assert _lines(result.stderr)[0] == f"{MARKS.fail} API_KEY  interrupted  TIME"
+    assert "DB_KEY" not in result.stderr
+    assert "$ fnox get" not in result.stderr
 
 
 def _raises(error: BaseException) -> Callable[..., str]:

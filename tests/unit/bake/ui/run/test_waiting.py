@@ -134,6 +134,19 @@ def test_a_caller_may_print_the_row_itself_after_the_wait(terminal: io.StringIO)
     assert wait.seconds > 0
 
 
+@pytest.mark.parametrize("live", [True, False])
+def test_without_a_result_row_even_an_exception_prints_none(
+    monkeypatch: pytest.MonkeyPatch, live: bool
+) -> None:
+    shown = _console(monkeypatch, live=live)
+
+    with pytest.raises(ValueError), waiting("DB_PASSWORD", COMMAND, result_row=False):
+        raise ValueError
+
+    start = "" if live else f"{MARKS.start} DB_PASSWORD  $ {COMMAND}"
+    assert _left_on_screen(shown.getvalue()) == start
+
+
 def test_a_quiet_command_inside_starts_no_second_spinner(terminal: io.StringIO) -> None:
     with waiting("DB_PASSWORD", COMMAND):
         run(

@@ -2,6 +2,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import takewhile
@@ -59,11 +60,12 @@ _DELETION_COUNTS: dict[_Deletion, str] = {
     "not stored": "{} not stored",
 }
 
-_RefreshOutcome = Literal["refreshed", "would refresh", "kept", "failed"]
+_RefreshOutcome = Literal["refreshed", "would refresh", "kept", "not refreshed", "failed"]
 _REFRESH_COUNTS: dict[_RefreshOutcome, str] = {
     "refreshed": "{} refreshed",
     "would refresh": "would refresh {}",
     "kept": "{} kept",
+    "not refreshed": "{} not refreshed",
     "failed": "{} failed",
 }
 
@@ -97,7 +99,10 @@ class _RefreshReport:
     told_under: dict[str, str] = field(default_factory=dict)
 
     def is_failure(self, error: SecretError) -> bool:
-        return not (self.is_bare and isinstance(error, FetchDeclinedError))
+        return self._as_declined(error) is None
+
+    def _as_declined(self, error: SecretError) -> FetchDeclinedError | None:
+        return error if self.is_bare and isinstance(error, FetchDeclinedError) else None
 
     def echo_refreshed(self, key: str, seconds: float | None) -> None:
         self.counts["refreshed"] += 1
@@ -110,8 +115,8 @@ class _RefreshReport:
         echo_line(row, stderr=self.stderr)
 
     def echo_error(self, key: str, error: SecretError) -> None:
-        if not self.is_failure(error):
-            self._echo_kept(key, error)
+        if declined := self._as_declined(error):
+            self._echo_declined(key, declined)
             return
         self.counts["failed"] += 1
         self.failures[key] = error
@@ -123,14 +128,19 @@ class _RefreshReport:
             name_width=self.name_width,
         )
 
-    def _echo_kept(self, key: str, error: SecretError) -> None:
-        self.counts["kept"] += 1
+    def _echo_declined(self, key: str, error: FetchDeclinedError) -> None:
+        self.counts["kept" if error.stored else "not refreshed"] += 1
         hints = self._untold((error.hint or "").splitlines())
         causes = "; ".join(error.store_causes)
         details = [f"The store cannot be read. {causes}"] if causes else []
-        row = result_line(
-            key, name_width=self.name_width, status="warned", state="kept, nothing fetched"
-        )
+        status: RowStatus = "warned"
+        if error.stored:
+            state = "kept, nothing fetched"
+        elif causes:
+            state = "not refreshed"
+        else:
+            status, state = "skipped", "not refreshed, nothing stored"
+        row = result_line(key, name_width=self.name_width, status=status, state=state)
         echo_warning(
             [row],
             [*(self._name_told_causes(key, line, error) for line in details), *hints],
@@ -667,9 +677,6 @@ class SecretUtils(Bakebook):
             if error is None:
                 report.echo_would_refresh(key, self._store_on_this_machine(key))
                 continue
-            if report.stderr:
-                # prints the start row of the real run, and checks nothing again
-                self._wait_for_refresh(key, partial(errors.get, key), report.name_width)
             report.echo_error(key, error)
 
     def _refresh_error(self, key: str, refresh: Callable[[str], object]) -> SecretError | None:
@@ -696,9 +703,18 @@ class SecretUtils(Bakebook):
         # any other fetch function may ask for input, which a spinner would draw over
         runs_fnox = type(fetch_fn) in (FnoxFetchFn, DeclaredFnoxFetchFn)
         command = f"fnox get {key}" if runs_fnox else None
-        with waiting(key, command, name_width=name_width, animated=runs_fnox) as wait:
-            # for a wait that is interrupted, which always prints its row
-            wait.state = "interrupted"
+        cache = self.vault().get_cache(key)
+        # only around the fetch, since a keyring may ask for its password before and after it
+        cache._while_fetching = partial(
+            waiting, key, command, name_width=name_width, animated=runs_fnox, result_row=False
+        )
+        started = time.monotonic()
+        try:
             error = attempt()
-            wait.shows_row = False
-        return error, wait.seconds
+        except BaseException:
+            seconds = time.monotonic() - started
+            echo_failure(key, "interrupted", seconds=seconds, name_width=name_width)
+            raise
+        finally:
+            cache._while_fetching = nullcontext
+        return error, time.monotonic() - started

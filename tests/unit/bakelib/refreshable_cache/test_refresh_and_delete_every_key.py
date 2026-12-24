@@ -71,7 +71,7 @@ def test_del_tries_every_key_and_names_each_that_failed(monkeypatch: pytest.Monk
     for key in ("A", "C"):
         assert f"{MARKS.fail} {key} not deleted" in output
     assert f"{MARKS.ok} B deleted from the system keyring on this machine" in output
-    assert f"{MARKS.fail} del failed 2 not deleted, 1 deleted (namespace: bakebook)" in output
+    assert f"{MARKS.fail} del 2 not deleted, 1 deleted (namespace: bakebook)" in output
     assert keyring.get_password("bakebook", "B") is None
 
 
@@ -148,6 +148,7 @@ def _declines() -> str:
 
 
 NOTHING_FETCHED = "nothing was fetched, so any stored value is kept."
+KEPT = "kept, nothing fetched"
 
 
 @pytest.mark.parametrize("fetch", [lambda: None, lambda: "", _declines])
@@ -165,8 +166,10 @@ def test_a_refresh_with_nothing_to_fetch_keeps_the_value_and_says_so(
 
     code, output = _run(book, "refresh")
     assert code == 0
-    assert f"{MARKS.warn} K {NOTHING_FETCHED}" in output
-    assert f"{MARKS.ok} refresh 2 refreshed, 1 kept" in output
+    row = f"{MARKS.warn} K {KEPT}" if stored else f"{MARKS.skip} K not refreshed, nothing stored"
+    assert row in output
+    counted = "1 kept" if stored else "1 not refreshed"
+    assert f"{MARKS.ok} refresh 2 refreshed, {counted}" in output
     assert book.vault().get("Z") == "new-z"
     assert book.vault().has_value("K") is (stored is not None)
     if stored is not None:
@@ -187,7 +190,7 @@ def test_a_refresh_of_only_typed_keys_claims_no_success(
     book.vault().set("K", "old")
     code, output = _run(book, "refresh")
     assert code == 0
-    assert f"{MARKS.warn} K {NOTHING_FETCHED}" in output
+    assert f"{MARKS.warn} K {KEPT}" in output
     assert f"{MARKS.skip} refresh 1 kept" in output
     assert "refreshed" not in output
     assert MARKS.ok not in output
@@ -218,11 +221,11 @@ def test_refresh_names_each_failure_by_type_and_goes_on() -> None:
 
     code, output = _run_with_debug_log(book, "refresh")
     assert code == 1
-    assert f"{MARKS.fail} refresh failed 1 refreshed, 1 kept, 3 failed" in output
+    assert f"{MARKS.fail} refresh 1 refreshed, 1 kept, 3 failed" in output
     assert "A failed RuntimeError" in output
     assert "B failed source [/x] is offline" in output
     assert "C failed ConnectionError" in output
-    assert f"{MARKS.warn} D {NOTHING_FETCHED}" in output
+    assert f"{MARKS.warn} D {KEPT}" in output
     assert f"{MARKS.ok} refresh" not in output
     assert [book.get_secret(key) for key in "ABCDZ"] == ["old", "old", "old", "old", "new"]
     assert "ChainedCache: setting entry for namespace='bakebook', key='Z'" in output

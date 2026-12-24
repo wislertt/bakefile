@@ -2,7 +2,6 @@ import subprocess
 from dataclasses import dataclass
 
 import pytest
-from typer.testing import CliRunner
 
 from bake import command
 from bake._typer_compat import ClickException
@@ -18,8 +17,7 @@ from bakelib.refreshable_cache import (
     UserInputFetchFn,
 )
 from bakelib.refreshable_cache.registry import KeysFailedError
-
-runner = CliRunner()
+from tests.utils.bake_group import invoke_in_bake
 
 
 class _Book(SecretUtils):
@@ -49,7 +47,7 @@ def _not_found(cause: str) -> str:
 
 
 def _error_shown(args: list[str]) -> str:
-    result = runner.invoke(_Book()._app, args, obj=context().obj)
+    result = invoke_in_bake(_Book(), args, obj=context().obj)
     output = strip_ansi(result.output)
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
@@ -167,7 +165,7 @@ def test_a_bare_declined_fetch_shows_one_error() -> None:
         def get_secret_fetch_fns(self) -> tuple[FetchFn[str], ...]:
             return (Declining("BARE_KEY"),)
 
-    result = runner.invoke(Book()._app, ["secret", "get", "BARE_KEY"], obj=context().obj)
+    result = invoke_in_bake(Book(), ["secret", "get", "BARE_KEY"], obj=context().obj)
     output = strip_ansi(result.output)
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
