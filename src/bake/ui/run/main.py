@@ -1539,6 +1539,12 @@ def _sigint_guard() -> Generator[InterruptOnce]:
                 yield once
             finally:
                 once.hold()
+    except KeyboardInterrupt:
+        # the first signal is already on its way out
+        raise
+    except BaseException:
+        once.raise_recorded()
+        raise
     finally:
         if sigterm is not None:
             sigterm.once = outer
