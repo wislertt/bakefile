@@ -1,5 +1,6 @@
 import io
 import re
+import time
 
 import pytest
 import typer
@@ -125,13 +126,19 @@ def test_an_exit_with_code_0_is_no_failure(log: io.StringIO) -> None:
     assert f"{MARKS.ok} DB_PASSWORD  " in strip_ansi(log.getvalue())
 
 
-def test_a_caller_may_print_the_row_itself_after_the_wait(terminal: io.StringIO) -> None:
+def test_a_caller_may_print_the_row_itself_after_the_wait(
+    monkeypatch: pytest.MonkeyPatch, terminal: io.StringIO
+) -> None:
+    clock = [10.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+
     with waiting("DB_PASSWORD", COMMAND) as wait:
         wait.shows_row = False
+        clock[0] += 2.5
 
     assert _spun(terminal.getvalue())
     assert _left_on_screen(terminal.getvalue()) == ""
-    assert wait.seconds > 0
+    assert wait.seconds == 2.5
 
 
 @pytest.mark.parametrize("live", [True, False])
