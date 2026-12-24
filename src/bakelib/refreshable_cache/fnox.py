@@ -62,6 +62,10 @@ LOST_KEY_ADVICE = (
     ". If the age key was moved or replaced, restore the old age key, or delete {} and run "
     "`bake setup-fnox`"
 )
+SEE_WHY_INTRO = (
+    "To see why, run the command below in a terminal. "
+    "bake leaves out fnox's message, since it can hold a secret."
+)
 FNOX_PROFILE_FILE_NAME = re.compile(r"\.?fnox\.(?!local\.toml$).+\.toml")
 # fnox's bitwarden-sm provider reads FNOX_BWS_ACCESS_TOKEN, then BWS_ACCESS_TOKEN
 FNOX_ENV_FALLBACKS: dict[str, tuple[str, ...]] = {"FNOX_BWS_ACCESS_TOKEN": ("BWS_ACCESS_TOKEN",)}
@@ -349,11 +353,7 @@ def _how_to_see_why(command: str, sources: Mapping[str, SeedSource]) -> str:
         for name, source in sources.items()
         if source != "exported"
     )
-    return (
-        "To see why, run the command below in a terminal. "
-        "bake leaves out fnox's message, since it can hold a secret.\n"
-        f"{assignments}{command} >/dev/null"
-    )
+    return f"{SEE_WHY_INTRO}\n{assignments}{command} >/dev/null"
 
 
 def _command_that_reads(name: str) -> str:

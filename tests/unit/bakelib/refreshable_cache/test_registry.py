@@ -7,15 +7,19 @@ from tenacity import stop_after_attempt, wait_fixed
 
 from bakelib.refreshable_cache import (
     CacheKwargs,
+    CallableFetchFn,
     ChainedCache,
     ChainedCacheKwargs,
     FetchFn,
     FnoxCache,
     KeyringCache,
     MemoryCache,
+    NullFetchFn,
     RefreshableCache,
     RefreshableCacheRegistry,
+    SecretError,
 )
+from bakelib.refreshable_cache.registry import KeysFailedError
 
 
 def key_fetch(key: str) -> str:
@@ -388,6 +392,23 @@ class TestRegistryMutation:
         assert calls == 4
         assert registry.has_value("a") is True
         assert registry.has_value("b") is True
+
+    @pytest.mark.parametrize("name", ["refresh_all", "check_refresh_all"])
+    def test_refresh_all_warns_of_a_declined_key_and_raises_the_failures(
+        self, name: str, capsys: pytest.CaptureFixture[str]
+    ):
+        class Offline(CallableFetchFn[str]):
+            def check_fetch(self) -> None:
+                raise SecretError("offline")
+
+        registry = make_registry("reg-refresh-each")
+        registry.insert_cache("typed", fetch_fn=NullFetchFn("typed"))
+        assert getattr(registry, name)() == []
+        assert "'typed' not refreshed" in capsys.readouterr().err
+
+        registry.insert_cache("bad", fetch_fn=Offline("bad", fetch=lambda: "fake"))
+        with pytest.raises(KeysFailedError, match="Could not refresh 1 of 2 secrets"):
+            getattr(registry, name)()
 
     def test_unregister_removes_handle_and_value(self):
         registry = make_registry("reg-unregister")

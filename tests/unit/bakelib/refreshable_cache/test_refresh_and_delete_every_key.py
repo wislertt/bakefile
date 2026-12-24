@@ -11,6 +11,7 @@ from bake._typer_compat import Abort, Exit
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
+from bake.utils.settings import bake_settings
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import (
     CallableFetchFn,
@@ -26,6 +27,11 @@ from bakelib.refreshable_cache import (
 )
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def not_in_github_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", False)
 
 
 class _TypedBook(SecretUtils):
@@ -141,7 +147,7 @@ def _declines() -> str:
     raise FetchDeclinedError("K")
 
 
-NOTHING_FETCHED = "Secret 'K' not refreshed: nothing was fetched, so any stored value is kept."
+NOTHING_FETCHED = "nothing was fetched, so any stored value is kept."
 
 
 @pytest.mark.parametrize("fetch", [lambda: None, lambda: "", _declines])
@@ -155,13 +161,12 @@ def test_a_refresh_with_nothing_to_fetch_keeps_the_value_and_says_so(
 
     code, output = _run(book, "refresh", "K")
     assert code == 1
-    assert NOTHING_FETCHED in output
+    assert f"{MARKS.fail} K not refreshed {NOTHING_FETCHED}" in output
 
     code, output = _run(book, "refresh")
     assert code == 0
-    assert NOTHING_FETCHED in output
-    assert "Refreshed: A, Z." in output
-    assert "All tracked" not in output
+    assert f"{MARKS.warn} K {NOTHING_FETCHED}" in output
+    assert f"{MARKS.ok} refresh 2 refreshed, 1 kept" in output
     assert book.vault().get("Z") == "new-z"
     assert book.vault().has_value("K") is (stored is not None)
     if stored is not None:
@@ -182,8 +187,10 @@ def test_a_refresh_of_only_typed_keys_claims_no_success(
     book.vault().set("K", "old")
     code, output = _run(book, "refresh")
     assert code == 0
-    assert NOTHING_FETCHED in output
-    assert "efreshed." not in output
+    assert f"{MARKS.warn} K {NOTHING_FETCHED}" in output
+    assert f"{MARKS.skip} refresh 1 kept" in output
+    assert "refreshed" not in output
+    assert MARKS.ok not in output
     assert _run(book, "refresh", "K")[0] == 1
     assert book.get_secret("K") == "old"
 
@@ -211,10 +218,12 @@ def test_refresh_names_each_failure_by_type_and_goes_on() -> None:
 
     code, output = _run_with_debug_log(book, "refresh")
     assert code == 1
-    assert "Could not refresh 3 of 5 secrets." in output
-    assert "A: RuntimeError B: source [/x] is offline C: ConnectionError" in output
-    assert "'D' not refreshed" in output
-    assert "refreshed." not in output
+    assert f"{MARKS.fail} refresh failed 1 refreshed, 1 kept, 3 failed" in output
+    assert "A failed RuntimeError" in output
+    assert "B failed source [/x] is offline" in output
+    assert "C failed ConnectionError" in output
+    assert f"{MARKS.warn} D {NOTHING_FETCHED}" in output
+    assert f"{MARKS.ok} refresh" not in output
     assert [book.get_secret(key) for key in "ABCDZ"] == ["old", "old", "old", "old", "new"]
     assert "ChainedCache: setting entry for namespace='bakebook', key='Z'" in output
     assert FAKE_VALUE not in output
@@ -226,7 +235,7 @@ def test_refresh_of_one_key_shows_only_the_type_of_a_foreign_error(error: Except
     book = _book(K=_raises(error))
     code, output = _run_with_debug_log(book, "refresh", "K")
     assert code == 1
-    assert f"Could not refresh 'K': {type(error).__name__}" in output
+    assert f"{MARKS.fail} K failed {type(error).__name__}" in output
     assert "ChainedCache: initializing with 2 backends for key='K'" in output
     assert book.get_secret("K") == "old"
     assert FAKE_VALUE not in output
@@ -246,7 +255,7 @@ def test_refresh_reports_a_failed_save_and_goes_on(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(keyring.get_keyring(), "set_password", locked)
     code, output = _run(book, "refresh")
     assert code == 1
-    assert "A: Could not save 'A'. KeyringCache: locked" in output
+    assert "A failed Could not save 'A'. KeyringCache: locked" in output
     assert keyring.get_password("bakebook", "A") == stored
     assert book.vault().get("Z") == "new"
     assert FAKE_VALUE not in output
@@ -266,7 +275,9 @@ def test_ctrl_c_stops_a_refresh(stop: BaseException, code: int, args: list[str])
     )
     assert result.exit_code == code
     assert fetched == []
-    assert "Could not refresh" not in strip_ansi(result.output)
+    output = strip_ansi(result.output)
+    assert f"{MARKS.fail} K  interrupted" in output
+    assert "refresh" not in output
 
 
 @pytest.mark.parametrize(
@@ -281,7 +292,7 @@ def test_a_fetch_that_exits_is_a_failure_of_its_key(stop: BaseException) -> None
 
     code, output = _run(book, "refresh")
     assert code == 1
-    assert f"K: {failure}" in output
+    assert f"K failed {failure}" in output
     assert book.get_secret("Z") == "new"
     assert FAKE_VALUE not in output
 
