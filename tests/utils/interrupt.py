@@ -48,6 +48,12 @@ def _has_ended(pid: int) -> bool:
 
 
 def sigterm_bake_while_it_runs(body: str, tmp_path: Path) -> tuple[int, list[bool]]:
+    return signal_bake_while_it_runs(signal.SIGTERM, body, tmp_path)
+
+
+def signal_bake_while_it_runs(
+    signum: signal.Signals, body: str, tmp_path: Path
+) -> tuple[int, list[bool]]:
     # `body` runs COMMAND, which writes its own pid and its helper's, then waits
     pids = tmp_path / "pids"
     command = f"sleep 30 & echo $$ $! > {pids}.new; mv {pids}.new {pids}; wait"
@@ -66,7 +72,7 @@ def sigterm_bake_while_it_runs(body: str, tmp_path: Path) -> tuple[int, list[boo
     )
     try:
         assert wait_until(pids.exists)
-        proc.send_signal(signal.SIGTERM)
+        proc.send_signal(signum)
         code = proc.wait(timeout=20)
     finally:
         proc.kill()

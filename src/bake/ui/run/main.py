@@ -855,10 +855,17 @@ def _register_with_step(proc: subprocess.Popen) -> None:
 def _killed_on_interrupt(proc: subprocess.Popen) -> Generator[None]:
     try:
         yield
-    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+    except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+        _end_interrupted(proc, exc)
+        raise
+
+
+def _end_interrupted(proc: subprocess.Popen, exc: BaseException) -> None:
+    is_ctrl_c = isinstance(exc, KeyboardInterrupt) and not isinstance(exc, SigtermInterrupt)
+    # a second Ctrl-C must not cut the command's cleanup short
+    with _sigint_deferred() if is_ctrl_c else contextlib.nullcontext():
         _kill_process_tree(proc)
         proc.wait()
-        raise
 
 
 def _ignore_line(_line: str) -> None:
@@ -909,7 +916,7 @@ def _run_collapsed(
                 reader = threading.Thread(target=_read, args=(pipe, chunk), daemon=True)
                 reader.start()
                 readers.append(reader)
-            with _sigint_guard(proc):
+            with _sigint_guard():
                 _wait_proc(proc, timeout)
                 for reader in readers:
                     _join(reader)
@@ -1347,7 +1354,7 @@ def _run_with_split(
 
     try:
         _register_with_step(setup.proc)
-        with _sigint_guard(setup.proc), _sigwinch_forwarder(setup.master_fds, setup.proc):
+        with _sigint_guard(), _sigwinch_forwarder(setup.master_fds, setup.proc):
             _wait_no_reap(setup.proc, timeout)
 
             # macOS discards unread PTY master data once the child is reaped,
@@ -1364,8 +1371,7 @@ def _run_with_split(
 
             setup.proc.wait()
     except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
-        _kill_process_tree(setup.proc)
-        setup.proc.wait()
+        _end_interrupted(setup.proc, exc)
         _release_slave_fds()
         setup.splitter.finalize(setup.threads)
         if isinstance(exc, subprocess.TimeoutExpired):
@@ -1496,23 +1502,14 @@ def _pipe_sigwinch_forwarder(proc: subprocess.Popen):
 
 
 @contextlib.contextmanager
-def _sigint_guard(proc: subprocess.Popen):
-    """Install SIGINT handler to kill the process tree on Ctrl+C.
-
-    Needed because ``proc.wait()``/``proc.communicate()`` don't reliably
-    raise ``KeyboardInterrupt`` when ``capture_output=False``.
-    """
-
-    def _on_sigint(signum: int, frame: types.FrameType | None) -> None:
-        _ = signum, frame
-        _kill_process_tree(proc)
-        raise KeyboardInterrupt
-
+def _sigint_guard() -> Generator[None]:
+    """Raise ``KeyboardInterrupt`` on Ctrl+C, whatever handler was there before."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
 
-    old_handler = signal.signal(signal.SIGINT, _on_sigint)
+    # it only raises: from Python 3.15 a wait inside the handler blocks on the lock of `Popen.wait`
+    old_handler = signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         yield
     finally:
@@ -1561,7 +1558,7 @@ def _run_without_split(
     with _killed_on_interrupt(proc):
         _register_with_step(proc)
         with (
-            _sigint_guard(proc),
+            _sigint_guard(),
             contextlib.nullcontext() if capture_output else _pipe_sigwinch_forwarder(proc),
         ):
             stdout_bytes, stderr_bytes = proc.communicate(input_bytes, timeout=timeout)
