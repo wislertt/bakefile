@@ -1237,8 +1237,44 @@ def test_a_rejected_seed_in_memory_mode_exits_1_without_a_question(
 
     assert result.exit_code == 1
     assert f"{SEED} rejected" in _text(result)
+    assert f"{SEED} was passed from the environment" in _text(result)
+    assert "saved" not in _text(result)
     assert terminal.asked == []
     assert _files(tmp_path) == before
+
+
+@pytest.mark.usefixtures("memory")
+@pytest.mark.parametrize("args", [["get", "API_KEY"], ["refresh", "API_KEY"], ["get", SEED]])
+def test_a_missing_seed_in_memory_mode_says_to_export_it(tmp_path: Path, args: list[str]) -> None:
+    MemoryCache._storage.clear()
+
+    with context(chdir=tmp_path) as ctx:
+        result = invoke_in_bake(Book(), ["secret", *args], obj=ctx.obj)
+
+    assert result.exit_code == 1
+    assert f"Export {SEED}" in _text(result)
+    assert "setup-fnox" not in _text(result)
+    assert "To save it" not in _text(result)
+
+
+@pytest.mark.usefixtures("memory")
+def test_resolve_secret_in_memory_mode_says_to_export_a_missing_seed(tmp_path: Path) -> None:
+    MemoryCache._storage.clear()
+
+    with context(chdir=tmp_path), pytest.raises(SecretError) as raised:
+        Book().resolve_secret("API_KEY")
+
+    assert f"{SEED} is not set. Export {SEED}, and run the same command again." in (
+        raised.value.message
+    )
+    assert "setup-fnox" not in raised.value.message
+
+
+def test_the_help_of_setup_fnox_names_what_memory_mode_does() -> None:
+    result = CliRunner().invoke(Book()._app, ["setup-fnox", "--help"])
+
+    assert "BAKE_SECRET_CACHE_MODE=memory" in _text(result)
+    assert "only tests the exported seed secrets" in _text(result)
 
 
 @pytest.mark.usefixtures("memory")
