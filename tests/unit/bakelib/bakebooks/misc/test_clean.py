@@ -374,6 +374,160 @@ class TestRemoveGitCleanCandidates:
         assert not test_file.exists()
 
 
+class TestSkippedPathsInsideAnIgnoredFolder:
+    @pytest.fixture
+    def project(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        project = tmp_path / "project"
+        project.mkdir()
+        monkeypatch.chdir(project)
+        return project
+
+    def _write(self, project: Path, *names: str) -> None:
+        for name in names:
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text("content")
+
+    def _files(self, project: Path) -> set[str]:
+        return {p.relative_to(project).as_posix() for p in project.rglob("*") if p.is_file()}
+
+    @pytest.mark.parametrize(
+        ("folder", "pattern", "kept"),
+        [
+            ("certs", "certs/dev.pem", "certs/dev.pem"),
+            ("secrets", ".env", "secrets/.env"),
+            ("secrets", ".env", "secrets/deep/er/.env"),
+            ("data", "seed/", "data/seed/rows.csv"),
+            ("services", "/services/svc-a", "services/svc-a/app.py"),
+        ],
+    )
+    def test_skipped_path_survives_and_the_rest_goes(
+        self, project: Path, folder: str, pattern: str, kept: str
+    ) -> None:
+        self._write(project, kept, f"{folder}/junk", f"{folder}/other/deep/junk")
+
+        remove_git_clean_candidates(f"Would remove {folder}/", {pattern}, dry_run=False)
+
+        assert self._files(project) == {kept}
+        assert not (project / folder / "other").exists()
+
+    @pytest.mark.parametrize("name", [".venv", "node_modules", "target"])
+    def test_rebuildable_folder_goes_whole_at_any_depth(
+        self,
+        project: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+        name: str,
+    ) -> None:
+        self._write(project, f"{name}/lib/.env", f"apps/{name}/lib/.env", "apps/.env")
+        read: list[str] = []
+        iterdir = Path.iterdir
+        monkeypatch.setattr(Path, "iterdir", lambda p: read.append(p.name) or iterdir(p))
+
+        remove_git_clean_candidates(
+            f"Would remove {name}/\nWould remove apps/", {".env"}, dry_run=False
+        )
+
+        assert self._files(project) == {"apps/.env"}
+        assert "lib" not in capsys.readouterr().out
+        assert name not in read
+
+    def test_skipped_rebuildable_folder_stays(self, project: Path) -> None:
+        self._write(project, "apps/target/a", "apps/junk")
+
+        remove_git_clean_candidates("Would remove apps/", {"/apps/target"}, dry_run=False)
+
+        assert self._files(project) == {"apps/target/a"}
+
+    def test_folder_holding_nothing_skipped_goes_as_one_line(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        self._write(project, "build/a", "build/deep/b")
+
+        remove_git_clean_candidates("Would remove build/", {".env"}, dry_run=False)
+
+        assert not (project / "build").exists()
+        assert strip_ansi(capsys.readouterr().out) == "- Removing build\n"
+
+    def test_dry_run_prints_what_the_run_does(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        self._write(project, "secrets/.env", "secrets/junk", "secrets/deep/junk")
+
+        remove_git_clean_candidates("Would remove secrets/", {".env"}, dry_run=True)
+        planned = strip_ansi(capsys.readouterr().out).replace("\\", "/")
+        assert self._files(project) == {"secrets/.env", "secrets/junk", "secrets/deep/junk"}
+
+        remove_git_clean_candidates("Would remove secrets/", {".env"}, dry_run=False)
+        done = strip_ansi(capsys.readouterr().out).replace("\\", "/")
+
+        assert planned == (
+            "~ Would skip secrets/.env\n- Would remove secrets/deep\n- Would remove secrets/junk\n"
+        )
+        assert done == planned.replace("Would skip", "Skipping").replace("Would remove", "Removing")
+
+    @pytest.mark.parametrize("target", ["../outside", "real"])
+    def test_symlinked_folder_is_unlinked_never_entered(
+        self, project: Path, capsys: pytest.CaptureFixture, target: str
+    ) -> None:
+        self._write(project, "../outside/.env", "../outside/keep", "data/.env")
+        (project / "data" / "real").mkdir()
+        self._write(project, "data/real/junk")
+        (project / "data" / "link").symlink_to(
+            project / target if target.startswith("..") else target, target_is_directory=True
+        )
+
+        remove_git_clean_candidates("Would remove data/", {".env"}, dry_run=False)
+
+        assert not (project / "data" / "link").is_symlink()
+        assert self._files(project) == {"data/.env"}
+        assert (project / "../outside/.env").exists()
+        assert (project / "../outside/keep").exists()
+        assert "link/" not in capsys.readouterr().out.replace("\\", "/")
+
+    def test_junction_that_is_no_symlink_is_never_entered(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        self._write(project, "../outside/.env", "../outside/keep", "data/.env")
+        (project / "data" / "link").symlink_to(project / "../outside", target_is_directory=True)
+        # a Windows junction reports is_symlink() False
+        monkeypatch.setattr(Path, "is_symlink", lambda _: False)
+
+        remove_git_clean_candidates("Would remove data/", {".env"}, dry_run=True)
+
+        assert "link/" not in capsys.readouterr().out.replace("\\", "/")
+
+    @pytest.mark.parametrize("keep", [True, False])
+    def test_running_venv_of_any_name_is_never_split(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch, keep: bool
+    ) -> None:
+        self._write(project, "tools/env/lib/.env", "tools/env/bin/python", "tools/.env", "tools/a")
+        monkeypatch.setattr("sys.prefix", str(project / "tools" / "env"))
+        monkeypatch.setattr(clean, "RUNNING_FILES_ARE_LOCKED", False)
+        exits: list[int] = []
+        monkeypatch.setattr(clean.os, "_exit", exits.append)
+
+        remove_git_clean_candidates(
+            "Would remove tools/", {".env"}, dry_run=False, keep_running_venv=keep
+        )
+
+        venv_files = {"tools/env/lib/.env", "tools/env/bin/python"} if keep else set()
+        assert self._files(project) == {"tools/.env", *venv_files}
+        assert exits == ([] if keep else [0])
+
+    def test_git_repository_beside_a_skipped_file_stays_whole(self, project: Path) -> None:
+        self._write(project, "data/clone/.git/HEAD", "data/clone/.env", "data/clone/a", "data/.env")
+        self._write(project, "data/junk")
+
+        remove_git_clean_candidates("Would remove data/", {".env"}, dry_run=False)
+
+        assert self._files(project) == {
+            "data/clone/.git/HEAD",
+            "data/clone/.env",
+            "data/clone/a",
+            "data/.env",
+        }
+
+
 class TestListGitCleanCandidates:
     @pytest.fixture(autouse=True)
     def real_git_clean_lookup(self, monkeypatch: pytest.MonkeyPatch) -> None:

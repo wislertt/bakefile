@@ -4,7 +4,7 @@
 
 ## Sub-features
 
-- `clean` removes gitignored files and the `.venv` bake runs from, and keeps the default excludes, which in the root of a MetaBakebook include each SubBakebook's folder (covered by `tests/integration/fixtures/bakelib/test_meta_clean.py`).
+- `clean` removes gitignored files and the `.venv` bake runs from, and keeps the default excludes at any depth of an ignored folder; a `.venv`, `node_modules` or `target` folder goes whole. In the root of a MetaBakebook, the default excludes include each SubBakebook's folder (covered by `tests/integration/fixtures/bakelib/test_meta_clean.py`).
 - `clean-all` removes the default excludes as well.
 
 ## How to get to it (user POV)
