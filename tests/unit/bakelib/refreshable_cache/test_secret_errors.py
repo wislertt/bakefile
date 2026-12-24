@@ -88,6 +88,20 @@ def test_failed_keys_carry_each_distinct_debug_command_once() -> None:
     assert set(error.debug_commands) < set(str(error).splitlines())
 
 
+def test_each_failed_key_gives_its_own_reason_when_two_share_a_cause() -> None:
+    cause = "store: locked"
+    failures = {
+        key: SecretError(f"Could not delete '{key}'. {cause}", store_causes=[cause])
+        for key in ("A", "B")
+    }
+
+    assert str(KeysFailedError("Could not delete 2 of 2 secrets.", failures)).splitlines() == [
+        "Could not delete 2 of 2 secrets.",
+        f"A: Could not delete 'A'. {cause}",
+        f"B: Could not delete 'B'. {cause}",
+    ]
+
+
 def test_a_store_cause_keeps_the_debug_commands_of_the_failed_keys(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

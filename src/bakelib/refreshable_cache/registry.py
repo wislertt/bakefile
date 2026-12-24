@@ -25,19 +25,9 @@ def _drop_none(**kwargs: Any) -> dict[str, Any]:
     return {k: v for k, v in kwargs.items() if v is not None}
 
 
-def _name_causes_once(error: SecretError, named: set[str]) -> str:
-    text = error.format_message()
-    for cause in error.store_causes:
-        if cause in named:
-            text = text.replace(cause, "(same cause as another key)")
-        named.add(cause)
-    return text
-
-
 class KeysFailedError(SecretError):
     def __init__(self, summary: str, failures: dict[str, SecretError]) -> None:
-        named: set[str] = set()
-        lines = [f"{key}: {_name_causes_once(error, named)}" for key, error in failures.items()]
+        lines = [f"{key}: {error.format_message()}" for key, error in failures.items()]
         causes = [cause for error in failures.values() for cause in error.store_causes]
         super().__init__("\n".join([summary, *lines]), store_causes=causes)
         self.summary = summary
@@ -201,9 +191,8 @@ class RefreshableCacheRegistry(Generic[T]):
                 failures[key] = SecretError(type(e).__name__)
             else:
                 refreshed.append(key)
-        named = {cause for error in failures.values() for cause in error.store_causes}
         for error in declined:
-            console.warning(_name_causes_once(error, named), **console.VERBATIM)
+            console.warning(error.format_message(), **console.VERBATIM)
         self._raise_failures("refresh", failures)
         return refreshed
 
