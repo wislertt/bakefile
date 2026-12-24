@@ -129,6 +129,35 @@ def test_an_exported_seed_is_tested_then_stored_without_a_question(
     assert _in_file(fnox, tmp_path) == GOOD
 
 
+BLANK = " \t\n"
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["real", "dry-run"])
+@pytest.mark.parametrize("book", [Book, NothingToFetch], ids=["tested", "untested"])
+@pytest.mark.parametrize("stored", [None, GOOD], ids=["missing", "stored"])
+def test_a_blank_exported_seed_counts_as_not_set(
+    stored: str | None,
+    book: type[FnoxSpace],
+    dry_run: bool,
+    fnox: FakeFnox,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if stored:
+        _store(tmp_path, **{SEED: stored})
+    monkeypatch.setenv(SEED, BLANK)
+
+    result = _setup_fnox(tmp_path, book, dry_run=dry_run)
+
+    if dry_run:
+        action = f"test {SEED} from the store" if stored else f"prompt for {SEED}"
+        assert f"Would {action} (dry run)" in _text(result)
+    else:
+        assert result.exit_code == (0 if stored else 1), result.output
+        assert (f"Not set: {SEED}." in _text(result)) == (stored is None)
+    assert _in_file(fnox, tmp_path) == stored
+
+
 @pytest.mark.parametrize("stored", [None, OLD])
 def test_a_rejected_exported_seed_is_not_stored(
     stored: str | None,
@@ -179,7 +208,9 @@ def test_a_rejected_stored_seed_is_replaced_and_the_failed_read_works_again(
 
 
 @pytest.mark.parametrize(
-    ("answer", "fetches"), [("", 1), ("fake-mistyped", 2)], ids=["empty", "rejected"]
+    ("answer", "fetches"),
+    [("", 1), (" \t ", 1), ("fake-mistyped", 2)],
+    ids=["empty", "blank", "rejected"],
 )
 def test_a_rejected_stored_seed_stays_without_a_working_new_one(
     answer: str, fetches: int, fnox: FakeFnox, terminal: Terminal, tmp_path: Path
@@ -211,7 +242,9 @@ def test_a_missing_seed_is_asked_for_tested_and_stored(
     assert _in_file(fnox, tmp_path) == GOOD
 
 
-@pytest.mark.parametrize("answer", ["", "fake-mistyped"], ids=["empty", "rejected"])
+@pytest.mark.parametrize(
+    "answer", ["", " \t ", "fake-mistyped"], ids=["empty", "blank", "rejected"]
+)
 def test_a_missing_seed_stays_missing_without_a_working_new_one(
     answer: str, fnox: FakeFnox, terminal: Terminal, tmp_path: Path
 ) -> None:
@@ -222,7 +255,7 @@ def test_a_missing_seed_stays_missing_without_a_working_new_one(
     assert len(terminal.asked) == 1
     assert _in_file(fnox, tmp_path) is None
     again = "Run `bake setup-fnox` again to paste another one."
-    assert (again in _text(result)) == bool(answer)
+    assert (again in _text(result)) == bool(answer.strip())
 
 
 @pytest.mark.parametrize("stored", [None, OLD], ids=["missing", "rejected"])
@@ -340,7 +373,8 @@ def test_a_rejection_names_and_asks_for_each_stored_seed(
     result = _setup_fnox(tmp_path, TwoSeeds)
 
     assert result.exit_code == 0, result.output
-    assert f"rejected {SEED} or {OTHER}" in _text(result)
+    told = "fnox get API_KEY failed: fnox's provider rejected its credential"
+    assert f"{SEED} or {OTHER}: {told}" in _text(result)
     assert len(terminal.asked) == 2
     assert f"{SEED}: tested, stored" in _text(result)
     assert f"{OTHER}: tested, kept" in _text(result)
@@ -393,7 +427,7 @@ def test_with_one_seed_missing_an_exported_one_never_replaces_a_stored_one(
 @pytest.mark.parametrize(
     ("book", "reason"),
     [
-        (Book, f"fnox get API_KEY failed: {UNREACHABLE}"),
+        (Book, f"fnox get API_KEY failed: the provider's command failed ({UNREACHABLE})"),
         (NothingToFetch, "`fnox_secrets` is empty"),
     ],
     ids=["provider-down", "nothing-to-fetch"],
@@ -533,6 +567,19 @@ def test_each_readable_entry_is_stored_again_unchanged(fnox: FakeFnox, tmp_path:
     assert all(argv[-2:] == ["--env", "false"] for argv in fnox.calls if "set" in argv)
     assert fnox.saved(tmp_path / "fnox.local.toml") == older
     assert "DB_KEY: not stored again" in _text(result)
+
+
+def test_a_cause_that_several_entries_share_is_told_once(fnox: FakeFnox, tmp_path: Path) -> None:
+    class NoSeeds(Book):
+        fnox_seed_secrets: ClassVar[Mapping[str, str]] = {}
+
+    fnox.entries |= {f"bakebook__{key}": _entry("fake-kept") for key in ("API_KEY", "DB_KEY")}
+    fnox.fails["get"] = LOST_KEY[0]
+    result = _setup_fnox(tmp_path, NoSeeds)
+    assert result.exit_code == 0, result.output
+    assert "API_KEY, DB_KEY: not stored again: " in _text(result)
+    assert _text(result).count(LOST_KEY[0]) == 1
+    assert _written(fnox) == []
 
 
 def test_entries_are_stored_again_in_a_space_with_no_seeds(fnox: FakeFnox, tmp_path: Path) -> None:

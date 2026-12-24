@@ -47,6 +47,7 @@ Preconditions:
     ANSWER="$TYPED"$'\n'"$BAD_TOKEN" try 1 bake secret set TYPED_KEY
     try 2 bake secret set TYPED_KEY "$BAD_TOKEN"
     printf '' | try 1 bake secret set TYPED_KEY
+    printf '  \n' | try 1 bake secret set TYPED_KEY
     same refused-saves-nothing "$(bake secret get TYPED_KEY)" "$TYPED"
     printf '%s\n b \n\n' "$TYPED" | try 0 bake secret set TYPED_KEY
     same pipe "$(bake secret get TYPED_KEY; echo .)" "$(printf '%s\n b \n\n.' "$TYPED")"
@@ -74,12 +75,14 @@ Preconditions:
     ls "$HOME/.config" # empty: the dry run made no age key
     try 1 bake secret get API_KEY
     try 1 bake setup-fnox
+    FNOX_BWS_ACCESS_TOKEN="  " WANT="Not set: FNOX_BWS_ACCESS_TOKEN" try 1 bake setup-fnox
     ANSWER=$BAD_TOKEN try 1 bake setup-fnox
     try 0 bake secret list
     ANSWER=$TOKEN try 0 bake setup-fnox
     try 0 bake setup-fnox
     printf %s "$NEW_TOKEN" >"$RUN/secrets/stand-in/token" # the stored one is now rejected
     try 1 bake setup-fnox
+    ANSWER="  " try 1 bake setup-fnox
     ANSWER=$BAD_TOKEN try 1 bake setup-fnox
     same rejected-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$TOKEN"
     try 1 bake secret get DEFAULTED_KEY
@@ -89,7 +92,7 @@ Preconditions:
     try 0 bake setup-fnox
     FNOX_BWS_ACCESS_TOKEN=$TOKEN try 0 bake setup-fnox
     same untested-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"
-    try 1 bake secret get DEFAULTED_KEY
+    WANT="the provider's command failed" try 1 bake secret get DEFAULTED_KEY
     rm "$RUN/secrets/stand-in/offline"
     FNOX_BWS_ACCESS_TOKEN=$BAD_TOKEN try 1 bake setup-fnox
     same exported-bad-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"

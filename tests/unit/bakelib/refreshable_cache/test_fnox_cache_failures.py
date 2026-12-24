@@ -11,7 +11,12 @@ from typing import Any
 import pytest
 
 from bakelib.refreshable_cache import FnoxCache, SecretError
-from bakelib.refreshable_cache.fnox import ON_WINDOWS, _age_pubkey, fetch_from_fnox
+from bakelib.refreshable_cache.fnox import (
+    FNOX_DOES_NOT_RUN,
+    ON_WINDOWS,
+    _age_pubkey,
+    fetch_from_fnox,
+)
 from tests.utils.fake_fnox import (
     ERROR_FORMS,
     FAKE_RECIPIENT,
@@ -148,6 +153,20 @@ def test_a_store_failure_without_a_code_shows_none_of_fnoxs_text(fnox: FakeFnox,
     with pytest.raises(SecretError) as caught:
         act()
     assert caught.value.message.endswith(": fnox gave no error code")
+
+
+@pytest.mark.parametrize("printed", ["", "\n"], ids=["nothing", "blank-line"])
+@pytest.mark.parametrize("runs", [True, False], ids=["fnox-runs", "fnox-does-not-run"])
+def test_a_failure_with_no_output_says_whether_fnox_runs(
+    fnox: FakeFnox, store: Path, runs: bool, printed: str
+) -> None:
+    fnox.fails["get"], fnox.error_form = "x", printed
+    if not runs:
+        fnox.fails["--version"] = "x"
+    with pytest.raises(SecretError) as caught:
+        _cache().get()
+    cause = "fnox exited without printing an error" if runs else FNOX_DOES_NOT_RUN
+    assert caught.value.message == f"cannot read {store}: {cause}"
 
 
 @pytest.mark.parametrize("code", [*LOST_KEY, "fnox::config::read_failed"])

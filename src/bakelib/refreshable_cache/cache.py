@@ -19,6 +19,7 @@ from bakelib.refreshable_cache.utils import (
     RefreshNeededError,
     SecretError,
     UserInputFetchFn,
+    empty_value_error,
 )
 
 if TYPE_CHECKING:
@@ -148,7 +149,7 @@ class RefreshableCache(ABC, Generic[CachedT]):
 
     def _refuse_empty(self, value: CachedT) -> None:
         if _is_empty(value):
-            raise SecretError(f"Could not save '{self._key}': the value is empty.")
+            raise empty_value_error(self._key)
 
     def _serialize_entry(self, value: CachedT) -> bytes:
         self._refuse_empty(value)
@@ -301,13 +302,16 @@ class RefreshableCache(ABC, Generic[CachedT]):
 
     def _fetch_for_refresh(self) -> CachedT:
         hint = None
+        hint_when_stored = None
         try:
             value = self._call_fetch_fn()
         except FetchDeclinedError as e:
             value = None
-            hint = e.hint
+            hint, hint_when_stored = e.hint, e.hint_when_stored
         if value is None or _is_empty(value):
             status = self.status()
+            if status.stored and hint_when_stored:
+                hint = hint_when_stored
             causes = status.unreadable_causes
             if hint is None and not status.stored and not self.can_fetch():
                 hint = f"Run `bake secret set {self._key}` to store a value."

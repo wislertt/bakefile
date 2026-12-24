@@ -209,12 +209,15 @@ class SecretUtils(Bakebook):
         if not unnamed:
             return error
         reason = "; ".join(unnamed)
-        message = (
-            reason
-            if isinstance(error, FetchDeclinedError)
-            else f"{error.message}\nThe store also failed: {reason}"
+        store_causes = [*error.store_causes, *unnamed]
+        if isinstance(error, FetchDeclinedError):
+            return SecretError(reason, store_causes=store_causes)
+        told = f"{error.reason}\n{error.hint}" if error.hint else error.reason
+        return SecretError(
+            f"{told}\nThe store also failed: {reason}",
+            how_to_see_why=error.how_to_see_why,
+            store_causes=store_causes,
         )
-        return SecretError(message, store_causes=[*error.store_causes, *unnamed])
 
     def _require_tracked_key(self, key: str) -> None:
         if key not in self.vault():
@@ -265,14 +268,17 @@ class SecretUtils(Bakebook):
             error = _error_without_text("get", key, e)
         if not value:
             if error is None:
+                message, hint = f"Secret '{key}' not found.", None
+                if self.vault().get_cache(key).can_fetch():
+                    returned = "no value" if value is None else "an empty value"
+                    message = (
+                        f"Secret '{key}' not found: its fetch returned {returned}. "
+                        f"Give it a value in the remote, then run `bake secret get {key}` again."
+                    )
+                else:
+                    hint = f"Run `bake secret set {key}` to store a value."
                 seen = RefreshableCache._warned_causes
-                hint = f"Run `bake secret set {key}` to store a value."
-                nothing_to_fetch = not self.vault().get_cache(key).can_fetch()
-                error = SecretError(
-                    f"Secret '{key}' not found.",
-                    hint=hint if nothing_to_fetch else None,
-                    store_causes=seen,
-                )
+                error = SecretError(message, hint=hint, store_causes=seen)
             raise self._with_store_cause(error, (key, *self._keys_a_fetch_needs()))
         return value
 
@@ -291,7 +297,14 @@ class SecretUtils(Bakebook):
         if self.ctx.dry_run:
             self._echo_would("save", [key])
             return
-        self.vault().set(key, _read_value(key))
+        value = _read_value(key)
+        if not value.strip() and not cache_utils.can_prompt():
+            hint = (
+                f"Pipe the value in, as in `some-command | bake secret set {key}`, "
+                "or run this command in a terminal."
+            )
+            raise cache_utils.empty_value_error(key, hint=hint)
+        self.vault().set(key, value if value.strip() else "")
         console.success(self._saved_message(key), **console.VERBATIM)
 
     def _echo_would(self, verb: str, keys: Iterable[str], preposition: str = "in") -> None:

@@ -92,7 +92,7 @@ def test_a_fetch_without_a_value_stores_nothing_and_runs_again(fetched: str | No
     assert book.get_secret("K") == fetched
     code, output = _run(book, "get", "K")
     assert code == 1
-    assert "Secret 'K' not found." in output
+    assert "Secret 'K' not found: its fetch returned " in output
     assert len(fetches) == 2
     assert not book.vault().has_value("K")
     assert keyring.get_password("bakebook", "K") is None

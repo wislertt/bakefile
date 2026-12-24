@@ -252,6 +252,25 @@ def test_get_of_an_exported_seed_stores_nothing(
     assert Book().get_seed_secrets() == {}
 
 
+@pytest.mark.usefixtures("no_prompt")
+@pytest.mark.parametrize("variable", [SEED, FALLBACK])
+def test_a_blank_exported_seed_leaves_the_stored_one_in_use(
+    variable: str, fnox: FakeFnox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _store(SEED, "fake-seed")
+    monkeypatch.setenv(variable, " \t\n")
+
+    assert f"  {SEED} (typed): stored" in _bake("list").stdout.splitlines()
+    assert _bake("get", SEED).stdout.strip() == "fake-seed"
+    assert _bake("get", "API_KEY").stdout.strip() == "fake-api"
+    fetches = [
+        env[SEED]
+        for argv, env in zip(fnox.calls, fnox.envs, strict=True)
+        if argv[2:4] == ["get", "API_KEY"]
+    ]
+    assert fetches == ["fake-seed"]
+
+
 @pytest.mark.usefixtures("fnox", "no_prompt")
 @pytest.mark.parametrize("exported", [False, True])
 def test_refresh_of_a_stored_seed_keeps_it_and_exits_1(
