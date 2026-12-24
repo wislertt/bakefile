@@ -914,7 +914,7 @@ def test_the_kill_of_a_command_still_starting_may_outlast_the_wait_limit(
         window = row.window
         if cmd == ["bad"]:
             starting.wait(5)
-            raise error
+            raise error  # NOSONAR raising an exception class is valid
         starting.set()
         wait_until(lambda: window.interrupted, timeout=5)
         on_start(Mock())
