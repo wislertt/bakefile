@@ -349,16 +349,27 @@ class ParallelCliTaskRunner(CliTaskRunner):
                     raise typer.Exit(code)
 
         executor = ThreadPoolExecutor(max_workers=workers)
+        futures: list[Future[None]] = []
         try:
-            with _sigint_guard() as once, batch:
+            with _sigint_guard() as once:
                 try:
+                    with batch:
+                        try:
+                            once.release()
+                            tasks = enumerate(self.tasks)
+                            futures.extend(executor.submit(work, *item) for item in tasks)
+                            for future in futures:
+                                wait_interruptibly(future.result)
+                        except BaseException:
+                            # a signal must not cut short the kill as the batch ends
+                            once.hold()
+                            stop.set()
+                            executor.shutdown(wait=False, cancel_futures=True)
+                            raise
+                except Exception:
+                    # the worker of a command still starting kills it, and no signal cuts that short
                     once.release()
-                    futures = [executor.submit(work, *item) for item in enumerate(self.tasks)]
-                    for future in futures:
-                        wait_interruptibly(future.result)
-                except KeyboardInterrupt:
-                    stop.set()
-                    executor.shutdown(wait=False, cancel_futures=True)
+                    _wait_for_started(futures)
                     raise
         finally:
             self.completed = [item for _, item in sorted(done, key=lambda d: d[0])]
@@ -490,6 +501,12 @@ def _wait_for_all(futures: list[Future[None]], is_interrupted: Callable[[], bool
         wait_interruptibly(partial(wait_for, future))
     # the last entry may end because the outer step was interrupted
     check_interrupt()
+
+
+def _wait_for_started(futures: list[Future[None]]) -> None:
+    for future in futures:
+        if not future.cancelled():
+            wait_interruptibly(future.exception)
 
 
 def _skips_with_started_count(tasks: list[CliTask]) -> list[tuple[int, CliTask]]:

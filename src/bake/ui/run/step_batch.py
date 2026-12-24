@@ -137,7 +137,7 @@ class StepBatch:
         traceback: TracebackType | None,
     ) -> None:
         running: list[subprocess.Popen] = []
-        if exc_type is not None and issubclass(exc_type, KeyboardInterrupt):
+        if exc_type is not None:
             # silence the steps before the live area is erased
             with self._print_lock, self._lock:
                 self._interrupted = True
@@ -146,8 +146,10 @@ class StepBatch:
         if self._live is not None:
             self._live.stop()
         _kill_all(running)
+        for proc in running:
+            proc.wait()
         with self._print_lock:
-            if not self._interrupted:
+            if exc_type is None or not issubclass(exc_type, KeyboardInterrupt):
                 self._print_ended(skip_gaps=True)
 
     @contextmanager

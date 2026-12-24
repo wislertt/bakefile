@@ -12,6 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import ClassVar
+from unittest.mock import Mock
 
 import pytest
 import typer
@@ -28,7 +29,7 @@ from bake.ui.run.batch import (
 )
 from bake.ui.run.display import BatchDisplay, Entry, EntryStarted
 from bake.ui.run.step_batch import StepBatch
-from tests.utils.interrupt import SecondCtrlC, sigterm_bake_while_it_runs
+from tests.utils.interrupt import SecondCtrlC, sigterm_bake_while_it_runs, wait_until
 
 # Import the module (not the re-exported classes) so monkeypatch can patch its globals.
 rc = importlib.import_module("bake.ui.run.batch")
@@ -514,7 +515,7 @@ class TestParallelCtrlC:
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
         killed = threading.Event()
-        child = object()
+        child = Mock()
         kill_with(monkeypatch, lambda proc: proc is child and killed.set())
 
         def _run_lines(_cmd, *, on_line, on_start, **_):
@@ -537,7 +538,7 @@ class TestParallelCtrlC:
     def test_entry_that_starts_after_the_interrupt_is_killed_and_prints_nothing(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
-        first, late = object(), object()
+        first, late = Mock(), Mock()
         first_killed, late_killed, late_done = (
             threading.Event(),
             threading.Event(),
@@ -800,6 +801,62 @@ def test_a_second_ctrl_c_at_any_point_after_the_first_cannot_skip_the_kill(
     tasks = [CliTask(str(index), ["sleep", "20"]) for index in range(count)]
 
     interrupts.check(lambda: runner_cls(tasks, **options).run())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize(
+    ("live_is", "ctrl_c", "raises"),
+    [
+        ("running", False, FileNotFoundError),
+        ("starting", False, FileNotFoundError),
+        ("running", True, KeyboardInterrupt),
+    ],
+)
+def test_a_command_that_cannot_start_ends_the_others_before_the_run_raises(
+    live_is: str, ctrl_c: bool, raises: type[BaseException], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    procs: list[subprocess.Popen[bytes]] = []
+    started, registered = threading.Event(), threading.Event()
+    kill_all = step_batch_module._kill_all
+
+    def _kill_all(running: list[subprocess.Popen[bytes]]) -> None:
+        if ctrl_c:
+            signal.raise_signal(signal.SIGINT)
+        kill_all(running)
+
+    def _run_lines(cmd, *, on_start, **kwargs):
+        row = step_batch_module.current_step()
+        assert row is not None
+        window = row.window
+        assert window is not None
+
+        def on_started(proc: subprocess.Popen[bytes]) -> None:
+            procs.append(proc)
+            started.set()
+            if live_is == "starting":
+                wait_until(lambda: window.interrupted, timeout=5)
+            on_start(proc)
+            registered.set()
+
+        if cmd == ["no-such-cmd"]:
+            assert (started if live_is == "starting" else registered).wait(timeout=20)
+        return main_module.run_lines(cmd, on_start=on_started, **kwargs)
+
+    monkeypatch.setattr(step_batch_module, "_kill_all", _kill_all)
+    monkeypatch.setattr(rc, "run_lines", _run_lines)
+    tasks = [CliTask("bad", ["no-such-cmd"]), CliTask("live", ["sleep", "20"])]
+
+    try:
+        with pytest.raises(raises):
+            ParallelCliTaskRunner(tasks, max_workers=2).run()
+        returncodes = [proc.returncode for proc in procs]
+    finally:
+        for proc in procs:
+            proc.kill()
+            proc.wait()
+
+    assert returncodes == [-signal.SIGTERM]
 
 
 class TestDryRun:

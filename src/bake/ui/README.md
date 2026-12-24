@@ -129,7 +129,7 @@ The current step lives in a `contextvar` (`bake/ui/run/step.py`), so `run()` see
 - `batch.step(name, fold=False)` keeps that step's output: with `collapse=True` its whole record (every command's lines, untrimmed) follows its result line under the gutter on a pass too, as a failure's does. Elsewhere it changes nothing, since every step prints whole there.
 - Elsewhere (a log, GitHub Actions, `collapse=False`, inside another step): each step's output is held and printed whole when it ends, in the order of `names`, in the shape `step()` gives it there (`● name`, the lines, the result line; a `::group::` in GitHub Actions; folded into the outer step's window). A step printed as an open block (not a GitHub Actions group, not folded) runs its commands with `quiet_commands`, as `ctx.step` does, so a passing command prints no result line under either `collapse` setting.
 - Every `run()` in a batch step reads its output through pipes into the step's row. `interactive=True` raises, because the terminal is shared. Output printed straight to the console (`console.echo`, `script_block`, a warning) is not held and prints at once.
-- Ctrl-C (a `KeyboardInterrupt` leaving the `with` block) prints no more rows and kills the commands the steps are running.
+- Ctrl-C (a `KeyboardInterrupt` leaving the `with` block) prints no more rows and kills the commands the steps are running. Any other exception leaving the block kills them too, after which the rows of the steps that had ended print.
 
 ## A single shell command
 
@@ -193,6 +193,7 @@ While the `bake` or `bakefile` CLI runs, SIGTERM raises a `KeyboardInterrupt` su
 - With more running entries than terminal rows, the live lines end in `… N more running`; finished lines scroll away above.
 - Redrawing is decided by `console.err.is_interactive`, not by whether it is a terminal: GitHub Actions forces a terminal for colour but is never interactive, and neither is a pipe or a file that `FORCE_COLOR` makes rich read as a terminal (a bake started by `ctx.run` or foreach with its output captured). `TTY_INTERACTIVE=0` turns redrawing off, and `TTY_INTERACTIVE=1` turns it on where the stream is not a terminal.
 - Ctrl-C kills the running entries' process trees, clears the live lines, shows the cursor and exits 130 without waiting. SIGTERM does the same and exits 143.
+- A command of a parallel batch that cannot start (`FileNotFoundError`) ends the batch: the other commands are killed before the error is raised.
 
 What is printed, the same on a terminal and piped:
 
