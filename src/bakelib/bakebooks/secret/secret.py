@@ -339,7 +339,8 @@ class SecretUtils(Bakebook):
         self._require_tracked_key(key)
         self.vault().get_cache(key).check_usable("save")
         if self.ctx.dry_run:
-            self._echo_would("save", [key])
+            note = f"would save in {self._store_on_this_machine(key)}"
+            _echo_line(start_line(key, None, note=note))
             return
         value = _read_value(key)
         if not value.strip() and not cache_utils.can_prompt():
@@ -349,14 +350,17 @@ class SecretUtils(Bakebook):
             )
             raise cache_utils.empty_value_error(key, hint=hint)
         self.vault().set(key, value if value.strip() else "")
-        saved = f"saved in {self.vault().get_cache(key).store_name()} on this machine"
+        saved = f"saved in {self._store_on_this_machine(key)}"
         _echo_line(result_line(key, note=saved), stderr=True)
         _echo_details(self._saved_notes(key))
 
-    def _echo_would(self, verb: str, keys: Iterable[str], preposition: str = "in") -> None:
+    def _store_on_this_machine(self, key: str) -> str:
+        return f"{self.vault().get_cache(key).store_name()} on this machine"
+
+    def _echo_would(self, verb: str, keys: Iterable[str]) -> None:
         for key in keys:
             store = self.vault().get_cache(key).store_name()
-            _echo_line(f"Would {verb} {key} {preposition} {store}")
+            _echo_line(f"Would {verb} {key} in {store}")
 
     def _saved_notes(self, key: str) -> list[str]:
         if not self.vault().get_cache(key).status().typed:
@@ -394,15 +398,10 @@ class SecretUtils(Bakebook):
         cache = self.vault().get_cache(key)
         deletion = self._deletion(key, cache.status())
         cache.check_usable("delete")
-        if self.ctx.dry_run:
-            if deletion == "not stored":
-                _echo_line(f"Nothing to delete: {cache.store_name()} holds no {key}.")
-            else:
-                self._echo_would("delete", [key], "from")
-            return
-        # also when not stored, since an empty entry of an older bake reads as absent
-        cache.delete()
-        self._echo_deletions({key: deletion}, {}, stderr=True)
+        if not self.ctx.dry_run:
+            # also when not stored, since an empty entry of an older bake reads as absent
+            cache.delete()
+        self._echo_deletions({key: deletion}, {}, stderr=not self.ctx.dry_run)
 
     def _delete_all(self) -> None:
         vault = self.vault()
@@ -423,21 +422,23 @@ class SecretUtils(Bakebook):
                 key: error.format_message().removeprefix(f"Could not delete '{key}'. ")
                 for key, error in e.failures.items()
             }
-        if dry_run and not reasons:
-            _echo_line(f"Would delete every tracked secret (namespace: {vault.namespace}):")
-            self._echo_would("delete", vault.list_cache_keys(), "from")
-            return
         deletions: dict[str, _Deletion] = {
             key: "not deleted" if key in reasons else self._deletion(key, before[key])
             for key in keys
         }
-        self._echo_deletions(deletions, reasons, stderr=True)
-        total = result_line("del", 1, state="failed") if reasons else result_line("del")
+        # a dry run that fails ends as the real run does
+        stderr = bool(reasons) or not dry_run
+        self._echo_deletions(deletions, reasons, stderr=stderr)
+        if reasons:
+            total = result_line("del", 1, state="failed")
+        else:
+            total = start_line("del", None) if dry_run else result_line("del")
         counts = Counter(deletions.values())
         said = ", ".join(t.format(counts[d]) for d, t in _DELETION_COUNTS.items() if counts[d])
         total.append(f"  {said} (namespace: {vault.namespace})")
-        _echo_line(total, stderr=True)
-        _echo_details(["No remote was changed."])
+        _echo_line(total, stderr=stderr)
+        if stderr:
+            _echo_details(["No remote was changed."])
         if reasons:
             raise Exit(1)
 
@@ -490,10 +491,9 @@ class SecretUtils(Bakebook):
         return result_line(key, status=status, note=note, name_width=name_width)
 
     def _deletion_note(self, key: str, deletion: _Deletion) -> str:
-        store = self.vault().get_cache(key).store_name()
         if deletion == "not stored":
-            return f"not stored in {store}"
-        return f"{deletion} from {store} on this machine"
+            return f"not stored in {self.vault().get_cache(key).store_name()}"
+        return f"{deletion} from {self._store_on_this_machine(key)}"
 
     def _seed_keys(self) -> list[str]:
         return [fn.key for fn in self.get_secret_fetch_fns() if isinstance(fn, SeedSecretFetchFn)]

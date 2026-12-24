@@ -104,7 +104,7 @@ def test_a_store_that_cannot_be_used_fails_every_change(
     code, stdout, stderr = _run(broken, *args, dry_run=True)
 
     assert code == 1
-    assert "Would" not in stdout + stderr
+    assert "would" not in (stdout + stderr).lower()
 
 
 def _files(folder: Path) -> dict[Path, bytes | None]:
@@ -129,7 +129,7 @@ def test_dry_run_with_a_usable_store_writes_and_fetches_nothing(
     code, stdout, stderr = _run(FnoxBook(), *args, dry_run=True)
 
     assert code == 0, stderr
-    assert "Would" in stdout + stderr or "Nothing to delete" in stdout
+    assert "would" in (stdout + stderr).lower() or f"{KEY} not stored in" in flat(stdout)
     assert _files(tmp_path) == before
     assert not [call for call in fnox.calls if KEY in call or "set" in call or "remove" in call]
 
@@ -256,7 +256,7 @@ def test_dry_run_fails_with_the_fetch_functions_own_check_and_never_fetches(
 
     assert code == 1
     assert "fake-refusal" in stderr
-    assert "Would" not in stdout + stderr
+    assert "would" not in (stdout + stderr).lower()
 
 
 def test_a_plain_function_as_the_fetch_function_can_be_refreshed() -> None:

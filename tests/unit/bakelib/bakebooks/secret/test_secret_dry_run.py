@@ -2,15 +2,31 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from bake.cli.common.context import context
+from bake.ui import console
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
+from bake.utils.settings import bake_settings
 from bakelib.bakebooks.secret.secret import SecretUtils
-from bakelib.refreshable_cache import CallableFetchFn, FetchFn, NullFetchFn, UserInputFetchFn
+from bakelib.refreshable_cache import (
+    CallableFetchFn,
+    FetchFn,
+    NullFetchFn,
+    SecretError,
+    UserInputFetchFn,
+)
 from bakelib.refreshable_cache.fnox import SeedSecretFetchFn
+from tests.utils.cli import record_terminal
 
 TYPED = "DEMO_TYPED"
 FETCHED = "DEMO_FETCHED"
 SEED = "DEMO_SEED"
 ASKED = "DEMO_ASKED"
+STORE = "the system keyring on this machine"
+
+
+@pytest.fixture(autouse=True)
+def not_in_github_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", False)
 
 
 def _refuse(*_: object) -> str:
@@ -33,13 +49,14 @@ def _dry_run(bakebook: SecretUtils, *args: str) -> Result:
 @pytest.mark.parametrize(
     ("args", "said"),
     [
-        (("set", TYPED), [f"Would save {TYPED} in the system keyring"]),
-        (("del", TYPED), [f"Would delete {TYPED} from the system keyring"]),
+        (("set", TYPED), [f"{MARKS.start} {TYPED}  would save in {STORE}"]),
+        (("del", TYPED), [f"{MARKS.start} {TYPED}  would delete from {STORE}"]),
         (
             ("del", "--all"),
             [
-                "Would delete every tracked secret (namespace: bakebook):",
-                *(f"Would delete {key} from the system keyring" for key in (TYPED, FETCHED)),
+                f"{MARKS.start} {FETCHED}  would delete from {STORE}",
+                f"{MARKS.start} {TYPED}    would delete from {STORE}",
+                f"{MARKS.start} del  would delete 2 (namespace: bakebook)",
             ],
         ),
         (("refresh", FETCHED), [f"Would refresh {FETCHED} in the system keyring"]),
@@ -58,7 +75,8 @@ def test_dry_run_says_what_would_happen_and_changes_nothing(
     result = _dry_run(bakebook, *args)
 
     assert result.exit_code == 0, result.output
-    assert strip_ansi(result.output).splitlines() == said
+    assert strip_ansi(result.stdout).splitlines() == said
+    assert result.stderr == ""
     for key in (TYPED, FETCHED):
         assert bakebook.vault().get(key) == "fake-old"
 
@@ -67,8 +85,77 @@ def test_dry_run_del_of_a_key_that_is_not_stored_says_so() -> None:
     result = _dry_run(_Book(), "del", TYPED)
 
     assert result.exit_code == 0, result.output
-    said = f"Nothing to delete: the system keyring holds no {TYPED}.\n"
-    assert strip_ansi(result.stdout) == said
+    assert strip_ansi(result.stdout) == f"{MARKS.skip} {TYPED}  not stored in the system keyring\n"
+
+
+def test_dry_run_del_all_counts_the_keys_that_are_not_stored() -> None:
+    bakebook = _Book()
+    bakebook.vault().set(TYPED, "fake-old")
+
+    result = _dry_run(bakebook, "del", "--all")
+
+    assert result.exit_code == 0, result.output
+    assert strip_ansi(result.stdout).splitlines() == [
+        f"{MARKS.skip} {FETCHED}  not stored in the system keyring",
+        f"{MARKS.start} {TYPED}    would delete from {STORE}",
+        f"{MARKS.start} del  would delete 1, 1 not stored (namespace: bakebook)",
+    ]
+
+
+def test_dry_run_del_all_without_tracked_keys_says_so() -> None:
+    result = _dry_run(SecretUtils(), "del", "--all")
+
+    assert (result.exit_code, result.stdout) == (0, "No tracked secrets.\n")
+
+
+def test_dry_run_del_all_that_fails_for_one_key_says_so_on_stderr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bakebook = _Book()
+    for key in (TYPED, FETCHED):
+        bakebook.vault().set(key, "fake-old")
+
+    def refuse(_: str) -> None:
+        raise SecretError("refused")
+
+    monkeypatch.setattr(bakebook.vault().get_cache(FETCHED), "check_usable", refuse)
+
+    result = _dry_run(bakebook, "del", "--all")
+
+    assert (result.exit_code, result.stdout) == (1, "")
+    assert strip_ansi(result.stderr).splitlines() == [
+        f"{MARKS.fail} {FETCHED}  not deleted",
+        f"  {MARKS.gutter} refused",
+        f"{MARKS.start} {TYPED}    would delete from {STORE}",
+        f"{MARKS.fail} del  failed  1 not deleted, would delete 1 (namespace: bakebook)",
+        f"  {MARKS.gutter} No remote was changed.",
+    ]
+
+
+@pytest.mark.parametrize("coloured", [True, False])
+def test_only_the_mark_of_a_dry_run_row_has_colour(
+    monkeypatch: pytest.MonkeyPatch, coloured: bool
+) -> None:
+    bakebook = _Book()
+    bakebook.vault().set(TYPED, "fake-old")
+    shown, terminal = record_terminal(coloured=coloured)
+    monkeypatch.setattr(console, "out", terminal)
+
+    _dry_run(bakebook, "set", TYPED)
+    _dry_run(bakebook, "del", "--all")
+
+    def sgr(code: int, text: str) -> str:
+        return f"\x1b[{code}m{text}\x1b[0m" if coloured else text
+
+    bold, dim, blue = 1, 2, 34
+    start, typed = sgr(blue, MARKS.start), sgr(bold, TYPED)
+    assert shown.getvalue().splitlines() == [
+        f"{start} {typed}{sgr(dim, f'  would save in {STORE}')}",
+        f"{sgr(dim, MARKS.skip)} {sgr(bold, FETCHED)}  "
+        f"{sgr(dim, 'not stored in the system keyring')}",
+        f"{start} {typed}  {sgr(dim, f'  would delete from {STORE}')}",
+        f"{start} {sgr(bold, 'del')}  would delete 1, 1 not stored (namespace: bakebook)",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -99,7 +186,7 @@ def test_dry_run_still_refuses_an_untracked_key(command: str) -> None:
     result = _dry_run(_Book(), command, "UNKNOWN")
 
     assert result.exit_code == 1
-    assert "Would" not in result.output
+    assert "would" not in result.output.lower()
 
 
 class _SeedAndAsked(_Book):
