@@ -96,5 +96,5 @@ class _MigrationsSpace(_VersioningSpace):
             try:
                 migration.apply(self.ctx)
             except Exception as e:
-                console.error(f"Migration {key} failed", cause=str(e), fold=True)
+                console.error(f"Migration {key} failed", cause=e, fold=True)
                 raise typer.Exit(EXIT_ERROR) from e

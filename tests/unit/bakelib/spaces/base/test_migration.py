@@ -250,6 +250,21 @@ class TestSetupDevMigrations:
             _apply_step(rerun)
         assert "Delete old.cfg" not in _err(capsys)
 
+    def test_failing_apply_with_no_text_names_the_exception_type(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        class SilentMigration(FailingMigration):
+            def apply(self, ctx: Context) -> None:
+                _ = ctx
+                raise NotImplementedError
+
+        mock_ctx.dry_run = False
+
+        with mock_ctx, pytest.raises(typer.Exit):
+            _apply_step(space_with({"silent": SilentMigration()}))
+
+        assert "✗ Migration silent failed: NotImplementedError\n" in _err(capsys)
+
     def test_setup_dev_applies_parent_migrations_before_child(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
