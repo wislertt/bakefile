@@ -6,6 +6,7 @@
 
 - `lint-example` lints bakefile's own `examples/python-package` copy.
 - `lint-downstream` lints a set-up, updated clone of a real downstream.
+- `lint-fix-rerun` fails a run that fixes a file, says to run again, and passes on the next run.
 - `lint-release-age` fails on a config file whose delay is missing or differs from `release_age_days`.
 
 ## How to get to it (user POV)
@@ -18,8 +19,9 @@ Preconditions:
 
 - `update` passed in `$RUN/leetcode-py` and its result is staged.
 
-- **Lint.** Run `bake lint > "$RUN/evidence/lint.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/lint.log"`. Exit code `0`, the summary reads `✓ lint  15 passed, 2 not run` (counts may move with leetcode-py; a `✓` line with no `failed` passes); `managed-content-drift` reports `managed content up to date`.
+- **Lint.** Run `bake lint > "$RUN/evidence/lint.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/lint.log"`. Exit code `0`, the summary reads `✓ lint  20 passed, 2 not run` (counts may move with leetcode-py; a `✓` line with no `failed` passes); `managed-content-drift` reports `managed content up to date`.
 - **No rewrite.** Run `git diff --stat`. Empty: lint leaves the tree as `update` left it.
+- **Fix, then rerun.** Add a badly formatted file and make `uv.lock` stale: `printf 'x = {"a":1}\n' > unformatted.py && uv add --frozen iniconfig`. Run `bake lint --no-tiers --include uv-lock --include ruff-format > "$RUN/evidence/lint-fix-1.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/lint-fix-1.log"`. Exit code `1`, the summary reads `✗ lint  0 passed, 2 failed, 20 not run`, and each step prints ``If files changed, run `bake lint` again.`` Both are fixed: `unformatted.py` holds `x = {"a": 1}`, and `git diff --stat` lists `uv.lock`. Run the same command again, into `lint-fix-2.log`. Exit code `0`, the summary reads `✓ lint  2 passed, 20 not run`. Then `git restore pyproject.toml uv.lock && rm unformatted.py`.
 - **Release age, missing.** `bake lint --plan` lists no `release-age` step. Add `release_age_days = 1` to the class in the clone's `bakefile.py` and run `bake lint --no-tiers --include release-age`. Exit code `1`, with one line each for `.mise.toml`, `pyproject.toml` and `.github/renovate.json5`, such as `pyproject.toml: [tool.uv] exclude-newer is missing, but release_age_days = 1 needs '1 day'`.
 - **Release age, different and equal.** Add `minimum_release_age = "3d"` under `[settings]` in `.mise.toml` and `exclude-newer = "1 day"` under `[tool.uv]` in `pyproject.toml`, and run it again. The `.mise.toml` line reads `is '3d', but release_age_days = 1 needs '1d': change one of the two by hand`, and `pyproject.toml` has no line. Then `git restore bakefile.py .mise.toml pyproject.toml`.
 

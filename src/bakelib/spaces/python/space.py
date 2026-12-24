@@ -267,18 +267,33 @@ class PythonSpace(BaseSpace):
         return ["--config", f"extend-exclude={json.dumps(globs, ensure_ascii=False)}"]
 
     def _ruff_format_args(self) -> list[str]:
-        return ["--exit-non-zero-on-format", *self._ruff_exclude_args(), "."]
+        return [*self._ruff_exclude_args(), "."]
 
     def _ruff_check_args(self) -> list[str]:
-        args = ["--fix", "--exit-non-zero-on-fix"]
+        args = []
         if self.ruff_extend_select:
             args += ["--extend-select", ",".join(self.ruff_extend_select)]
         return [*args, *self._ruff_exclude_args(), "."]
 
+    def _ruff_format(self) -> None:
+        cmd = partial(self._python_tool_cmd, "ruff", "format")
+        args, cwd = self._ruff_format_args(), project_cwd(self.python_project_dir)
+        self._check_or_fix(cmd(["--check", *args]), cmd(args), cwd=cwd)
+
+    def _ruff_check(self) -> None:
+        cmd = partial(self._python_tool_cmd, "ruff", "check")
+        args, cwd = self._ruff_check_args(), project_cwd(self.python_project_dir)
+        # a project's own `fix = true` would fix files during the check and pass it
+        check = cmd(["--no-fix", "--no-fix-only", *args])
+        self._check_or_fix(check, cmd(["--fix-only", *args]), cwd=cwd)
+
+    def _get_uv_lock_dirs(self) -> list[str]:
+        return list(dict.fromkeys([*super()._get_uv_lock_dirs(), self._uv_root()]))
+
     def _get_lint_steps(self, **options: object) -> LintSteps:
         cwd = project_cwd(self.python_project_dir)
-        formatter = partial(self._command_lint_step, tier="fast", at="format", cwd=cwd)
-        tool_formatter = partial(self._python_tool_step, tier="fast", at="format")
+        formatter = partial(LintStep, tier="fast", at="format")
+        toml_sort = "uv run toml-sort --sort-inline-arrays --sort-first=project,dependency-groups"
         tool_check = partial(self._python_tool_step, tier="fast", at="check", parallel=True)
         return (
             super()
@@ -286,11 +301,14 @@ class PythonSpace(BaseSpace):
             .add(
                 {
                     "toml-sort-pyproject": formatter(
-                        "uv run toml-sort --sort-inline-arrays --in-place "
-                        "--sort-first=project,dependency-groups pyproject.toml"
+                        lambda: self._check_or_fix(
+                            f"{toml_sort} --check pyproject.toml",
+                            f"{toml_sort} --in-place pyproject.toml",
+                            cwd=cwd,
+                        )
                     ),
-                    "ruff-format": tool_formatter("ruff", "format", self._ruff_format_args),
-                    "ruff-check": tool_formatter("ruff", "check", self._ruff_check_args),
+                    "ruff-format": formatter(self._ruff_format),
+                    "ruff-check": formatter(self._ruff_check),
                     "ty": tool_check("ty", "check", self._ty_check_args),
                     "deptry": LintStep(
                         lambda: self._python_run(["uv", "run", "deptry", *self._deptry_args()]),

@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -29,3 +30,8 @@ def record_runs(monkeypatch: pytest.MonkeyPatch, stdout: str = "") -> list[Run]:
 
     monkeypatch.setattr(Context, "run", record)
     return recorded
+
+
+def passing_tools(ctx: Context) -> Any:
+    passed = subprocess.CompletedProcess(args="", returncode=0, stdout="", stderr="")
+    return patch.object(ctx, "run", return_value=passed)
