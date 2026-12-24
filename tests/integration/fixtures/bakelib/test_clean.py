@@ -28,10 +28,10 @@ def test_dry_run_lists_what_clean_would_remove(
         CleanUtils().clean()
 
     out = strip_ansi(capsys.readouterr().out)
-    assert "Would skip .env" in out
-    assert "Would remove build" in out
+    assert "- .env  kept" in out
+    assert "● build  would remove" in out
     # the running venv goes last
-    assert out.rstrip().endswith("Would remove .venv")
+    assert out.rstrip().endswith("● .venv  would remove")
     assert all((repo / name).exists() for name in (".venv", "build", ".env"))
 
 
@@ -55,9 +55,9 @@ def test_dry_run_lists_non_ascii_names_unescaped(
         CleanUtils().clean(exclude_patterns=["日本.log"])
 
     out = strip_ansi(capsys.readouterr().out)
-    assert "Would remove café.log" in out
-    assert "Would skip 日本.log" in out
-    assert "Would remove plain.log" in out
+    assert "● café.log  would remove" in out
+    assert "- 日本.log  kept" in out
+    assert "● plain.log  would remove" in out
 
 
 def test_clean_removes_non_ascii_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -117,7 +117,7 @@ def _clean(
         ("report ", "report"),
         (" todo", "todo"),
         ("src\u2028debug.log", "src/main.py"),
-        ("a\nWould remove notes", "notes"),
+        ("a\n● notes  would remove", "notes"),
         ('a"b\\c\t.log', "b"),
     ],
 )
@@ -203,7 +203,7 @@ def test_a_folder_of_ignored_files_is_listed_once(
     _clean(repo)
 
     assert _files(repo) == {"mixed/keep.py"}
-    assert strip_ansi(capsys.readouterr().out).count("Removing") == 2
+    assert strip_ansi(capsys.readouterr().out).count("  removed\n") == 2
 
 
 def test_clean_in_an_untracked_folder_of_ignored_files_keeps_what_clean_keeps(
