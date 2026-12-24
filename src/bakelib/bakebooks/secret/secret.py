@@ -6,10 +6,12 @@ from typing import Annotated, Any
 import typer
 from pydantic import PrivateAttr
 from rich.text import Text
+from typing_extensions import TypedDict
 
 from bake import Bakebook, GroupKwargs, command, console
-from bake._typer_compat import Abort, ClickContext, UsageError
+from bake._typer_compat import Abort, ClickContext, Exit, UsageError
 from bake.cli.common.context import BakeCommand
+from bake.ui.look import GutterLine, RowStatus, result_line
 from bake.utils.exceptions import BakebookError
 from bakelib.refreshable_cache import (
     FetchDeclinedError,
@@ -44,6 +46,20 @@ def _error_without_text(action: str, key: str, error: Exception) -> SecretError:
 
 def _echo_line(text: str | Text, *, stderr: bool = False) -> None:
     console.echo(text, stderr=stderr, soft_wrap=True, **console.VERBATIM)
+
+
+def _echo_details(lines: Iterable[str]) -> None:
+    for text in lines:
+        for line in text.splitlines():
+            # these go out in the gutter, even one that reads as a GitHub workflow command
+            _echo_line(GutterLine(line, gutter=True), stderr=True)
+
+
+class _ListRow(TypedDict):
+    exit_code: int
+    status: RowStatus
+    state: str
+    note: str
 
 
 def _mask(value: str | None) -> None:
@@ -147,24 +163,38 @@ class SecretUtils(Bakebook):
             console.echo("No tracked secrets.")
             return
 
-        _echo_line(f"Secrets (namespace: {vault.namespace}):")
-        causes: dict[str, None] = {}
-        for key in keys:
-            status = vault.get_cache(key).status()
-            source = "typed" if status.typed else "fetched"
-            _echo_line(Text(f"  {key} ({source}): ").append_text(self._secret_state(key, status)))
-            causes |= dict.fromkeys(status.unreadable_causes)
-        if causes:
-            lines = _name_shared_place_once(list(causes))
-            raise SecretError("\n".join(["The store cannot be read.", *lines]))
+        statuses = {key: vault.get_cache(key).status() for key in keys}
+        rows = {key: self._list_row(key, status) for key, status in statuses.items()}
+        causes = _name_shared_place_once(
+            list(dict.fromkeys(c for s in statuses.values() for c in s.unreadable_causes))
+        )
+        unreadable = [key for key, row in rows.items() if row["exit_code"]]
+        name_width = max(map(len, keys))
+        state_width = max(len(row["state"]) for row in rows.values())
+        for key, row in rows.items():
+            _echo_line(result_line(key, **row, name_width=name_width, state_width=state_width))
+            if unreadable and key == unreadable[-1]:
+                _echo_details(causes)
+        if not causes:
+            return
+        if not unreadable:
+            _echo_details(["The store cannot be read.", *causes])
+        raise Exit(1)
 
-    def _secret_state(self, key: str, status: EntryStatus) -> Text:
-        _ = key
-        if status.stored:
-            return Text("stored" if status.typed else "cached", style="green")
+    def _list_row(self, key: str, status: EntryStatus) -> _ListRow:
+        note = "typed" if status.typed else "fetched"
+        if ready := self._ready_state(key, status):
+            return _ListRow(exit_code=0, status="passed", state=ready, note=note)
         if status.unreadable_causes:
-            return Text("cannot be read")
-        return Text("not set" if status.typed else "not cached", style="dim")
+            return _ListRow(exit_code=1, status="passed", state="cannot be read", note=note)
+        missing = "not set" if status.typed else "not cached"
+        return _ListRow(exit_code=0, status="skipped", state=missing, note=note)
+
+    def _ready_state(self, key: str, status: EntryStatus) -> str | None:
+        _ = key
+        if not status.stored:
+            return None
+        return "stored" if status.typed else "cached"
 
     def get_secret(self, key: str) -> str | None:
         self._require_tracked_key(key)

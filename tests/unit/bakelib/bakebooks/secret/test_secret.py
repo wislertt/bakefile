@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 
 import pytest
@@ -105,7 +106,6 @@ class TestSecretList:
         stdout = strip_ansi(result.stdout)
 
         assert result.exit_code == 0
-        assert f"Secrets (namespace: {NAMESPACE}):" in stdout
         assert KEY_1 in stdout
         assert KEY_2 in stdout
         assert "not set" in stdout
@@ -118,7 +118,7 @@ class TestSecretList:
         stdout = strip_ansi(result.stdout)
 
         assert result.exit_code == 0
-        assert f"{KEY_1} (typed): stored" in stdout
+        assert re.search(rf"{KEY_1} +stored +typed", stdout)
 
 
 class TestSecretGet:

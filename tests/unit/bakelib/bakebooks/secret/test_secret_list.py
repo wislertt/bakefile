@@ -1,5 +1,6 @@
 import io
 import json
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import ClassVar
@@ -12,6 +13,7 @@ from typer.testing import CliRunner
 
 from bake.ui import console
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib import FnoxSpace
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import (
@@ -77,6 +79,14 @@ def _list(book: SecretUtils) -> tuple[int, list[str], str]:
     return result.exit_code, strip_ansi(result.stdout).splitlines(), strip_ansi(result.stderr)
 
 
+def _cells(lines: list[str]) -> list[list[str]]:
+    return [re.split(r" {2,}", line) for line in lines]
+
+
+def _flat(stderr: str) -> str:
+    return "".join(stderr.replace(MARKS.gutter, "").split())
+
+
 def test_keyring_list_prints_one_unwrapped_line_per_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("COLUMNS", "20")
     for key in ("API_KEY", "TYPED"):
@@ -85,47 +95,75 @@ def test_keyring_list_prints_one_unwrapped_line_per_secret(monkeypatch: pytest.M
     code, lines, _ = _list(KeyringBook())
 
     assert code == 0
+    width = len(LONG_KEY)
     assert lines == [
-        "Secrets (namespace: bakebook):",
-        "  API_KEY (fetched): cached",
-        "  ASKED (typed): not set",
-        f"  {LONG_KEY} (fetched): not cached",
-        "  TYPED (typed): stored",
+        f"{MARKS.ok} {'API_KEY':{width}}  cached      fetched",
+        f"{MARKS.skip} {'ASKED':{width}}  not set     typed",
+        f"{MARKS.skip} {LONG_KEY}  not cached  fetched",
+        f"{MARKS.ok} {'TYPED':{width}}  stored      typed",
     ]
 
 
-@pytest.mark.parametrize("coloured", [True, False])
-def test_only_the_state_of_a_secret_has_colour(
-    monkeypatch: pytest.MonkeyPatch, coloured: bool
-) -> None:
-    class Book(SecretUtils):
-        def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
-            return (*_fetch_fns(), RemoteFetchFn("KEY_[bold]:key:_1"))
-
+def _terminal(*, coloured: bool) -> tuple[io.StringIO, console.Console]:
     shown = io.StringIO()
-    terminal = console.Console(
+    return shown, console.Console(
         file=shown,
         force_terminal=True,
+        force_interactive=False,
         color_system="standard" if coloured else None,
         no_color=not coloured,
         width=20,
         legacy_windows=False,
     )
+
+
+@pytest.mark.parametrize("coloured", [True, False])
+def test_the_mark_and_state_of_a_secret_have_colour_and_its_source_is_dim(
+    monkeypatch: pytest.MonkeyPatch, coloured: bool
+) -> None:
+    class Book(SecretUtils):
+        def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
+            return (
+                RemoteFetchFn("API_KEY"),
+                NullFetchFn[str | None]("TYPED"),
+                RemoteFetchFn("KEY_[bold]:key:_1"),
+            )
+
+    shown, terminal = _terminal(coloured=coloured)
     monkeypatch.setattr(console, "out", terminal)
-    for key in ("API_KEY", "TYPED"):
-        keyring.set_password("bakebook", key, _entry("fake-value"))
+    keyring.set_password("bakebook", "API_KEY", _entry("fake-value"))
 
     _list(Book())
 
-    green, dim, reset = ("\x1b[32m", "\x1b[2m", "\x1b[0m") if coloured else ("", "", "")
+    def sgr(code: int, text: str) -> str:
+        return f"\x1b[{code}m{text}\x1b[0m" if coloured else text
+
+    bold, dim, green = 1, 2, 32
+    gap = " " * 10
     assert shown.getvalue().splitlines() == [
-        "Secrets (namespace: bakebook):",
-        f"  API_KEY (fetched): {green}cached{reset}",
-        f"  ASKED (typed): {dim}not set{reset}",
-        f"  {LONG_KEY} (fetched): {dim}not cached{reset}",
-        f"  KEY_[bold]:key:_1 (fetched): {dim}not cached{reset}",
-        f"  TYPED (typed): {green}stored{reset}",
+        f"{sgr(green, MARKS.ok)} {sgr(bold, 'API_KEY')}{gap}  "
+        f"{sgr(green, 'cached')}      {sgr(dim, 'fetched')}",
+        f"{sgr(dim, MARKS.skip)} {sgr(bold, 'KEY_[bold]:key:_1')}  "
+        f"{sgr(dim, 'not cached')}  {sgr(dim, 'fetched')}",
+        f"{sgr(dim, MARKS.skip)} {sgr(bold, 'TYPED')}{gap}    "
+        f"{sgr(dim, 'not set')}     {sgr(dim, 'typed')}",
     ]
+
+
+def test_an_unreadable_secret_is_red_with_its_cause_uncoloured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    keyring.set_keyring(NoKeyring())
+    shown, terminal = _terminal(coloured=True)
+    monkeypatch.setattr(console, "out", terminal)
+    monkeypatch.setattr(console, "err", terminal)
+
+    _list(KeyringBook())
+
+    lines = shown.getvalue().splitlines()
+    assert lines[0].startswith(f"\x1b[31m{MARKS.fail}\x1b[0m \x1b[1mAPI_KEY\x1b[0m")
+    assert "\x1b[31mcannot be read\x1b[0m" in lines[0]
+    assert lines[4].startswith(f"  \x1b[2m{MARKS.gutter}\x1b[0m KeyringCache: No recommended")
 
 
 def test_fnox_list_shows_a_stored_seed_as_stored(fnox: FakeFnox, fnox_book: FnoxBook) -> None:
@@ -135,13 +173,12 @@ def test_fnox_list_shows_a_stored_seed_as_stored(fnox: FakeFnox, fnox_book: Fnox
     code, lines, _ = _list(fnox_book)
 
     assert code == 0
-    assert lines == [
-        "Secrets (namespace: bakebook):",
-        "  API_KEY (fetched): cached",
-        "  ASKED (typed): not set",
-        f"  {LONG_KEY} (fetched): not cached",
-        f"  {SEED} (typed): stored",
-        "  TYPED (typed): stored",
+    assert _cells(lines) == [
+        [f"{MARKS.ok} API_KEY", "cached", "fetched"],
+        [f"{MARKS.skip} ASKED", "not set", "typed"],
+        [f"{MARKS.skip} {LONG_KEY}", "not cached", "fetched"],
+        [f"{MARKS.ok} {SEED}", "stored", "typed"],
+        [f"{MARKS.ok} TYPED", "stored", "typed"],
     ]
 
 
@@ -161,7 +198,8 @@ def test_fnox_list_names_the_variable_a_seed_comes_from(
     code, lines, _ = _list(fnox_book)
 
     assert code == 0
-    assert f"  {SEED} (typed): set in the environment by {variable}" in lines
+    row = [f"{MARKS.ok} {SEED}", f"set in the environment by {variable}", "typed"]
+    assert row in _cells(lines)
 
 
 @pytest.mark.usefixtures("fnox")
@@ -173,16 +211,18 @@ def test_fnox_list_of_a_missing_cache_file_is_not_a_failure(
     code, lines, _ = _list(fnox_book)
 
     assert code == 0
-    assert "  API_KEY (fetched): not cached" in lines
-    assert f"  {SEED} (typed): not set" in lines
+    assert [f"{MARKS.skip} API_KEY", "not cached", "fetched"] in _cells(lines)
+    assert [f"{MARKS.skip} {SEED}", "not set", "typed"] in _cells(lines)
 
 
 def _assert_unreadable(book: SecretUtils, cause: str) -> str:
     code, lines, stderr = _list(book)
-    flat = "".join(stderr.replace("│", "").split())
+    flat = _flat(stderr)
     assert code == 1
-    assert len(lines) == 1 + len(book.vault().list_cache_keys())
-    assert all(line.endswith("): cannot be read") for line in lines[1:])
+    assert [cells[:2] for cells in _cells(lines)] == [
+        [f"{MARKS.fail} {key}", "cannot be read"] for key in sorted(book.vault().list_cache_keys())
+    ]
+    assert all(line.startswith(f"  {MARKS.gutter} ") for line in stderr.splitlines())
     assert flat.count("".join(cause.split())) == 1
     return flat
 
@@ -231,9 +271,41 @@ def test_list_marks_only_the_entry_that_is_not_in_bakes_format(
     code, lines, stderr = _list(stored_api_key("fake-garbage"))
 
     assert code == 1
-    assert "  API_KEY (fetched): cannot be read" in lines
-    assert "  TYPED (typed): not set" in lines
-    assert "not in bake's format" in " ".join(stderr.replace("│", "").split())
+    assert [f"{MARKS.fail} API_KEY", "cannot be read", "fetched"] in _cells(lines)
+    assert [f"{MARKS.skip} TYPED", "not set", "typed"] in _cells(lines)
+    assert "notinbake'sformat" in _flat(stderr)
+    assert "`bakesecretdelAPI_KEY`" in _flat(stderr)
+
+
+def test_on_one_screen_the_cause_follows_the_last_secret_it_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    keyring.set_password("bakebook", "API_KEY", "fake-garbage")
+    shown, terminal = _terminal(coloured=False)
+    monkeypatch.setattr(console, "out", terminal)
+    monkeypatch.setattr(console, "err", terminal)
+
+    _list(KeyringBook())
+
+    marks = [line.split()[0] for line in shown.getvalue().splitlines()]
+    assert marks == [MARKS.fail, MARKS.gutter, MARKS.skip, MARKS.skip, MARKS.skip]
+
+
+def test_list_says_the_store_is_unreadable_when_every_secret_comes_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch, fnox: FakeFnox, tmp_path: Path
+) -> None:
+    class SeedOnly(FnoxSpace):
+        fnox_seed_secrets: ClassVar[Mapping[str, str]] = {SEED: "Tok"}
+
+    monkeypatch.setenv(SEED, "fake-from-env")
+    fnox.fails["get"] = LOST_KEY[0]
+
+    code, lines, stderr = _list(SeedOnly(fnox_age_key_file=tmp_path / "age.txt"))
+
+    assert code == 1
+    assert _cells(lines) == [[f"{MARKS.ok} {SEED}", f"set in the environment by {SEED}", "typed"]]
+    assert stderr.splitlines()[0] == f"  {MARKS.gutter} The store cannot be read."
+    assert LOST_KEY[0] in _flat(stderr)
 
 
 def test_list_names_the_file_of_two_damaged_entries_once(
@@ -244,7 +316,7 @@ def test_list_names_the_file_of_two_damaged_entries_once(
 
     code, _, stderr = _list(fnox_book)
 
-    flat = "".join(stderr.replace("│", "").split())
+    flat = _flat(stderr)
     assert code == 1
     assert flat.count(f"FnoxCache:cannotread{tmp_path / 'fnox.local.toml'}:") == 1
     assert flat.count(str(tmp_path)) == 1
@@ -259,4 +331,4 @@ def test_list_reads_an_empty_value_of_an_older_bake_as_no_entry(
     code, lines, _ = _list(stored_api_key(f'{{"value": {empty}, "timestamp": 1.0}}'))
 
     assert code == 0
-    assert "  API_KEY (fetched): not cached" in lines
+    assert [f"{MARKS.skip} API_KEY", "not cached", "fetched"] in _cells(lines)

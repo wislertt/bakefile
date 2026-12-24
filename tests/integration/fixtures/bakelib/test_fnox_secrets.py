@@ -515,10 +515,10 @@ def _list(project: FnoxProject, **env: str) -> list[str]:
     assert result.returncode == 0, result.stderr
     assert "fake-" not in result.stdout + result.stderr
     assert "cannot be read" not in result.stdout + result.stderr
-    return [line.strip() for line in strip_ansi(result.stdout).splitlines()[1:]]
+    return [" ".join(line.split()[1:]) for line in strip_ansi(result.stdout).splitlines()]
 
 
-NOTHING_STORED = [f"{KEY} (fetched): not cached", f"{SEED} (typed): not set"]
+NOTHING_STORED = [f"{KEY} not cached fetched", f"{SEED} not set typed"]
 
 
 def test_no_command_takes_a_missing_entry_for_an_unreadable_store(
@@ -537,7 +537,7 @@ def test_no_command_takes_a_missing_entry_for_an_unreadable_store(
     refreshed = printed_project.bake("secret", "refresh", KEY)
     assert refreshed.returncode == 0, refreshed.stderr
     assert "cannot" not in refreshed.stdout + refreshed.stderr
-    assert _list(printed_project)[0] == f"{KEY} (fetched): cached"
+    assert _list(printed_project)[0] == f"{KEY} cached fetched"
 
 
 @pytest.mark.parametrize("env", [{}, CI], ids=["default", "ci"])
@@ -573,8 +573,8 @@ def test_list_shows_only_the_active_profile(
 
     assert _list(printed_project, **other) == NOTHING_STORED
     assert _list(printed_project, **owner) == [
-        f"{KEY} (fetched): cached",
-        f"{SEED} (typed): stored",
+        f"{KEY} cached fetched",
+        f"{SEED} stored typed",
     ]
 
 
@@ -943,7 +943,7 @@ def test_an_age_key_in_the_environment_does_not_replace_the_stores_own(
 
     fnox_project.bake_ok("secret", "set", KEY, stdin="fake-saved", **env)
     assert fnox_project.bake_ok("secret", "get", KEY, **env) == "fake-saved"
-    assert _list(fnox_project, **env)[0] == f"{KEY} (fetched): cached"
+    assert _list(fnox_project, **env)[0] == f"{KEY} cached fetched"
 
 
 def test_a_fetch_still_uses_the_age_key_in_the_environment(fnox_project: FnoxProject) -> None:
@@ -960,7 +960,7 @@ def test_the_global_fnox_config_never_answers_for_the_store(fnox_project: FnoxPr
         f'[secrets]\nbakebook__{KEY} = {{ default = "fake-global" }}\n', encoding="utf-8"
     )
 
-    assert _list(fnox_project)[0] == f"{KEY} (fetched): not cached"
+    assert _list(fnox_project)[0] == f"{KEY} not cached fetched"
     result = fnox_project.get_secret()
     assert (result.stdout.strip(), result.stderr) == (DEFAULT_VALUE, "")
 

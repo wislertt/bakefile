@@ -75,10 +75,10 @@ class DataOnly(FnoxSpace):
 
 def test_a_data_only_bakebook_lists_and_gets_its_secrets(fnox: FakeFnox) -> None:
     listed = _run(DataOnly(), "list")
-    assert [line.split(":")[0].strip() for line in listed.splitlines()[1:]] == [
-        "API_KEY (fetched)",
-        "DB_KEY (fetched)",
-        "FNOX_X_TOKEN (typed)",
+    assert [(line.split()[1], line.split()[-1]) for line in listed.splitlines()] == [
+        ("API_KEY", "fetched"),
+        ("DB_KEY", "fetched"),
+        ("FNOX_X_TOKEN", "typed"),
     ]
     assert _run(DataOnly(), "get", "API_KEY").strip() == "fake-api"
     assert _run(DataOnly(), "get", "API_KEY").strip() == "fake-api"

@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Annotated, Any, ClassVar
 
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
-from rich.text import Text
 
 from bake import command
 from bake._params import fast_option
@@ -174,10 +173,10 @@ class FnoxSpace(SecretUtils, BaseSpace):
         vault = self.vault()
         return vault.get(name) if vault.has_value(name) else None
 
-    def _secret_state(self, key: str, status: EntryStatus) -> Text:
+    def _ready_state(self, key: str, status: EntryStatus) -> str | None:
         if key in self.fnox_seed_secrets and (variable := seed_secret_env_var(key)):
-            return Text(f"set in the environment by {variable}")
-        return super()._secret_state(key, status)
+            return f"set in the environment by {variable}"
+        return super()._ready_state(key, status)
 
     def _what_get_would_do(self, key: str) -> str | None:
         if key in self.fnox_seed_secrets and (variable := seed_secret_env_var(key)):

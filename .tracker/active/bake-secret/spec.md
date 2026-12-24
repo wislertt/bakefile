@@ -191,7 +191,7 @@ class MyBakebook(FnoxSpace):
 
 | Command                | After                                                                                                                   |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `list`                 | Names the namespace, then prints one line per secret. Exits 1 on an unreadable store. See below.                        |
+| `list`                 | Prints one line per secret. Exits 1 on an unreadable store. See below.                                                  |
 | `get KEY`              | Writes the value and one newline straight to stdout, past rich, whoever runs it.                                        |
 | `set KEY`              | Hidden prompt on a terminal, else stdin minus one final newline. An empty or whitespace-only value is an error, exit 1. |
 | `set KEY VALUE`        | Usage error, exit 2, that does not repeat the value.                                                                    |
@@ -203,13 +203,12 @@ class MyBakebook(FnoxSpace):
 `list` prints, for example:
 
 ```text
-Secrets (namespace: bakebook):
-  FNOX_BWS_ACCESS_TOKEN (typed): stored
-  CLAUDE_GLM_AUTH_TOKEN (fetched): cached
-  OTHER_TOKEN (fetched): not cached
+✓ CLAUDE_GLM_AUTH_TOKEN  cached      fetched
+✓ FNOX_BWS_ACCESS_TOKEN  stored      typed
+- OTHER_TOKEN            not cached  fetched
 ```
 
-- **`list` states**: a fetched key is `cached` or `not cached`. A typed key is `stored` or `not set`, a stored seed included. `list` makes no network call, so it never vouches for a seed, and the docs say so. A seed set in the environment is shown as coming from there, with the variable's name. A key in an unreadable store is `cannot be read`. The cause and the file are named once, after the lines.
+- **`list` states**: a fetched key is `cached` or `not cached`. A typed key is `stored` or `not set`, a stored seed included. `list` makes no network call, so it never vouches for a seed, and the docs say so. A seed set in the environment is shown as coming from there, with the variable's name. A key in an unreadable store is `cannot be read`. The cause and the file are named once, under the last such line.
 - **Names and help**: the names `set`, `del` and `refresh` stay, and the wording says that they act on this machine. A name with "cache" in it was rejected: a typed key has no other copy, and `del` and `refresh` are just as local as `set`. The help texts are:
     - group: "Secrets stored on this machine. bake never changes a remote."
     - `set`: "Save a value on this machine only. The remote is never changed."

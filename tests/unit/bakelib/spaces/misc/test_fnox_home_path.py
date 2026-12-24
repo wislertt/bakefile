@@ -56,9 +56,9 @@ def test_a_key_file_under_the_home_sign_works_in_every_command(
     _bake(book, project, "secret", "set", "API_KEY", stdin="fake-mine\n")
     assert f'key_file = "{key_file.as_posix()}"' in store.read_text(encoding="utf-8")
     assert "fake-mine" in _bake(book, project, "secret", "get", "API_KEY")
-    assert "API_KEY (fetched): cached" in _bake(book, project, "secret", "list")
+    assert "API_KEY  cached" in _bake(book, project, "secret", "list")
     _bake(book, project, "secret", "del", "API_KEY")
-    assert "API_KEY (fetched): not cached" in _bake(book, project, "secret", "list")
+    assert "API_KEY  not cached" in _bake(book, project, "secret", "list")
 
 
 def test_a_store_that_names_its_key_file_under_the_home_sign_still_works(
