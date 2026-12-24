@@ -459,7 +459,7 @@ class TestSetupFnoxSeedSecrets:
         with mock_ctx:
             _demo_space(tmp_path / "age.txt").setup_fnox()
         err = strip_ansi(capsys.readouterr().err)
-        action = "would test and store it from the environment (dry run)"
+        action = "would test and save it from the environment (dry run)"
         assert f"{MARKS.start} FNOX_X_TOKEN  {action}" in err
         assert "would ask" not in err
 
@@ -480,7 +480,7 @@ class TestSetupFnoxSeedSecrets:
         ):
             space.setup_fnox()
         err = strip_ansi(capsys.readouterr().err)
-        assert "will be stored" not in err
+        assert "will be saved" not in err
 
     def test_empty_paste_fails_for_a_missing_secret(
         self,
@@ -556,8 +556,8 @@ class TestSeedSecrets:
             space.setup_fnox()
         assert space.vault().has_value("FNOX_X_TOKEN")
         err = strip_ansi(capsys.readouterr().err)
-        assert f"{MARKS.start} FNOX_X_TOKEN  Tok will be stored age-encrypted" in err
-        assert f"{MARKS.warn} FNOX_X_TOKEN  stored, not tested" in err
+        assert f"{MARKS.start} FNOX_X_TOKEN  Tok will be saved age-encrypted" in err
+        assert f"{MARKS.warn} FNOX_X_TOKEN  saved, not tested" in err
 
     def test_setup_fnox_does_not_export_a_freshly_stored_secret(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -598,9 +598,9 @@ class TestSeedSecrets:
         monkeypatch.setattr(MemoryCache, "_storage", {})
         assert space.vault().get("FNOX_X_TOKEN") == "from-env"
         err = strip_ansi(capsys.readouterr().err)
-        assert f"{MARKS.warn} FNOX_X_TOKEN  stored, not tested" in err
+        assert f"{MARKS.warn} FNOX_X_TOKEN  saved, not tested" in err
         assert "Skipped" not in err
-        assert "will be stored" not in err
+        assert "will be saved" not in err
 
 
 def _reader_space() -> FnoxSpace:

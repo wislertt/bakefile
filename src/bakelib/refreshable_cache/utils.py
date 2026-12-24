@@ -79,7 +79,7 @@ class FetchDeclinedError(SecretError):
     ) -> None:
         subject = "Secret" if key is None else f"Secret '{key}'"
         super().__init__(
-            message or f"{subject} not set: no value given and none stored.",
+            message or f"{subject} not set: no value given and none saved.",
             hint=hint,
             store_causes=store_causes,
         )

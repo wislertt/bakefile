@@ -233,9 +233,9 @@ class FnoxSpace(SecretUtils, BaseSpace):
         vault = self.vault()
         return vault.get(name) if vault.has_value(name) else None
 
-    def _ready_state(self, key: str, status: EntryStatus) -> str | None:
+    def _ready_state(self, key: str, status: EntryStatus) -> tuple[str, str] | None:
         if key in self.fnox_seed_secrets and (variable := seed_secret_env_var(key)):
-            return f"set in the environment by {variable}"
+            return f"set in the environment by {variable}", ""
         return super()._ready_state(key, status)
 
     def _what_get_would_do(self, key: str) -> str | None:
@@ -275,7 +275,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
                             why_unreadable=self._why_seeds_unreadable,
                         ),
                         at="project",
-                        help="Check each seed secret is in env or stored",
+                        help="Check each seed secret is in env or saved",
                     ),
                 }
             )
@@ -368,7 +368,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
     def _report_seed_secrets_dry_run(self) -> None:
         for name in self.fnox_seed_secrets:
             if exported_value(name):
-                action = "test and store it from the environment"
+                action = "test and save it from the environment"
             elif self._file_cache(name).has_value():
                 action = "test it from the store"
             else:
@@ -390,14 +390,14 @@ class FnoxSpace(SecretUtils, BaseSpace):
                 if key not in self.fnox_seed_secrets:
                     unreadable.setdefault(e.message, []).append(key)
         for cause, keys in unreadable.items():
-            names, state = ", ".join(keys), "not stored again"
+            names, state = ", ".join(keys), "not saved again"
             row = result_line(names, status="warned", state=state)
             _warn([row], f"{names}: {state}", SecretError(cause))
         for key, cache in stored.items():
             try:
                 cache.store_again()
             except SecretError as e:
-                _failed(key, "not stored again", e)
+                _failed(key, "not saved again", e)
                 raise
 
     def _find_seed_secret(self, name: str) -> _Candidate | None:
@@ -415,7 +415,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
         if not cache_utils.can_prompt():
             return None
         label = self.fnox_seed_secrets[name]
-        note = f"{label} will be stored age-encrypted"
+        note = f"{label} will be saved age-encrypted"
         echo_line(start_line(name, None, note=note), stderr=True)
         try:
             return _Candidate(self._report(UserInputFetchFn(name, label=label)()), "pasted")
@@ -439,7 +439,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
         if not pasted:
             # a rejection does not say which of several seeds was refused
             value = "rejected value" if len(seeds) == 1 else "old value"
-            self._echo_failed_rows(stored, f"not replaced, {value} still stored")
+            self._echo_failed_rows(stored, f"not replaced, {value} still saved")
             refused = self._refused_seeds_error(seeds, rejection)
             echo_details(_details_after(refused, cause))
             echo_commands(refused.debug_commands)
@@ -474,7 +474,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
         self, seeds: Mapping[str, _Candidate], error: ProviderRejectedError
     ) -> SecretError:
         told = "\n".join(
-            part for part in (error.reason, error.advice, "No new seed secret was stored.") if part
+            part for part in (error.reason, error.advice, "No new seed secret was saved.") if part
         )
         sources = {seed.source for seed in seeds.values()}
         if "pasted" in sources:
@@ -527,11 +527,11 @@ class FnoxSpace(SecretUtils, BaseSpace):
             stored = self._stored_seed(name)
             if stored and stored != seed.value:
                 advice = (
-                    "The exported one differs, and was not tested and not stored. "
-                    f"To replace the stored one, run `bake secret set {name}`."
+                    "The exported one differs, and was not tested and not saved. "
+                    f"To replace the saved one, run `bake secret set {name}`."
                 )
-                return _KeptSeed(name, "kept the stored one", advice)
-        verb = "kept" if seed.source == "stored" else "stored"
+                return _KeptSeed(name, "kept the saved one", advice)
+        verb = "kept" if seed.source == "stored" else "saved"
         if seed.source != "stored":
             self.vault().set(name, seed.value)
             in_file = self._file_cache(name)

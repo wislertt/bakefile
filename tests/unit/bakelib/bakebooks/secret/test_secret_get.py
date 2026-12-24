@@ -129,7 +129,7 @@ def test_get_of_an_unset_key_with_nothing_to_fetch_names_the_command_that_sets_i
     assert result.exit_code == 1
     assert result.stdout == ""
     output = " ".join(strip_ansi(result.stderr).replace("│", " ").split())
-    assert f"Secret '{KEY}' not found. Run `bake secret set {KEY}` to store a value." in output
+    assert f"Secret '{KEY}' not found. Run `bake secret set {KEY}` to save a value." in output
 
 
 @pytest.mark.parametrize(("value", "cause"), [("", "an empty value"), (None, "no value")])

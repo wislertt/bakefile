@@ -142,7 +142,7 @@ def test_failed_fetch_shows_one_error_without_fnoxs_text(
     assert "fake-value" not in output
 
 
-NOT_SET = "Secret 'TYPED_KEY' not set: no value given and none stored."
+NOT_SET = "Secret 'TYPED_KEY' not set: no value given and none saved."
 
 
 @pytest.mark.parametrize(
@@ -164,7 +164,7 @@ def test_declined_fetch_shows_one_error(
 
 def test_declined_fetch_error_reads_the_same_everywhere() -> None:
     error = FetchDeclinedError("K")
-    assert str(error) == "Secret 'K' not set: no value given and none stored."
+    assert str(error) == "Secret 'K' not set: no value given and none saved."
     assert error.format_message() == str(error)
     assert error.key == "K"
 
@@ -183,7 +183,7 @@ def test_a_bare_declined_fetch_shows_one_error() -> None:
     output = strip_ansi(result.output)
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
-    assert "Secret not set: no value given and none stored." in output
+    assert "Secret not set: no value given and none saved." in output
 
 
 @pytest.mark.parametrize("args", [*COMMANDS, ["secret", "del"]])

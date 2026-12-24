@@ -22,20 +22,20 @@ These commands follow it now: the [stepped commands](/concepts/stepped-commands)
 
 ## Colour: how did it go?
 
-| Mark | Colour | Meaning                                       |
-| ---- | ------ | --------------------------------------------- |
-| `✓`  | green  | it worked, or it is ready                     |
-| `✗`  | red    | it failed, and the reader needs to act        |
-| `!`  | yellow | it worked, but look at this                   |
-| `●`  | blue   | it is running, or it is just information      |
-| `-`  | dim    | nothing happened, such as skipped, not cached |
+| Mark | Colour | Meaning                                          |
+| ---- | ------ | ------------------------------------------------ |
+| `✓`  | green  | it worked, or it is ready                        |
+| `✗`  | red    | it failed, and the reader needs to act           |
+| `!`  | yellow | it worked, but look at this                      |
+| `●`  | blue   | it is running, or it is just information         |
+| `-`  | dim    | nothing happened, such as skipped, not saved yet |
 
 No other colour has a meaning, so use no other. What each mark says about a step, and which one changes the exit code, is in [What a step reports](/concepts/stepped-commands#what-a-step-reports).
 
 ### When to colour
 
 - Colour the mark first. Names stay bold, with no colour.
-- Colour a word only when it needs the reader (`failed`, `expires tomorrow`) or is the answer they asked for (`cached` in `bake secret list`). A warning's reason is yellow. A plain success word, such as `refreshed`, stays dim.
+- Colour a word only when it needs the reader (`failed`, `expires tomorrow`) or is the answer they asked for (`saved on this machine` in `bake secret list`). A warning's reason is yellow. A plain success word, such as `refreshed`, stays dim.
 - Keep whole sentences, an error's explanation and a command to copy in the normal text colour.
 - Say it in the mark or the words too, so the output still makes sense without colour.
 - Give a piped value no style at all: [Console output](/usage/logging#console-output) shows how.

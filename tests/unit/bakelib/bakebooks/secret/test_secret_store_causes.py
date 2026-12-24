@@ -219,7 +219,7 @@ def test_get_secret_warns_of_each_damaged_entry(
 
     err = flat(capsys.readouterr().err)
     for key in ("API_KEY", "DB_KEY"):
-        assert err.count(f"the stored entry for '{key}' is not in bake's format") == 1
+        assert err.count(f"the saved entry for '{key}' is not in bake's format") == 1
 
 
 def test_get_secret_of_a_typed_key_does_not_also_warn(
@@ -325,7 +325,7 @@ def test_an_unset_seed_is_named_when_only_another_entry_is_unreadable(
 
     output = _failure(_run(book, "get", "REMOTE_KEY"))
 
-    assert f"{SEED} is not set. To store it, run" in output
+    assert f"{SEED} is not set. To save it, run" in output
     assert "not in bake's format" in output
 
 

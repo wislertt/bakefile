@@ -14,7 +14,7 @@ runner = CliRunner()
 NAMESPACE = "test-secret"
 KEY_1 = "test-key-1"
 KEY_2 = "test-key-2"
-GROUP_HELP = "Secrets stored on this machine. bake never changes a remote."
+GROUP_HELP = "Secrets saved on this machine. bake never changes a remote."
 
 
 def _text(output: str) -> str:
@@ -108,9 +108,9 @@ class TestSecretList:
         assert result.exit_code == 0
         assert KEY_1 in stdout
         assert KEY_2 in stdout
-        assert "not set" in stdout
+        assert "not saved" in stdout
 
-    def test_list_shows_cached_status_after_set(self) -> None:
+    def test_list_shows_a_value_as_saved_after_set(self) -> None:
         bakebook = _SecretUtils()
         bakebook.vault().set(KEY_1, "my-value")
 
@@ -118,7 +118,7 @@ class TestSecretList:
         stdout = strip_ansi(result.stdout)
 
         assert result.exit_code == 0
-        assert re.search(rf"{KEY_1} +stored +typed", stdout)
+        assert re.search(rf"{KEY_1} +saved on this machine, typed by you", stdout)
 
 
 class TestSecretGet:

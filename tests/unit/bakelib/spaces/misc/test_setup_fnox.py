@@ -130,7 +130,7 @@ def test_an_exported_seed_is_tested_then_stored_without_a_question(
     result = _setup_fnox(tmp_path)
 
     assert result.exit_code == 0, result.output
-    assert f"{MARKS.ok} {SEED} tested, stored" in _text(result)
+    assert f"{MARKS.ok} {SEED} tested, saved" in _text(result)
     assert len(_tested(fnox)) == 1
     assert _in_file(fnox, tmp_path) == GOOD
 
@@ -202,7 +202,7 @@ def test_a_rejected_stored_seed_is_replaced_and_the_failed_read_works_again(
     result = _setup_fnox(tmp_path)
 
     assert result.exit_code == 0, result.output
-    assert f"{MARKS.ok} {SEED} tested, stored" in _text(result)
+    assert f"{MARKS.ok} {SEED} tested, saved" in _text(result)
     assert len(terminal.asked) == 1
     assert [env[SEED] for env in _tested(fnox)] == [OLD, GOOD]
     assert _in_file(fnox, tmp_path) == GOOD
@@ -228,7 +228,7 @@ def test_a_rejected_stored_seed_stays_without_a_working_new_one(
 
     assert result.exit_code == 1
     assert SEED in _text(result)
-    assert "tested, stored" not in _text(result)
+    assert "tested, saved" not in _text(result)
     assert len(_tested(fnox)) == fetches
     assert _in_file(fnox, tmp_path) == OLD
 
@@ -244,7 +244,7 @@ def test_a_refused_stored_seed_equal_to_an_exported_one_is_told_as_stored(
     assert result.exit_code == 1
     assert f"{SEED} was passed from the store" in _text(result)
     assert "from the environment" not in _text(result)
-    assert "No new seed secret was stored." in _text(result)
+    assert "No new seed secret was saved." in _text(result)
     assert _in_file(fnox, tmp_path) == OLD
 
 
@@ -271,7 +271,7 @@ def test_a_missing_seed_is_asked_for_tested_and_stored(
 
     assert result.exit_code == 0, result.output
     assert terminal.asked == ["Paste your Bitwarden token (empty to skip)"]
-    assert f"{MARKS.ok} {SEED} tested, stored" in _text(result)
+    assert f"{MARKS.ok} {SEED} tested, saved" in _text(result)
     assert [env[SEED] for env in _tested(fnox)] == [GOOD]
     assert _in_file(fnox, tmp_path) == GOOD
 
@@ -326,7 +326,7 @@ def test_a_test_that_could_not_be_made_is_not_a_rejection(
     result = _setup_fnox(tmp_path)
 
     assert result.exit_code == 0, result.output
-    verb = "kept" if source == "stored" else "stored"
+    verb = "kept" if source == "stored" else "saved"
     assert f"{MARKS.warn} {SEED} {verb}, not tested fnox get API_KEY failed: " in _text(result)
     assert code in _text(result)
     assert len(terminal.asked) == (source == "pasted")
@@ -411,7 +411,7 @@ def test_a_rejection_names_and_asks_for_each_stored_seed(
     told = "fnox get API_KEY failed: fnox reported an authentication failure"
     assert f"{MARKS.fail} {SEED} or {OTHER} rejected {told}" in _text(result)
     assert len(terminal.asked) == 2
-    assert f"{MARKS.ok} {SEED} tested, stored" in _text(result)
+    assert f"{MARKS.ok} {SEED} tested, saved" in _text(result)
     assert f"{MARKS.ok} {OTHER} tested, kept" in _text(result)
     assert _in_file(fnox, tmp_path) == GOOD
     assert _in_file(fnox, tmp_path, OTHER) == "fake-other"
@@ -437,8 +437,8 @@ def test_a_rejection_does_not_ask_for_an_exported_seed(
 
 def _kept(reason: str) -> str:
     return (
-        f"{MARKS.warn} {SEED} kept the stored one The exported one differs, and was not tested and "
-        f"not stored. To replace the stored one, run `bake secret set {SEED}`. {reason}"
+        f"{MARKS.warn} {SEED} kept the saved one The exported one differs, and was not tested and "
+        f"not saved. To replace the saved one, run `bake secret set {SEED}`. {reason}"
     )
 
 
@@ -455,7 +455,7 @@ def test_with_one_seed_missing_an_exported_one_never_replaces_a_stored_one(
     assert result.exit_code == 1
     reason = f"{OTHER} is not set"
     assert (
-        _kept(reason) if stored else f"{MARKS.warn} {SEED} stored, not tested {reason}"
+        _kept(reason) if stored else f"{MARKS.warn} {SEED} saved, not tested {reason}"
     ) in _text(result)
     assert _tested(fnox) == []
     assert _in_file(fnox, tmp_path) == (stored or GOOD)
@@ -525,7 +525,7 @@ def test_a_pasted_seed_replaces_a_rejected_one_when_it_cannot_be_tested(
     result = _setup_fnox(tmp_path, TwoSeeds)
 
     assert result.exit_code == 0, result.output
-    assert f"{MARKS.warn} {SEED} stored, not tested" in _text(result)
+    assert f"{MARKS.warn} {SEED} saved, not tested" in _text(result)
     assert _in_file(fnox, tmp_path) == GOOD
     assert _in_file(fnox, tmp_path, OTHER) == "fake-other"
 
@@ -590,7 +590,7 @@ def test_a_new_seed_whose_write_was_dropped_exits_1(
 
     assert result.exit_code == 1
     assert len(terminal.asked) == 1
-    assert "tested, stored" not in _text(result)
+    assert "tested, saved" not in _text(result)
     assert _in_file(fnox, tmp_path) == stored
 
 
@@ -626,7 +626,7 @@ def test_each_readable_entry_is_stored_again_unchanged(fnox: FakeFnox, tmp_path:
     assert sorted(_written(fnox)) == ["API_KEY", SEED]
     assert all(argv[-2:] == ["--env", "false"] for argv in fnox.calls if "set" in argv)
     assert fnox.saved(tmp_path / "fnox.local.toml") == older
-    assert f"{MARKS.warn} DB_KEY not stored again" in _text(result)
+    assert f"{MARKS.warn} DB_KEY not saved again" in _text(result)
 
 
 def test_every_stored_key_is_read_before_the_first_write(fnox: FakeFnox, tmp_path: Path) -> None:
@@ -649,7 +649,7 @@ def test_a_cause_that_several_entries_share_is_told_once(fnox: FakeFnox, tmp_pat
     fnox.fails["get"] = LOST_KEY[0]
     result = _setup_fnox(tmp_path, NoSeeds)
     assert result.exit_code == 0, result.output
-    assert f"{MARKS.warn} API_KEY, DB_KEY not stored again " in _text(result)
+    assert f"{MARKS.warn} API_KEY, DB_KEY not saved again " in _text(result)
     assert _text(result).count(LOST_KEY[0]) == 1
     assert _written(fnox) == []
 
@@ -669,7 +669,7 @@ def test_a_failed_save_of_an_older_entry_exits_1(fnox: FakeFnox, tmp_path: Path)
     fnox.fails["set"] = "fnox::config::write_failed"
     result = _setup_fnox(tmp_path)
     assert result.exit_code == 1
-    assert f"{MARKS.fail} {SEED} not stored again" in _text(result)
+    assert f"{MARKS.fail} {SEED} not saved again" in _text(result)
     assert _text(result).count("fnox::config::write_failed") == 1
     assert "Error" not in _text(result)
     assert _in_file(fnox, tmp_path) == GOOD
@@ -810,8 +810,8 @@ def test_the_cause_of_a_rejection_is_told_once_across_the_prompt(
     result = _setup_fnox(tmp_path)
     assert result.exit_code == 1
     assert _text(result).count(CAUSE) == 1
-    assert _text(result).count("No new seed secret was stored.") == 1
-    still_stored = f"{MARKS.fail} {SEED}  not replaced, rejected value still stored"
+    assert _text(result).count("No new seed secret was saved.") == 1
+    still_stored = f"{MARKS.fail} {SEED}  not replaced, rejected value still saved"
     assert (still_stored in _rows(result)) == (not answer)
     assert _text(result).count(f"{MARKS.fail} {SEED} rejected") == (2 if answer else 1)
     assert _box_free(result)
@@ -858,7 +858,7 @@ def test_two_refused_seeds_left_as_they_are_are_not_each_called_rejected(
     result = _setup_fnox(tmp_path, TwoSeeds)
     assert result.exit_code == 1
     for name in (SEED, OTHER):
-        assert f"{MARKS.fail} {name} not replaced, old value still stored" in _text(result)
+        assert f"{MARKS.fail} {name} not replaced, old value still saved" in _text(result)
     assert _in_file(fnox, tmp_path) == OLD
     assert _in_file(fnox, tmp_path, OTHER) == "fake-other"
 
@@ -892,11 +892,11 @@ def test_a_saved_seed_has_its_row_when_the_next_save_is_interrupted(
 
     shown = " ".join(strip_ansi(capsys.readouterr().err).split())
     if tested:
-        assert f"{MARKS.ok} {SEED} tested, stored" in shown
+        assert f"{MARKS.ok} {SEED} tested, saved" in shown
     elif github_actions:
-        assert f"::warning::{SEED}: stored, not tested: fnox get API_KEY failed: " in shown
+        assert f"::warning::{SEED}: saved, not tested: fnox get API_KEY failed: " in shown
     else:
-        assert f"{MARKS.warn} {SEED} stored, not tested" in shown
+        assert f"{MARKS.warn} {SEED} saved, not tested" in shown
     assert _in_file(fnox, tmp_path) == GOOD
     assert _in_file(fnox, tmp_path, OTHER) is None
 
@@ -960,7 +960,7 @@ def test_the_text_under_a_seed_is_short(fnox: FakeFnox, tmp_path: Path) -> None:
         rows = _rows(_setup_fnox(tmp_path))
         return [row.removeprefix(gutter) for row in rows if row.startswith(gutter)][1:]
 
-    again = "No new seed secret was stored. Run `bake setup-fnox` in a terminal to paste a new one."
+    again = "No new seed secret was saved. Run `bake setup-fnox` in a terminal to paste a new one."
     assert details() == [source, again, *checks]
     fnox.fails["fetch"] = UNREACHABLE
     assert details() == [source, *checks]
@@ -998,8 +998,8 @@ def test_in_github_actions_a_warning_is_one_annotation(
 ) -> None:
     expected = {
         "untested": f"{SEED}: kept, not tested: fnox get API_KEY failed: ",
-        "exported-differs": f"{SEED}: kept the stored one. The exported one differs, ",
-        "unreadable": "DB_KEY: not stored again: ",
+        "exported-differs": f"{SEED}: kept the saved one. The exported one differs, ",
+        "unreadable": "DB_KEY: not saved again: ",
     }[case]
     _store(tmp_path, **{SEED: GOOD})
     if case == "unreadable":
@@ -1064,7 +1064,7 @@ def test_the_spinner_stops_before_a_prompt(
     assert after.count(HIDE_CURSOR) == after.count(SHOW_CURSOR) == 1
     assert f"\x1b[31m{MARKS.fail}\x1b[0m \x1b[1m{SEED}\x1b[0m  \x1b[31mrejected\x1b[0m" in before
     assert f"\x1b[34m{MARKS.start}\x1b[0m \x1b[1m{SEED}\x1b[0m" in before
-    assert f"\x1b[32m{MARKS.ok}\x1b[0m \x1b[1m{SEED}\x1b[0m  \x1b[2mtested, stored" in after
+    assert f"\x1b[32m{MARKS.ok}\x1b[0m \x1b[1m{SEED}\x1b[0m  \x1b[2mtested, saved" in after
     assert "fake-" not in screen.getvalue()
 
 
@@ -1088,7 +1088,7 @@ def test_a_python_caller_still_gets_the_whole_error(
     space = Book(fnox_age_key_file=tmp_path / "age.txt")
     with context(chdir=tmp_path), pytest.raises(SecretError, match=CAUSE) as raised:
         space.setup_fnox()
-    assert "No new seed secret was stored." in raised.value.message
+    assert "No new seed secret was saved." in raised.value.message
 
 
 def test_a_seed_test_whose_error_has_no_text_shows_the_errors_type(

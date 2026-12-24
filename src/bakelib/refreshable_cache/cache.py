@@ -172,7 +172,7 @@ class RefreshableCache(ABC, Generic[CachedT]):
             if _is_null_entry(data):
                 return CacheEntry[Any](value=None, timestamp=0)
             msg = (
-                f"the stored entry for '{self._key}' is not in bake's format ({_safe_reason(e)}). "
+                f"the saved entry for '{self._key}' is not in bake's format ({_safe_reason(e)}). "
                 f"Delete it with `bake secret del {self._key}`"
             )
             raise SecretError(msg) from None
@@ -255,14 +255,14 @@ class RefreshableCache(ABC, Generic[CachedT]):
         if _is_empty(value):
             logger.debug(f"Fetched no value for key '{self._key}', storing nothing")
             if not self._is_typed():
-                self._warn_once("Stored value not read, nothing fetched.", unreadable_causes)
+                self._warn_once("Saved value not read, nothing fetched.", unreadable_causes)
             return value
         try:
             self._save(value)
         except Exception as e:
             self._warn_not_saved(e)
         else:
-            self._warn_once("Stored value not read, so it was fetched again.", unreadable_causes)
+            self._warn_once("Saved value not read, so it was fetched again.", unreadable_causes)
         return value
 
     def _save(self, value: CachedT) -> None:
@@ -331,12 +331,12 @@ class RefreshableCache(ABC, Generic[CachedT]):
         if status.stored and hint_when_stored:
             hint = hint_when_stored
         if hint is None and not status.stored and not self.can_fetch():
-            hint = f"Run `bake secret set {self._key}` to store a value."
+            hint = f"Run `bake secret set {self._key}` to save a value."
         causes = status.unreadable_causes
         if causes:
             outcome = f", and the store cannot be read. {'; '.join(causes)}"
         else:
-            outcome = ", so any stored value is kept." if status.stored else "."
+            outcome = ", so any saved value is kept." if status.stored else "."
         return FetchDeclinedError(
             self._key,
             f"Secret '{self._key}' not refreshed: nothing was fetched{outcome}",

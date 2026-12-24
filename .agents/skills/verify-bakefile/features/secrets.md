@@ -65,7 +65,7 @@ Preconditions:
     try 0 bake secret list
     ```
 
-    `list` shows one line per secret: first `not cached` and `not set`, so the dry runs stored nothing, then `cached` and `stored`, then the first state again. `refresh` with no key ends with a total, shows `TYPED_KEY`, which has nothing to fetch, as `kept, nothing fetched`, and still exits `0`. `refresh TYPED_KEY` shows it as `not refreshed`.
+    `list` shows one line per secret: first `not saved yet, bake fetches it on first use` for `API_KEY` and ``not saved, run `bake secret set TYPED_KEY` `` for `TYPED_KEY`, so the dry runs saved nothing, then `saved on this machine` and `saved on this machine, typed by you`, then the first state again. `refresh` with no key ends with a total, shows `TYPED_KEY`, which has nothing to fetch, as `kept, nothing fetched`, and still exits `0`. `refresh TYPED_KEY` shows it as `not refreshed`.
 
 - **Set up fnox**, in `fnox/`:
 
@@ -98,7 +98,7 @@ Preconditions:
     same exported-bad-keeps-old "$(bake secret get FNOX_BWS_ACCESS_TOKEN)" "$NEW_TOKEN"
     ```
 
-    The good seed reads `tested, stored`, then `tested, kept` with no prompt. Offline reads `kept, not tested`, and for the exported one `kept the stored one`. Neither `get DEFAULTED_KEY` prints `the-fallback`.
+    The good seed reads `tested, saved`, then `tested, kept` with no prompt. Offline reads `kept, not tested`, and for the exported one `kept the saved one`. Neither `get DEFAULTED_KEY` prints `the-fallback`.
 
 - **fnox store**, in `fnox/`, after the step above:
 

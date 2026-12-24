@@ -98,10 +98,10 @@ def test_keyring_list_prints_one_unwrapped_line_per_secret(monkeypatch: pytest.M
     assert code == 0
     width = len(LONG_KEY)
     assert lines == [
-        f"{MARKS.ok} {'API_KEY':{width}}  cached      fetched",
-        f"{MARKS.skip} {'ASKED':{width}}  not set     typed",
-        f"{MARKS.skip} {LONG_KEY}  not cached  fetched",
-        f"{MARKS.ok} {'TYPED':{width}}  stored      typed",
+        f"{MARKS.ok} {'API_KEY':{width}}  saved on this machine",
+        f"{MARKS.skip} {'ASKED':{width}}  not saved yet, bake asks you for it on first use",
+        f"{MARKS.skip} {LONG_KEY}  not saved yet, bake fetches it on first use",
+        f"{MARKS.ok} {'TYPED':{width}}  saved on this machine, typed by you",
     ]
 
 
@@ -130,11 +130,11 @@ def test_the_mark_and_state_of_a_secret_have_colour_and_its_source_is_dim(
     gap = " " * 10
     assert shown.getvalue().splitlines() == [
         f"{sgr(green, MARKS.ok)} {sgr(bold, 'API_KEY')}{gap}  "
-        f"{sgr(green, 'cached')}      {sgr(dim, 'fetched')}",
+        f"{sgr(green, 'saved on this machine')}",
         f"{sgr(dim, MARKS.skip)} {sgr(bold, 'KEY_[bold]:key:_1')}  "
-        f"{sgr(dim, 'not cached')}  {sgr(dim, 'fetched')}",
+        f"{sgr(dim, 'not saved yet')}{sgr(dim, ', bake fetches it on first use')}",
         f"{sgr(dim, MARKS.skip)} {sgr(bold, 'TYPED')}{gap}    "
-        f"{sgr(dim, 'not set')}     {sgr(dim, 'typed')}",
+        f"{sgr(dim, 'not saved')}{sgr(dim, ', run `bake secret set TYPED`')}",
     ]
 
 
@@ -154,7 +154,7 @@ def test_an_unreadable_secret_is_red_with_its_cause_uncoloured(
     assert lines[4].startswith(f"  \x1b[2m{MARKS.gutter}\x1b[0m KeyringCache: No recommended")
 
 
-def test_fnox_list_shows_a_stored_seed_as_stored(fnox: FakeFnox, fnox_book: FnoxBook) -> None:
+def test_fnox_list_shows_a_saved_seed_as_saved(fnox: FakeFnox, fnox_book: FnoxBook) -> None:
     for key in ("API_KEY", "TYPED", SEED):
         fnox.entries[f"bakebook__{key}"] = _entry("fake-value")
 
@@ -162,11 +162,11 @@ def test_fnox_list_shows_a_stored_seed_as_stored(fnox: FakeFnox, fnox_book: Fnox
 
     assert code == 0
     assert _cells(lines) == [
-        [f"{MARKS.ok} API_KEY", "cached", "fetched"],
-        [f"{MARKS.skip} ASKED", "not set", "typed"],
-        [f"{MARKS.skip} {LONG_KEY}", "not cached", "fetched"],
-        [f"{MARKS.ok} {SEED}", "stored", "typed"],
-        [f"{MARKS.ok} TYPED", "stored", "typed"],
+        [f"{MARKS.ok} API_KEY", "saved on this machine"],
+        [f"{MARKS.skip} ASKED", "not saved yet, bake asks you for it on first use"],
+        [f"{MARKS.skip} {LONG_KEY}", "not saved yet, bake fetches it on first use"],
+        [f"{MARKS.ok} {SEED}", "saved on this machine, typed by you"],
+        [f"{MARKS.ok} TYPED", "saved on this machine, typed by you"],
     ]
 
 
@@ -186,7 +186,7 @@ def test_fnox_list_names_the_variable_a_seed_comes_from(
     code, lines, _ = _list(fnox_book)
 
     assert code == 0
-    row = [f"{MARKS.ok} {SEED}", f"set in the environment by {variable}", "typed"]
+    row = [f"{MARKS.ok} {SEED}", f"set in the environment by {variable}"]
     assert row in _cells(lines)
 
 
@@ -199,8 +199,8 @@ def test_fnox_list_of_a_missing_cache_file_is_not_a_failure(
     code, lines, _ = _list(fnox_book)
 
     assert code == 0
-    assert [f"{MARKS.skip} API_KEY", "not cached", "fetched"] in _cells(lines)
-    assert [f"{MARKS.skip} {SEED}", "not set", "typed"] in _cells(lines)
+    assert [f"{MARKS.skip} API_KEY", "not saved yet, bake fetches it on first use"] in _cells(lines)
+    assert [f"{MARKS.skip} {SEED}", "not saved, run `bake setup-fnox`"] in _cells(lines)
 
 
 def _assert_unreadable(book: SecretUtils, cause: str) -> str:
@@ -259,8 +259,8 @@ def test_list_marks_only_the_entry_that_is_not_in_bakes_format(
     code, lines, stderr = _list(stored_api_key("fake-garbage"))
 
     assert code == 1
-    assert [f"{MARKS.fail} API_KEY", "cannot be read", "fetched"] in _cells(lines)
-    assert [f"{MARKS.skip} TYPED", "not set", "typed"] in _cells(lines)
+    assert [f"{MARKS.fail} API_KEY", "cannot be read"] in _cells(lines)
+    assert [f"{MARKS.skip} TYPED", "not saved, run `bake secret set TYPED`"] in _cells(lines)
     assert "notinbake'sformat" in _flat(stderr)
     assert "`bakesecretdelAPI_KEY`" in _flat(stderr)
 
@@ -292,7 +292,7 @@ def test_list_gives_an_unreadable_store_its_own_row_when_every_secret_is_in_the_
     code, lines, stderr = _list(SeedOnly(fnox_age_key_file=tmp_path / "age.txt"))
 
     assert code == 1
-    assert _cells(lines) == [[f"{MARKS.ok} {SEED}", f"set in the environment by {SEED}", "typed"]]
+    assert _cells(lines) == [[f"{MARKS.ok} {SEED}", f"set in the environment by {SEED}"]]
     row, *causes = stderr.splitlines()
     assert row == f"{MARKS.fail} fnox.local.toml  cannot be read"
     assert causes[0].startswith(f"  {MARKS.gutter} ")
@@ -326,7 +326,7 @@ def test_list_names_the_file_of_two_damaged_entries_once(
     assert flat.count(f"FnoxCache:cannotread{tmp_path / 'fnox.local.toml'}:") == 1
     assert flat.count(str(tmp_path)) == 1
     for key in ("API_KEY", "TYPED"):
-        assert flat.count(f"thestoredentryfor'{key}'isnotinbake'sformat") == 1
+        assert flat.count(f"thesavedentryfor'{key}'isnotinbake'sformat") == 1
 
 
 @pytest.mark.parametrize("empty", ["null", '""'])
@@ -336,7 +336,7 @@ def test_list_reads_an_empty_value_of_an_older_bake_as_no_entry(
     code, lines, _ = _list(stored_api_key(f'{{"value": {empty}, "timestamp": 1.0}}'))
 
     assert code == 0
-    assert [f"{MARKS.skip} API_KEY", "not cached", "fetched"] in _cells(lines)
+    assert [f"{MARKS.skip} API_KEY", "not saved yet, bake fetches it on first use"] in _cells(lines)
 
 
 def test_a_python_caller_of_list_catches_a_secret_error_on_an_unreadable_store() -> None:

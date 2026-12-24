@@ -163,12 +163,12 @@ def test_a_refresh_with_nothing_to_fetch_keeps_the_value_and_says_so(
 
     code, output = _run(book, "refresh", "K")
     assert code == 1
-    kept = ", so any stored value is kept" if stored else ""
+    kept = ", so any saved value is kept" if stored else ""
     assert f"{MARKS.fail} K not refreshed nothing was fetched{kept}. " in f"{output} "
 
     code, output = _run(book, "refresh")
     assert code == 0
-    row = f"{MARKS.warn} K {KEPT}" if stored else f"{MARKS.skip} K not refreshed, nothing stored"
+    row = f"{MARKS.warn} K {KEPT}" if stored else f"{MARKS.skip} K not refreshed, nothing saved"
     assert row in output
     counted = "1 kept" if stored else "1 not refreshed"
     assert f"{MARKS.ok} refresh 2 refreshed, {counted}" in output

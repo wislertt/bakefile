@@ -35,7 +35,7 @@ VALUE = "fake-value-7f3a"
 FNOX_TEXT = "fake-fnox-text-91bc"
 STORE = "the system keyring on this machine"
 KEPT_ROW = "kept, nothing fetched"
-NOT_STORED_ROW = "not refreshed, nothing stored"
+NOT_STORED_ROW = "not refreshed, nothing saved"
 SPINNER = [mark for mark in MARKS.spinner if mark not in "-|"]
 ERASE_LINE = "\x1b[2K"
 
@@ -102,7 +102,7 @@ def test_a_bare_refresh_prints_a_row_per_key_and_a_total() -> None:
         f"{MARKS.start} API_KEY  $ fnox get API_KEY",
         f"{MARKS.ok} API_KEY  refreshed  TIME",
         f"{MARKS.skip} TYPED    {NOT_STORED_ROW}",
-        f"  {MARKS.gutter} Run `bake secret set TYPED` to store a value.",
+        f"  {MARKS.gutter} Run `bake secret set TYPED` to save a value.",
         "",
         f"{MARKS.ok} refresh  2 refreshed, 1 not refreshed  TIME",
     ]
@@ -155,7 +155,7 @@ def test_refresh_of_one_declined_key_fails() -> None:
     assert _lines(result.stderr) == [
         f"{MARKS.fail} TYPED  not refreshed",
         f"  {MARKS.gutter} nothing was fetched.",
-        f"  {MARKS.gutter} Run `bake secret set TYPED` to store a value.",
+        f"  {MARKS.gutter} Run `bake secret set TYPED` to save a value.",
     ]
 
 
@@ -220,7 +220,7 @@ def test_only_a_value_that_is_there_counts_as_kept(monkeypatch: pytest.MonkeyPat
     assert result.exit_code == 0
     assert _lines(result.stderr) == [
         f"{MARKS.skip} EMPTY   {NOT_STORED_ROW}",
-        f"  {MARKS.gutter} Run `bake secret set EMPTY` to store a value.",
+        f"  {MARKS.gutter} Run `bake secret set EMPTY` to save a value.",
         f"{MARKS.warn} LOCKED  not refreshed",
         f"  {MARKS.gutter} The store cannot be read. KeyringCache: the keyring is locked",
         f"{MARKS.warn} STORED  {KEPT_ROW}",
@@ -237,7 +237,7 @@ def test_in_github_actions_an_annotation_replaces_the_row_of_a_kept_key(
     result = _refresh(_book(NullFetchFn("TYPED")))
 
     assert result.exit_code == 0
-    hint = "Run `bake secret set TYPED` to store a value."
+    hint = "Run `bake secret set TYPED` to save a value."
     assert f"::warning::TYPED: {NOT_STORED_ROW}%0A{hint}\n" in strip_ansi(result.stderr)
     assert f"{MARKS.skip} TYPED" not in strip_ansi(result.stderr)
     assert "kept" not in result.stderr

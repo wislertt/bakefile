@@ -268,7 +268,7 @@ class SeedSecretFetchFn(NullFetchFn[str]):
     credential, so there is nowhere to fetch it from."""
 
     def __call__(self) -> str:
-        hint = "Run `bake setup-fnox`, which asks for a seed secret, tests it and stores it."
+        hint = "Run `bake setup-fnox`, which asks for a seed secret, tests it and saves it."
         raise FetchDeclinedError(
             self.key,
             hint=hint,
@@ -445,7 +445,7 @@ def _fetch_failure(
         f"fnox get {key} failed: {reason}",
         advice="\n".join(_seed_lines(passed)),
         # bake drops the hint when the store cannot be read, since the seed may be in it
-        hint="\n".join(f"{name} is not set. To store it, run `bake setup-fnox`." for name in unset),
+        hint="\n".join(f"{name} is not set. To save it, run `bake setup-fnox`." for name in unset),
         how_to_see_why="\n".join([*checks, see_why]),
     )
 

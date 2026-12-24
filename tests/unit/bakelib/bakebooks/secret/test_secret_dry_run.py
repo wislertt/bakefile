@@ -87,7 +87,7 @@ def test_dry_run_del_of_a_key_that_is_not_stored_says_so() -> None:
     result = _dry_run(_Book(), "del", TYPED)
 
     assert result.exit_code == 0, result.output
-    assert strip_ansi(result.stdout) == f"{MARKS.skip} {TYPED}  not stored in the system keyring\n"
+    assert strip_ansi(result.stdout) == f"{MARKS.skip} {TYPED}  not saved in the system keyring\n"
 
 
 def test_dry_run_del_all_counts_the_keys_that_are_not_stored() -> None:
@@ -98,10 +98,10 @@ def test_dry_run_del_all_counts_the_keys_that_are_not_stored() -> None:
 
     assert result.exit_code == 0, result.output
     assert strip_ansi(result.stdout).splitlines() == [
-        f"{MARKS.skip} {FETCHED}  not stored in the system keyring",
+        f"{MARKS.skip} {FETCHED}  not saved in the system keyring",
         f"{MARKS.start} {TYPED}    would delete from {STORE}",
         "",
-        f"{MARKS.start} del  would delete 1, 1 not stored (namespace: bakebook)",
+        f"{MARKS.start} del  would delete 1, 1 not saved (namespace: bakebook)",
     ]
 
 
@@ -156,10 +156,10 @@ def test_only_the_mark_of_a_dry_run_row_has_colour(
     assert shown.getvalue().splitlines() == [
         f"{start} {typed}{sgr(dim, f'  would save in {STORE}')}",
         f"{sgr(dim, MARKS.skip)} {sgr(bold, FETCHED)}  "
-        f"{sgr(dim, 'not stored in the system keyring')}",
+        f"{sgr(dim, 'not saved in the system keyring')}",
         f"{start} {typed}  {sgr(dim, f'  would delete from {STORE}')}",
         "",
-        f"{start} {sgr(bold, 'del')}  would delete 1, 1 not stored (namespace: bakebook)",
+        f"{start} {sgr(bold, 'del')}  would delete 1, 1 not saved (namespace: bakebook)",
     ]
 
 
@@ -228,7 +228,7 @@ def test_refresh_with_nothing_to_fetch_names_set_for_an_unset_key(stored: bool) 
     code, stderr = _run(bakebook, "refresh", TYPED, dry_run=False)
 
     assert code == 1
-    assert (f"Run `bake secret set {TYPED}` to store a value." in stderr) is not stored
+    assert (f"Run `bake secret set {TYPED}` to save a value." in stderr) is not stored
 
 
 @pytest.mark.parametrize("key", [TYPED, SEED, ASKED])
@@ -289,4 +289,4 @@ def test_dry_run_bare_refresh_warns_of_each_key_with_nothing_to_fetch() -> None:
     ]
     warnings = " ".join(strip_ansi(result.stderr).split())
     for key in (TYPED, SEED, ASKED):
-        assert f"{MARKS.skip} {key} not refreshed, nothing stored" in warnings
+        assert f"{MARKS.skip} {key} not refreshed, nothing saved" in warnings

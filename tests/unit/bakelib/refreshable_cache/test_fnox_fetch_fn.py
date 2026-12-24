@@ -150,7 +150,7 @@ class TestSeedSecretFetchFn:
         monkeypatch.setenv("FNOX_X_TOKEN", "from-env")
         with pytest.raises(FetchDeclinedError) as caught:
             SeedSecretFetchFn(key="FNOX_X_TOKEN")()
-        hint = "Run `bake setup-fnox`, which asks for a seed secret, tests it and stores it."
+        hint = "Run `bake setup-fnox`, which asks for a seed secret, tests it and saves it."
         assert hint in caught.value.message
 
     def test_refresh_keeps_stored_value_and_continues(
@@ -167,7 +167,7 @@ class TestSeedSecretFetchFn:
             registry.refresh_all()
             assert registry.get("FNOX_X_TOKEN") == "stored"
             told = strip_ansi(capsys.readouterr().err)
-            assert "any stored value is kept" in told
+            assert "any saved value is kept" in told
             assert "To replace it, run `bake secret set FNOX_X_TOKEN`. To test it, run" in told
             assert "asks for a seed secret" not in told
             assert registry.get("OTHER") == "fresh"
@@ -426,7 +426,7 @@ class TestMissingSeedSecretOutput:
             fetch_from_fnox("MY_KEY", {"FNOX_A_TOKEN": None, "FNOX_B_TOKEN": None})
         err = caught.value.message
         for name in ("FNOX_A_TOKEN", "FNOX_B_TOKEN"):
-            assert f"\n{name} is not set. To store it, run `bake setup-fnox`.\n" in err
+            assert f"\n{name} is not set. To save it, run `bake setup-fnox`.\n" in err
 
 
 def _explained(cause: str, code: str = "", help_text: str = "", snippet: str = "") -> str:
@@ -675,7 +675,7 @@ FROM_STORE = (
 FROM_ENV = (
     "{} was passed from the environment. Update or unset it there, and run the same command again."
 )
-NOT_SET = f"{BWS_SEED} is not set. To store it, run `bake setup-fnox`."
+NOT_SET = f"{BWS_SEED} is not set. To save it, run `bake setup-fnox`."
 
 
 @dataclasses.dataclass(frozen=True)

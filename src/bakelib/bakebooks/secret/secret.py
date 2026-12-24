@@ -51,13 +51,13 @@ from bakelib.refreshable_cache.registry import KeysFailedError
 SECRET_GROUP = "secret"
 REMOVED_REGISTRY_ATTRIBUTE = "_cache_registry_cls"
 
-_Deletion = Literal["not deleted", "deleted", "may have been deleted", "would delete", "not stored"]
+_Deletion = Literal["not deleted", "deleted", "may have been deleted", "would delete", "not saved"]
 _DELETION_COUNTS: dict[_Deletion, str] = {
     "not deleted": "{} not deleted",
     "deleted": "{} deleted",
     "may have been deleted": "{} may have been deleted",
     "would delete": "would delete {}",
-    "not stored": "{} not stored",
+    "not saved": "{} not saved",
 }
 
 STORE_ALSO_FAILED = "The store also failed: "
@@ -141,7 +141,7 @@ class _RefreshReport:
         elif causes:
             state = "not refreshed"
         else:
-            status, state = "skipped", "not refreshed, nothing stored"
+            status, state = "skipped", "not refreshed, nothing saved"
         row = result_line(key, name_width=self.name_width, status=status, state=state)
         echo_warning(
             [row],
@@ -291,7 +291,7 @@ class SecretUtils(Bakebook):
     def get_group_kwargs(self) -> dict[str, GroupKwargs]:
         group_kwargs = super().get_group_kwargs()
         group_kwargs[SECRET_GROUP] = GroupKwargs(
-            help="Secrets stored on this machine. bake never changes a remote."
+            help="Secrets saved on this machine. bake never changes a remote."
         )
         return group_kwargs
 
@@ -315,9 +315,8 @@ class SecretUtils(Bakebook):
         causes = _name_shared_place_once(store_causes)
         unreadable = [key for key, row in rows.items() if row["exit_code"]]
         name_width = max(map(len, keys))
-        state_width = max(len(row["state"]) for row in rows.values())
         for key, row in rows.items():
-            echo_line(result_line(key, **row, name_width=name_width, state_width=state_width))
+            echo_line(self._list_line(key, row, name_width))
             if unreadable and key == unreadable[-1]:
                 echo_details(causes)
         if not causes:
@@ -336,19 +335,39 @@ class SecretUtils(Bakebook):
             return "store"
 
     def _list_row(self, key: str, status: EntryStatus) -> _ListRow:
-        note = "typed" if status.typed else "fetched"
         if ready := self._ready_state(key, status):
-            return _ListRow(exit_code=0, status="passed", state=ready, note=note)
+            state, note = ready
+            return _ListRow(exit_code=0, status="passed", state=state, note=note)
         if status.unreadable_causes:
-            return _ListRow(exit_code=1, status="passed", state="cannot be read", note=note)
-        missing = "not set" if status.typed else "not cached"
-        return _ListRow(exit_code=0, status="skipped", state=missing, note=note)
+            return _ListRow(exit_code=1, status="passed", state="cannot be read", note="")
+        state, note = self._missing_state(key)
+        return _ListRow(exit_code=0, status="skipped", state=state, note=note)
 
-    def _ready_state(self, key: str, status: EntryStatus) -> str | None:
+    def _list_line(self, key: str, row: _ListRow, name_width: int) -> Text:
+        line = result_line(
+            key, row["exit_code"], status=row["status"], state=row["state"], name_width=name_width
+        )
+        if row["note"]:
+            line.append(f", {row['note']}", style="dim")
+        return line
+
+    def _ready_state(self, key: str, status: EntryStatus) -> tuple[str, str] | None:
         _ = key
         if not status.stored:
             return None
-        return "stored" if status.typed else "cached"
+        # `set` may have replaced a fetched value, so a fetched key's row names no source
+        return "saved on this machine", "typed by you" if status.typed else ""
+
+    def _missing_state(self, key: str) -> tuple[str, str]:
+        match self.vault().get_cache(key)._fetch_fn:
+            case SeedSecretFetchFn():
+                return "not saved", "run `bake setup-fnox`"
+            case NullFetchFn():
+                return "not saved", f"run `bake secret set {key}`"
+            case UserInputFetchFn():
+                return "not saved yet", "bake asks you for it on first use"
+            case _:
+                return "not saved yet", "bake fetches it on first use"
 
     def get_secret(self, key: str) -> str | None:
         self._require_tracked_key(key)
@@ -468,7 +487,7 @@ class SecretUtils(Bakebook):
                         f"Give it a value in the remote, then run `bake secret get {key}` again."
                     )
                 else:
-                    hint = f"Run `bake secret set {key}` to store a value."
+                    hint = f"Run `bake secret set {key}` to save a value."
                 seen = RefreshableCache._warned_causes
                 error = SecretError(message, hint=hint, store_causes=seen)
             raise self._with_store_cause(error, (key, *self._keys_a_fetch_needs()))
@@ -542,7 +561,7 @@ class SecretUtils(Bakebook):
         deletion = self._deletion(cache.presence())
         cache.check_usable("delete")
         if not self.ctx.dry_run:
-            # also when not stored, since an empty entry of an older bake reads as absent
+            # also when not saved, since an empty entry of an older bake reads as absent
             cache.delete()
         self._echo_deletions({key: deletion}, {}, stderr=not self.ctx.dry_run)
 
@@ -592,7 +611,7 @@ class SecretUtils(Bakebook):
 
     def _deletion(self, before: EntryStatus) -> _Deletion:
         if not before.stored and not before.unreadable_causes:
-            return "not stored"
+            return "not saved"
         if self.ctx.dry_run:
             return "would delete"
         if not before.stored:
@@ -608,7 +627,7 @@ class SecretUtils(Bakebook):
             for key, deletion in deletions.items()
             if key in seed_keys and deletion in ("deleted", "may have been deleted")
         ]
-        advice = f"Run `bake setup-fnox` to store {'them' if len(lost_seeds) > 1 else 'it'} again."
+        advice = f"Run `bake setup-fnox` to save {'them' if len(lost_seeds) > 1 else 'it'} again."
         said = [f"{key} {self._deletion_note(key, deletions[key])}." for key in lost_seeds]
         name_width = max(map(len, deletions))
         for key, deletion in deletions.items():
@@ -630,12 +649,12 @@ class SecretUtils(Bakebook):
         note = self._deletion_note(key, deletion)
         if deletion == "would delete":
             return start_line(key, None, note=note, name_width=name_width)
-        status: RowStatus = "skipped" if deletion == "not stored" else "passed"
+        status: RowStatus = "skipped" if deletion == "not saved" else "passed"
         return result_line(key, status=status, note=note, name_width=name_width)
 
     def _deletion_note(self, key: str, deletion: _Deletion) -> str:
-        if deletion == "not stored":
-            return f"not stored in {self.vault().get_cache(key).store_name()}"
+        if deletion == "not saved":
+            return f"not saved in {self.vault().get_cache(key).store_name()}"
         return f"{deletion} from {self._store_on_this_machine(key)}"
 
     def _seed_keys(self) -> list[str]:

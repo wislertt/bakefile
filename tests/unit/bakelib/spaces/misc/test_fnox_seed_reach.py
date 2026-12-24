@@ -233,7 +233,7 @@ def test_a_rejection_with_a_missing_seed_also_names_the_exported_one(
     printed = " ".join(result.stderr.replace("│", " ").split())
     assert result.exit_code == 1
     assert _from_the_environment("FNOX_OTHER_TOKEN") in printed
-    assert f"{SEED} is not set. To store it, run `bake setup-fnox`." in printed
+    assert f"{SEED} is not set. To save it, run `bake setup-fnox`." in printed
     assert "fake-expired" not in printed
 
 
@@ -265,7 +265,7 @@ def test_a_blank_exported_seed_leaves_the_stored_one_in_use(
     _store(SEED, "fake-seed")
     monkeypatch.setenv(variable, " \t\n")
 
-    assert f"{MARKS.ok} {SEED}  stored" in _bake("list").stdout
+    assert f"{MARKS.ok} {SEED}  saved on this machine" in _bake("list").stdout
     assert _bake("get", SEED).stdout.strip() == "fake-seed"
     assert _bake("get", "API_KEY").stdout.strip() == "fake-api"
     fetches = [
@@ -313,7 +313,7 @@ def test_a_bare_refresh_goes_on_past_a_seed() -> None:
 def test_a_second_bakebook_still_lists_a_stored_seed_as_stored() -> None:
     _store(SEED, "fake-seed")
     Book().vault()
-    assert f"{MARKS.ok} {SEED}  stored" in _bake("list").stdout
+    assert f"{MARKS.ok} {SEED}  saved on this machine" in _bake("list").stdout
 
 
 @pytest.mark.parametrize("variable", [SEED, FALLBACK])

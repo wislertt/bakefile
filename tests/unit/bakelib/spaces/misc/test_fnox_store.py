@@ -109,7 +109,7 @@ def test_setup_fnox_fails_when_the_file_did_not_take_the_seed(
     _before, failed, cause = output.partition(f"{MARKS.fail} {SEED} not saved")
     assert failed
     assert cause.count(code) == 1
-    assert "tested, stored" not in output
+    assert "tested, saved" not in output
 
 
 @pytest.mark.usefixtures("fnox")
@@ -129,7 +129,7 @@ def test_setup_fnox_fails_when_only_memory_took_the_seed(
     memory_only = MemoryOnly(fnox_age_key_file=space.fnox_age_key_file)
     output = _error(_invoke_setup_fnox(memory_only, tmp_path))
     assert f"{MARKS.fail} {SEED} not saved {SEED} was not saved to {store}" in output
-    assert "tested, stored" not in output
+    assert "tested, saved" not in output
 
 
 def test_setup_fnox_reports_a_seed_it_read_back(
@@ -142,7 +142,7 @@ def test_setup_fnox_reports_a_seed_it_read_back(
     monkeypatch.setenv(SEED, "fake-seed")
     result = _invoke_setup_fnox(space, tmp_path)
     assert result.exit_code == 0, result.output
-    assert f"{MARKS.ok} {SEED}  tested, stored" in strip_ansi(result.output)
+    assert f"{MARKS.ok} {SEED}  tested, saved" in strip_ansi(result.output)
     assert json.loads(fnox.saved(store)[f"bakebook__{SEED}"])["value"] == "fake-seed"
 
 
@@ -210,7 +210,7 @@ def test_a_failed_fetch_from_a_readable_store_keeps_its_own_error(
     fnox: FakeFnox, space: Demo
 ) -> None:
     fnox.remote.clear()
-    assert f"{SEED} is not set. To store it, run" in _error(
+    assert f"{SEED} is not set. To save it, run" in _error(
         _invoke(space, "secret", "get", "API_KEY")
     )
     assert "'TYPED' not found" in _error(_invoke(space, "secret", "get", "TYPED"))
@@ -310,7 +310,7 @@ def test_del_all_that_failed_for_one_key_names_the_seed_it_deleted(
     assert result.exit_code == 1
     assert f"{MARKS.warn} {SEED} deleted from fnox.local.toml on this machine" in output
     assert f"{MARKS.fail} TYPED not deleted │ refused" in output
-    assert f"{MARKS.fail} del 1 not deleted, 1 deleted, 2 not stored" in output
+    assert f"{MARKS.fail} del 1 not deleted, 1 deleted, 2 not saved" in output
 
 
 @pytest.mark.parametrize(

@@ -132,7 +132,7 @@ def test_dry_run_with_a_usable_store_writes_and_fetches_nothing(
     code, stdout, stderr = _run(FnoxBook(), *args, dry_run=True)
 
     assert code == 0, stderr
-    assert "would" in (stdout + stderr).lower() or f"{KEY} not stored in" in flat(stdout)
+    assert "would" in (stdout + stderr).lower() or f"{KEY} not saved in" in flat(stdout)
     assert _files(tmp_path) == before
     assert not [call for call in fnox.calls if KEY in call or "set" in call or "remove" in call]
 

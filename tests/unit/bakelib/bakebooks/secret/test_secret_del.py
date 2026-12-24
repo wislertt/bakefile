@@ -109,7 +109,7 @@ def test_del_of_a_stored_key_says_deleted_and_a_second_one_says_nothing_was_stor
     assert (first.exit_code, second.exit_code) == (0, 0)
     assert (first.stdout, second.stdout) == ("", "")
     assert strip_ansi(first.stderr) == f"{MARKS.ok} {TYPED}  deleted {FROM}\n"
-    assert strip_ansi(second.stderr) == f"{MARKS.skip} {TYPED}  not stored in the system keyring\n"
+    assert strip_ansi(second.stderr) == f"{MARKS.skip} {TYPED}  not saved in the system keyring\n"
 
 
 def test_del_all_without_tracked_keys_says_so() -> None:
@@ -127,10 +127,10 @@ def test_del_all_warns_of_each_lost_seed_and_says_once_how_to_store_them_again()
         f"{MARKS.ok} {FETCHED}   deleted {FROM}",
         f"{MARKS.warn} {SEED}      deleted {FROM}",
         f"{MARKS.warn} {OTHER_SEED}  deleted {FROM}",
-        f"  {MARKS.gutter} Run `bake setup-fnox` to store them again.",
-        f"{MARKS.skip} {TYPED}     not stored in the system keyring",
+        f"  {MARKS.gutter} Run `bake setup-fnox` to save them again.",
+        f"{MARKS.skip} {TYPED}     not saved in the system keyring",
         "",
-        f"{MARKS.ok} del  3 deleted, 1 not stored (namespace: bakebook)",
+        f"{MARKS.ok} del  3 deleted, 1 not saved (namespace: bakebook)",
         NO_REMOTE,
     ]
 
@@ -140,7 +140,7 @@ def test_del_of_a_seed_says_how_to_store_it_again() -> None:
 
     assert strip_ansi(result.stderr).splitlines() == [
         f"{MARKS.warn} {SEED}  deleted {FROM}",
-        f"  {MARKS.gutter} Run `bake setup-fnox` to store it again.",
+        f"  {MARKS.gutter} Run `bake setup-fnox` to save it again.",
     ]
 
 
@@ -201,9 +201,9 @@ def test_in_github_actions_one_annotation_stands_in_for_the_rows_of_lost_seeds(
     lines = strip_ansi(result.stderr).splitlines()
     assert [line for line in lines if SEED in line or "setup-fnox" in line] == [
         f"::warning::{SEED} deleted {FROM}. {OTHER_SEED} deleted {FROM}. "
-        "Run `bake setup-fnox` to store them again."
+        "Run `bake setup-fnox` to save them again."
     ]
-    assert f"{MARKS.ok} del  2 deleted, 2 not stored (namespace: bakebook)" in lines
+    assert f"{MARKS.ok} del  2 deleted, 2 not saved (namespace: bakebook)" in lines
 
 
 def _refuse_deletes(monkeypatch: pytest.MonkeyPatch, why: Callable[[str], str | None]) -> None:
@@ -232,12 +232,12 @@ def test_a_failed_del_all_says_what_became_of_each_key_and_why_it_failed(
         f"{MARKS.fail} {FETCHED}   not deleted",
         f"  {MARKS.gutter} KeyringCache: denied by the user",
         f"{MARKS.warn} {SEED}      deleted {FROM}",
-        f"  {MARKS.gutter} Run `bake setup-fnox` to store it again.",
+        f"  {MARKS.gutter} Run `bake setup-fnox` to save it again.",
         f"{MARKS.fail} {OTHER_SEED}  not deleted",
         f"  {MARKS.gutter} KeyringCache: denied by the user",
-        f"{MARKS.skip} {TYPED}     not stored in the system keyring",
+        f"{MARKS.skip} {TYPED}     not saved in the system keyring",
         "",
-        f"{MARKS.fail} del  2 not deleted, 1 deleted, 1 not stored (namespace: bakebook)",
+        f"{MARKS.fail} del  2 not deleted, 1 deleted, 1 not saved (namespace: bakebook)",
         NO_REMOTE,
     ]
     MemoryCache._storage.clear()
@@ -267,14 +267,14 @@ def test_colour_marks_how_each_deletion_went_and_the_text_holds_without_it(
     assert shown.getvalue().splitlines() == [
         f"{sgr(green, MARKS.ok)} {sgr(bold, FETCHED)}   {sgr(dim, f'deleted {FROM}')}",
         f"{sgr(yellow, MARKS.warn)} {sgr(bold, SEED)}      {sgr(yellow, f'deleted {FROM}')}",
-        f"{gutter}Run `bake setup-fnox` to store it again.",
+        f"{gutter}Run `bake setup-fnox` to save it again.",
         f"{sgr(red, MARKS.fail)} {sgr(bold, OTHER_SEED)}  {sgr(red, 'not deleted')}",
         f"{gutter}KeyringCache: denied",
         f"{sgr(dim, MARKS.skip)} {sgr(bold, TYPED)}     "
-        f"{sgr(dim, 'not stored in the system keyring')}",
+        f"{sgr(dim, 'not saved in the system keyring')}",
         "",
         f"{sgr(red, MARKS.fail)} {sgr(bold, 'del')}  "
-        "1 not deleted, 2 deleted, 1 not stored (namespace: bakebook)",
+        "1 not deleted, 2 deleted, 1 not saved (namespace: bakebook)",
         f"{gutter}No remote was changed.",
     ]
 
@@ -285,7 +285,7 @@ def test_del_all_with_nothing_stored_ends_in_the_skipped_mark() -> None:
     assert result.exit_code == 0, result.output
     assert strip_ansi(result.stderr).splitlines()[-3:] == [
         "",
-        f"{MARKS.skip} del  2 not stored (namespace: bakebook)",
+        f"{MARKS.skip} del  2 not saved (namespace: bakebook)",
         NO_REMOTE,
     ]
 
