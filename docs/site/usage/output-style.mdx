@@ -52,9 +52,23 @@ Show a spinner while bake waits on something slow, such as the network or anothe
 - **End**: it turns into one result row in the same place, with `✓`, `✗`, `!` or `-`. It never stays on screen.
 - **How many**: one for each thing being worked on, and no second, general one.
 - **Where**: only on a live terminal, and only on stderr. In CI, a pipe or a log, print plain lines instead: `●` at the start, then the result.
-- **Questions**: it stops before bake or another tool asks the user for something.
+- **Questions**: it stops before bake or another tool asks the user for something. Work that may ask at any moment gets the plain `●` row instead.
 - **Secrets**: it never shows a secret, or any text from a tool that handles secrets. Show only the command, which holds names and no values.
 - **Data**: commands that print data, such as `bake secret get`, `bakefile env` and `bakefile export`, have none.
+
+A command run through [`ctx.run`](/concepts/context#output) is the exception: it shows its own output as it comes, so its spinner lasts only until the first output.
+
+### While bake fetches a secret
+
+`bake secret refresh` shows the spinner while it waits on a fetch, and `bake setup-fnox` while it tests a seed secret. In `refresh`, the fetch function decides what you see:
+
+| Fetch function                       | While it runs                                                       |
+| ------------------------------------ | ------------------------------------------------------------------- |
+| `FnoxFetchFn`, `DeclaredFnoxFetchFn` | the spinner, or a `●` row where the terminal is not live            |
+| `NullFetchFn`, `UserInputFetchFn`    | nothing, since the first fetches nothing and the second may ask you |
+| any other, such as one you write     | a `●` row, since it may ask a question                              |
+
+The spinner runs only while the fetch function runs, never while bake opens a store, because a keyring may ask for a password.
 
 ## Rows and the total
 
