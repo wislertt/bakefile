@@ -45,18 +45,31 @@ def check(space: Bakebook, registry_name: str, ctx: Context) -> Any:
     )
 
 
-def test_a_version_missing_on_the_registry_fails_after_one_lookup(
+def test_a_version_pypi_serves_late_passes_after_a_retry(
+    real_ctx: Context, fake_registry: FakeRegistry
+) -> None:
+    fake_registry.releases[("pypi", "demo", "1.2.3")] = RegistryRelease(files={})
+    fake_registry.stale_lookups = 1
+
+    result = check(PythonLibSpace(), "pypi", real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert output(result).count("Not on pypi yet: demo 1.2.3. Retrying in 15s.") == 1
+    assert fake_registry.slept == [15]
+
+
+def test_a_version_missing_on_pypi_fails_after_three_minutes_of_retries(
     real_ctx: Context, fake_registry: FakeRegistry
 ) -> None:
     result = check(PythonLibSpace(), "pypi", real_ctx)
 
     assert result.exit_code == 1
     assert "demo 1.2.3 is not on pypi." in output(result)
-    assert fake_registry.asked == [("pypi", "demo", "1.2.3")]
-    assert fake_registry.slept == []
+    assert fake_registry.asked == [("pypi", "demo", "1.2.3")] * 13
+    assert fake_registry.slept == [15] * 12
 
 
-def test_a_dist_file_the_registry_lists_late_fails_after_one_lookup(
+def test_a_dist_file_the_registry_lists_late_passes_after_a_retry(
     real_ctx: Context, fake_registry: FakeRegistry
 ) -> None:
     dist(**{WHEEL: "wheel", SDIST: "sdist"})
@@ -70,10 +83,9 @@ def test_a_dist_file_the_registry_lists_late_fails_after_one_lookup(
 
     result = check(PythonLibSpace(), "pypi", real_ctx)
 
-    assert result.exit_code == 1
-    assert f"{SDIST} is in dist/ but not on pypi." in output(result)
-    assert "Retrying" not in output(result)
-    assert fake_registry.slept == []
+    assert result.exit_code == 0, result.output
+    assert output(result).count(f"Not on pypi yet: {SDIST}. Retrying in 15s.") == 1
+    assert fake_registry.slept == [15]
 
 
 def test_dist_matching_the_registry_passes(real_ctx: Context, fake_registry: FakeRegistry) -> None:
@@ -86,6 +98,8 @@ def test_dist_matching_the_registry_passes(real_ctx: Context, fake_registry: Fak
 
     assert result.exit_code == 0, result.output
     assert "checked the version only" not in output(result)
+    assert fake_registry.asked == [("test-pypi", "demo", "1.2.3")]
+    assert fake_registry.slept == []
 
 
 def test_a_dist_file_missing_on_the_registry_fails_naming_it(
@@ -153,9 +167,25 @@ def test_crates_is_always_version_only(real_ctx: Context, fake_registry: FakeReg
 
     assert result.exit_code == 0, result.output
     assert "crates lists no files to compare: checked the version only." in output(result)
+    assert fake_registry.asked == [("crates", "demo-crate", "1.2.3")]
+    assert fake_registry.slept == []
 
 
-def test_a_crate_version_missing_on_crates_fails(
+def test_a_crate_version_crates_serves_late_passes_after_a_retry(
+    real_ctx: Context, fake_registry: FakeRegistry
+) -> None:
+    Path("Cargo.toml").write_text('[package]\nname = "demo-crate"\nversion = "1.0.0"\n')
+    fake_registry.releases[("crates", "demo-crate", "1.2.3")] = RegistryRelease(files=None)
+    fake_registry.stale_lookups = 1
+
+    result = check(RustLibSpace(), "crates", real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert fake_registry.asked == [("crates", "demo-crate", "1.2.3")] * 2
+    assert fake_registry.slept == [15]
+
+
+def test_a_crate_version_missing_on_crates_fails_after_three_minutes_of_retries(
     real_ctx: Context, fake_registry: FakeRegistry
 ) -> None:
     Path("Cargo.toml").write_text('[package]\nname = "demo-crate"\nversion = "1.0.0"\n')
@@ -164,8 +194,8 @@ def test_a_crate_version_missing_on_crates_fails(
 
     assert result.exit_code == 1
     assert "demo-crate 1.2.3 is not on crates." in output(result)
-    assert fake_registry.asked == [("crates", "demo-crate", "1.2.3")]
-    assert fake_registry.slept == []
+    assert fake_registry.asked == [("crates", "demo-crate", "1.2.3")] * 13
+    assert fake_registry.slept == [15] * 12
 
 
 def test_check_deploy_rejects_a_registry_no_space_owns(

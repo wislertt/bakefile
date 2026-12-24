@@ -1,0 +1,2 @@
+- **Automated checks**: `NPM_JOB` in `src/bakelib/spaces/node/lib.py` sets `timeout_minutes=25` from a sum kept only in its comment (npm waits, event recording). No test fails when a wait limit in `src/bakelib/spaces/lib/registry.py` or `src/bakelib/spaces/node/npm.py` grows past it.
+- **Read**: `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `docs/reference/design-principles.md`, `src/bakelib/spaces/README.md`, `tests/README.md`, `.agents/skills/verify-bakefile/SKILL.md`
