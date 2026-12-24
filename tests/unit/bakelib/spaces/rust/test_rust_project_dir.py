@@ -66,8 +66,8 @@ class TestSubfolderCrate:
             SubfolderSpace().version("9.9.9")
 
         assert 'version = "9.9.9"' in (project / "rust" / "Cargo.toml").read_text()
-        assert "rust/Cargo.toml: update member version 1.2.3 => 9.9.9" in strip_ansi(
-            capsys.readouterr().out
+        assert "✓ rust/Cargo.toml: update member version 1.2.3 => 9.9.9" in strip_ansi(
+            capsys.readouterr().err
         )
 
     def test_ci_caches_the_project_target_and_hashes_its_lockfile(self, project: Path) -> None:

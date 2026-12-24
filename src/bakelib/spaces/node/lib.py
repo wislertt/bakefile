@@ -82,7 +82,8 @@ class _Upload:
             dry_run=dry_run,
             retry=self.retry,
         )
-        console.info(f"{step}: {report.summary()}", markup=False)
+        say = console.info if report.planned else console.success
+        say(f"{step}: {report.summary()}", markup=False)
         mark_step("passed", report.summary())
         return report
 

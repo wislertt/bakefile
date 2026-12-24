@@ -166,9 +166,9 @@ class BaseNodeSpace(_BuildSpace):
             echo_would_set_version(version, package_json)
             return
         package_json.write_text(content, encoding="utf-8")
-        console.echo(
+        console.success(
             f"{package_json.as_posix()}: update version {original_version} => {version}",
-            highlight=False,
+            markup=False,
         )
 
     def _run_script(self, name: str) -> None:

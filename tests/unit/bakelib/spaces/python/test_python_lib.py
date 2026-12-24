@@ -348,7 +348,7 @@ def test_an_auth_failure_also_prints_what_the_upload_wrote_to_stdout(
     result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi", "--token", "t"], real_ctx)
 
     assert result.exit_code == 1
-    assert "stdout: Uploading demo-1.2.3-py3-none-any.whl" in strip_ansi(result.output)
+    assert "│ Uploading demo-1.2.3-py3-none-any.whl" in strip_ansi(result.output)
 
 
 @pytest.mark.parametrize("registry", ["pypi", "test-pypi"])

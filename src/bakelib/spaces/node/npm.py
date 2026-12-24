@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, ClassVar, Literal, get_args
 import typer
 
 from bake import console
+from bake.ui.rows import echo_details
 from bake.utils.settings import bake_settings
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.registry import Retry
@@ -72,7 +73,7 @@ def require_npm_cli(ctx: "Context") -> None:
             markup=False,
         )
         raise typer.Exit(1)
-    console.echo(f"npm {found} (>= {MIN_NPM_CLI_TEXT})", highlight=False)
+    console.success(f"npm {found} (>= {MIN_NPM_CLI_TEXT})", markup=False)
 
 
 def tarball_spec(tarball: Path) -> tuple[str, str]:
@@ -88,12 +89,8 @@ def tarball_spec(tarball: Path) -> tuple[str, str]:
     return manifest["name"], manifest["version"]
 
 
-def _echo(notice: str) -> None:
-    console.echo(notice, highlight=False)
-
-
 def npm_retry() -> Retry:
-    return Retry(NPM_RETRY_SECONDS, NPM_RETRY_LIMIT_SECONDS, say=_echo)
+    return Retry(NPM_RETRY_SECONDS, NPM_RETRY_LIMIT_SECONDS)
 
 
 @dataclass
@@ -151,9 +148,10 @@ class NpmPublisher(Publisher):
             return False
         console.error(
             f"Looking up {name}@{version} on {self.registry} failed, so whether to upload it is "
-            f"unknown:\n{stderr or f'npm view exited {result.returncode}'}",
+            "unknown.",
             markup=False,
         )
+        echo_details([stderr or f"npm view exited {result.returncode}"])
         raise typer.Exit(1)
 
     def publish_phases(
@@ -200,21 +198,21 @@ class NpmPublisher(Publisher):
         # without ./ or an absolute path npm reads a tarball path as a GitHub shorthand
         command = ["npm", "publish", tarball.resolve().as_posix(), "--tag", tag, *npm_args]
         if dry_run:
-            console.echo(f"Would publish {spec} under {tag}", highlight=False)
-            console.echo(f"  {shlex.join(command)}", highlight=False)
+            console.info(f"Would publish {spec} under {tag}", markup=False)
+            console.echo(f"  {shlex.join(command)}", stderr=True, **console.VERBATIM)
             report.planned.append(spec)
             return name
         if not self.has_version(ctx, name, version, npm_args):
             result = ctx.run(command, check=False, capture_output=True)
             if result.returncode == 0:
-                console.echo(f"Uploaded {spec} under {tag}", highlight=False)
+                console.success(f"Uploaded {spec} under {tag}", markup=False)
                 report.uploaded.append(spec)
                 return name
             # a re-run inside npm's publish lag sees the version missing, then npm refuses it
             if not self.has_version(ctx, name, version, npm_args):
                 console.error(f"Publishing {spec} to {self.registry} failed.", markup=False)
                 raise typer.Exit(1)
-        console.echo(f"Skipped {spec}: already on {self.registry}", highlight=False)
+        console.skip(f"Skipped {spec}: already on {self.registry}", markup=False)
         report.skipped.append(spec)
         return name
 
@@ -228,9 +226,9 @@ class NpmPublisher(Publisher):
         retry: Retry | None = None,
     ) -> None:
         retry = retry or self._phases_retry or npm_retry()
-        console.echo(
+        console.info(
             f"Waiting for {len(names)} packages at {version} to show on {self.registry}",
-            highlight=False,
+            markup=False,
         )
         with retry.waiting():
             missing = self._unserved(ctx, names, version, npm_args)

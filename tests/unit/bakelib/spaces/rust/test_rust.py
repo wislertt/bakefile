@@ -297,8 +297,8 @@ class TestRunRustupUpdate:
 
         # Verify console logged removals
         captured = capsys.readouterr()
-        assert f"Removed {mock_tmp_path}" in captured.out
-        assert f"Removed {mock_downloads_path}" in captured.out
+        assert f"✓ Removed {mock_tmp_path}" in strip_ansi(captured.err)
+        assert f"✓ Removed {mock_downloads_path}" in strip_ansi(captured.err)
 
     def test_cleanup_skips_nonexistent_directories(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test that _cleanup_rustup_temp skips non-existent directories."""

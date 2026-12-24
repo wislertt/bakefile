@@ -55,8 +55,8 @@ class TestPackageJsonVersion:
         assert (package / "package.json").read_text() == _PACKAGE_JSON.replace(
             '"version"  :  "1.2.3"', '"version"  :  "2.0.0-rc.1"'
         )
-        assert "nodejs/package.json: update version 1.2.3 => 2.0.0-rc.1" in strip_ansi(
-            capsys.readouterr().out
+        assert "✓ nodejs/package.json: update version 1.2.3 => 2.0.0-rc.1" in strip_ansi(
+            capsys.readouterr().err
         )
 
     def test_writes_the_semver_form(self, package: Path) -> None:

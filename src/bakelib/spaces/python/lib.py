@@ -156,9 +156,9 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
         package = self._get_package_name_from_pyproject_toml()
         if version is None:
             if self.ctx.dry_run:
-                console.echo(
+                console.info(
                     f"Would check {registry} for {package} at the version in {DIST}/",
-                    highlight=False,
+                    markup=False,
                 )
                 return
             version = self._dist_version()
@@ -185,7 +185,7 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
 
     def _build_if_no_wheel(self, version: str | None) -> None:
         if any(Path(DIST).glob("*.whl")):
-            console.echo(f"{DIST}/ has a wheel: no build needed", highlight=False)
+            console.skip(f"{DIST}/ has a wheel: no build needed")
             return
         self.build(version)
 
