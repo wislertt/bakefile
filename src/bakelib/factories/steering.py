@@ -54,7 +54,7 @@ DEBRIEF_LABELS = {
     ),
     "What went well": "a step or choice that worked and is worth keeping",
 }
-# TODO(2027-03-01): drop these once every adopting repo's retro has consumed its old debriefs
+# Drop these after 2027-03-01, once every adopting repo's retro has consumed its old debriefs
 RETIRED_DEBRIEF_LABELS = ("Global AGENTS.md", "Tool economy", "No-ops", "Repeated work")
 
 
