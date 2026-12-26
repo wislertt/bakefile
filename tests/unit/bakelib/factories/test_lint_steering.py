@@ -519,7 +519,7 @@ class TestLintSteering:
 
         assert code == 0, strip_ansi(capsys.readouterr().err)
 
-    def test_a_debrief_with_a_read_line_and_repeated_work_passes(
+    def test_a_debrief_with_a_read_line_and_a_set_line_passes(
         self, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         _bake(project, "mc", "sync")
@@ -527,9 +527,24 @@ class TestLintSteering:
         _write(
             project,
             ".tracker/active/feat/debriefs/2026-12-07-01-implement.md",
-            f"{NOTE * 9}- **Repeated work**: ran `uv lock` then `bake mc sync` by hand.\n"
+            f"{NOTE * 9}- **Slow**: ran `uv lock` then `bake mc sync` by hand.\n"
+            "- **Set**: 3 tasks, 4 workers, 1 restarted, 2 review rounds at most on one task\n"
             f"- **Read**: {files}\n",
         )
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code == 0, strip_ansi(capsys.readouterr().err)
+
+    @pytest.mark.parametrize(
+        "label", ["Global AGENTS.md", "Tool economy", "No-ops", "Repeated work"]
+    )
+    def test_a_debrief_with_a_retired_label_passes(
+        self, project: Path, capsys: pytest.CaptureFixture, label: str
+    ) -> None:
+        _bake(project, "mc", "sync")
+        _write(project, ".tracker/archive/2026-12-07-small-fix.md", f"- **{label}**: a fact.\n")
         capsys.readouterr()
 
         code = _lint(project)
@@ -565,6 +580,11 @@ class TestLintSteering:
                 "- **Read**: `CODING_STANDARDS.md`\n- **Read**: `docs/agents/steering.md`\n",
                 ".tracker/active/feat/debriefs/2026-12-07-01-implement.md:2: a second `Read` "
                 "line; list every file on one",
+            ),
+            (
+                ".tracker/archive/2026-12-07-small-fix.md",
+                "- **Set**: 1 tasks\n- **Set**: 2 tasks\n",
+                ".tracker/archive/2026-12-07-small-fix.md:2: a second `Set` line; keep one",
             ),
         ],
     )

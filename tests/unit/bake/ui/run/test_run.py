@@ -2261,6 +2261,35 @@ class TestSigterm:
             mock.call(12345, signal.SIGKILL),
         ]
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    @pytest.mark.usefixtures("default_sigint")
+    @pytest.mark.parametrize(
+        ("signum", "ends_with"),
+        [(signal.SIGINT, KeyboardInterrupt), (signal.SIGTERM, SystemExit)],
+    )
+    def test_a_signal_before_the_command_is_set_up_starts_no_command(
+        self,
+        signum: signal.Signals,
+        ends_with: type[BaseException],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        look_up = main.current_sigterm_handler
+
+        def signalled_look_up() -> object:
+            # the last moment at which no handler holds the signal back
+            handler = look_up()
+            signal.raise_signal(signum)
+            return handler
+
+        monkeypatch.setattr(main, "current_sigterm_handler", signalled_look_up)
+        started = tmp_path / "started"
+
+        with pytest.raises(ends_with), sigterm_interrupts():
+            run(["touch", str(started)], capture_output=True, echo=False)
+
+        assert not started.exists()
+
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 @pytest.mark.usefixtures("default_sigint")

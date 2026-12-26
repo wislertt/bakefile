@@ -26,20 +26,37 @@ DEBRIEF_LABELS = {
     "Navigation": "an `AGENTS.md` pointer or a doc",
     "Automated checks": "the lint command, a hook or CI",
     "Coding standards": "`CODING_STANDARDS.md`",
-    "Global AGENTS.md": "move a line out of `AGENTS.md`",
-    "Tool economy": "a quieter command, or an oversized doc behind a pointer",
-    "No-ops": "delete the line",
     "Information access": "access to logs or a service",
     _STALE_STEERING: "fix the wrong or outdated line",
     "Human correction": (
         "the label it reveals, from a maintainer's review comment or correction in chat. "
         "A reviewer agent's finding takes the label of its fix instead"
     ),
-    "Repeated work": (
-        "a bake command, else a skill, else a doc behind a pointer. Report the steps the run "
-        "did by hand; the retro spots the repeats across debriefs"
+    "Slow": (
+        "what held the run up, as a count or a time the command printed, with no guessed minutes: "
+        "a command run again with no edit between (which one, how many times), a wait (a lock, "
+        "CI, another agent, the maintainer), a restart, a check bigger than the change, or steps "
+        "done by hand that one command could do. A command over its time limit is a Slow line, "
+        "even when it does not feel slow: quick lint 3 s (10 s when worth it), one local test run "
+        "about 2 minutes, no run over 10 minutes"
     ),
+    "Rework": (
+        "work done twice, and the check or review that sent it back. A skill that fitted and was "
+        "not used goes here, only when it led to this rework"
+    ),
+    "Escaped": (
+        "a defect this run met that was already on `main`: the commit or PR that brought it in, "
+        "and how it was found"
+    ),
+    "In the way": (
+        "a rule, skill, guard or doc line that cost a step and changed nothing, or was wrong. "
+        "Name it"
+    ),
+    "What went well": "a step or choice that worked and is worth keeping",
 }
+# TODO(2027-03-01): drop these once every adopting repo's retro  # NOSONAR a dated reminder
+# has consumed its old debriefs
+RETIRED_DEBRIEF_LABELS = ("Global AGENTS.md", "Tool economy", "No-ops", "Repeated work")
 
 
 class Load(StrEnum):
@@ -90,7 +107,7 @@ BAKE_ROWS = [
         "`AGENTS.md`",
         Load.PUSHED,
         "Explore, Implement, Automated review, Retro",
-        "Navigation, Global AGENTS.md, Tool economy, No-ops, Stale steering",
+        "Navigation, Slow, In the way, Stale steering",
     ),
     SteeringRow(
         "`CODING_STANDARDS.md`",
@@ -131,5 +148,10 @@ BAKE_ROWS = [
         _NAVIGATION_FINDINGS,
     ),
     SteeringRow("`docs/adr/`", Load.POINTED, "Explore, Retro", "Human correction, Stale steering"),
-    SteeringRow("`bake lint`", Load.CHECK, _IMPLEMENT_AND_REVIEW_TASKS, "Automated checks"),
+    SteeringRow(
+        "`bake lint`",
+        Load.CHECK,
+        _IMPLEMENT_AND_REVIEW_TASKS,
+        "Automated checks, Slow, Rework, Escaped",
+    ),
 ]

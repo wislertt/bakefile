@@ -20,8 +20,6 @@ DEBRIEF_NAME = re.compile(
     rf"{_DATE}-(?:(?:\d{{2,}}-)?(?:{'|'.join(DEBRIEF_TASKS)})|review(?:-fix)?-{_ROUND}"
     rf"|(?:\d{{2,}}-)?follow-up-{_ROUND})\.md"
 )
-REVIEW_FIX_NAME = re.compile(rf"{_DATE}-(?:\d{{2,}}-review-fix|review-fix(?:-({_ROUND}))?)\.md")
-REVIEW_NAME = re.compile(rf"{_DATE}-review(?:-({_ROUND}))?\.md")
 STATUS_LINE = re.compile(r"^(?:Status:|\*\*Status:\*\*)", re.MULTILINE)
 
 
@@ -59,7 +57,6 @@ def _spec_folder_problems(root: Path, folder: Path) -> Iterator[str]:
         if entry.is_dir():
             yield from _ticket_problems(root, entry / "issues")
             yield from _debrief_name_problems(root, entry / DEBRIEFS)
-            yield from _missing_review_problems(root, entry / DEBRIEFS)
         elif folder.name == "archive" and not SINGLE_DEBRIEF_NAME.fullmatch(entry.name):
             yield (
                 f"{_rel(root, entry)}: a single file in {TRACKER}/archive/ must be a debrief "
@@ -92,21 +89,6 @@ def _debrief_name_problems(root: Path, debriefs: Path) -> Iterator[str]:
                 f"<YYYY-MM-DD>-[<NN>-]follow-up-<NN>.md with the last <NN> from 02, "
                 f"<task> one of {', '.join(DEBRIEF_TASKS)}; rename it"
             )
-
-
-def _missing_review_problems(root: Path, debriefs: Path) -> Iterator[str]:
-    names = [debrief.name for debrief in _visible_files(debriefs)]
-    fixes = {m.group(1) for name in names if (m := REVIEW_FIX_NAME.fullmatch(name))}
-    reviews = {m.group(1) for name in names if (m := REVIEW_NAME.fullmatch(name))}
-    # a numbered review-fix needs the review of its round; an unnumbered one, any review
-    for round_ in sorted(fixes - reviews, key=str):
-        if round_ is None and reviews:
-            continue
-        review = "<YYYY-MM-DD>-review.md" if round_ is None else f"<YYYY-MM-DD>-review-{round_}.md"
-        yield (
-            f"{_rel(root, debriefs)}: a review-fix debrief needs the Automated review "
-            f"debrief it fixes; add {review} to this folder"
-        )
 
 
 def debrief_files(root: Path) -> list[Path]:

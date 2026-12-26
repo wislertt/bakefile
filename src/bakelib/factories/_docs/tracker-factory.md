@@ -68,12 +68,12 @@ The one variant bakelib has. Tickets are markdown files committed in the repo.
 
 ## What it fills in base files
 
-| File                      | Part                                                                 |
-| ------------------------- | -------------------------------------------------------------------- |
-| `AGENTS.md`               | Agent skills: Issue tracker, Triage labels                           |
-| `docs/agents/steering.md` | The archive, read and watch steps of a retro, the tracker's map rows |
-| `docs/agents/debrief.md`  | Where debriefs go                                                    |
-| `CONTRIBUTING.md`         | Tickets: where work is tracked                                       |
+| File                      | Part                                                             |
+| ------------------------- | ---------------------------------------------------------------- |
+| `AGENTS.md`               | Agent skills: Issue tracker, Triage labels                       |
+| `docs/agents/steering.md` | The Last retro to Speed steps of a retro, the tracker's map rows |
+| `docs/agents/debrief.md`  | Where debriefs go                                                |
+| `CONTRIBUTING.md`         | Tickets: where work is tracked                                   |
 
 ## Folders the tracker does not manage
 
@@ -89,3 +89,5 @@ bake writes no file here but the `.gitkeep`. The layout is fixed by `docs/agents
 Nothing here is lasting knowledge. A retro moves what should last to its home in "Which home for which content" (`src/bakelib/factories/_docs/base-factory.md`).
 
 bake writes a `.gitkeep` in each of these four folders, as it does for `docs/adr/`.
+
+A retro also keeps three files of its own in `.tracker/state/`: `retro-last.md`, `retro-fixes.md` and `retro-scorecard.md`. The Last retro step (`src/bakelib/factories/tracker/retro-read-steps.md`) says what each holds.

@@ -71,16 +71,15 @@ class TestSteering:
             "Navigation",
             "Automated checks",
             "Coding standards",
-            "Global AGENTS.md",
-            "Tool economy",
-            "No-ops",
             "Information access",
             "Stale steering",
             "Human correction",
-            "Repeated work",
+            "Slow",
+            "Rework",
+            "Escaped",
+            "In the way",
+            "What went well",
         ]
-        route = "a bake command, else a skill, else a doc behind a pointer"
-        assert re.search(rf"^- \*\*Repeated work\*\*: {route}\. ", labels_text, re.M)
 
     def test_the_debrief_describes_the_read_line(self, project: Path) -> None:
         _bake(project, "mc", "sync")
@@ -101,7 +100,6 @@ class TestSteering:
         assert "from `.tracker/active/` to `.tracker/archive/`" in retro
         assert "`chore(retro): …`" in retro
         assert "`command find ~/.claude/projects -maxdepth 2 -name '<session>*.jsonl'`" in retro
-        assert "no `<YYYY-MM-DD>-review.md` missed its Automated review debrief" in retro
         close = _step(project, "Close")
         assert "every debrief that landed since the retro first listed them" in close
         assert "`Declined: <YYYY-MM-DD>, <reason>`" in close
@@ -110,8 +108,19 @@ class TestSteering:
         _bake(project, "mc", "sync")
 
         retro = _section(project, "Running a retro")
-        steps = re.findall(r"^- \*\*([A-Za-z]+)\*\*: ", retro, re.MULTILINE)
-        assert steps == ["Archive", "Read", "Watch", "Route", "Prune", "Report", "Close"]
+        steps = re.findall(r"^- \*\*([A-Za-z ]+)\*\*: ", retro, re.MULTILINE)
+        assert steps == [
+            "Last retro",
+            "Fix held",
+            "Archive",
+            "Read",
+            "Watch",
+            "Speed",
+            "Route",
+            "Prune",
+            "Report",
+            "Close",
+        ]
         assert not re.search(r"^\d+\. ", retro, re.MULTILINE)
 
     def test_the_route_step_names_the_content_table_by_a_heading_of_the_file(
@@ -234,7 +243,7 @@ class TestSteering:
         _bake(project, "mc", "sync")
         path = project / STEERING
         _, default = _above_and_repo_rows(path.read_text(encoding="utf-8"))
-        row = "| `README.md` | pointed | Explore | Navigation, Repeated work |\n"
+        row = "| `README.md` | pointed | Explore | Navigation, Slow |\n"
         path.write_text(
             path.read_text(encoding="utf-8").replace(default, default + row), encoding="utf-8"
         )
@@ -243,7 +252,7 @@ class TestSteering:
         labels_text = section((project / DEBRIEF).read_text(encoding="utf-8"), "Labels")
         labels = set(re.findall(r"^- \*\*([^*]+)\*\*: ", labels_text, re.M))
         cells = re.findall(r"^\| `[^|]+\|[^|]+\|[^|]+\| ([^|]+?) +\|", text, re.MULTILINE)
-        assert cells[-1] == "Navigation, Repeated work"
+        assert cells[-1] == "Navigation, Slow"
         assert all(set(cell.split(", ")) <= labels for cell in cells), cells
 
     def test_edited_repo_rows_survive_a_resync(self, project: Path) -> None:

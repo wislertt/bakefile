@@ -1,0 +1,2 @@
+- **Repeated work**: proving a change on a real `bake build` in a downstream clone took these steps by hand: `uv sync --frozen`, `uv pip install` of a `git archive` of this checkout, `bun install` in `nodejs/`, then `.venv/bin/bake build --version 9.9.9` with `git status --short` before and after.
+- **Read**: tests/README.md, tests/_docs/try-a-space.md, docs/agents/pstack/comment-sicko.md, docs/agents/debrief.md
