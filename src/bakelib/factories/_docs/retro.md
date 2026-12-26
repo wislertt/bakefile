@@ -14,7 +14,7 @@ What exists today: a run writes a debrief, each line with one of eleven labels (
 
 An optional class adds a step after the prune step through `_get_retro_prune_steps()`. `DesignPrinciplesFactory` adds one for its doc (`src/bakelib/factories/_docs/design-principles-factory.md`).
 
-**Time lost again and again.** A run cannot know that other runs lose the same time, so it reports what held it up under the `Slow` label, steps done by hand included. The Speed step of "Running a retro" reads these across debriefs, then picks, fixes and checks them.
+**Time lost again and again.** A run cannot know that other runs lose the same time, so it reports what held it up under the `Slow` label, steps done by hand included. The Speed step of the ticket tracker variant reads these across debriefs, then picks, fixes and checks them.
 
 **A rule that was written and still broken.** The Route step of "Running a retro" says how to fix such a finding without a second copy of the rule, and the Fix held step of the ticket tracker variant checks whether an earlier fix worked.
 

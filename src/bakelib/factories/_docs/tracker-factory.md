@@ -71,7 +71,7 @@ The one variant bakelib has. Tickets are markdown files committed in the repo.
 | File                      | Part                                                             |
 | ------------------------- | ---------------------------------------------------------------- |
 | `AGENTS.md`               | Agent skills: Issue tracker, Triage labels                       |
-| `docs/agents/steering.md` | The Last retro to Watch steps of a retro, the tracker's map rows |
+| `docs/agents/steering.md` | The Last retro to Speed steps of a retro, the tracker's map rows |
 | `docs/agents/debrief.md`  | Where debriefs go                                                |
 | `CONTRIBUTING.md`         | Tickets: where work is tracked                                   |
 

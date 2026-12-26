@@ -214,8 +214,7 @@ A repo adds no term here. A child class may add a topic through the seam.
 | Part                                            | Owner                     | Kind      | Filled by                                           |
 | ----------------------------------------------- | ------------------------- | --------- | --------------------------------------------------- |
 | Maintenance rules, with the prune rule          | `BaseFactory`             | fixed     | template                                            |
-| Retro: the Last retro to Watch steps            | ticket tracker            | patterned | hook `retro_read`, from `_get_retro_read_steps()`   |
-| Retro: the speed step                           | `BaseFactory`             | fixed     | template                                            |
+| Retro: the Last retro to Speed steps            | ticket tracker            | patterned | hook `retro_read`, from `_get_retro_read_steps()`   |
 | Retro: the route step                           | `BaseFactory`             | fixed     | template                                            |
 | Retro: the prune step                           | `BaseFactory`             | fixed     | template                                            |
 | Retro: the report step (sizes and state checks) | `BaseFactory`             | fixed     | template                                            |
