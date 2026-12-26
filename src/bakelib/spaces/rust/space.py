@@ -238,6 +238,9 @@ class RustSpace(BaseSpace):
     def _rust_run(self, cmd: str, **kwargs: Any) -> StrOrNoneCompletedProcess:
         return self.ctx.run(cmd, cwd=project_cwd(self.rust_project_dir), **kwargs)
 
+    def _relock_cargo(self) -> None:
+        self._rust_run("cargo update --workspace")
+
     def _cargo_toml(self) -> Path:
         return Path(in_project_dir(self.rust_project_dir, CARGO_TOML))
 
@@ -356,7 +359,7 @@ class RustSpace(BaseSpace):
             TomlReleaseAge(
                 legacy if legacy.is_file() else legacy.with_name("config.toml"),
                 in_days(days),
-                relock=lambda: self._rust_run("cargo update --workspace"),
+                relock=self._relock_cargo,
                 locks=lambda: [self._cargo_root() / CARGO_LOCK],
                 table=("registry",),
                 name="global-min-publish-age",
@@ -545,7 +548,7 @@ class RustSpace(BaseSpace):
         self._set_version_in_cargo_toml(value)
         # a build writes the version into Cargo.lock too, so the lock follows every change back
         if (self._cargo_root() / CARGO_LOCK).is_file():
-            self._rust_run("cargo update --workspace")
+            self._relock_cargo()
 
     def _set_version_in_cargo_toml(self, version: str) -> None:
         # pre-3.15-lazy
