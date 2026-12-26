@@ -543,6 +543,9 @@ class RustSpace(BaseSpace):
     def _set_version(self, value: str) -> None:
         super()._set_version(value)
         self._set_version_in_cargo_toml(value)
+        # a build writes the version into Cargo.lock too, so the lock follows every change back
+        if (self._cargo_root() / CARGO_LOCK).is_file():
+            self._rust_run("cargo update --workspace")
 
     def _set_version_in_cargo_toml(self, version: str) -> None:
         # pre-3.15-lazy

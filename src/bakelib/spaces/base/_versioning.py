@@ -148,8 +148,9 @@ class _VersioningSpace(_CoreSpace):
         new_version = self._determine_new_version(
             version=version, version_format=version_format, schema=schema
         )
-        self._version = new_version
         try:
+            # inside the try: a set that fails halfway has already written some files
+            self._version = new_version
             yield
         finally:
             self._version = original_version

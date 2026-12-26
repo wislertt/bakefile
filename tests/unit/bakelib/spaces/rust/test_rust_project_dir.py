@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from bake import context
+from bake import Context, context
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.rust import RustSpace
 from tests.utils.runs import Run
@@ -60,7 +60,7 @@ class TestSubfolderCrate:
             assert (space._version, space._package_name) == ("1.2.3", "member")
 
     def test_sets_the_version_in_the_project_manifest(
-        self, project: Path, capsys: pytest.CaptureFixture
+        self, project: Path, capsys: pytest.CaptureFixture, runs: list[Run]
     ) -> None:
         with context(chdir=project):
             SubfolderSpace().version("9.9.9")
@@ -69,6 +69,32 @@ class TestSubfolderCrate:
         assert "✓ rust/Cargo.toml: update member version 1.2.3 => 9.9.9" in strip_ansi(
             capsys.readouterr().err
         )
+        assert runs == [Run("cargo update --workspace", "rust")]
+
+    def test_setting_the_version_without_a_lockfile_runs_no_cargo(
+        self, project: Path, runs: list[Run]
+    ) -> None:
+        (project / "rust" / "Cargo.lock").unlink()
+
+        with context(chdir=project):
+            SubfolderSpace().version("9.9.9")
+
+        assert runs == []
+
+    def test_a_failed_relock_leaves_the_manifest_at_its_old_version(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def fail(*_args: object, **_kwargs: object) -> None:
+            raise RuntimeError("cargo failed")
+
+        monkeypatch.setattr(Context, "run", fail)
+
+        with context(chdir=project):
+            space = SubfolderSpace()
+            with pytest.raises(RuntimeError), space._version_bump_context("9.9.9"):
+                pass
+
+        assert (project / "rust" / "Cargo.toml").read_text() == _CRATE_CARGO_TOML
 
     def test_ci_caches_the_project_target_and_hashes_its_lockfile(self, project: Path) -> None:
         with context(chdir=project):
