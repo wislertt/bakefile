@@ -57,12 +57,15 @@ def reset_all_logger_state():
 def _flaky_on_ci(platform: str, max_retries: int = 5):
     """Internal decorator for flaky tests on specific platform CI."""
 
+    # read where the mark is applied: isolate_github_actions turns the setting off inside every test
+    on_ci = bake_settings.ci
+
     def decorator(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
             is_target_platform = sys.platform == platform
 
-            if not (is_target_platform and bake_settings.ci):
+            if not (is_target_platform and on_ci):
                 return func(*args, **kwargs)
 
             for attempt in range(max_retries):
