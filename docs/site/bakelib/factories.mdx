@@ -259,15 +259,17 @@ A Factory adds three fast lint steps, and a fourth with `DesignPrinciplesFactory
     - a debrief is malformed (see below)
 - **`claude-md-link`** fails when `.claude/CLAUDE.md` is missing, is a regular file, or points anywhere but `AGENTS.md`. `bake mc sync --force` fixes it.
 - **`design-principles`** (from [`DesignPrinciplesFactory`](#designprinciplesfactory)) fails on a design rule no agent would reach, or a doc over its budget.
-- **`tracker-layout`** (from `LocalMarkdownTrackerFactory`) fails when `.tracker/` has a top-level entry other than `backlog`, `active`, `archive`, `state` and `.scratch` that git does not ignore, a ticket not named `NN-<slug>.md` or without a `Status:` line, a debrief with a name `docs/agents/debrief.md` does not allow, or a review-fix debrief with no review debrief beside it.
+- **`tracker-layout`** (from `LocalMarkdownTrackerFactory`) fails when `.tracker/` has a top-level entry other than `backlog`, `active`, `archive`, `state` and `.scratch` that git does not ignore, a ticket not named `NN-<slug>.md` or without a `Status:` line, or a debrief with a name `docs/agents/debrief.md` does not allow.
 
 The path rules check only text you write: files bake does not manage, editable blocks you have changed, and the lines the pointers and rules seams add. A backticked span is read as a path only when it looks like one, so a command (`bake lint`), a placeholder (`active/<slug>/`) or code (`os.path`) is never reported. Outside `AGENTS.md` a span counts only when it has a `/` and starts with an entry at the repo root.
 
 ### Debriefs
 
-Every session that changes the repo writes a debrief before it reports its work done, unless it has no fact to report: an Implement, Automated review or review-fix run, a follow-up on a spec's branch, or a fix asked for in chat with no spec. A debrief says what in the repo slowed the session down, one fact per line. A retro later routes each line to an edit through the Steering map. `docs/agents/debrief.md` in your repo gives the labels and the file names, and `docs/agents/steering.md` gives the retro steps.
+Every session that changes the repo writes a debrief before it reports its work done, unless it has no fact to report: an Implement, Automated review or review-fix run, a follow-up on a spec's branch, or a fix asked for in chat with no spec. A debrief gives facts about the repo, such as what slowed the session down, one per line. A retro later routes each line to an edit through the Steering map. `docs/agents/debrief.md` in your repo gives the labels and the file names, and `docs/agents/steering.md` gives the retro steps.
 
-The `steering` step fails on a debrief with a line not shaped `- **<Label>**: <fact>`, or a label not in the Labels list of `docs/agents/debrief.md`. A label of your own joins that list through `_get_debrief_labels()` in the bakebook, and the step then accepts it. A debrief has one `Read` line, which lists the pointed files the run opened; a second `Read` line fails.
+A worker (a subagent a chat started) writes no debrief file, and the debrief of a COO session (a chat that runs workers) adds a `Set` line. `docs/agents/debrief.md` says how each reports.
+
+The `steering` step fails on a debrief with a line not shaped `- **<Label>**: <fact>`, or a label not in the Labels list of `docs/agents/debrief.md`. A label of your own joins that list through `_get_debrief_labels()` in the bakebook, and the step then accepts it. A debrief has one `Read` line, which lists the pointed files the run opened; a second `Read` line fails, as does a second `Set` line.
 
 ## The Shared glossary
 

@@ -4,7 +4,7 @@ Part of the Factory design, whose `src/bakelib/factories/README.md` holds the pr
 
 The retro is the one routine that changes Steering files, so it is where they are kept small. Its steps are bake's text in `docs/agents/steering.md`. Where debriefs are stored and read belongs to the ticket tracker variant.
 
-What exists today: a run writes a debrief, each line with one of ten labels (`DEBRIEF_LABELS` in `steering.py`), and the retro routes each line to a fix through the Steering map. Every label reports friction a run felt. The retro also looks for three things no run can feel.
+What exists today: a run writes a debrief, each line with one of eleven labels (`DEBRIEF_LABELS` in `steering.py`), and the retro routes each line to a fix through the Steering map. A run reports only what it met. The retro also looks for three things no single run can see.
 
 **Text nobody needs.** The prune step finds it, with evidence:
 
@@ -14,9 +14,9 @@ What exists today: a run writes a debrief, each line with one of ten labels (`DE
 
 An optional class adds a step after the prune step through `_get_retro_prune_steps()`. `DesignPrinciplesFactory` adds one for its doc (`src/bakelib/factories/_docs/design-principles-factory.md`).
 
-**Work done by hand again and again.** A label, Repeated work: steps a run did by hand that a command could do. A run cannot know it repeats another run, so it reports the steps, and the retro sees them in several debriefs. The route is a bake command when the steps are always the same, then a skill when they need judgement, then a doc behind a pointer. A command comes first because it adds no text to a Steering file (principle 7).
+**Time lost again and again.** A run cannot know that other runs lose the same time, so it reports what held it up under the `Slow` label, steps done by hand included. The Speed step of "Running a retro" reads these across debriefs, then picks, fixes and checks them.
 
-**A rule that was written and still broken.** The retro never adds a second copy of a written rule. When a finding repeats one, the fix is a lint step or a reworded line.
+**A rule that was written and still broken.** The Route step of "Running a retro" says how to fix such a finding without a second copy of the rule, and the Fix held step of the ticket tracker variant checks whether an earlier fix worked.
 
 **What the retro reports besides findings:**
 
