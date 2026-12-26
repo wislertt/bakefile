@@ -99,53 +99,20 @@ class TestLintTracker:
             "debrief named <YYYY-MM-DD>-<slug>.md; rename it, or move it into a spec folder"
         ) in err
 
-    @pytest.mark.parametrize("name", ["2026-12-08-review-fix.md", "2026-12-08-02-review-fix.md"])
-    def test_a_review_fix_debrief_without_a_review_debrief_fails(
+    @pytest.mark.parametrize(
+        "name",
+        ["2026-12-08-review-fix.md", "2026-12-08-02-review-fix.md", "2026-12-08-review-fix-02.md"],
+    )
+    def test_a_review_fix_debrief_needs_no_review_debrief(
         self, project: Path, capsys: pytest.CaptureFixture, name: str
     ) -> None:
         _bake(project, "mc", "sync")
-        _write(project, ".tracker/active/feat/debriefs/2026-12-07-01-implement.md", NOTE)
         _write(project, f".tracker/active/feat/debriefs/{name}", NOTE)
         capsys.readouterr()
 
         code = _lint(project)
 
-        assert code != 0
-        err = strip_ansi(capsys.readouterr().err)
-        assert (
-            ".tracker/active/feat/debriefs: a review-fix debrief needs the Automated review "
-            "debrief it fixes; add <YYYY-MM-DD>-review.md to this folder"
-        ) in err
-
-    @pytest.mark.parametrize("review", ["2026-12-07-review.md", "2026-12-07-review-02.md"])
-    def test_a_review_fix_debrief_beside_a_review_debrief_passes(
-        self, project: Path, capsys: pytest.CaptureFixture, review: str
-    ) -> None:
-        _bake(project, "mc", "sync")
-        _write(project, f".tracker/active/feat/debriefs/{review}", NOTE)
-        _write(project, ".tracker/active/feat/debriefs/2026-12-08-review-fix.md", NOTE)
-        _write(project, ".tracker/active/feat/debriefs/2026-12-08-02-review-fix.md", NOTE)
-        capsys.readouterr()
-
-        code = _lint(project)
-
         assert code == 0, strip_ansi(capsys.readouterr().err)
-
-    def test_a_numbered_review_fix_needs_the_review_of_its_round(
-        self, project: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        _bake(project, "mc", "sync")
-        _write(project, ".tracker/active/feat/debriefs/2026-12-07-review.md", NOTE)
-        _write(project, ".tracker/active/feat/debriefs/2026-12-07-review-fix-02.md", NOTE)
-        capsys.readouterr()
-
-        code = _lint(project)
-
-        assert code != 0
-        assert (
-            ".tracker/active/feat/debriefs: a review-fix debrief needs the Automated review "
-            "debrief it fixes; add <YYYY-MM-DD>-review-02.md to this folder"
-        ) in strip_ansi(capsys.readouterr().err)
 
     @pytest.mark.parametrize(
         "name",

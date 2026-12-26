@@ -111,7 +111,7 @@ hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
 
 [managed-content."docs/agents/debrief.md"]
 template = "bakelib.factories:debrief.md"
-hash = "sha256:5af5b4edfb95de9117eb3ca704530d81e4a13980a22dbc80cb98c18a8ad62f62"
+hash = "sha256:ede2579bbd6a3a81388f0e7aab340ea8a4270c06e96f3f345a96041c80a5cb3f"
 
 [managed-content."docs/agents/domain.md"]
 template = "bakelib.factories:domain.md"
@@ -119,7 +119,7 @@ hash = "sha256:1744129badaab7f2373e7c33fa7da2689dfbad57b74c27dbe4e545e96908b3f2"
 
 [managed-content."docs/agents/issue-tracker.md"]
 template = "bakelib.factories.tracker:local-markdown-issue-tracker.md"
-hash = "sha256:133d93c8d0638fd6e3abe689d02e076360527a5bbec85d90f59dea022851f42f"
+hash = "sha256:200ab12d0226b8c8a472ad19c4c0facd732516b85eac908fd0cb8cacf256fa20"
 
 [managed-content."docs/agents/pstack/LICENSE.md"]
 template = "bakelib.factories:pstack-license.md"
@@ -135,7 +135,7 @@ hash = "sha256:1d7cb7ab244a1f73bd4d8a1478e85658d87ae7d6ea8bb2517994c17711684b1f"
 
 [managed-content."docs/agents/steering.md"]
 template = "bakelib.factories:steering.md"
-hash = "sha256:29130b42e9a6804e3d1ecd434d3b6e3b1c5d855de1628f08f6db6168f6127102"
+hash = "sha256:889e71acc2d92d971c09aaad0600e577ec2ac3830aa94e0186ebae9a50347452"
 editable.repo = "| File                                                       | Load    | Read by                     | Edit when                                       |\n| ---------------------------------------------------------- | ------- | --------------------------- | ----------------------------------------------- |\n| `docs/reference/architecture.md`                           | pointed | Explore, Implement          | Navigation, Stale steering                      |\n| `docs/reference/ci-caching.md`                             | pointed | Implement, Automated review | Navigation, Stale steering                      |\n| `src/bake/bakebook/README.md`                              | pointed | Implement                   | Navigation, Stale steering                      |\n| `src/bake/ui/README.md`                                    | pointed | Implement                   | Navigation, Stale steering                      |\n| `src/bake/ui/logger/README.md`                             | pointed | Implement                   | Navigation, Stale steering                      |\n| `src/bakelib/factories/README.md`                          | pointed | Implement, Automated review | Navigation, Stale steering                      |\n| `src/bakelib/factories/_docs/base-factory.md`              | pointed | Implement, Automated review | Navigation, Stale steering                      |\n| `src/bakelib/factories/_docs/tracker-factory.md`           | pointed | Implement, Automated review | Navigation, Stale steering                      |\n| `src/bakelib/factories/_docs/design-principles-factory.md` | pointed | Implement, Automated review | Navigation, Stale steering                      |\n| `src/bakelib/factories/_docs/retro.md`                     | pointed | Implement                   | Navigation, Stale steering                      |\n| `src/bakelib/spaces/README.md`                             | pointed | Implement, Automated review | Navigation, Stale steering                      |\n| `tests/README.md`                                          | pointed | Implement, Automated review | Coding standards, Tool economy, Stale steering  |\n| `tests/_docs/managed-content.md`                           | pointed | Implement, Automated review | Coding standards, Stale steering                |\n| `tests/_docs/stepped-commands.md`                          | pointed | Implement, Automated review | Coding standards, Stale steering                |\n| `tests/_docs/try-a-space.md`                               | pointed | Implement                   | Navigation, Stale steering                      |\n| `docs/site/bakelib/managed-content.mdx`                    | pointed | Implement, Automated review | Coding standards, Stale steering                |\n| `.claude/skills/software-factory/`                         | skill   | Explore                     | Stale steering                                  |\n| `.agents/skills/verify-bakefile/`                          | skill   | Implement                   | Stale steering, Automated checks, Repeated work |\n"
 
 [managed-content."docs/agents/triage-labels.md"]

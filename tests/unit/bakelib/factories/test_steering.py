@@ -101,7 +101,6 @@ class TestSteering:
         assert "from `.tracker/active/` to `.tracker/archive/`" in retro
         assert "`chore(retro): …`" in retro
         assert "`command find ~/.claude/projects -maxdepth 2 -name '<session>*.jsonl'`" in retro
-        assert "no `<YYYY-MM-DD>-review.md` missed its Automated review debrief" in retro
         close = _step(project, "Close")
         assert "every debrief that landed since the retro first listed them" in close
         assert "`Declined: <YYYY-MM-DD>, <reason>`" in close
