@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+import typer
 
 from bake import Context, context
 from bake.ui.logger import strip_ansi
@@ -85,13 +86,13 @@ class TestSubfolderCrate:
         self, project: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         def fail(*_args: object, **_kwargs: object) -> None:
-            raise RuntimeError("cargo failed")
+            raise typer.Exit(101)
 
         monkeypatch.setattr(Context, "run", fail)
 
         with context(chdir=project):
             space = SubfolderSpace()
-            with pytest.raises(RuntimeError), space._version_bump_context("9.9.9"):
+            with pytest.raises(typer.Exit), space._version_bump_context("9.9.9"):
                 pass
 
         assert (project / "rust" / "Cargo.toml").read_text() == _CRATE_CARGO_TOML
