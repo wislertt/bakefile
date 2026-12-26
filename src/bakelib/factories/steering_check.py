@@ -13,6 +13,7 @@ from .steering import (
     DEBRIEF_LABELS,
     DEBRIEF_MD,
     GLOSSARY_MAP,
+    RETIRED_DEBRIEF_LABELS,
     SECTION_HEADING,
     STEERING_MD,
     Load,
@@ -21,6 +22,7 @@ from .steering import (
 MAP_HEADING = "## Steering map"
 DOC_SUFFIXES = (".md", ".mdx")
 READ_LINE = "Read"
+SET_LINE = "Set"
 READMES = ":(glob)**/README.md"
 SECTION_FIXES = {
     AGENTS_POINTERS: "a section of its own goes in a pointed doc, with one line here",
@@ -292,16 +294,22 @@ def _debrief_problems(root: Path, debrief: Path, labels: Collection[str]) -> Ite
         for number, line in enumerate(debrief.read_text(encoding="utf-8").splitlines(), 1)
         if line.strip()
     ]
-    read_line_numbers = [number for number, line in lines if _label(line) == READ_LINE]
-    facts = [(number, line) for number, line in lines if number not in read_line_numbers]
-    for number in read_line_numbers[1:]:
+    single = {
+        kind: [number for number, line in lines if _label(line) == kind]
+        for kind in (READ_LINE, SET_LINE)
+    }
+    for number in single[READ_LINE][1:]:
         yield f"{name}:{number}: a second `{READ_LINE}` line; list every file on one"
+    for number in single[SET_LINE][1:]:
+        yield f"{name}:{number}: a second `{SET_LINE}` line; keep one"
+    skipped = {*single[READ_LINE], *single[SET_LINE]}
+    facts = [(number, line) for number, line in lines if number not in skipped]
     for number, line in facts:
         where = f"{name}:{number}"
         label = _label(line)
         if label is None:
             yield f"{where}: not a `- **<Label>**: <fact>` line; rewrite it as one"
-        elif label not in DEBRIEF_LABELS and label not in labels:
+        elif label not in {*DEBRIEF_LABELS, *RETIRED_DEBRIEF_LABELS, *labels}:
             yield (
                 f"{where}: unknown label `{label}`; use a label from the Labels list "
                 f"in {DEBRIEF_MD}"
