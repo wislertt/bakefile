@@ -581,6 +581,7 @@ def run_relayed(
 
 # macOS may give SIGINT to any thread, and the handler runs only when the main thread wakes
 _WAIT_SLICE = 0.1
+_EXIT_POLL = 0.005
 
 _T = TypeVar("_T")
 
@@ -605,11 +606,16 @@ def _join(thread: threading.Thread, once: InterruptOnce, deadline: float = math.
         thread.join(min(_WAIT_SLICE, left))
 
 
-def _wait_in_slices(wait: Callable[[float], _T], timeout: float | None, once: InterruptOnce) -> _T:
+def _wait_in_slices(
+    wait: Callable[[float], _T],
+    timeout: float | None,
+    once: InterruptOnce,
+    longest: float = _WAIT_SLICE,
+) -> _T:
     deadline = _deadline(timeout)
     while True:
         try:
-            return wait(max(0.0, min(_WAIT_SLICE, deadline - time.monotonic())))
+            return wait(max(0.0, min(longest, deadline - time.monotonic())))
         except subprocess.TimeoutExpired as exc:
             once.raise_recorded()
             if timeout is not None and time.monotonic() >= deadline:
@@ -634,7 +640,11 @@ def _communicate(
         pipe, proc.stdin = proc.stdin, None
         feeder = threading.Thread(target=_feed, args=(pipe, data), daemon=True)
         feeder.start()
-    output = _wait_in_slices(lambda seconds: proc.communicate(timeout=seconds), timeout, once)
+    # with no pipe to read, Python 3.12 sleeps up to 50 ms between two looks at the process
+    longest = _EXIT_POLL if proc.stdout is None and proc.stderr is None else _WAIT_SLICE
+    output = _wait_in_slices(
+        lambda seconds: proc.communicate(timeout=seconds), timeout, once, longest
+    )
     if feeder is not None:
         # a helper may read the input after the command ends
         _join(feeder, once, deadline)
@@ -1346,7 +1356,7 @@ def _wait_no_reap(proc: subprocess.Popen, timeout: float | None, once: Interrupt
         once.raise_recorded()
         if timeout is not None and time.monotonic() >= deadline:
             raise subprocess.TimeoutExpired(cmd=proc.args, timeout=timeout)
-        time.sleep(0.005)
+        time.sleep(_EXIT_POLL)
 
 
 def _run_with_split(

@@ -3388,6 +3388,23 @@ class TestWaitInSlices:
             proc.kill()
             proc.wait()
 
+    @pytest.mark.parametrize(("capture_output", "seconds"), [(False, 0.005), (True, 0.1)])
+    def test_only_a_command_with_no_pipe_to_read_gets_the_short_slices(
+        self, capture_output: bool, seconds: float, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        communicate = subprocess.Popen.communicate
+        slices: list[float] = []
+
+        def record(proc: subprocess.Popen[bytes], *, timeout: float) -> object:
+            slices.append(timeout)
+            return communicate(proc, timeout=timeout)
+
+        monkeypatch.setattr(subprocess.Popen, "communicate", record)
+
+        run(["true"], stream=not capture_output, capture_output=capture_output, echo=False)
+
+        assert set(slices) == {seconds}
+
     def test_join_waits_in_slices_until_the_thread_ends(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
