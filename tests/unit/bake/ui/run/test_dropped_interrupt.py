@@ -230,14 +230,13 @@ class TestASignalDroppedOnceTheWaitHasStarted:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         splitter = OutputSplitter(stream=False)
-        lock = mock.Mock()
+        lock = mock.MagicMock()
 
-        def acquire(timeout: float) -> bool:
-            _ = timeout
+        def locked() -> bool:
             drop_on_second_pass()
-            return not busy
+            return busy
 
-        lock.acquire.side_effect = acquire
+        lock.locked.side_effect = locked
         monkeypatch.setattr(splitter, "_fd_lock", lambda _fd: lock)
         monkeypatch.setattr(splitter, "_try_select_read", lambda _fd, _timeout: (True, True))
         monkeypatch.setattr(splitter, "_handle_data", lambda *_: True)

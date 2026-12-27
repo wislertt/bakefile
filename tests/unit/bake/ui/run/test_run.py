@@ -2888,16 +2888,26 @@ class TestInput:
         assert wait_until(received.exists)
         assert received.read_text() == "1000000"
 
-    def test_a_timeout_while_a_helper_has_yet_to_read_the_input(self) -> None:
-        helper = "import time; time.sleep(4)"
+    def test_a_timeout_while_a_helper_has_yet_to_read_the_input(self, tmp_path: Path) -> None:
+        stop = tmp_path / "stop"
+        helper = (
+            "import os, time\n"
+            "for _ in range(600):\n"
+            f"    if os.path.exists({str(stop)!r}): break\n"
+            "    time.sleep(0.05)"
+        )
         command = [sys.executable, "-c", self.LEAVE_A_READER.format(helper=helper)]
 
-        with pytest.raises(subprocess.TimeoutExpired) as raised:
-            main._run_without_split(
-                command, False, None, capture_output=True, input="x" * 1_000_000, timeout=1.5
-            )
+        try:
+            with pytest.raises(subprocess.TimeoutExpired) as raised:
+                # long enough for a slow Windows runner to start the command and its helper
+                main._run_without_split(
+                    command, False, None, capture_output=True, input="x" * 1_000_000, timeout=5
+                )
+        finally:
+            stop.touch()
 
-        assert raised.value.timeout == 1.5
+        assert raised.value.timeout == 5
         assert raised.value.stdout is not None
         assert raised.value.stdout.strip() == b"left"
 
