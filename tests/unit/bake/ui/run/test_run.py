@@ -41,12 +41,7 @@ from bake.ui.run import main
 from bake.ui.run.main import RunKwargs, RunScriptKwargs, RunUvKwargs
 from bake.ui.run.step import step as run_step
 from bake.utils._sigterm import InterruptOnce, SigtermInterrupt, sigterm_interrupts
-from tests.utils.interrupt import (
-    lose_a_signal_once_released,
-    signal_bake_while_it_runs,
-    sigterm_bake_while_it_runs,
-    wait_until,
-)
+from tests.utils.interrupt import signal_bake_while_it_runs, sigterm_bake_while_it_runs, wait_until
 from tests.utils.misc import flaky_on_macos_ci
 
 
@@ -2388,40 +2383,6 @@ class TestSecondSignal:
             assert events_left <= 0
             assert returncode == -signal.SIGTERM, events_before_second
             assert getattr(raised.value, "code", 143) == 143
-
-    @pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
-    @pytest.mark.parametrize(
-        ("signum", "ends_with"),
-        [(signal.SIGINT, KeyboardInterrupt), (signal.SIGTERM, SystemExit)],
-    )
-    @pytest.mark.parametrize(
-        "start",
-        [
-            pytest.param(lambda cmd: run(cmd, capture_output=True, echo=False), id="pty"),
-            pytest.param(lambda cmd: run(cmd, echo=False), id="pipe"),
-            pytest.param(
-                lambda cmd: run(cmd, stream=False, capture_output=True, echo=False), id="unsplit"
-            ),
-            pytest.param(
-                lambda cmd: main._run_collapsed(cmd, False, None, True, on_line=lambda _: None),
-                id="collapsed",
-            ),
-        ],
-    )
-    def test_a_signal_python_drops_still_ends_the_command(
-        self,
-        start: Callable[[list[str]], object],
-        signum: signal.Signals,
-        ends_with: type[BaseException],
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        lose_a_signal_once_released(monkeypatch, signum)
-        started = time.monotonic()
-
-        with pytest.raises(ends_with), sigterm_interrupts():
-            start(["sleep", "20"])
-
-        assert time.monotonic() - started < 10
 
     def test_ctrl_c_on_entry_to_the_sigterm_handler_keeps_exit_code_143(
         self, monkeypatch: pytest.MonkeyPatch

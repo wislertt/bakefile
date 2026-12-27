@@ -33,21 +33,27 @@ def interrupt_once_waiting(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None
     return interrupt
 
 
-def lose_a_signal_once_released(monkeypatch: pytest.MonkeyPatch, signum: signal.Signals) -> None:
-    # Python drops what a signal handler raises while a weakref callback runs
-    class Target:
-        pass
+class _Node:
+    pass
 
+
+def drop_signal(signum: signal.Signals) -> None:
+    # Python ignores an exception raised in a weakref callback
+    node = _Node()
+    ref = weakref.ref(node, lambda _: signal.raise_signal(signum))
+    del node
+    assert ref() is None
+
+
+def drop_first_signal(monkeypatch: pytest.MonkeyPatch, signum: signal.Signals) -> None:
     release = InterruptOnce.release
 
-    def release_then_signal(once: InterruptOnce) -> None:
+    def release_then_drop(once: InterruptOnce) -> None:
         release(once)
-        target = Target()
-        ref = weakref.ref(target, lambda _: signal.raise_signal(signum))
-        del target
-        assert ref() is None
+        if threading.current_thread() is threading.main_thread():
+            drop_signal(signum)
 
-    monkeypatch.setattr(InterruptOnce, "release", release_then_signal)
+    monkeypatch.setattr(InterruptOnce, "release", release_then_drop)
 
 
 def wait_until(is_true: Callable[[], bool], *, timeout: float = 20) -> bool:

@@ -1402,6 +1402,8 @@ def _run_with_split(
 
                 _release_slave_fds()
 
+                for reader, _, _ in setup.threads:
+                    _join(reader, once)
                 setup.splitter.finalize(setup.threads)
 
                 setup.proc.wait()
