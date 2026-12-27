@@ -2543,6 +2543,32 @@ class TestSigintGuard:
 
         assert isinstance(raised.value, SigtermInterrupt)
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    def test_a_sigterm_after_the_guard_raises_at_once(self) -> None:
+        went_on: list[bool] = []
+
+        with pytest.raises(SystemExit), sigterm_interrupts():
+            with main._sigint_guard():
+                pass
+            signal.raise_signal(signal.SIGTERM)
+            went_on.append(True)
+
+        assert went_on == []
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    def test_a_sigterm_after_an_inner_guard_is_recorded_by_the_outer_one(self) -> None:
+        went_on: list[bool] = []
+
+        with pytest.raises(SystemExit), sigterm_interrupts(), main._sigint_guard() as outer:
+            with main._sigint_guard():
+                pass
+            signal.raise_signal(signal.SIGTERM)
+            went_on.append(True)
+            with pytest.raises(SigtermInterrupt):
+                outer.raise_recorded()
+
+        assert went_on == [True]
+
     def test_sigint_guard_restores_old_handler(self) -> None:
         old_handler = mock.Mock()
         call_order = []
