@@ -612,20 +612,24 @@ def _wait_proc(proc: subprocess.Popen, timeout: float | None, once: InterruptOnc
 
 
 def _communicate(
-    proc: subprocess.Popen, input: bytes | None, timeout: float | None, once: InterruptOnce
+    proc: subprocess.Popen, timeout: float | None, once: InterruptOnce
 ) -> tuple[bytes | None, bytes | None]:
     deadline = None if timeout is None else time.monotonic() + timeout
     while True:
         once.raise_recorded()
         remaining = _WAIT_SLICE if deadline is None else deadline - time.monotonic()
         try:
-            return proc.communicate(input, timeout=max(0.0, min(_WAIT_SLICE, remaining)))
+            return proc.communicate(timeout=max(0.0, min(_WAIT_SLICE, remaining)))
         except subprocess.TimeoutExpired as exc:
             if timeout is not None and deadline is not None and time.monotonic() >= deadline:
                 exc.timeout = timeout
                 raise
-            # the first call took the input, and a later one refuses it
-            input = None
+
+
+def _feed(pipe: IO[bytes], data: bytes) -> None:
+    # a command may end without reading its input
+    with contextlib.suppress(OSError), pipe:
+        pipe.write(data)
 
 
 def _validate_params(stream: bool, capture_output: bool, collapse: bool = False) -> None:
@@ -1616,7 +1620,12 @@ def _run_without_split(
         ):
             once.release()
             _register_with_step(proc)
-            stdout_bytes, stderr_bytes = _communicate(proc, input_bytes, timeout, once)
+            if input_bytes is not None:
+                assert proc.stdin is not None
+                # on Python 3.12, a `communicate` called again after a timeout drops unsent input
+                pipe, proc.stdin = proc.stdin, None
+                threading.Thread(target=_feed, args=(pipe, input_bytes), daemon=True).start()
+            stdout_bytes, stderr_bytes = _communicate(proc, timeout, once)
 
     # Handle output based on capture_output and encoding
     if capture_output:
