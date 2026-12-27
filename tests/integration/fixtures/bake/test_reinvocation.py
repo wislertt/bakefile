@@ -1,6 +1,7 @@
 import json
 import shutil
 import sys
+import sysconfig
 import textwrap
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from bake.ui.look import ASCII_MARKS, UNICODE_MARKS
 from bake.utils import ENV__BAKE_PROJECT_SYNCED, ENV__BAKE_REINVOKED
 from tests.utils.startup_trace import (
     NO_ACTIVE_VENV,
+    REPO_ROOT,
     installed_command,
     project_with_repo_venv,
     run_traced,
@@ -452,3 +454,100 @@ def test_an_import_the_sync_cannot_fix_fails_once_with_one_sync(upgraded_lock: P
     # a child whose stdout is not UTF-8 (a Windows pipe before Python 3.15) prints ASCII marks
     finished = tuple(f"{marks.ok} uv sync " for marks in (UNICODE_MARKS, ASCII_MARKS))
     assert [line.startswith(finished) for line in err.splitlines()].count(True) == 1
+
+
+_BAKEFILE_PYPROJECT = """\
+[project]
+name = "bakefile"
+version = "{version}"
+requires-python = ">=3.11"
+
+[build-system]
+requires = ["uv_build"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = {modules}
+"""
+
+# all that the other release has, so whatever this bakefile imports after the sync is gone
+_OTHER_RELEASE_CLI = """\
+import sys
+
+if __name__ == "__main__":
+    print(f"other release ran {sys.argv[1]}")
+    sys.exit(5 if sys.argv[1] == "fail" else 0)
+"""
+
+
+def _lock_other_release(project: Path, version: str, files: dict[str, str]) -> None:
+    source = project / "bakefile"
+    this_release = ["_bake_launcher", "bake"]
+    for name in this_release:
+        shutil.copytree(
+            REPO_ROOT / "src" / name,
+            source / "src" / name,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+    pyproject = source / "pyproject.toml"
+    pyproject.write_text(_BAKEFILE_PYPROJECT.format(version="1", modules=json.dumps(this_release)))
+    run(["uv", "sync", "--inexact"], cwd=project, capture_output=True)
+
+    shutil.rmtree(source / "src")
+    for name, code in files.items():
+        path = source / "src" / "bake" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(code)
+    pyproject.write_text(_BAKEFILE_PYPROJECT.format(version=version, modules='["bake"]'))
+    run(["uv", "lock"], cwd=project, capture_output=True)
+
+
+@pytest.fixture
+def bakefile_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    for name, value in {"UV_OFFLINE": "1", **NO_ACTIVE_VENV}.items():
+        monkeypatch.setenv(name, value)
+    project = project_with_repo_venv(
+        tmp_path / "project", {"bakefile.py": "import missing_until_the_sync\n"}
+    )
+    # the repo's dependencies, but not its src: this bakefile has to be the copy the sync replaces
+    [repo_pth] = (project / ".venv").rglob("repo.pth")
+    repo_pth.write_text(f"{sysconfig.get_path('purelib')}\n")
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "p"\nversion = "0"\nrequires-python = ">=3.11"\n'
+        'dependencies = ["bakefile"]\n\n[tool.uv.sources]\nbakefile = { path = "bakefile" }\n'
+    )
+    return project
+
+
+@pytest.mark.parametrize(
+    ("version", "command", "exit_code"), [("0", "hello", 0), ("2", "hello", 0), ("0", "fail", 5)]
+)
+def test_a_sync_that_replaces_bakefile_restarts_on_the_other_release(
+    bakefile_project: Path, version: str, command: str, exit_code: int
+) -> None:
+    _lock_other_release(
+        bakefile_project, version, {"__init__.py": "", "cli/bake.py": _OTHER_RELEASE_CLI}
+    )
+
+    traced = run_traced([sys.executable, "-m", "bake.cli.bake", command], cwd=bakefile_project)
+
+    assert traced.result.returncode == exit_code, traced.result.stderr
+    assert traced.result.stdout.count(f"other release ran {command}") == 1
+    assert "Traceback" not in traced.result.stderr
+
+
+def test_a_sync_that_installs_a_broken_bakefile_ends_with_the_repair_hint(
+    bakefile_project: Path,
+) -> None:
+    _lock_other_release(bakefile_project, "0", {"__init__.py": ""})
+
+    # started like the installed command, since an outer bake would print the same hint
+    python = str(venv_python(bakefile_project / ".venv"))
+    start = "from _bake_launcher.cli import bake; bake()"
+    traced = run_traced([python, "-c", start, "hello"], cwd=bakefile_project)
+
+    assert traced.result.returncode == 1
+    err = strip_ansi(traced.result.stderr)
+    assert "Re-invoked CLI failed: the project environment" in err
+    # the restart itself did not fail: that traceback would start from this error
+    assert "ProjectSyncedError" not in err

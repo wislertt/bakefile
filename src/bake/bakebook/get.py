@@ -24,6 +24,17 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
+# loaded before the sync, which may install a bakefile without what 3.15 still imports lazily
+_USED_AFTER_THE_SYNC = (
+    "_bake_launcher.inline",
+    "_bake_launcher.options",
+    "_bake_launcher.script_env_cleanup",
+    "_bake_launcher.target_python",
+    "bake.manage.find_python",
+    "bake.ui.logger.capsys",
+    "typer._click.exceptions",
+)
+
 
 @contextmanager
 def prepend_sys_path(path: str) -> Generator[None, None, None]:
@@ -85,6 +96,8 @@ def sync_project_after_import_error(
         raise BakebookError(error_message) from error
 
     logger.debug(f"Missing dependency: {error.name}. Running sync...")
+    for name in _USED_AFTER_THE_SYNC:
+        importlib.import_module(name)
     try:
         run_uv(
             # --inexact keeps the other members of a uv workspace in the shared venv
