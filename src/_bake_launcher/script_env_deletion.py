@@ -39,7 +39,7 @@ if sys.platform != "win32":
     def _lock(path: str, flags: int, *, shared: bool, wait: bool) -> Lock | None:
         fd = None
         try:
-            fd = os.open(path, flags, 0o666)
+            fd = os.open(path, flags, 0o666)  # NOSONAR only bake passes this path
             if fd <= 2:
                 # with stdin closed it takes that number, and a child would read the lock as stdin
                 low, fd = fd, fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 3)
@@ -55,7 +55,7 @@ if sys.platform != "win32":
 
 def recorded_path(env: str) -> str | None:
     try:
-        with open(os.path.join(env, PATH_FILE), "rb") as f:
+        with open(os.path.join(env, PATH_FILE), "rb") as f:  # NOSONAR only bake passes this path
             path = os.fsdecode(f.read())
     except (OSError, UnicodeDecodeError):
         return None
@@ -125,9 +125,9 @@ def _delete(env: str) -> None:
         if os.listdir(env) != [PATH_FILE]:
             return
         # last, so a later run can tell an interrupted deletion is bake's own
-        os.unlink(os.path.join(env, PATH_FILE))
+        os.unlink(os.path.join(env, PATH_FILE))  # NOSONAR only bake passes this path
     # an environment without a path file goes only when it is already empty
-    os.rmdir(env)
+    os.rmdir(env)  # NOSONAR only bake passes this path
 
 
 if __name__ == "__main__":
