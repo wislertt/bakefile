@@ -43,6 +43,8 @@ def claim_script_env(python: Path, bakefile_path: Path, *, dry_run: bool) -> Non
 def remove_orphaned_script_envs(cache_dir: Path | None) -> None:
     if cache_dir is None or _is_tab_press():
         return
+    # the deletion starts in another folder, where a relative UV_CACHE_DIR names nothing
+    cache_dir = cache_dir.absolute()
     found = [(bucket, *_scan(bucket)) for bucket in _buckets(str(cache_dir))]
     if not any(orphaned or stopped for _, orphaned, stopped in found):
         return
@@ -75,7 +77,8 @@ def _is_tab_press() -> bool:
 def start_deletion(buckets: list[str]) -> None:
     creationflags = 0
     if sys.platform == "win32":
-        creationflags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        # not DETACHED_PROCESS: a venv's python.exe starts another Python, and that opens a window
+        creationflags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
     process = subprocess.Popen(
         [sys.executable, "-I", "-S", script_env_deletion.__file__, *buckets],
         stdin=subprocess.DEVNULL,

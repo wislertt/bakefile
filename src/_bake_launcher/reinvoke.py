@@ -23,6 +23,8 @@ _EXIT_WITHOUT_BAKE = (
     "if importlib.util.find_spec('bake') is None:\n"
     f"    sys.exit({lazy_imports.EXIT_BAKEFILE_NOT_LOADED})\n"
 )
+# read before a sync can remove it, and not imported: the target's bakefile may lack the module
+BOOTSTRAP = _EXIT_WITHOUT_BAKE + Path(lazy_imports.__file__).read_text(encoding="utf-8")
 
 
 class _ChildSignals:
@@ -85,7 +87,7 @@ def run_cli(
     sys.stdout.flush()
     sys.stderr.flush()
     # -P: keep cwd off sys.path so its packages can't shadow the bakefile's imports
-    argv = [str(python), "-P", "-c", _bootstrap(), cli_module, *args]
+    argv = [str(python), "-P", "-c", BOOTSTRAP, cli_module, *args]
     trace.subprocess_started(argv, "reinvoke")
     with _child_signals() as signals:
         # the child keeps its environment's lock when only this process is killed
@@ -98,11 +100,6 @@ def run_cli(
     if signals.interrupted:
         raise SystemExit(130 if returncode in _ENDED_BY_CTRL_C else _user_exit_code(returncode))
     return returncode
-
-
-def _bootstrap() -> str:
-    # its own source, not an import: the target may have an older bakefile without this module
-    return _EXIT_WITHOUT_BAKE + Path(lazy_imports.__file__).read_text(encoding="utf-8")
 
 
 def reinvoke(

@@ -5,7 +5,6 @@ from typing import ClassVar
 from _bake_launcher import script_env_cleanup
 from _bake_launcher.script_envs import ENVIRONMENTS_BUCKET_PREFIX as ENVIRONMENTS_BUCKET_PREFIX
 from _bake_launcher.script_envs import count_script_envs as count_script_envs
-from _bake_launcher.script_envs import script_env_cache_dir
 from _bake_launcher.script_envs import uv_cache_dir as uv_cache_dir
 from bake.ui import console, style
 from bake.utils.settings import bake_settings
@@ -70,4 +69,3 @@ def claim_script_env(python: Path, bakefile_path: Path) -> None:
     if not _Cleanup.enabled:
         return
     script_env_cleanup.claim_script_env(python, bakefile_path, dry_run=_Cleanup.dry_run)
-    remove_orphaned_script_envs(script_env_cache_dir(python))

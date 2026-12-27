@@ -8,6 +8,7 @@ import pytest
 
 from bake.ui import run
 from bake.ui.logger import find_log, has_messages_in_logs, parse_pretty_log, strip_ansi
+from bake.ui.look import ASCII_MARKS, UNICODE_MARKS
 from bake.utils import ENV__BAKE_PROJECT_SYNCED, ENV__BAKE_REINVOKED
 from tests.utils.startup_trace import (
     NO_ACTIVE_VENV,
@@ -448,4 +449,6 @@ def test_an_import_the_sync_cannot_fix_fails_once_with_one_sync(upgraded_lock: P
     err = strip_ansi(traced.result.stderr)
     assert err.count("Failed to load bakebook after dependency sync") == 1
     assert err.count("cannot import name 'added_in_3'") == 1
-    assert err.count("\N{CHECK MARK} uv sync") == 1
+    # a child whose stdout is not UTF-8 (a Windows pipe before Python 3.15) prints ASCII marks
+    finished = tuple(f"{marks.ok} uv sync " for marks in (UNICODE_MARKS, ASCII_MARKS))
+    assert [line.startswith(finished) for line in err.splitlines()].count(True) == 1

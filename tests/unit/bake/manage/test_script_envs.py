@@ -5,9 +5,11 @@ from pathlib import Path
 import pytest
 
 from _bake_launcher import script_env_cleanup
+from _bake_launcher.target_python import TargetPythonLookup
+from bake.manage.find_python import find_python_path
 from bake.manage.script_envs import (
-    claim_script_env,
     count_script_envs,
+    remove_orphaned_script_envs,
     start_script_env_cleanup,
     uv_cache_dir,
     warn_if_many_script_envs,
@@ -301,18 +303,41 @@ class TestCliRemovesOrphanedScriptEnvs:
     ) -> None:
         env = orphaned_env.parent / "bakefile-0000000000000000"
         env.mkdir()
-        python = env / "bin" / "python"
+        bakefile_path = work_dir / DEFAULT_FILE_NAME
+        bakefile_path.touch()
+        lookup = TargetPythonLookup(standalone=True, python=env / "bin" / "python")
         start_script_env_cleanup(dry_run=True)
-        claim_script_env(python, work_dir / DEFAULT_FILE_NAME)
+        find_python_path(bakefile_path, lookup=lookup)
         assert orphaned_env.exists()
         assert not (env / ".bakefile-path").exists()
 
         start_script_env_cleanup(dry_run=False)
-        claim_script_env(python, work_dir / DEFAULT_FILE_NAME)
+        find_python_path(bakefile_path, lookup=lookup)
         assert not orphaned_env.exists()
         assert (env / ".bakefile-path").exists()
 
-    def test_only_a_cli_starts_it(self, orphaned_env: Path, work_dir: Path) -> None:
-        python = orphaned_env.parent / "bakefile-0000000000000000" / "bin" / "python"
-        claim_script_env(python, work_dir / DEFAULT_FILE_NAME)
+    def test_a_run_cleans_each_cache_once(self, orphaned_env: Path) -> None:
+        cache_dir = orphaned_env.parents[1]
+        start_script_env_cleanup(dry_run=False)
+        remove_orphaned_script_envs(cache_dir)
+        assert not orphaned_env.exists()
+
+        orphaned_env.mkdir()
+        gone = cache_dir.parent / "gone" / DEFAULT_FILE_NAME
+        (orphaned_env / ".bakefile-path").write_bytes(os.fsencode(gone))
+        remove_orphaned_script_envs(cache_dir)
         assert orphaned_env.exists()
+
+        start_script_env_cleanup(dry_run=False)
+        remove_orphaned_script_envs(cache_dir)
+        assert not orphaned_env.exists()
+
+    def test_only_a_cli_starts_it(self, orphaned_env: Path, work_dir: Path) -> None:
+        env = orphaned_env.parent / "bakefile-0000000000000000"
+        env.mkdir()
+        bakefile_path = work_dir / DEFAULT_FILE_NAME
+        bakefile_path.touch()
+        lookup = TargetPythonLookup(standalone=True, python=env / "bin" / "python")
+        find_python_path(bakefile_path, lookup=lookup)
+        assert orphaned_env.exists()
+        assert not (env / ".bakefile-path").exists()

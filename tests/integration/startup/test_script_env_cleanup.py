@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import sys
 import time
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -143,6 +144,75 @@ def test_bake_deletes_an_orphaned_uv_environment_and_keeps_a_live_one(
     _wait_until_deleted(uv_cache)
     assert [env.name for env in live.parent.iterdir() if env.is_dir()] == [live.name]
     subprocess.run([venv_python(live), "-c", ""], check=True)
+
+
+def test_bake_deletes_an_orphaned_environment_of_a_relative_uv_cache(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    uv_cache = project.resolve() / ".uv-cache"
+    monkeypatch.setenv("UV_CACHE_DIR", str(uv_cache))
+    orphaned = _script_env(tmp_path / "deleted-worktree")
+    shutil.rmtree(tmp_path / "deleted-worktree")
+    monkeypatch.setenv("UV_CACHE_DIR", uv_cache.name)
+
+    _bake_hello(project)
+
+    assert not orphaned.exists()
+    _wait_until_deleted(uv_cache)
+
+
+def _folder_with_an_unsynced_bakefile(folder: Path) -> Path:
+    folder.mkdir()
+    # a header must list bakefile, and an empty wheel of it needs no network
+    wheel = folder / "bakefile-0-py3-none-any.whl"
+    info = "bakefile-0.dist-info"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr(f"{info}/METADATA", "Metadata-Version: 2.1\nName: bakefile\nVersion: 0\n")
+        archive.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\nTag: py3-none-any\n")
+        archive.writestr(f"{info}/RECORD", "")
+    (folder / "bakefile.py").write_text(
+        '# /// script\n# dependencies = ["bakefile"]\n'
+        f'# [tool.uv.sources]\n# bakefile = {{ path = "{wheel.name}" }}\n# ///\n'
+    )
+    return folder
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [("bake", "hello"), ("bakefile", "export"), ("bakefile", "find-python")],
+    ids=["launcher-bake", "launcher-bakefile", "find_python_path"],
+)
+def test_a_run_records_its_own_environment_while_another_bakefiles_is_active(
+    tmp_path: Path, uv_cache: Path, argv: tuple[str, ...]
+) -> None:
+    active = _script_env(tmp_path / "active")
+    own = _folder_with_an_unsynced_bakefile(tmp_path / "own")
+
+    # the empty bakefile package runs no task, but the environment is recorded before that
+    command = [str(installed_command(argv[0])), *argv[1:]]
+    run_traced(command, cwd=own, env={"VIRTUAL_ENV": str(active)})
+
+    recorded = {
+        file.parent: Path(os.fsdecode(file.read_bytes()))
+        for file in uv_cache.glob("environments-v*/*/.bakefile-path")
+    }
+    assert recorded.pop(active) == (tmp_path / "active" / "bakefile.py").resolve()
+    assert list(recorded.values()) == [(own / "bakefile.py").resolve()]
+
+
+def test_a_sync_that_makes_no_environment_leaves_the_active_one_to_its_bakefile(
+    tmp_path: Path, uv_cache: Path
+) -> None:
+    _ = uv_cache
+    active = _script_env(tmp_path / "active")
+    own = _folder_with_an_unsynced_bakefile(tmp_path / "own")
+
+    command = [str(installed_command("bakefile")), "sync", "--dry-run"]
+    run = run_traced(command, cwd=own, env={"VIRTUAL_ENV": str(active)})
+
+    assert run.result.returncode == 0, run.result.stderr
+    recorded = Path(os.fsdecode((active / ".bakefile-path").read_bytes()))
+    assert recorded == (tmp_path / "active" / "bakefile.py").resolve()
 
 
 def _claim_and_reinvoke(env: Path, bakefile: Path, project: Path, task: str) -> list[str]:

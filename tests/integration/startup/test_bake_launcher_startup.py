@@ -21,7 +21,7 @@ from tests.utils.startup_trace import (
     venv_python,
 )
 
-BOOTSTRAP = reinvoke._bootstrap()
+BOOTSTRAP = reinvoke.BOOTSTRAP
 
 BAKEFILE = """\
 import signal

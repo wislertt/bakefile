@@ -1,4 +1,5 @@
 import os
+import runpy
 import shutil
 import subprocess
 import sys
@@ -125,6 +126,34 @@ def test_the_background_process_deletes_what_the_cleanup_renamed(bucket: Path) -
     while any(bucket.iterdir()) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert not any(bucket.iterdir())
+
+
+def test_the_script_deletes_from_every_bucket_it_is_given(
+    bucket: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    orphaned = [_orphaned_env(bucket), _orphaned_env(bucket.with_name("environments-v3"))]
+    script = script_env_deletion.__file__
+    monkeypatch.setattr(sys, "argv", [script, *(str(env.parent) for env in orphaned)])
+    runpy.run_path(script, run_name="__main__")
+    assert not any(env.exists() for env in orphaned)
+
+
+@posix_only
+def test_a_lock_never_takes_the_number_of_a_closed_stdin(bucket: Path) -> None:
+    stdin = os.dup(0)
+    try:
+        os.close(0)
+        lock = lock_folder(str(bucket), shared=False, wait=False)
+        with pytest.raises(OSError, match="Bad file descriptor"):
+            os.fstat(0)
+    finally:
+        os.dup2(stdin, 0)
+        os.close(stdin)
+    assert lock is not None
+    assert lock.fd is not None
+    assert lock.fd > 2
+    assert lock_folder(str(bucket), shared=False, wait=False) is None
+    lock.close()
 
 
 def test_a_missing_bucket_is_nothing_to_delete(tmp_path: Path) -> None:

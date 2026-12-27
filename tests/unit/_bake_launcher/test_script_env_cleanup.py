@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,6 +15,7 @@ from _bake_launcher.script_envs import count_script_envs
 # taken at import: a fixture turns the cleanup off for every test
 claim_script_env = script_env_cleanup.claim_script_env
 remove_orphaned_script_envs = script_env_cleanup.remove_orphaned_script_envs
+start_deletion = script_env_cleanup.start_deletion
 
 PATH_FILE = ".bakefile-path"
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="Windows refuses the rename itself")
@@ -182,6 +184,22 @@ def test_never_follows_a_symlinked_environment_or_bucket(cache: Cache) -> None:
     assert cache.started == []
 
 
+def test_a_file_named_like_a_bucket_does_not_stop_the_cleanup(cache: Cache) -> None:
+    (cache.dir / "environments-v9").touch()
+    orphaned = cache.orphaned_env()
+    cache.clean_up()
+    assert not orphaned.exists()
+    assert cache.started == [[str(cache.bucket)]]
+
+
+def test_goes_on_when_the_environment_in_use_was_deleted(cache: Cache) -> None:
+    cache.clean_up()
+    shutil.rmtree(cache.current)
+    orphaned = cache.orphaned_env()
+    remove_orphaned_script_envs(cache.dir)
+    assert not orphaned.exists()
+
+
 def test_a_refused_rename_keeps_the_environment_and_goes_on(
     cache: Cache, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -294,6 +312,14 @@ def test_an_empty_folder_of_a_stopped_deletion_starts_the_deletion_again(cache: 
     assert cache.started == [[str(cache.bucket)]]
 
 
+def test_a_file_named_like_a_stopped_deletion_starts_none(cache: Cache) -> None:
+    file = cache.bucket / ".bake-orphaned-00000001"
+    file.touch()
+    cache.clean_up()
+    assert file.exists()
+    assert cache.started == []
+
+
 @posix_only
 def test_says_when_the_environment_in_use_cannot_be_locked(
     cache: Cache, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -307,3 +333,29 @@ def test_says_when_the_environment_in_use_cannot_be_locked(
 def test_a_dry_run_records_nothing(cache: Cache) -> None:
     claim_script_env(cache.current / "bin" / "python", cache.bakefile, dry_run=True)
     assert not (cache.current / PATH_FILE).exists()
+
+
+def test_the_deletion_opens_no_window_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[dict[str, object]] = []
+
+    def popen(_argv: list[str], **options: object) -> SimpleNamespace:
+        started.append(options)
+        return SimpleNamespace()
+
+    windows = SimpleNamespace(
+        Popen=popen,
+        DEVNULL=subprocess.DEVNULL,
+        DETACHED_PROCESS=0x00000008,
+        CREATE_NEW_PROCESS_GROUP=0x00000200,
+        CREATE_NO_WINDOW=0x08000000,
+    )
+    monkeypatch.setattr(script_env_cleanup, "subprocess", windows)
+    monkeypatch.setattr(
+        script_env_cleanup, "sys", SimpleNamespace(platform="win32", executable=sys.executable)
+    )
+
+    start_deletion(["bucket"])
+
+    [options] = started
+    # Windows ignores CREATE_NO_WINDOW next to DETACHED_PROCESS
+    assert options["creationflags"] == windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP
