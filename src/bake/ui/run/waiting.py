@@ -263,7 +263,7 @@ def call_together(calls: Sequence[Call[T]], *, max_workers: int, name_width: int
                 once.release()
                 workers.start(min(max_workers, len(calls)))
                 for call in calls:
-                    wait_interruptibly(partial(wait_for, call))
+                    wait_interruptibly(partial(wait_for, call), once)
             finally:
                 # a signal must not cut short the kill or the end of the live area
                 once.hold()

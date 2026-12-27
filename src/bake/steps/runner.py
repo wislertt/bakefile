@@ -680,7 +680,7 @@ def _run_together(
             try:
                 once.release()
                 for future in [executor.submit(together.work, display, item) for item in batch]:
-                    wait_interruptibly(future.result)
+                    wait_interruptibly(future.result, once)
             except KeyboardInterrupt:
                 together.stop.set()
                 # read before the display ends the running commands, which then exit non-zero

@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -13,14 +14,15 @@ import pytest
 
 from bake.ui.run.main import wait_interruptibly
 from bake.ui.run.waiting import call_together
+from bake.utils._sigterm import InterruptOnce
 
 
 def interrupt_once_waiting(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
     is_waiting = threading.Event()
 
-    def wait(result: Callable[[float], object]) -> None:
+    def wait(result: Callable[[float], object], once: InterruptOnce) -> None:
         is_waiting.set()
-        wait_interruptibly(result)
+        wait_interruptibly(result, once)
 
     def interrupt() -> None:
         assert is_waiting.wait(timeout=20)
@@ -29,6 +31,23 @@ def interrupt_once_waiting(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None
     # `bake.ui.run` is also a function, so a dotted path does not reach the module
     monkeypatch.setattr(sys.modules[call_together.__module__], "wait_interruptibly", wait)
     return interrupt
+
+
+def lose_a_signal_once_released(monkeypatch: pytest.MonkeyPatch, signum: signal.Signals) -> None:
+    # Python drops what a signal handler raises while a weakref callback runs
+    class Target:
+        pass
+
+    release = InterruptOnce.release
+
+    def release_then_signal(once: InterruptOnce) -> None:
+        release(once)
+        target = Target()
+        ref = weakref.ref(target, lambda _: signal.raise_signal(signum))
+        del target
+        assert ref() is None
+
+    monkeypatch.setattr(InterruptOnce, "release", release_then_signal)
 
 
 def wait_until(is_true: Callable[[], bool], *, timeout: float = 20) -> bool:
@@ -51,7 +70,7 @@ class SecondCtrlC:
     def started(self, proc: subprocess.Popen[bytes]) -> None:
         self._started.append(proc)
 
-    def _interrupt(self, _wait: object) -> None:
+    def _interrupt(self, _wait: object, _once: object) -> None:
         assert wait_until(lambda: len(self._started) == self._commands)
         try:
             signal.raise_signal(signal.SIGINT)

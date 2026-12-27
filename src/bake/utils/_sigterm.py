@@ -22,8 +22,9 @@ class InterruptOnce:
 
     def interrupt(self, kind: type[KeyboardInterrupt]) -> None:
         # a signal handler calls this: no lock and no wait
+        # kept even when raised: Python drops an exception raised in a weakref callback or __del__
+        self._recorded = self._recorded or kind
         if self._held:
-            self._recorded = self._recorded or kind
             return
         self._held = True
         raise kind  # NOSONAR raising an exception class is valid

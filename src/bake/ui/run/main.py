@@ -582,8 +582,9 @@ def run_relayed(
 _WAIT_SLICE = 0.1
 
 
-def wait_interruptibly(wait: Callable[[float], object]) -> None:
+def wait_interruptibly(wait: Callable[[float], object], once: InterruptOnce) -> None:
     while True:
+        once.raise_recorded()
         try:
             wait(_WAIT_SLICE)
             return
@@ -591,14 +592,16 @@ def wait_interruptibly(wait: Callable[[float], object]) -> None:
             continue
 
 
-def _join(thread: threading.Thread) -> None:
+def _join(thread: threading.Thread, once: InterruptOnce) -> None:
     while thread.is_alive():
+        once.raise_recorded()
         thread.join(_WAIT_SLICE)
 
 
-def _wait_proc(proc: subprocess.Popen, timeout: float | None) -> None:
+def _wait_proc(proc: subprocess.Popen, timeout: float | None, once: InterruptOnce) -> None:
     deadline = None if timeout is None else time.monotonic() + timeout
     while True:
+        once.raise_recorded()
         remaining = _WAIT_SLICE if deadline is None else deadline - time.monotonic()
         try:
             proc.wait(timeout=max(0.0, min(_WAIT_SLICE, remaining)))
@@ -606,6 +609,23 @@ def _wait_proc(proc: subprocess.Popen, timeout: float | None) -> None:
         except subprocess.TimeoutExpired:
             if timeout is not None and deadline is not None and time.monotonic() >= deadline:
                 raise subprocess.TimeoutExpired(proc.args, timeout) from None
+
+
+def _communicate(
+    proc: subprocess.Popen, input: bytes | None, timeout: float | None, once: InterruptOnce
+) -> tuple[bytes | None, bytes | None]:
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while True:
+        once.raise_recorded()
+        remaining = _WAIT_SLICE if deadline is None else deadline - time.monotonic()
+        try:
+            return proc.communicate(input, timeout=max(0.0, min(_WAIT_SLICE, remaining)))
+        except subprocess.TimeoutExpired as exc:
+            if timeout is not None and deadline is not None and time.monotonic() >= deadline:
+                exc.timeout = timeout
+                raise
+            # the first call took the input, and a later one refuses it
+            input = None
 
 
 def _validate_params(stream: bool, capture_output: bool, collapse: bool = False) -> None:
@@ -911,9 +931,9 @@ def _run_collapsed(
                     reader = threading.Thread(target=_read, args=(pipe, chunk), daemon=True)
                     reader.start()
                     readers.append(reader)
-                _wait_proc(proc, timeout)
+                _wait_proc(proc, timeout, once)
                 for reader in readers:
-                    _join(reader)
+                    _join(reader, once)
         finally:
             for reader in readers:
                 reader.join(timeout=1)
@@ -990,7 +1010,7 @@ def _run_interactive(
             proc = subprocess.Popen(cmd, cwd=cwd, shell=shell, env=env, **kwargs)
         try:
             once.release()
-            _wait_proc(proc, timeout)
+            _wait_proc(proc, timeout, once)
         except subprocess.TimeoutExpired:
             # killpg would hit bake's own process group
             proc.kill()
@@ -1292,26 +1312,24 @@ def _setup_pipe_stream(
     return StreamSetup(proc=proc, splitter=splitter, threads=threads)
 
 
-def _wait_no_reap(proc: subprocess.Popen, timeout: float | None) -> None:
+def _wait_no_reap(proc: subprocess.Popen, timeout: float | None, once: InterruptOnce) -> None:
     """Wait for child exit without reaping it.
 
     Reaping the PTY session leader makes macOS discard any master-side data
     the reader threads have not consumed yet, so hold off on waitpid until
-    capture is drained. Non-darwin keeps plain wait() (reaping never discards
-    pipe/PTY data there).
+    capture is drained. Non-darwin reaps (reaping never discards pipe/PTY data
+    there).
     """
-    if sys.platform != "darwin":
-        proc.wait(timeout=timeout)
-        return
 
-    if timeout is None:
-        while not _process_is_exiting(proc.pid):
-            time.sleep(0.005)
-        return
+    def has_ended() -> bool:
+        if sys.platform == "darwin":
+            return _process_is_exiting(proc.pid)
+        return proc.poll() is not None
 
-    deadline = time.monotonic() + timeout
-    while not _process_is_exiting(proc.pid):
-        if time.monotonic() >= deadline:
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while not has_ended():
+        once.raise_recorded()
+        if timeout is not None and deadline is not None and time.monotonic() >= deadline:
             raise subprocess.TimeoutExpired(cmd=proc.args, timeout=timeout)
         time.sleep(0.005)
 
@@ -1368,7 +1386,7 @@ def _run_with_split(
             ):
                 once.release()
                 _register_with_step(setup.proc)
-                _wait_no_reap(setup.proc, timeout)
+                _wait_no_reap(setup.proc, timeout, once)
 
                 # macOS discards unread PTY master data once the child is reaped,
                 # and the reader threads may not have consumed it yet (CPU
@@ -1598,7 +1616,7 @@ def _run_without_split(
         ):
             once.release()
             _register_with_step(proc)
-            stdout_bytes, stderr_bytes = proc.communicate(input_bytes, timeout=timeout)
+            stdout_bytes, stderr_bytes = _communicate(proc, input_bytes, timeout, once)
 
     # Handle output based on capture_output and encoding
     if capture_output:

@@ -9,7 +9,9 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import Future
+from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar
 from unittest.mock import Mock
@@ -29,7 +31,12 @@ from bake.ui.run.batch import (
 )
 from bake.ui.run.display import BatchDisplay, Entry, EntryStarted
 from bake.ui.run.step_batch import StepBatch
-from tests.utils.interrupt import SecondCtrlC, sigterm_bake_while_it_runs, wait_until
+from tests.utils.interrupt import (
+    SecondCtrlC,
+    lose_a_signal_once_released,
+    sigterm_bake_while_it_runs,
+    wait_until,
+)
 
 # Import the module (not the re-exported classes) so monkeypatch can patch its globals.
 rc = importlib.import_module("bake.ui.run.batch")
@@ -586,6 +593,25 @@ class TestParallelCtrlC:
         assert late_killed.wait(5)
         assert late_done.wait(5)
         assert printed(capsys) == []
+
+    @pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
+    @pytest.mark.parametrize(
+        "runner",
+        [
+            pytest.param(ParallelCliTaskRunner, id="parallel"),
+            pytest.param(partial(SequentialCliTaskRunner, stream=False), id="sequential"),
+        ],
+    )
+    def test_an_interrupt_python_drops_still_kills_the_running_entries(
+        self, runner: Callable[..., CliTaskRunner], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        lose_a_signal_once_released(monkeypatch, signal.SIGINT)
+        start = time.monotonic()
+
+        with pytest.raises(KeyboardInterrupt):
+            runner([CliTask("a", ["sleep", "20"])]).run()
+
+        assert time.monotonic() - start < 10
 
 
 def _terminal(buf: io.StringIO, *, no_color: bool) -> Console:
