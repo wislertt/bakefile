@@ -1,11 +1,10 @@
-import contextlib
 import os
 import signal
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any, Unpack
 from unittest import mock
@@ -17,7 +16,6 @@ from bake.ui.run import CliTask, ParallelCliTaskRunner, SequentialCliTaskRunner,
 from bake.ui.run.splitter import OutputSplitter
 from bake.ui.run.waiting import Call, call_together
 from bake.utils._sigterm import SIGTERM_EXIT_CODE, InterruptOnce, sigterm_interrupts
-from tests.utils.interrupt import drop_first_signal, drop_signal
 
 SLEEP = ["sleep", "8"]
 TASKS = [CliTask("a", SLEEP), CliTask("b", SLEEP)]
@@ -59,37 +57,69 @@ WAITS = [
 ]
 
 
+@pytest.fixture
+def signal_soon() -> Generator[Callable[[signal.Signals], None]]:
+    timers: list[threading.Timer] = []
+
+    def send(signum: signal.Signals) -> None:
+        timers.append(threading.Timer(0.5, os.kill, (os.getpid(), signum)))
+        timers[-1].start()
+
+    yield send
+    for timer in timers:
+        timer.cancel()
+        timer.join()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 @pytest.mark.usefixtures("default_sigint")
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
-class TestASignalPythonDrops:
+class TestASignalDuringARun:
     @pytest.mark.parametrize("wait", WAITS)
-    def test_ctrl_c_still_ends_the_wait(
-        self, wait: Callable[[], object], real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+    def test_ctrl_c_ends_the_wait(
+        self,
+        wait: Callable[[], object],
+        real_ctx: Context,
+        signal_soon: Callable[[signal.Signals], None],
     ) -> None:
-        drop_first_signal(monkeypatch, signal.SIGINT)
         started = time.monotonic()
 
         with real_ctx, pytest.raises(KeyboardInterrupt):
+            signal_soon(signal.SIGINT)
             wait()
 
         assert time.monotonic() - started < 4
 
-    @pytest.mark.parametrize(
-        "wait",
-        [*WAITS, pytest.param(lambda: run(SLEEP, interactive=True, echo=False), id="interactive")],
-    )
-    def test_sigterm_still_ends_the_wait(
-        self, wait: Callable[[], object], real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+    def test_sigterm_ends_the_wait_for_an_interactive_command(
+        self, signal_soon: Callable[[signal.Signals], None]
     ) -> None:
-        drop_first_signal(monkeypatch, signal.SIGTERM)
         started = time.monotonic()
 
-        with real_ctx, pytest.raises(SystemExit) as raised, sigterm_interrupts():
-            wait()
+        with pytest.raises(SystemExit) as raised, sigterm_interrupts():
+            signal_soon(signal.SIGTERM)
+            run(SLEEP, interactive=True, echo=False)
 
         assert raised.value.code == SIGTERM_EXIT_CODE
         assert time.monotonic() - started < 4
+
+    @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
+    def test_a_signal_does_not_cut_short_the_call_it_arrives_in(
+        self, signum: signal.Signals, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        communicate = subprocess.Popen.communicate
+        went_on: list[bool] = []
+
+        def signalled(proc: subprocess.Popen[bytes], *args: Any, **kwargs: Any) -> object:
+            if not went_on:
+                signal.raise_signal(signum)
+                went_on.append(True)
+            return communicate(proc, *args, **kwargs)
+
+        monkeypatch.setattr(subprocess.Popen, "communicate", signalled)
+
+        with pytest.raises((KeyboardInterrupt, SystemExit)), sigterm_interrupts():
+            run(SLEEP, stream=False, capture_output=True, echo=False)
+
+        assert went_on == [True]
 
     @pytest.mark.parametrize(
         "capture_output", [pytest.param(True, id="pty"), pytest.param(False, id="split-pipe")]
@@ -102,14 +132,14 @@ class TestASignalPythonDrops:
         wait_no_reap = main._wait_no_reap
         second = threading.Timer(1, lambda: os.kill(os.getpid(), signal.SIGINT))
 
-        def drop_first_after_exit(
+        def interrupt_after_exit(
             proc: subprocess.Popen[bytes], timeout: float | None, once: InterruptOnce
         ) -> None:
             wait_no_reap(proc, timeout, once)
-            drop_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGINT)
             second.start()
 
-        monkeypatch.setattr(main, "_wait_no_reap", drop_first_after_exit)
+        monkeypatch.setattr(main, "_wait_no_reap", interrupt_after_exit)
         started = time.monotonic()
 
         try:
@@ -134,15 +164,15 @@ class TestASignalPythonDrops:
         rescue_pending = OutputSplitter.rescue_pending
         finalize = OutputSplitter.finalize
 
-        def drop_then_rescue(*args: Any) -> None:
-            drop_signal(signal.SIGINT)
+        def interrupt_then_rescue(*args: Any) -> None:
+            signal.raise_signal(signal.SIGINT)
             rescue_pending(*args)
 
         def stop_then_finalize(*args: Any) -> None:
             stop.touch()
             finalize(*args)
 
-        monkeypatch.setattr(OutputSplitter, "rescue_pending", drop_then_rescue)
+        monkeypatch.setattr(OutputSplitter, "rescue_pending", interrupt_then_rescue)
         monkeypatch.setattr(OutputSplitter, "finalize", stop_then_finalize)
         writer = (
             "import os, time\n"
@@ -166,44 +196,41 @@ def _keeps_waiting(wait: Callable[[], None], error: Exception) -> Callable[[floa
     return wait_a_slice
 
 
-class TestASignalDroppedOnceTheWaitHasStarted:
+class TestASignalRecordedDuringAWait:
     @pytest.fixture
     def once(self) -> InterruptOnce:
-        once = InterruptOnce()
-        once.release()
-        return once
+        return InterruptOnce()
 
     @pytest.fixture
-    def drop_on_second_pass(self, once: InterruptOnce) -> Callable[[], None]:
+    def signal_on_second_pass(self, once: InterruptOnce) -> Callable[[], None]:
         passes = 0
 
         def on_pass() -> None:
             nonlocal passes
             passes += 1
             if passes == 2:
-                with contextlib.suppress(KeyboardInterrupt):
-                    once.interrupt(KeyboardInterrupt)
+                once.interrupt(KeyboardInterrupt)
             assert passes < 4, "the wait went on after the signal"
 
         return on_pass
 
     def test_wait_interruptibly(
-        self, once: InterruptOnce, drop_on_second_pass: Callable[[], None]
+        self, once: InterruptOnce, signal_on_second_pass: Callable[[], None]
     ) -> None:
         with pytest.raises(KeyboardInterrupt):
-            main.wait_interruptibly(_keeps_waiting(drop_on_second_pass, TimeoutError()), once)
+            main.wait_interruptibly(_keeps_waiting(signal_on_second_pass, TimeoutError()), once)
 
     def test_wait_in_slices(
-        self, once: InterruptOnce, drop_on_second_pass: Callable[[], None]
+        self, once: InterruptOnce, signal_on_second_pass: Callable[[], None]
     ) -> None:
         still_running = subprocess.TimeoutExpired("sleep", 0.1)
 
         with pytest.raises(KeyboardInterrupt):
-            main._wait_in_slices(_keeps_waiting(drop_on_second_pass, still_running), None, once)
+            main._wait_in_slices(_keeps_waiting(signal_on_second_pass, still_running), None, once)
 
-    def test_join(self, once: InterruptOnce, drop_on_second_pass: Callable[[], None]) -> None:
+    def test_join(self, once: InterruptOnce, signal_on_second_pass: Callable[[], None]) -> None:
         thread = mock.Mock(spec=threading.Thread)
-        thread.join.side_effect = lambda _seconds: drop_on_second_pass()
+        thread.join.side_effect = lambda _seconds: signal_on_second_pass()
 
         with pytest.raises(KeyboardInterrupt):
             main._join(thread, once)
@@ -211,11 +238,11 @@ class TestASignalDroppedOnceTheWaitHasStarted:
     def test_wait_no_reap(
         self,
         once: InterruptOnce,
-        drop_on_second_pass: Callable[[], None],
+        signal_on_second_pass: Callable[[], None],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         proc = mock.Mock(spec=subprocess.Popen, pid=1)
-        proc.poll.side_effect = drop_on_second_pass
+        proc.poll.side_effect = signal_on_second_pass
         monkeypatch.setattr(main, "_process_is_exiting", lambda _pid: proc.poll())
 
         with pytest.raises(KeyboardInterrupt):
@@ -226,17 +253,17 @@ class TestASignalDroppedOnceTheWaitHasStarted:
         self,
         busy: bool,
         once: InterruptOnce,
-        drop_on_second_pass: Callable[[], None],
+        signal_on_second_pass: Callable[[], None],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         splitter = OutputSplitter(stream=False)
         lock = mock.MagicMock()
 
-        def locked() -> bool:
-            drop_on_second_pass()
-            return busy
+        def acquire(**_: float) -> bool:
+            signal_on_second_pass()
+            return not busy
 
-        lock.locked.side_effect = locked
+        lock.acquire.side_effect = acquire
         monkeypatch.setattr(splitter, "_fd_lock", lambda _fd: lock)
         monkeypatch.setattr(splitter, "_try_select_read", lambda _fd, _timeout: (True, True))
         monkeypatch.setattr(splitter, "_handle_data", lambda *_: True)

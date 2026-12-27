@@ -678,7 +678,6 @@ def _run_together(
             StepBatch(names, collapse=not ctx.show_output, name_width=name_width) as display,
         ):
             try:
-                once.release()
                 for future in [executor.submit(together.work, display, item) for item in batch]:
                     wait_interruptibly(future.result, once)
             except KeyboardInterrupt:

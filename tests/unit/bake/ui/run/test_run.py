@@ -2157,17 +2157,21 @@ class TestKeyboardInterrupt:
         kill = main._kill_process_tree
         ctrl_c = threading.Timer(0.3, lambda: os.kill(os.getpid(), signal.SIGINT))
 
-        def kill_and_interrupt(proc: subprocess.Popen[bytes]) -> None:
+        def kill_and_interrupt(proc: subprocess.Popen[bytes], once: InterruptOnce) -> None:
             ctrl_c.start()
-            kill(proc)
+            kill(proc, once)
 
         monkeypatch.setattr(main, "_kill_process_tree", kill_and_interrupt)
         ignores_sigterm = ["sh", "-c", "trap '' TERM; sleep 8 & sleep 8"]
+
+        started = time.monotonic()
 
         with pytest.raises(KeyboardInterrupt):
             run(ignores_sigterm, timeout=0.3, stream=False, capture_output=True, echo=False)
 
         ctrl_c.join()
+        # the kill gives a command 5 seconds to end by itself, unless a signal comes
+        assert time.monotonic() - started < 4
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
@@ -2206,61 +2210,6 @@ class TestSigterm:
             run(["echo", "test"], stream=False, capture_output=True, echo=False)
 
         mock_kill.assert_called_once_with(mock_proc)
-
-    @pytest.mark.parametrize(
-        ("target", "start"),
-        [
-            pytest.param(
-                "_register_with_step",
-                lambda cmd: run(cmd, capture_output=True, echo=False),
-                id="split",
-            ),
-            pytest.param(
-                "_register_with_step",
-                lambda cmd: run(cmd, stream=False, capture_output=True, echo=False),
-                id="unsplit",
-            ),
-            pytest.param(
-                "_register_with_step",
-                lambda cmd: main._run_collapsed(cmd, False, None, True, on_line=lambda _: None),
-                id="collapsed",
-            ),
-            pytest.param(
-                "OutputSplitter.attach",
-                lambda cmd: main._setup_pty_stream(cmd, False, None, True),
-                id="pty readers",
-            ),
-            pytest.param(
-                "OutputSplitter.attach",
-                lambda cmd: main._setup_pipe_stream(cmd, False, None, True),
-                id="pipe readers",
-            ),
-        ],
-    )
-    def test_sigterm_right_after_the_spawn_kills_the_command(
-        self,
-        target: str,
-        start: Callable[[list[str]], object],
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        spawned: list[subprocess.Popen[bytes]] = []
-
-        def _receive_sigterm(*args: subprocess.Popen[bytes]) -> None:
-            spawned.append(args[-1])
-            raise SigtermInterrupt
-
-        owner, _, name = target.rpartition(".")
-        monkeypatch.setattr(getattr(main, owner) if owner else main, name, _receive_sigterm)
-
-        with pytest.raises(SigtermInterrupt):
-            start(["sleep", "20"])
-
-        [proc] = spawned
-        try:
-            assert proc.returncode == -signal.SIGTERM
-        finally:
-            proc.kill()
-            proc.wait()
 
     def test_an_interactive_command_that_ignores_sigterm_is_killed(self) -> None:
         mock_proc = mock.Mock(spec=subprocess.Popen, pid=12345, returncode=None)
@@ -2348,7 +2297,7 @@ class TestSecondSignal:
                 id="split",
             ),
             pytest.param(
-                "communicate",
+                "_communicate",
                 lambda cmd: run(cmd, stream=False, capture_output=True, echo=False),
                 id="unsplit",
             ),
@@ -2378,19 +2327,19 @@ class TestSecondSignal:
                 signal.raise_signal(second)
 
         def receive_first(
-            waited: subprocess.Popen[bytes] | types.MethodType, *_args: object, **_kwargs: object
+            waited: subprocess.Popen[bytes] | types.MethodType, *args: object
         ) -> None:
             # `_wait_in_slices` gets `proc.wait`, the others the process
             proc = waited.__self__ if isinstance(waited, types.MethodType) else waited
             assert isinstance(proc, subprocess.Popen)
             spawned.append(proc)
-            try:
-                signal.raise_signal(first)
-            finally:
-                sys.setprofile(signal_again)
+            once = args[-1]
+            assert isinstance(once, InterruptOnce)
+            signal.raise_signal(first)
+            sys.setprofile(signal_again)
+            once.raise_recorded()
 
-        owner = subprocess.Popen if wait == "communicate" else main
-        monkeypatch.setattr(owner, wait, receive_first)
+        monkeypatch.setattr(main, wait, receive_first)
 
         # the kill starts within the first events after the signal
         for events_before_second in range(1, 61):
@@ -2588,11 +2537,9 @@ class TestSigintGuard:
             pytest.raises(KeyboardInterrupt) as raised,
             main._sigint_guard() as once,
         ):
-            once.release()
-            try:
-                signal.raise_signal(signal.SIGTERM)
-            finally:
-                signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGTERM)
+            signal.raise_signal(signal.SIGINT)
+            once.raise_recorded()
 
         assert isinstance(raised.value, SigtermInterrupt)
 

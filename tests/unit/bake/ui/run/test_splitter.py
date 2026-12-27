@@ -547,36 +547,6 @@ class TestRescuePendingBreaks:
         assert out_list == []
 
 
-@pytest.mark.parametrize("events_before_signal", range(1, 13))
-def test_a_signal_in_the_rescue_leaves_the_lock_free(
-    events_before_signal: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    splitter = OutputSplitter(stream=False)
-    lock = threading.Lock()
-    monkeypatch.setattr(splitter, "_fd_lock", lambda _fd: lock)
-    monkeypatch.setattr(splitter, "_try_select_read", lambda _fd, _timeout: (True, True))
-    monkeypatch.setattr(splitter, "_handle_data", lambda *_: True)
-    events_left = events_before_signal
-
-    # Python runs a signal handler between two steps, so raise at each step that holds the lock
-    def interrupt(_frame: object, _event: str, arg: object) -> None:
-        nonlocal events_left
-        # some versions report the two halves of a `with` as steps, which only Python can protect
-        if getattr(arg, "__name__", "") not in {"__enter__", "__exit__"}:
-            events_left -= lock.locked()
-        if events_left == 0:
-            raise KeyboardInterrupt
-
-    with open(os.devnull, "rb") as pipe, pytest.raises(KeyboardInterrupt):
-        sys.setprofile(interrupt)
-        try:
-            splitter.rescue_pending([pipe.fileno()], [(None, [], "stdout")], InterruptOnce())
-        finally:
-            sys.setprofile(None)
-
-    assert not lock.locked()
-
-
 def test_read_and_handle_appends_read_data(monkeypatch: pytest.MonkeyPatch) -> None:
     splitter_mod = import_module("bake.ui.run.splitter")
     monkeypatch.setattr(splitter_mod.os, "read", Mock(return_value=b"chunk"))

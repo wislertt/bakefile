@@ -608,10 +608,10 @@ def _join(thread: threading.Thread, once: InterruptOnce, deadline: float = math.
 def _wait_in_slices(wait: Callable[[float], _T], timeout: float | None, once: InterruptOnce) -> _T:
     deadline = _deadline(timeout)
     while True:
-        once.raise_recorded()
         try:
             return wait(max(0.0, min(_WAIT_SLICE, deadline - time.monotonic())))
         except subprocess.TimeoutExpired as exc:
+            once.raise_recorded()
             if timeout is not None and time.monotonic() >= deadline:
                 exc.timeout = timeout
                 raise
@@ -887,10 +887,14 @@ def _register_with_step(proc: subprocess.Popen) -> None:
 
 
 @contextlib.contextmanager
-def _killed_on_interrupt(proc: subprocess.Popen) -> Generator[None]:
+def _killed_on_interrupt(proc: subprocess.Popen, once: InterruptOnce) -> Generator[None]:
     try:
         yield
-    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+    except subprocess.TimeoutExpired:
+        _kill_process_tree(proc, once)
+        _wait_in_slices(proc.wait, None, once)
+        raise
+    except KeyboardInterrupt:
         _kill_process_tree(proc)
         proc.wait()
         raise
@@ -939,8 +943,7 @@ def _run_collapsed(
             )
         assert proc.stdout is not None and proc.stderr is not None
         try:
-            with _killed_on_interrupt(proc):
-                once.release()
+            with _killed_on_interrupt(proc, once):
                 _register_with_step(proc)
                 for pipe, chunk in zip((proc.stdout, proc.stderr), chunks, strict=True):
                     reader = threading.Thread(target=_read, args=(pipe, chunk), daemon=True)
@@ -1024,12 +1027,11 @@ def _run_interactive(
         with _subprocess_create_lock:
             proc = subprocess.Popen(cmd, cwd=cwd, shell=shell, env=env, **kwargs)
         try:
-            once.release()
             _wait_in_slices(proc.wait, timeout, once)
         except subprocess.TimeoutExpired:
             # killpg would hit bake's own process group
             proc.kill()
-            proc.wait()
+            _wait_in_slices(proc.wait, None, once)
             raise
         except KeyboardInterrupt:
             proc.terminate()
@@ -1264,17 +1266,16 @@ def _setup_pty_stream(
 
     # Attach threads BEFORE releasing lock to ensure reader is ready
     # when fast-exiting processes complete
-    with _killed_on_interrupt(proc):
-        splitter = OutputSplitter(
-            stream=True,
-            capture=capture_output,
-            pty_fd=stdout_fd,
-            stderr_pty_fd=stderr_fd,
-            encoding=_encoding,
-            drain_timeout=drain_timeout,
-            on_first_output=on_first_output,
-        )
-        threads = splitter.attach(proc)
+    splitter = OutputSplitter(
+        stream=True,
+        capture=capture_output,
+        pty_fd=stdout_fd,
+        stderr_pty_fd=stderr_fd,
+        encoding=_encoding,
+        drain_timeout=drain_timeout,
+        on_first_output=on_first_output,
+    )
+    threads = splitter.attach(proc)
 
     return StreamSetup(
         proc=proc,
@@ -1315,14 +1316,13 @@ def _setup_pipe_stream(
         )
         # Attach threads BEFORE releasing lock to ensure reader is ready
         # when fast-exiting processes complete
-        with _killed_on_interrupt(proc):
-            splitter = OutputSplitter(
-                stream=True,
-                capture=capture_output,
-                encoding=_encoding,
-                on_first_output=on_first_output,
-            )
-            threads = splitter.attach(proc)
+        splitter = OutputSplitter(
+            stream=True,
+            capture=capture_output,
+            encoding=_encoding,
+            on_first_output=on_first_output,
+        )
+        threads = splitter.attach(proc)
 
     return StreamSetup(proc=proc, splitter=splitter, threads=threads)
 
@@ -1396,10 +1396,9 @@ def _run_with_split(
             # release idempotent: try-path, except-path, and finally each call it.
             slave_fds.extend(setup.slave_fds)
             with (
-                _killed_on_interrupt(setup.proc),
+                _killed_on_interrupt(setup.proc, once),
                 _sigwinch_forwarder(setup.master_fds, setup.proc),
             ):
-                once.release()
                 _register_with_step(setup.proc)
                 _wait_no_reap(setup.proc, timeout, once)
 
@@ -1417,7 +1416,7 @@ def _run_with_split(
                     _join(reader, once)
                 setup.splitter.finalize(setup.threads)
 
-                setup.proc.wait()
+                _wait_in_slices(setup.proc.wait, None, once)
     except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
         if setup is None:
             raise
@@ -1448,7 +1447,14 @@ def _run_with_split(
     )
 
 
-def _kill_process_tree(proc: subprocess.Popen) -> None:
+def _wait_for_kill(proc: subprocess.Popen, once: InterruptOnce | None) -> None:
+    if once is None:
+        proc.wait(timeout=5)
+    else:
+        _wait_in_slices(proc.wait, 5, once)
+
+
+def _kill_process_tree(proc: subprocess.Popen, once: InterruptOnce | None = None) -> None:
     """Kill a process and all its children.
 
     On Unix, sends SIGTERM to the process group (because ``sh -c`` does not
@@ -1478,7 +1484,7 @@ def _kill_process_tree(proc: subprocess.Popen) -> None:
 
         cut_short: BaseException
         try:
-            proc.wait(timeout=5)
+            _wait_for_kill(proc, once)
             return
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
             cut_short = exc
@@ -1560,30 +1566,26 @@ def _sigint_guard() -> Generator[InterruptOnce]:
         return
 
     def _on_sigint(signum: int, frame: types.FrameType | None) -> None:
-        _ = signum
-        # raising out of the SIGTERM handler would lose the SIGTERM, and with it exit code 143
-        if sigterm is None or not sigterm.is_about_to_raise(frame):
-            once.interrupt(KeyboardInterrupt)
+        _ = signum, frame
+        once.interrupt(KeyboardInterrupt)
 
     sigterm = current_sigterm_handler()
     outer = None if sigterm is None else sigterm.once
     try:
         if sigterm is not None:
             sigterm.once = once
-        with _sigint_handled_by(_on_sigint):
-            try:
+        try:
+            with _sigint_handled_by(_on_sigint):
                 yield once  # NOSONAR an error or Ctrl-C in the body is handled below
-            finally:
-                once.hold()
+        finally:
+            if sigterm is not None:
+                sigterm.once = outer
     except KeyboardInterrupt:
         # the first signal is already on its way out
         raise
     except BaseException:
         once.raise_recorded()
         raise
-    finally:
-        if sigterm is not None:
-            sigterm.once = outer
     once.raise_recorded()
 
 
@@ -1628,10 +1630,9 @@ def _run_without_split(
                 **kwargs,
             )
         with (
-            _killed_on_interrupt(proc),
+            _killed_on_interrupt(proc, once),
             contextlib.nullcontext() if capture_output else _pipe_sigwinch_forwarder(proc),
         ):
-            once.release()
             _register_with_step(proc)
             stdout_bytes, stderr_bytes = _communicate(proc, input_bytes, timeout, once)
 

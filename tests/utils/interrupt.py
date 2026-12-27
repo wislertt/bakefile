@@ -5,7 +5,6 @@ import subprocess
 import sys
 import threading
 import time
-import weakref
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -33,29 +32,6 @@ def interrupt_once_waiting(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None
     return interrupt
 
 
-class _Node:
-    pass
-
-
-def drop_signal(signum: signal.Signals) -> None:
-    # Python ignores an exception raised in a weakref callback
-    node = _Node()
-    ref = weakref.ref(node, lambda _: signal.raise_signal(signum))
-    del node
-    assert ref() is None
-
-
-def drop_first_signal(monkeypatch: pytest.MonkeyPatch, signum: signal.Signals) -> None:
-    release = InterruptOnce.release
-
-    def release_then_drop(once: InterruptOnce) -> None:
-        release(once)
-        if threading.current_thread() is threading.main_thread():
-            drop_signal(signum)
-
-    monkeypatch.setattr(InterruptOnce, "release", release_then_drop)
-
-
 def wait_until(is_true: Callable[[], bool], *, timeout: float = 20) -> bool:
     deadline = time.monotonic() + timeout
     while not is_true():
@@ -76,12 +52,11 @@ class SecondCtrlC:
     def started(self, proc: subprocess.Popen[bytes]) -> None:
         self._started.append(proc)
 
-    def _interrupt(self, _wait: object, _once: object) -> None:
+    def _interrupt(self, _wait: object, once: InterruptOnce) -> None:
         assert wait_until(lambda: len(self._started) == self._commands)
-        try:
-            signal.raise_signal(signal.SIGINT)
-        finally:
-            sys.setprofile(self._signal_again)
+        signal.raise_signal(signal.SIGINT)
+        sys.setprofile(self._signal_again)
+        once.raise_recorded()
 
     def _signal_again(self, _frame: object, _event: str, _arg: object) -> None:
         self._events_left -= 1

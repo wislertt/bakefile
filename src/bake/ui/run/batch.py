@@ -256,7 +256,6 @@ class CliTaskRunner:
             try:
                 with self._live(state_lock):
                     try:
-                        once.release()
                         futures = [executor.submit(_run, *item) for item in enumerate(self.tasks)]
                         _wait_for_all(futures, is_interrupted, once)
                     except KeyboardInterrupt:
@@ -355,13 +354,10 @@ class ParallelCliTaskRunner(CliTaskRunner):
                 try:
                     with batch:
                         try:
-                            once.release()
                             _start_workers(self._worker_count(), work, self.tasks, futures)
                             for future in futures:
                                 wait_interruptibly(future.result, once)
                         except BaseException:
-                            # a signal must not cut short the kill as the batch ends
-                            once.hold()
                             stop.set()
                             raise
                 except BaseException:
