@@ -2329,7 +2329,7 @@ class TestSecondSignal:
         def receive_first(
             waited: subprocess.Popen[bytes] | types.MethodType, *args: object
         ) -> None:
-            # `_wait_in_slices` gets `proc.wait`, the others the process
+            # `_wait_in_slices` takes the method `proc.wait`, the other waits take `proc`
             proc = waited.__self__ if isinstance(waited, types.MethodType) else waited
             assert isinstance(proc, subprocess.Popen)
             spawned.append(proc)

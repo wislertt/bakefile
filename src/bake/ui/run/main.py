@@ -1570,7 +1570,7 @@ def _pipe_sigwinch_forwarder(proc: subprocess.Popen):
 
 @contextlib.contextmanager
 def _sigint_guard() -> Generator[InterruptOnce]:
-    """Raise only on the first Ctrl+C or SIGTERM; an ignored SIGINT stays ignored."""
+    """Record the first Ctrl+C or SIGTERM, for a wait to raise; an ignored SIGINT stays ignored."""
     once = InterruptOnce()
     if threading.current_thread() is not threading.main_thread():
         yield once
