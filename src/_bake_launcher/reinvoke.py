@@ -29,7 +29,9 @@ _EXIT_WITHOUT_BAKE = (
 # not Path.read_text: bakefile can be imported from a zipped wheel
 _LOADER = cast("SourceLoader", lazy_imports.__loader__)
 # read before a sync can remove it, and not imported: the target's bakefile may lack the module
-BOOTSTRAP = _EXIT_WITHOUT_BAKE + _LOADER.get_data(lazy_imports.__file__).decode()
+BOOTSTRAP = _EXIT_WITHOUT_BAKE + _LOADER.get_data(lazy_imports.__file__).decode().replace(
+    "\r\n", "\n"
+)
 
 
 class _ChildSignals:
