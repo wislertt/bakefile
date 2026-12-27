@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from bake.ui.run.splitter import OutputSplitter
+from bake.utils._sigterm import InterruptOnce
 
 
 def test_init_defaults():
@@ -390,7 +391,7 @@ def test_rescue_pending_never_reorders_capture(monkeypatch: pytest.MonkeyPatch) 
         os.write(slave, b"BBBB")
 
         rescue_thread = threading.Thread(target=lambda: None, daemon=True)
-        splitter.rescue_pending([master], [(rescue_thread, out_list, "stdout")])
+        splitter.rescue_pending([master], [(rescue_thread, out_list, "stdout")], InterruptOnce())
 
         assert b"".join(out_list) == b"AAAABBBB"
     finally:
@@ -530,7 +531,7 @@ class TestRescuePendingBreaks:
         splitter = OutputSplitter(stream=False, capture=True)
         out_list: list[bytes] = []
         rescue_thread = threading.Thread(target=lambda: None, daemon=True)
-        splitter.rescue_pending([1], [(rescue_thread, out_list, "stdout")])
+        splitter.rescue_pending([1], [(rescue_thread, out_list, "stdout")], InterruptOnce())
 
         assert out_list == []
 
@@ -541,7 +542,7 @@ class TestRescuePendingBreaks:
         splitter = OutputSplitter(stream=False, capture=True)
         out_list: list[bytes] = []
         rescue_thread = threading.Thread(target=lambda: None, daemon=True)
-        splitter.rescue_pending([1], [(rescue_thread, out_list, "stdout")])
+        splitter.rescue_pending([1], [(rescue_thread, out_list, "stdout")], InterruptOnce())
 
         assert out_list == []
 

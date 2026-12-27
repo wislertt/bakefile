@@ -2149,6 +2149,26 @@ class TestKeyboardInterrupt:
 
         assert cleaned.exists()
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    @pytest.mark.usefixtures("default_sigint")
+    def test_ctrl_c_while_a_timed_out_command_is_killed_is_kept(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        kill = main._kill_process_tree
+        ctrl_c = threading.Timer(0.3, lambda: os.kill(os.getpid(), signal.SIGINT))
+
+        def kill_and_interrupt(proc: subprocess.Popen[bytes]) -> None:
+            ctrl_c.start()
+            kill(proc)
+
+        monkeypatch.setattr(main, "_kill_process_tree", kill_and_interrupt)
+        ignores_sigterm = ["sh", "-c", "trap '' TERM; sleep 8 & sleep 8"]
+
+        with pytest.raises(KeyboardInterrupt):
+            run(ignores_sigterm, timeout=0.3, stream=False, capture_output=True, echo=False)
+
+        ctrl_c.join()
+
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 class TestSigterm:
@@ -2333,7 +2353,7 @@ class TestSecondSignal:
                 id="unsplit",
             ),
             pytest.param(
-                "_wait_proc",
+                "_wait_in_slices",
                 lambda cmd: main._run_collapsed(cmd, False, None, True, on_line=lambda _: None),
                 id="collapsed",
             ),
@@ -2357,7 +2377,12 @@ class TestSecondSignal:
             if events_left == 0:
                 signal.raise_signal(second)
 
-        def receive_first(proc: subprocess.Popen[bytes], *_args: object, **_kwargs: object) -> None:
+        def receive_first(
+            waited: subprocess.Popen[bytes] | types.MethodType, *_args: object, **_kwargs: object
+        ) -> None:
+            # `_wait_in_slices` gets `proc.wait`, the others the process
+            proc = waited.__self__ if isinstance(waited, types.MethodType) else waited
+            assert isinstance(proc, subprocess.Popen)
             spawned.append(proc)
             try:
                 signal.raise_signal(first)
@@ -2834,6 +2859,47 @@ class TestInput:
         )
         assert result.stdout is not None
         assert result.stdout.strip() == received
+
+    # the command ends at once, and its helper reads the input later
+    LEAVE_A_READER = (
+        "import subprocess, sys; print('left', flush=True); "
+        "subprocess.Popen([sys.executable, '-c', {helper!r}], "
+        "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)"
+    )
+
+    def test_input_reaches_whole_a_helper_that_reads_it_after_the_command(
+        self, tmp_path: Path
+    ) -> None:
+        received = tmp_path / "received"
+        helper = (
+            "import pathlib, sys, time; time.sleep(0.5); size = len(sys.stdin.read()); "
+            f"new = pathlib.Path({str(received)!r} + '.new'); new.write_text(str(size)); "
+            f"new.replace({str(received)!r})"
+        )
+        command = [sys.executable, "-c", self.LEAVE_A_READER.format(helper=helper)]
+        # in a process of its own: bake must not exit before the input is written
+        script = (
+            "from bake.ui import run\n"
+            f"run({command!r}, input='x' * 1_000_000, stream=False, capture_output=True)\n"
+        )
+
+        subprocess.run([sys.executable, "-c", script], check=True, timeout=60)
+
+        assert wait_until(received.exists)
+        assert received.read_text() == "1000000"
+
+    def test_a_timeout_while_a_helper_has_yet_to_read_the_input(self) -> None:
+        helper = "import time; time.sleep(4)"
+        command = [sys.executable, "-c", self.LEAVE_A_READER.format(helper=helper)]
+
+        with pytest.raises(subprocess.TimeoutExpired) as raised:
+            main._run_without_split(
+                command, False, None, capture_output=True, input="x" * 1_000_000, timeout=1.5
+            )
+
+        assert raised.value.timeout == 1.5
+        assert raised.value.stdout is not None
+        assert raised.value.stdout.strip() == b"left"
 
     def test_a_large_value_for_a_command_that_never_reads_it(self) -> None:
         result = main.run(
@@ -3348,18 +3414,18 @@ class TestCollapseThroughWrappers:
 
 
 class TestWaitInSlices:
-    def test_wait_proc_returns_when_the_process_exits(self) -> None:
+    def test_it_returns_when_the_process_exits(self) -> None:
         proc = subprocess.Popen(["sleep", "0.3"])
 
-        main._wait_proc(proc, None, InterruptOnce())
+        main._wait_in_slices(proc.wait, None, InterruptOnce())
 
         assert proc.returncode == 0
 
-    def test_wait_proc_raises_with_the_given_timeout(self) -> None:
+    def test_it_raises_with_the_given_timeout(self) -> None:
         proc = subprocess.Popen(["sleep", "5"])
         try:
             with pytest.raises(subprocess.TimeoutExpired) as exc_info:
-                main._wait_proc(proc, 0.25, InterruptOnce())
+                main._wait_in_slices(proc.wait, 0.25, InterruptOnce())
             assert exc_info.value.timeout == 0.25
         finally:
             proc.kill()

@@ -1,5 +1,6 @@
 import contextlib
 import logging
+import math
 import os
 import shutil
 import signal
@@ -12,7 +13,7 @@ import types
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, Literal, NotRequired, Self, overload
+from typing import IO, Any, Literal, NotRequired, Self, TypeVar, overload
 
 import typer
 from rich.live import Live
@@ -581,6 +582,8 @@ def run_relayed(
 # macOS may give SIGINT to any thread, and the handler runs only when the main thread wakes
 _WAIT_SLICE = 0.1
 
+_T = TypeVar("_T")
+
 
 def wait_interruptibly(wait: Callable[[float], object], once: InterruptOnce) -> None:
     while True:
@@ -592,36 +595,24 @@ def wait_interruptibly(wait: Callable[[float], object], once: InterruptOnce) -> 
             continue
 
 
-def _join(thread: threading.Thread, once: InterruptOnce) -> None:
-    while thread.is_alive():
+def _deadline(timeout: float | None) -> float:
+    return math.inf if timeout is None else time.monotonic() + timeout
+
+
+def _join(thread: threading.Thread, once: InterruptOnce, deadline: float = math.inf) -> None:
+    while thread.is_alive() and (left := deadline - time.monotonic()) > 0:
         once.raise_recorded()
-        thread.join(_WAIT_SLICE)
+        thread.join(min(_WAIT_SLICE, left))
 
 
-def _wait_proc(proc: subprocess.Popen, timeout: float | None, once: InterruptOnce) -> None:
-    deadline = None if timeout is None else time.monotonic() + timeout
+def _wait_in_slices(wait: Callable[[float], _T], timeout: float | None, once: InterruptOnce) -> _T:
+    deadline = _deadline(timeout)
     while True:
         once.raise_recorded()
-        remaining = _WAIT_SLICE if deadline is None else deadline - time.monotonic()
         try:
-            proc.wait(timeout=max(0.0, min(_WAIT_SLICE, remaining)))
-            return
-        except subprocess.TimeoutExpired:
-            if timeout is not None and deadline is not None and time.monotonic() >= deadline:
-                raise subprocess.TimeoutExpired(proc.args, timeout) from None
-
-
-def _communicate(
-    proc: subprocess.Popen, timeout: float | None, once: InterruptOnce
-) -> tuple[bytes | None, bytes | None]:
-    deadline = None if timeout is None else time.monotonic() + timeout
-    while True:
-        once.raise_recorded()
-        remaining = _WAIT_SLICE if deadline is None else deadline - time.monotonic()
-        try:
-            return proc.communicate(timeout=max(0.0, min(_WAIT_SLICE, remaining)))
+            return wait(max(0.0, min(_WAIT_SLICE, deadline - time.monotonic())))
         except subprocess.TimeoutExpired as exc:
-            if timeout is not None and deadline is not None and time.monotonic() >= deadline:
+            if timeout is not None and time.monotonic() >= deadline:
                 exc.timeout = timeout
                 raise
 
@@ -630,6 +621,26 @@ def _feed(pipe: IO[bytes], data: bytes) -> None:
     # a command may end without reading its input
     with contextlib.suppress(OSError), pipe:
         pipe.write(data)
+
+
+def _communicate(
+    proc: subprocess.Popen, data: bytes | None, timeout: float | None, once: InterruptOnce
+) -> tuple[bytes | None, bytes | None]:
+    deadline = _deadline(timeout)
+    feeder: threading.Thread | None = None
+    if data is not None:
+        assert proc.stdin is not None
+        # on Python 3.12, a `communicate` called again after a timeout drops unsent input
+        pipe, proc.stdin = proc.stdin, None
+        feeder = threading.Thread(target=_feed, args=(pipe, data), daemon=True)
+        feeder.start()
+    output = _wait_in_slices(lambda seconds: proc.communicate(timeout=seconds), timeout, once)
+    if feeder is not None:
+        # a helper may read the input after the command ends
+        _join(feeder, once, deadline)
+        if timeout is not None and feeder.is_alive():
+            raise subprocess.TimeoutExpired(proc.args, timeout, *output)
+    return output
 
 
 def _validate_params(stream: bool, capture_output: bool, collapse: bool = False) -> None:
@@ -935,7 +946,7 @@ def _run_collapsed(
                     reader = threading.Thread(target=_read, args=(pipe, chunk), daemon=True)
                     reader.start()
                     readers.append(reader)
-                _wait_proc(proc, timeout, once)
+                _wait_in_slices(proc.wait, timeout, once)
                 for reader in readers:
                     _join(reader, once)
         finally:
@@ -1014,7 +1025,7 @@ def _run_interactive(
             proc = subprocess.Popen(cmd, cwd=cwd, shell=shell, env=env, **kwargs)
         try:
             once.release()
-            _wait_proc(proc, timeout, once)
+            _wait_in_slices(proc.wait, timeout, once)
         except subprocess.TimeoutExpired:
             # killpg would hit bake's own process group
             proc.kill()
@@ -1330,10 +1341,10 @@ def _wait_no_reap(proc: subprocess.Popen, timeout: float | None, once: Interrupt
             return _process_is_exiting(proc.pid)
         return proc.poll() is not None
 
-    deadline = None if timeout is None else time.monotonic() + timeout
+    deadline = _deadline(timeout)
     while not has_ended():
         once.raise_recorded()
-        if timeout is not None and deadline is not None and time.monotonic() >= deadline:
+        if timeout is not None and time.monotonic() >= deadline:
             raise subprocess.TimeoutExpired(cmd=proc.args, timeout=timeout)
         time.sleep(0.005)
 
@@ -1398,7 +1409,7 @@ def _run_with_split(
                 # only then reap (see OutputSplitter.rescue_pending and
                 # _wait_no_reap)
                 if use_pty:
-                    setup.splitter.rescue_pending(setup.master_fds, setup.threads)
+                    setup.splitter.rescue_pending(setup.master_fds, setup.threads, once)
 
                 _release_slave_fds()
 
@@ -1622,12 +1633,7 @@ def _run_without_split(
         ):
             once.release()
             _register_with_step(proc)
-            if input_bytes is not None:
-                assert proc.stdin is not None
-                # on Python 3.12, a `communicate` called again after a timeout drops unsent input
-                pipe, proc.stdin = proc.stdin, None
-                threading.Thread(target=_feed, args=(pipe, input_bytes), daemon=True).start()
-            stdout_bytes, stderr_bytes = _communicate(proc, timeout, once)
+            stdout_bytes, stderr_bytes = _communicate(proc, input_bytes, timeout, once)
 
     # Handle output based on capture_output and encoding
     if capture_output:

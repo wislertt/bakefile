@@ -1,3 +1,4 @@
+import contextlib
 import os
 import signal
 import subprocess
@@ -5,12 +6,15 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from typing import Unpack
+from pathlib import Path
+from typing import Any, Unpack
+from unittest import mock
 
 import pytest
 
 from bake import Bakebook, Context, Step, SteppedOptions, Steps, stepped_command
 from bake.ui.run import CliTask, ParallelCliTaskRunner, SequentialCliTaskRunner, main, run
+from bake.ui.run.splitter import OutputSplitter
 from bake.ui.run.waiting import Call, call_together
 from bake.utils._sigterm import SIGTERM_EXIT_CODE, InterruptOnce, sigterm_interrupts
 from tests.utils.interrupt import drop_first_signal, drop_signal
@@ -113,3 +117,111 @@ class TestASignalPythonDrops:
             second.cancel()
 
         assert time.monotonic() - started < 4
+
+    def test_ctrl_c_ends_the_rescue_of_output_that_a_helper_keeps_writing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        rescue_pending = OutputSplitter.rescue_pending
+
+        def drop_then_rescue(*args: Any) -> None:
+            drop_signal(signal.SIGINT)
+            rescue_pending(*args)
+
+        monkeypatch.setattr(OutputSplitter, "rescue_pending", drop_then_rescue)
+        # ends the wait for the output after the kill, which has no time limit
+        monkeypatch.setattr(OutputSplitter, "finalize", lambda _self, _threads: None)
+        writer = "import time\nfor _ in range(1500): print(flush=True); time.sleep(0.002)"
+        started = time.monotonic()
+
+        with pytest.raises(KeyboardInterrupt):
+            run(f"'{sys.executable}' -c '{writer}' & sleep 0.3", capture_output=True, echo=False)
+
+        assert time.monotonic() - started < 2
+
+
+def _keeps_waiting(wait: Callable[[], None], error: Exception) -> Callable[[float], None]:
+    def wait_a_slice(_seconds: float) -> None:
+        wait()
+        raise error
+
+    return wait_a_slice
+
+
+class TestASignalDroppedOnceTheWaitHasStarted:
+    @pytest.fixture
+    def once(self) -> InterruptOnce:
+        once = InterruptOnce()
+        once.release()
+        return once
+
+    @pytest.fixture
+    def drop_on_second_pass(self, once: InterruptOnce) -> Callable[[], None]:
+        passes = 0
+
+        def on_pass() -> None:
+            nonlocal passes
+            passes += 1
+            if passes == 2:
+                with contextlib.suppress(KeyboardInterrupt):
+                    once.interrupt(KeyboardInterrupt)
+            assert passes < 4, "the wait went on after the signal"
+
+        return on_pass
+
+    def test_wait_interruptibly(
+        self, once: InterruptOnce, drop_on_second_pass: Callable[[], None]
+    ) -> None:
+        with pytest.raises(KeyboardInterrupt):
+            main.wait_interruptibly(_keeps_waiting(drop_on_second_pass, TimeoutError()), once)
+
+    def test_wait_in_slices(
+        self, once: InterruptOnce, drop_on_second_pass: Callable[[], None]
+    ) -> None:
+        still_running = subprocess.TimeoutExpired("sleep", 0.1)
+
+        with pytest.raises(KeyboardInterrupt):
+            main._wait_in_slices(_keeps_waiting(drop_on_second_pass, still_running), None, once)
+
+    def test_join(self, once: InterruptOnce, drop_on_second_pass: Callable[[], None]) -> None:
+        thread = mock.Mock(spec=threading.Thread)
+        thread.join.side_effect = lambda _seconds: drop_on_second_pass()
+
+        with pytest.raises(KeyboardInterrupt):
+            main._join(thread, once)
+
+    def test_wait_no_reap(
+        self,
+        once: InterruptOnce,
+        drop_on_second_pass: Callable[[], None],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        proc = mock.Mock(spec=subprocess.Popen, pid=1)
+        proc.poll.side_effect = drop_on_second_pass
+        monkeypatch.setattr(main, "_process_is_exiting", lambda _pid: proc.poll())
+
+        with pytest.raises(KeyboardInterrupt):
+            main._wait_no_reap(proc, None, once)
+
+    @pytest.mark.parametrize("busy", [False, True], ids=["output", "reader-busy"])
+    def test_rescue_pending(
+        self,
+        busy: bool,
+        once: InterruptOnce,
+        drop_on_second_pass: Callable[[], None],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        splitter = OutputSplitter(stream=False)
+        lock = mock.Mock()
+
+        def acquire(timeout: float) -> bool:
+            _ = timeout
+            drop_on_second_pass()
+            return not busy
+
+        lock.acquire.side_effect = acquire
+        monkeypatch.setattr(splitter, "_fd_lock", lambda _fd: lock)
+        monkeypatch.setattr(splitter, "_try_select_read", lambda _fd, _timeout: (True, True))
+        monkeypatch.setattr(splitter, "_handle_data", lambda *_: True)
+
+        with Path(os.devnull).open("rb") as pipe, pytest.raises(KeyboardInterrupt):
+            splitter.rescue_pending([pipe.fileno()], [(None, [], "stdout")], once)
