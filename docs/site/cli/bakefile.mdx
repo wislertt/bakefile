@@ -59,7 +59,18 @@ Extra args pass through to `uv` (e.g. `bakefile sync --frozen`, `bakefile lock -
 
 `bake` runs `uv sync --script bakefile.py --frozen --inexact` before each run, so the environment follows `bakefile.py.lock` after a pull or a checkout. It creates the lock first when there is none, and keeps packages you added with `bakefile pip install`. If the sync fails, `bake` prints uv's error and stops. To repair a lock that uv cannot read, delete it and run `bakefile lock`.
 
-uv keeps one script environment per `bakefile.py` path, in its cache under `environments-v2/bakefile-<hash>`, and keeps it after that folder (a worktree, a clone) is deleted. Each one takes up to about 0.15 GB with `bakefile[lib]`, so 35 is roughly 5 GB. When there are 35 or more, `bake` and `bakefile` warn on any run, with or without a `bakefile.py`, and suggests `uv cache prune`, which removes them all; bake recreates the ones still in use on their next run. Set `BAKE_SCRIPT_ENV_WARN_LIMIT` to change the limit, or to `0` to turn the warning off.
+uv keeps one script environment per `bakefile.py` path, in its cache under `environments-v2/bakefile-<hash>`, and keeps it after that folder (a worktree, a clone) is deleted. `bake` and `bakefile` remove these orphaned script environments: each run of a `bakefile.py` with inline metadata records its path in the environment, in a file named `.bakefile-path`, and every run deletes in the background each environment whose recorded folder no longer exists. `bake -vv` shows when it removes some. A dry run (`-n`) removes nothing. An environment stays when it has no `.bakefile-path`, when a running `bake` uses it, or when its path cannot be checked.
+
+What to know about it:
+
+- When you delete, rename or move a `bakefile.py` but its folder stays, its old environment stays too. `uv cache prune` removes it.
+- A folder on an unmounted drive counts as deleted. The next run there creates its environment again, without packages added with `bakefile pip install`.
+- When a container or another machine shares your uv cache, give it its own `UV_CACHE_DIR`. Its folders look deleted from your machine, so its environments can be removed while it uses them.
+- A program other than `bake` that runs from a script environment can lose it once the folder is deleted.
+- A recorded path on a network drive that does not answer can hold up a run.
+- On Windows, `uv cache prune` can fail while a removal runs. Run it again.
+
+Each environment takes up to about 0.15 GB with `bakefile[lib]`, so 35 is roughly 5 GB. When there are 35 or more, `bake` and `bakefile` warn on any run, with or without a `bakefile.py`, and suggests `uv cache prune`, which removes them all; bake recreates the ones still in use on their next run. Set `BAKE_SCRIPT_ENV_WARN_LIMIT` to change the limit, or to `0` to turn the warning off.
 
 ## venv
 

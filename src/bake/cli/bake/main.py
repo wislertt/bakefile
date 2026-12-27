@@ -38,7 +38,11 @@ from bake.cli.common.params import (
     IsChainCommandsOption,
     VerbosityOption,
 )
-from bake.manage.script_envs import warn_if_many_script_envs
+from bake.manage.script_envs import (
+    remove_orphaned_script_envs,
+    start_script_env_cleanup,
+    warn_if_many_script_envs,
+)
 from bake.ui import console, style
 from bake.ui.summary import RunSummary
 from bake.utils import BakebookError
@@ -107,11 +111,13 @@ def _run_chain_commands(
     return exit_code
 
 
-def _warn_if_many_script_envs(obj: BakefileObject) -> None:
+def _check_script_envs(obj: BakefileObject) -> None:
+    start_script_env_cleanup(dry_run=obj.dry_run)
     # A standalone bakefile is checked once its env is found, against that env's real cache
     with contextlib.suppress(BakebookError, OSError):
         if obj.is_standalone_bakefile:
             return
+    remove_orphaned_script_envs()
     warn_if_many_script_envs(obj.file_name)
 
 
@@ -128,7 +134,7 @@ def _hand_over_or_print(summary: RunSummary) -> None:
 @sigterm_interrupts()
 def main(handover: "Handover | None" = None):
     bakefile_obj = load_bakefile_object(handover, rich_markup_mode)
-    _warn_if_many_script_envs(bakefile_obj)
+    _check_script_envs(bakefile_obj)
 
     bakefile_obj.get_bakebook(
         allow_missing=is_bakebook_optional(remaining_args=bakefile_obj.remaining_args),

@@ -45,7 +45,7 @@ def subprocess_mock(monkeypatch: pytest.MonkeyPatch):
     """Mock subprocess.Popen to capture calls and prevent actual execution."""
     calls = []
 
-    def fake_popen(args, env=None, cwd=None):
+    def fake_popen(args, env=None, cwd=None, **_):
         _ = cwd
         calls.append(SubprocessCall(args=args, env=env or {}))
         return FakeChild(0)
@@ -178,7 +178,7 @@ def default_sigterm() -> Generator[None]:
 
 
 def _reinvoke_exit_code(child: FakeChild, *, signal_before_start: int | None = None) -> object:
-    def fake_popen(args, env=None, cwd=None):
+    def fake_popen(args, env=None, cwd=None, **_):
         _ = args, env, cwd
         if signal_before_start is not None:
             signal.raise_signal(signal_before_start)
@@ -251,7 +251,7 @@ def test_an_ignored_sigint_stays_ignored_for_the_child() -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     seen: list[object] = []
 
-    def fake_popen(args, env=None, cwd=None):
+    def fake_popen(args, env=None, cwd=None, **_):
         _ = args, env, cwd
         seen.append(signal.getsignal(signal.SIGINT))
         return FakeChild(0)
@@ -269,7 +269,7 @@ def test_reinvoke_failed_child_with_broken_env_prints_hint(
     """Child re-invoke fails AND env cannot import CLI module -> actionable hint on stderr."""
     monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
 
-    def fake_popen_fails(args, env=None, cwd=None):
+    def fake_popen_fails(args, env=None, cwd=None, **_):
         _ = args, env, cwd
         return FakeChild(1)
 
@@ -326,7 +326,7 @@ def test_reinvoke_failed_child_with_healthy_env_no_hint(
     """Child re-invoke fails but env is healthy -> no remediation hint, exit code preserved."""
     monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
 
-    def fake_popen_fails(args, env=None, cwd=None):
+    def fake_popen_fails(args, env=None, cwd=None, **_):
         _ = args, env, cwd
         return FakeChild(1)
 
@@ -348,7 +348,7 @@ def _run_cli_returning(*codes: int) -> tuple[list[str], object]:
     pythons: list[str] = []
     remaining = list(codes)
 
-    def fake_popen(args, env=None, cwd=None):
+    def fake_popen(args, env=None, cwd=None, **_):
         _ = env, cwd
         pythons.append(args[0])
         return FakeChild(remaining.pop(0))

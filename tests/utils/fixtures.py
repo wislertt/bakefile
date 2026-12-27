@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import typer.rich_utils
 
+from _bake_launcher import script_env_cleanup
 from bake.ui import console, run, run_uv
 from bake.utils.constants import CMD_BAKEFILE, CMD_INIT, DEFAULT_FILE_NAME
 
@@ -233,6 +234,17 @@ def disable_script_env_warning(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BAKE_SCRIPT_ENV_WARN_LIMIT", "0")
     monkeypatch.setattr(bake_settings, "bake_script_env_warn_limit", 0)
     monkeypatch.setattr(_Checked, "done", False)
+
+
+@pytest.fixture(autouse=True)
+def disable_script_env_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    # it would rename and delete folders in the machine's real uv cache
+    from bake.manage.script_envs import _Cleanup
+
+    monkeypatch.setattr(_Cleanup, "enabled", False)
+    monkeypatch.setattr(_Cleanup, "dry_run", False)
+    monkeypatch.setattr(script_env_cleanup, "claim_script_env", lambda *_, **__: None)
+    monkeypatch.setattr(script_env_cleanup, "remove_orphaned_script_envs", lambda *_: None)
 
 
 @pytest.fixture(autouse=True, scope="function")

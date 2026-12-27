@@ -14,6 +14,8 @@ LAUNCHER_MODULES = [
     "_bake_launcher.output",
     "_bake_launcher.reinvoke",
     "_bake_launcher.resolution",
+    "_bake_launcher.script_env_cleanup",
+    "_bake_launcher.script_env_deletion",
     "_bake_launcher.script_envs",
     "_bake_launcher.settings",
     "_bake_launcher.target_python",

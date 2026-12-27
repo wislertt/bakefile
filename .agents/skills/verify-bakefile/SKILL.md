@@ -70,7 +70,7 @@ After the release sweep, drive `features/deploy-events.md` in the same clone, wh
 
 ## Cleanup
 
-- From the checkout, run `.agents/skills/verify-bakefile/scripts/cleanup "$RUN"`, never `rm -rf` by hand. The run started nothing that outlives its commands, so deleting the folder is enough.
+- From the checkout, run `.agents/skills/verify-bakefile/scripts/cleanup "$RUN"`, never `rm -rf` by hand. Only bake's background deletion of orphaned script environments can outlive a command. It works in the run's own uv cache and ends by itself, so when the script fails on a folder that is not empty, run it again.
 - Then check the evidence copy still exists.
 
 ## PR evidence

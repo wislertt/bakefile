@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar
 
-from _bake_launcher import lazy_imports, trace
+from _bake_launcher import lazy_imports, script_env_cleanup, trace
 from _bake_launcher.handover import Handover
 from _bake_launcher.options import BakeOptions, expand_args, parse_bake_options, parse_bakefile_args
 from _bake_launcher.output import print_using
@@ -155,12 +155,16 @@ def _prepare_reinvoke(plan: _Plan) -> Path | None:
         return None
     resolution = plan.resolution
     settings = plan.settings
+    dry_run = plan.options.dry_run
+    cache_dir = uv_cache_dir()
+    if plan.lookup is not None and plan.lookup.standalone:
+        script_env_cleanup.claim_script_env(python, resolution.path, dry_run=dry_run)
+        cache_dir = script_env_cache_dir(python)
+    if not dry_run:
+        # when it cannot start, bake's fallback path tries again and logs the warning
+        script_env_cleanup.remove_orphaned_script_envs(cache_dir)
     if plan.cli_module == BAKEFILE_CLI_MODULE:
         # bakefile checks uv's cache before it looks for the target Python, as it did
-        cache_dir = uv_cache_dir()
-    elif plan.lookup is not None and plan.lookup.standalone:
-        cache_dir = script_env_cache_dir(python)
-    else:
         cache_dir = uv_cache_dir()
     _warn_if_many_script_envs(resolution.path.name, cache_dir, settings.script_env_warn_limit)
     if plan.cli_module == BAKEFILE_CLI_MODULE:

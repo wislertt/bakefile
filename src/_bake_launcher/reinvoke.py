@@ -9,7 +9,7 @@ from pathlib import Path
 from types import FrameType
 from typing import NoReturn
 
-from _bake_launcher import inline, lazy_imports, target_python, trace
+from _bake_launcher import inline, lazy_imports, script_env_cleanup, target_python, trace
 from _bake_launcher.options import DEFAULT_FILE_NAME
 from _bake_launcher.target_python import CliModule
 from _bake_launcher.trace import ENV__BAKE_REINVOKED
@@ -88,8 +88,11 @@ def run_cli(
     argv = [str(python), "-P", "-c", _bootstrap(), cli_module, *args]
     trace.subprocess_started(argv, "reinvoke")
     with _child_signals() as signals:
+        # the child keeps its environment's lock when only this process is killed
+        locks = script_env_cleanup.claimed_lock_fds()
         # argv is the user's own bake arguments, re-run in the script env without a shell
-        returncode = signals.wait(subprocess.Popen(argv, env=env, cwd=cwd))  # NOSONAR
+        child = subprocess.Popen(argv, env=env, cwd=cwd, pass_fds=locks)  # NOSONAR
+        returncode = signals.wait(child)
     if signals.terminated:
         raise SystemExit(143)
     if signals.interrupted:

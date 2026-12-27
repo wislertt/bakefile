@@ -34,6 +34,7 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 | --------------------------------------- | -------------------- | ------------------------------------------------------------------------ |
 | [Run a task](./run-task.md)             | `task-project`       | e2e (`startup/test_project_level.py`, `startup/test_project_states.py`)  |
 |                                         | `task-inline`        | e2e (`startup/test_inline.py`)                                           |
+|                                         | `task-orphaned-env`  | drive                                                                    |
 |                                         | `task-selection`     | e2e (`startup/test_bakefile_selection.py`)                               |
 |                                         | `task-exit-codes`    | e2e (`startup/test_exit_codes.py`)                                       |
 |                                         | `task-nested`        | e2e (`startup/test_nested.py`)                                           |

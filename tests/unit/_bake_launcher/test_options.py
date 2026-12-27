@@ -115,6 +115,7 @@ def _typer_parse(args: list[str]) -> BakeOptions | None:
         file_name=obj.file_name,
         book_name=obj.bakebook_name,
         use_global=obj.use_global,
+        dry_run=obj.dry_run,
     )
 
 
