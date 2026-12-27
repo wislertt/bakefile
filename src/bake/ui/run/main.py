@@ -1414,7 +1414,6 @@ def _run_with_split(
 
                 for reader, _, _ in setup.threads:
                     _join(reader, once)
-                setup.splitter.finalize(setup.threads)
 
                 _wait_in_slices(setup.proc.wait, None, once)
     except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
@@ -1438,6 +1437,8 @@ def _run_with_split(
     finally:
         _release_slave_fds()
 
+    # outside the guard: a terminal that takes no output can block the last newline
+    setup.splitter.finalize(setup.threads)
     return _process_stream_output(
         splitter=setup.splitter,
         proc=setup.proc,

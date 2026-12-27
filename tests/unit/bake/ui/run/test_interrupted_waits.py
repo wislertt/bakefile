@@ -157,6 +157,29 @@ class TestASignalDuringARun:
 
         assert elapsed < 4
 
+    @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
+    @pytest.mark.parametrize(
+        "capture_output", [pytest.param(True, id="pty"), pytest.param(False, id="split-pipe")]
+    )
+    def test_a_signal_ends_the_write_of_the_last_newline_to_a_stalled_terminal(
+        self, capture_output: bool, signum: signal.Signals, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        still_stalled: list[bool] = []
+
+        def write(data: bytes) -> None:
+            if data == b"\n":
+                signal.raise_signal(signum)
+                # a real stalled write starts again here, and nothing ends it
+                still_stalled.append(True)
+
+        stdout = mock.Mock(**{"fileno.side_effect": OSError, "buffer.write.side_effect": write})
+        monkeypatch.setattr(sys, "stdout", stdout)
+
+        with pytest.raises((KeyboardInterrupt, SystemExit)), sigterm_interrupts():
+            main._run_with_split("printf x", True, None, capture_output=capture_output)
+
+        assert still_stalled == []
+
     def test_ctrl_c_ends_the_rescue_of_output_that_a_helper_keeps_writing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
