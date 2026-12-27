@@ -95,8 +95,10 @@ class TestASignalPythonDrops:
         "capture_output", [pytest.param(True, id="pty"), pytest.param(False, id="split-pipe")]
     )
     def test_a_second_ctrl_c_ends_the_wait_for_a_helper_that_holds_the_output(
-        self, capture_output: bool, monkeypatch: pytest.MonkeyPatch
+        self, capture_output: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        helper = tmp_path / "helper"
+        threads = set(threading.enumerate())
         wait_no_reap = main._wait_no_reap
         second = threading.Timer(1, lambda: os.kill(os.getpid(), signal.SIGINT))
 
@@ -112,25 +114,42 @@ class TestASignalPythonDrops:
 
         try:
             with pytest.raises(KeyboardInterrupt):
-                main._run_with_split("sleep 8 & echo", True, None, capture_output=capture_output)
+                main._run_with_split(
+                    f"sleep 8 & echo $! > '{helper}'", True, None, capture_output=capture_output
+                )
+            elapsed = time.monotonic() - started
         finally:
             second.cancel()
+            os.kill(int(helper.read_text()), signal.SIGKILL)
+            # a reader left running takes the data of a later test that patches `os.read`
+            for reader in set(threading.enumerate()) - threads:
+                reader.join(timeout=20)
 
-        assert time.monotonic() - started < 4
+        assert elapsed < 4
 
     def test_ctrl_c_ends_the_rescue_of_output_that_a_helper_keeps_writing(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        stop = tmp_path / "stop"
         rescue_pending = OutputSplitter.rescue_pending
+        finalize = OutputSplitter.finalize
 
         def drop_then_rescue(*args: Any) -> None:
             drop_signal(signal.SIGINT)
             rescue_pending(*args)
 
+        def stop_then_finalize(*args: Any) -> None:
+            stop.touch()
+            finalize(*args)
+
         monkeypatch.setattr(OutputSplitter, "rescue_pending", drop_then_rescue)
-        # ends the wait for the output after the kill, which has no time limit
-        monkeypatch.setattr(OutputSplitter, "finalize", lambda _self, _threads: None)
-        writer = "import time\nfor _ in range(1500): print(flush=True); time.sleep(0.002)"
+        monkeypatch.setattr(OutputSplitter, "finalize", stop_then_finalize)
+        writer = (
+            "import os, time\n"
+            "for _ in range(1500):\n"
+            f'    if os.path.exists("{stop}"): break\n'
+            "    print(flush=True); time.sleep(0.002)"
+        )
         started = time.monotonic()
 
         with pytest.raises(KeyboardInterrupt):
