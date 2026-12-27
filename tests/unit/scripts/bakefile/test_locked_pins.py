@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from scripts.locked_pins import (
+from scripts.bakefile.locked_pins import (
     TOOL_PINS_PATH,
     guard_invariants,
     guard_tool_pins,

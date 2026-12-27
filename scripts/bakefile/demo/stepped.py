@@ -1,6 +1,6 @@
 from bake import Bakebook, Step, Steps, params
 from bake.steps.runner import run_stepped
-from scripts.demo._common import (
+from scripts.bakefile.demo._common import (
     demo_failing,
     demo_passing,
     pause,

@@ -10,7 +10,7 @@ from bake import (
     command,
     console,
 )
-from scripts.demo._common import (
+from scripts.bakefile.demo._common import (
     DEMO,
     DEMO_TTY,
     demo_failing,
@@ -25,8 +25,8 @@ from scripts.demo._common import (
     shown_count,
     skip_pauses,
 )
-from scripts.demo.meta import MetaDemoBakebook
-from scripts.demo.stepped import SteppedDemoBakebook
+from scripts.bakefile.demo.meta import MetaDemoBakebook
+from scripts.bakefile.demo.stepped import SteppedDemoBakebook
 
 __all__ = ["DemoBakebook"]
 

@@ -24,6 +24,7 @@ from bakelib.refreshable_cache import (
     SecretError,
 )
 from bakelib.spaces.dvc.space import DvcSpace, MediaDvcSpace, _extras_for_url, _gc_args, _probe_url
+from tests.utils.stepped import plan_rows
 
 
 class DvcSpaceImpl(DvcSpace, PreCommitSpace):
@@ -858,10 +859,40 @@ class TestLifecycleHooks:
     def test_lint_runs_dvc_check(self, mock_ctx: Context, capsys: pytest.CaptureFixture) -> None:
         space = DvcSpaceImpl()
         with mock_ctx:
-            space.lint()
+            space.lint(include=["dvc-check"])
         captured = capsys.readouterr()
         output = strip_ansi(captured.out + captured.err)
         assert f"{MARKS.skip} No dvc repo: nothing to check." in output
+
+    @pytest.mark.parametrize(
+        ("tracked_file", "tier"),
+        [
+            ("data.dvc", "fast"),
+            ("dvc.lock", "fast"),
+            ("pipeline/dvc.lock", "fast"),
+            (".dvc/config", "slow"),
+        ],
+    )
+    def test_dvc_check_is_fast_only_when_git_tracks_recorded_data(
+        self,
+        tracked_file: str,
+        tier: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        path = tmp_path / tracked_file
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+        subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+        subprocess.run(["git", "add", tracked_file], cwd=tmp_path, check=True)
+        monkeypatch.chdir(tmp_path)
+
+        with mock_ctx:
+            DvcSpaceImpl().lint(plan=True)
+
+        assert plan_rows(capsys.readouterr().out)["dvc-check"][1] == tier
 
     @pytest.mark.usefixtures("synced")
     def test_check_setup_dev_probes_remote(

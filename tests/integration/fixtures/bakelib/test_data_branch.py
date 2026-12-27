@@ -22,9 +22,9 @@ EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
 def git(cwd: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
-    ).stdout.strip()
+    result = subprocess.run(["git", *args], cwd=cwd, check=False, capture_output=True, text=True)
+    assert result.returncode == 0, f"git {args} exited {result.returncode}:\n{result.stderr}"
+    return result.stdout.strip()
 
 
 @pytest.fixture(autouse=True)

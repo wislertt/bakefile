@@ -39,6 +39,7 @@ from bakelib.spaces.base import (
     SetupDevStep,
     SetupDevSteps,
 )
+from bakelib.utils._checks import tracked
 
 from ._report import _emit_report, _remedies
 
@@ -181,10 +182,14 @@ class DvcSpace(SecretUtils, BaseSpace):
         self._assert_dvc_remote()
 
     def _get_lint_steps(self, **options: object) -> LintSteps:
+        has_recorded_data = any(
+            tracked(Path(), pathspec) for pathspec in ("*.dvc", ":(glob)**/dvc.lock")
+        )
         # exits 1 only for un-backed dirs, so it is safe to block a commit on
         check = LintStep(
             self.dvc_check,
-            tier="fast",
+            # with nothing recorded, dvc has no data to compare, so commits skip the whole step
+            tier="fast" if has_recorded_data else "slow",
             at="check",
             parallel=True,
             help="Check that git and dvc agree on the tracked data",

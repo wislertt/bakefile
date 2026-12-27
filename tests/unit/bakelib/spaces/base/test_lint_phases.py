@@ -161,7 +161,7 @@ AUDITED_SPACES = [
         {**BASE_STEPS, "arbitre": FAST_CHECK, "arbitre-online": SLOW_CHECK},
     ),
     (MintlifySpace, {**BASE_STEPS, "docs-check": ("check", "slow", "alone")}),
-    (ConfiguredDvcSpace, {**MANAGED_STEPS, "dvc-check": ("check", "fast", "alone")}),
+    (ConfiguredDvcSpace, {**MANAGED_STEPS, "dvc-check": ("check", "slow", "alone")}),
 ]
 AUDITED = pytest.mark.parametrize(
     ("space", "expected"),

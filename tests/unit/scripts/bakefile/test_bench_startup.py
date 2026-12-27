@@ -1,6 +1,6 @@
 import pytest
 
-from scripts.bench_startup.analysis import (
+from scripts.bakefile.bench_startup.analysis import (
     Spread,
     interleave,
     phase_durations,

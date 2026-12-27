@@ -90,7 +90,7 @@ End the run with one bullet for the PR body's Evidence section, in this form and
 
 - Touched features, before a PR is called ready: the features whose entry points the branch changes (`git diff main...HEAD`), driven as above.
 - E2E in CI on every PR: the `test-e2e` job of `.github/workflows/test.yml` runs `bake test-e2e`, against the built wheel.
-- Every feature, before each release: every sub-feature marked `drive`, with the `e2e` marks taken from CI. Every merge to `main` can release to PyPI (semantic-release in `cd.yml`), so the full sweep runs before the merge the user approves. The cadence of the full sweep is the user's call, set on the measured cost of a run.
+- Every feature, before each release: every sub-feature marked `drive`, with the `e2e` marks taken from CI. Every merge to `main` can release to PyPI (semantic-release in `cd.yml`), so the full sweep runs before the merge the user approves. The full sweep runs on Opus (decided 2026-12-20). The cadence of the full sweep is the user's call, set on the measured cost of a run.
 - A feature's map entry is updated inside the PR that changes the feature, through `maintain-verification-skill` (in agent-home's `.agents/skills/`).
 
 ## Wrong turns
