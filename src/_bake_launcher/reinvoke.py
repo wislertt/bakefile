@@ -7,12 +7,15 @@ from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn, cast
 
 from _bake_launcher import inline, lazy_imports, script_env_cleanup, target_python, trace
 from _bake_launcher.options import DEFAULT_FILE_NAME
 from _bake_launcher.target_python import CliModule
 from _bake_launcher.trace import ENV__BAKE_REINVOKED
+
+if TYPE_CHECKING:
+    from importlib.abc import SourceLoader
 
 # what Windows reports for a process that Ctrl-C ended, STATUS_CONTROL_C_EXIT
 _ENDED_BY_CTRL_C = (-signal.SIGINT, 0xC000013A)
@@ -23,8 +26,10 @@ _EXIT_WITHOUT_BAKE = (
     "if importlib.util.find_spec('bake') is None:\n"
     f"    sys.exit({lazy_imports.EXIT_BAKEFILE_NOT_LOADED})\n"
 )
+# not Path.read_text: bakefile can be imported from a zipped wheel
+_LOADER = cast("SourceLoader", lazy_imports.__loader__)
 # read before a sync can remove it, and not imported: the target's bakefile may lack the module
-BOOTSTRAP = _EXIT_WITHOUT_BAKE + Path(lazy_imports.__file__).read_text(encoding="utf-8")
+BOOTSTRAP = _EXIT_WITHOUT_BAKE + _LOADER.get_data(lazy_imports.__file__).decode()
 
 
 class _ChildSignals:
