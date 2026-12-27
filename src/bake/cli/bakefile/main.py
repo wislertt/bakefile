@@ -26,7 +26,11 @@ from bake.cli.common.params import (
     GlobalOption,
     VerbosityOption,
 )
-from bake.manage.script_envs import warn_if_many_script_envs
+from bake.manage.script_envs import (
+    remove_orphaned_script_envs,
+    start_script_env_cleanup,
+    warn_if_many_script_envs,
+)
 from bake.ui import console, style
 from bake.utils._sigterm import sigterm_interrupts
 from bake.utils.constants import (
@@ -135,6 +139,8 @@ def create_bakefile_app(bakefile_obj: BakefileObject) -> BakefileApp:
 @sigterm_interrupts()
 def main(handover: "Handover | None" = None):
     bakefile_obj = load_bakefile_object(handover, rich_markup_mode)
+    start_script_env_cleanup(dry_run=bakefile_obj.dry_run)
+    remove_orphaned_script_envs()
     warn_if_many_script_envs(bakefile_obj.file_name)
 
     bakefile_app = create_bakefile_app(bakefile_obj)

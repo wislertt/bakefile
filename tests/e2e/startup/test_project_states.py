@@ -152,7 +152,7 @@ def test_bake_heals_a_project_venv_missing_a_dependency(
     assert run.result.returncode == 0, run.result.stderr
     assert run.result.stdout.count("Hello world!") == 1
     assert run.result.stderr.count(IMPORT_RETRY_SYNC) == 1
-    assert len(run.subprocesses("reinvoke")) == 1
+    assert len(run.subprocesses("reinvoke")) == 2
 
 
 @ubuntu_only
@@ -177,4 +177,4 @@ def test_bake_reports_a_project_lock_behind_pyproject(
     assert "Hello world!" not in run.result.stdout
     assert run.result.stderr.count(IMPORT_RETRY_SYNC) == 1
     assert run.result.stderr.count("Failed to load bakebook after dependency sync") == 1
-    assert len(run.subprocesses("reinvoke")) == 1
+    assert len(run.subprocesses("reinvoke")) == 2

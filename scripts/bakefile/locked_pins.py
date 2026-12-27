@@ -4,7 +4,10 @@ import tomllib
 from pathlib import Path
 
 import tomlkit
+import typer
 from packaging.version import Version
+
+from bake import Context, console
 
 PYPROJECT_PATH = Path("pyproject.toml")
 UV_LOCK_PATH = Path("uv.lock")
@@ -230,3 +233,57 @@ def guard_tool_pins(lock_map: dict[str, set[str]], tool_pins_text: str) -> list[
                 f"tool pin {name} {pin} != uv.lock version {version}, run bake update"
             )
     return violations
+
+
+def update_locked_pins(ctx: Context) -> None:
+    original_text = PYPROJECT_PATH.read_text()
+    # exact pins cap their own upgrade, so relax them before `uv lock --upgrade`
+    relaxed_text, relaxed = relax_locked_pins(original_text)
+    if relaxed:
+        console.info(f"Relaxed {len(relaxed)} [locked] pins to base floors", markup=False)
+    if relaxed and not ctx.dry_run:
+        PYPROJECT_PATH.write_text(relaxed_text)
+
+    ctx.run("uv lock --upgrade")
+
+    lock_map = parse_lock_versions(UV_LOCK_PATH.read_text())
+    _update_tool_pins(ctx, lock_map)
+    new_text, _changes = rewrite_locked_pins(lock_map, PYPROJECT_PATH.read_text())
+    before = locked_pin_specs(original_text)
+    after = locked_pin_specs(new_text)
+    for name in sorted(after):
+        if before.get(name) != after[name]:
+            console.info(f"[locked] {name}: {before.get(name)} -> {after[name]}", markup=False)
+    if new_text == PYPROJECT_PATH.read_text():
+        return
+    if ctx.dry_run:
+        console.info(f"Would update {PYPROJECT_PATH} (dry run)")
+        return
+    PYPROJECT_PATH.write_text(new_text)
+    console.success(f"Updated {PYPROJECT_PATH}")
+    # uv.lock recorded the relaxed floors; re-lock so it records the exact pins
+    ctx.run("uv lock")
+
+
+def _update_tool_pins(ctx: Context, lock_map: dict[str, set[str]]) -> None:
+    new_text, changes = rewrite_tool_pins(lock_map, TOOL_PINS_PATH.read_text())
+    for change in changes:
+        console.info(change, markup=False)
+    if changes and not ctx.dry_run:
+        TOOL_PINS_PATH.write_text(new_text)
+
+
+def guard_locked_pins() -> None:
+    lock_map = parse_lock_versions(UV_LOCK_PATH.read_text())
+    violations = [
+        *guard_invariants(lock_map, PYPROJECT_PATH.read_text()),
+        *guard_tool_pins(lock_map, TOOL_PINS_PATH.read_text()),
+    ]
+    if not violations:
+        console.success(
+            "[locked] pins and tool pins consistent with base floors and uv.lock", markup=False
+        )
+        return
+    for violation in violations:
+        console.error(violation)
+    raise typer.Exit(1)

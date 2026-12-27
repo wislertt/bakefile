@@ -9,6 +9,10 @@ class BakebookError(BaseBakefileError):
     """Exception raised when bakebook cannot be loaded or validated (unexpected error)."""
 
 
+class ProjectSyncedError(BakebookError):
+    pass
+
+
 class BakefileNotFoundError(BakebookError):
     """Exception raised when bakefile.py is not found (expected/suppressable error)."""
 

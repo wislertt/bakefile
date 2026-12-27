@@ -144,6 +144,7 @@ The modules of `tests/utils/` whose use the name does not show:
 The fixtures are in the `conftest.py` files and the `tests/utils/` modules they load; a comment there gives the reason for most autouse ones. Listed here is what a test must know that the code does not say:
 
 - `default_sigint` - Give SIGINT its default handler for the test. A shell starts a background job with SIGINT ignored, and children inherit that, so a test that sends or simulates Ctrl+C uses it
+- `disable_script_env_cleanup` (autouse, `tests/utils/fixtures.py`) - Turn off the removal of orphaned script environments in the test process, which would act on the real uv cache. A test of it takes `claim_script_env` and `remove_orphaned_script_envs` at import. It does not reach a command the test starts
 - `isolate_home` (autouse, unit and integration `conftest.py`) - A new empty `HOME` per test, with the `FNOX_*` and `BWS_*` variables unset. The uv, mise, Rust and Cargo folders stay the real ones. A test that sets a key or cache path itself still points it at `tmp_path`
 - `no_fnox_in_the_checkout` (autouse, unit and integration `conftest.py`) - Refuse bake's fnox runner in this checkout. It does not see a command the test starts
 - `scratch_machine` (`tests/unit/bakelib/conftest.py`) - A bootstrapped `fnox.local.toml` in `tmp_path`

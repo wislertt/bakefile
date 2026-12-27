@@ -137,8 +137,11 @@ def sync_script_env(bakefile_path: Path, run_uv: UvRunner, *flags: str) -> Path:
         ) from e
     if not python_path.exists():
         raise ScriptEnvError(
-            "uv deleted the script environment after the sync, as it does when `no-cache` is set.\n"
-            "Unset UV_NO_CACHE, or remove `no-cache` from uv's configuration."
+            "The script environment was deleted right after the sync.\n"
+            "uv does this when `no-cache` is set. "
+            "Unset UV_NO_CACHE, or remove `no-cache` from uv's configuration.\n"
+            "A container or another machine that shares uv's cache can do it too: "
+            "give it its own UV_CACHE_DIR."
         )
     logger.debug(f"Synced the script environment of {python_path.as_posix()}")
     return python_path

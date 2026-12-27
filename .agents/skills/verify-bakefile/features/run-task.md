@@ -6,6 +6,8 @@
 
 - `task-project` runs a task of a Project-level `bakefile.py` in fresh, healthy, gutted and stale environments.
 - `task-inline` runs a task of a Bakefile-level `bakefile.py` from its uv script environment.
+- `task-orphaned-env` removes, in the background, the script environments whose folder no longer exists, on any `bake` or `bakefile` run but a dry run.
+- `task-sync-restart` syncs a project environment that misses a package the `bakefile.py` imports, once, then restarts `bake` and runs the task. An import the sync cannot fix fails with exit code `1`.
 - `task-selection` picks the file with `-C`, `--chdir`, `--file-name` and `-g` (the Global `bakefile.py`).
 - `task-exit-codes` passes a failing task's code through. On Ctrl+C `bake` waits for the task to clean up and exits `130`; on SIGTERM it stops the task's command and exits `143`. An interrupted step's row shows that same code. Started with SIGINT ignored (`nohup`), `bake` and the command keep ignoring it.
 - `task-nested` runs a `bake` started from a task.
@@ -27,8 +29,14 @@ Preconditions:
 
 - **Downstream task.** Run `bake tools > "$RUN/evidence/run-task-tools.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/run-task-tools.log"`. Exit code `0`; the output lists the tools on the project's path, among them `bake`, `bakefile`, `bun`, `arbitre` and `pre-commit`.
 - **Task list.** Run `bake --help`. The command list holds the Space commands (`setup-dev`, `update`, `lint`, `test`, `managed-content`) and leetcode-py's own (`p-gen`, `check-consistency`). `check-consistency` and `gen-all-problems` rewrite `leetcode/`, so the downstream task driven is `tools`.
+- **Orphaned script environment.** Make one with `env="$(uv cache dir)/environments-v2/bakefile-orphan"; mkdir -p "$env"; printf %s "$RUN/gone/bakefile.py" > "$env/.bakefile-path"`. Run `bake -n --help`: `$env` is still there. Run `bake -vv --help > "$RUN/evidence/run-task-orphaned.log" 2>&1`: the log holds `Removing 1 orphaned script environment in the background`, and a few seconds later neither `$env` nor a `.bake-orphaned-*` folder is left beside it.
+- **Restart after a sync.** In a fresh shell run `. "$RUN/env.sh" && mkdir "$RUN/restart" && cd "$RUN/restart" && uv init --bare --name restart && uv add "bakefile @ $(cat "$RUN/wheel.txt")" iniconfig`. Write a `bakefile.py` there that has `import iniconfig` on its own line, `bakebook = Bakebook()` and a `hello` command that prints `hello`.
+    - Missing package: run `uv pip uninstall iniconfig`, then `bake hello > "$RUN/evidence/run-task-restart.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/run-task-restart.log"`. The log holds one finished `uv sync --frozen --inexact --all-groups --all-extras`, one `hello` and `exit=0`.
+    - Import the sync cannot fix: change `import iniconfig` to `import missing_package` and run `bake hello`. Exit code `1`, one `uv sync` and one `Failed to load bakebook after dependency sync`. Change the import back.
+    - Downgrade: run `uv remove --no-sync bakefile && uv add --no-sync "bakefile==0.0.90" && uv pip uninstall iniconfig`, then `bake hello`. It prints `hello` once with exit code `0` and no traceback, and `uv pip list` shows `bakefile` `0.0.90`.
 
 ## Gotchas
 
+- A run can leave a background deletion of `.bake-orphaned-*` folders in uv's cache. `bake -vv` prints `Removing N orphaned script environment(s) in the background`. A folder still there after a later run is a defect.
 - `bake --help` prints the `Using:` path of the `bakefile.py` it loaded; a path outside the clone means the wrong file.
 - Under `NO_COLOR=1` the help text shows raw rich markup (`[cyan]bake[/cyan]`), released 0.0.130 included: a known product gap, not a failure of this run.

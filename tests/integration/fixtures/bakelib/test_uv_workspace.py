@@ -1,13 +1,13 @@
 import json
 from collections.abc import Callable
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
 from bake import context
-from bake.bakebook.get import retry_load_module_with_uv_sync
+from bake.bakebook.get import sync_project_after_import_error
 from bake.ui import run
+from bake.utils.exceptions import ProjectSyncedError
 from bakelib.spaces.python import PythonSpace
 from tests.utils.machine_guard import MISE_FOLDERS
 
@@ -95,13 +95,10 @@ def _set_version(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _retry_import(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(folder)
-    retry_load_module_with_uv_sync(
-        target_dir_path=folder / "bakefile.py",
-        error=ImportError("No module named 'x'", name="x"),
-        parent_dir=str(folder),
-        loader=MagicMock(),
-        module=MagicMock(),
-    )
+    with pytest.raises(ProjectSyncedError):
+        sync_project_after_import_error(
+            folder / "bakefile.py", ImportError("No module named 'x'", name="x"), str(folder)
+        )
 
 
 @pytest.mark.parametrize("sync", [_set_up, _update])

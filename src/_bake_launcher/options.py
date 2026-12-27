@@ -57,6 +57,7 @@ class BakeOptions:
     file_name: str
     book_name: str
     use_global: bool
+    dry_run: bool
 
 
 @dataclass(frozen=True)
@@ -134,6 +135,7 @@ def _options(values: dict) -> BakeOptions | None:
         file_name=file_name,
         book_name=values.get("book_name", DEFAULT_BAKEBOOK_NAME),
         use_global=use_global,
+        dry_run="dry_run" in values,
     )
 
 

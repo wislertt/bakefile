@@ -48,10 +48,10 @@ locked = [
   "loguru==0.8.0",
   "pydantic-settings==2.16.4",
   "pydantic==2.14.4",
-  "python-dotenv==1.2.4",
+  "python-dotenv==1.2.5",
   "pyyaml==6.0.5",
   "rich==15.0.0",
-  "typer==0.29.5",
+  "typer==0.30.1",
   "typing-extensions==4.16.0",
   "uv==0.14.0"
 ]
@@ -108,7 +108,7 @@ py-lt-315 = "sys_version_info < (3, 15)"
 plugins = ["coverage_conditional_plugin"]
 
 [tool.deptry]
-known_first_party = ["_bake_launcher", "bake", "bakelib", "python_package"]
+known_first_party = ["_bake_launcher", "bake", "bakelib", "python_package", "scripts"]
 extend_exclude = ["docs", "scripts"]
 
 [tool.deptry.package_module_name_map]

@@ -3,16 +3,19 @@ import signal
 import subprocess
 import sys
 import threading
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn, cast
 
-from _bake_launcher import inline, lazy_imports, target_python, trace
+from _bake_launcher import inline, lazy_imports, script_env_cleanup, target_python, trace
 from _bake_launcher.options import DEFAULT_FILE_NAME
 from _bake_launcher.target_python import CliModule
 from _bake_launcher.trace import ENV__BAKE_REINVOKED
+
+if TYPE_CHECKING:
+    from importlib.abc import SourceLoader
 
 # what Windows reports for a process that Ctrl-C ended, STATUS_CONTROL_C_EXIT
 _ENDED_BY_CTRL_C = (-signal.SIGINT, 0xC000013A)
@@ -22,6 +25,12 @@ _EXIT_WITHOUT_BAKE = (
     "import importlib.util, sys\n"
     "if importlib.util.find_spec('bake') is None:\n"
     f"    sys.exit({lazy_imports.EXIT_BAKEFILE_NOT_LOADED})\n"
+)
+# not Path.read_text: bakefile can be imported from a zipped wheel
+_LOADER = cast("SourceLoader", lazy_imports.__loader__)
+# read before a sync can remove it, and not imported: the target's bakefile may lack the module
+BOOTSTRAP = _EXIT_WITHOUT_BAKE + _LOADER.get_data(lazy_imports.__file__).decode().replace(
+    "\r\n", "\n"
 )
 
 
@@ -85,21 +94,19 @@ def run_cli(
     sys.stdout.flush()
     sys.stderr.flush()
     # -P: keep cwd off sys.path so its packages can't shadow the bakefile's imports
-    argv = [str(python), "-P", "-c", _bootstrap(), cli_module, *args]
+    argv = [str(python), "-P", "-c", BOOTSTRAP, cli_module, *args]
     trace.subprocess_started(argv, "reinvoke")
     with _child_signals() as signals:
+        # the child keeps its environment's lock when only this process is killed
+        locks = script_env_cleanup.claimed_lock_fds()
         # argv is the user's own bake arguments, re-run in the script env without a shell
-        returncode = signals.wait(subprocess.Popen(argv, env=env, cwd=cwd))  # NOSONAR
+        child = subprocess.Popen(argv, env=env, cwd=cwd, pass_fds=locks)  # NOSONAR
+        returncode = signals.wait(child)
     if signals.terminated:
         raise SystemExit(143)
     if signals.interrupted:
         raise SystemExit(130 if returncode in _ENDED_BY_CTRL_C else _user_exit_code(returncode))
     return returncode
-
-
-def _bootstrap() -> str:
-    # its own source, not an import: the target may have an older bakefile without this module
-    return _EXIT_WITHOUT_BAKE + Path(lazy_imports.__file__).read_text(encoding="utf-8")
 
 
 def reinvoke(
@@ -109,9 +116,9 @@ def reinvoke(
     args: Sequence[str],
     bakefile_path: Path | None,
     cwd: Path | None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> NoReturn:
-    env = os.environ.copy()
-    env[ENV__BAKE_REINVOKED] = "1"
+    env = {**os.environ, ENV__BAKE_REINVOKED: "1", **(extra_env or {})}
     trace.handover("reinvoke")
 
     returncode = run_cli(python, cli_module, args, env=env, cwd=cwd)

@@ -525,7 +525,7 @@ These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import
 | `PythonSpace`                                             | `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `ty`, `deptry`                                         |                  |
 | `RustSpace`                                               | `cargo-sort`, `cargo-fmt`                                                                                  | `clippy`         |
 | `GitHubActionsSpace`                                      | `arbitre`                                                                                                  | `arbitre-online` |
-| `DvcSpace`                                                | `dvc-check`                                                                                                |                  |
+| `DvcSpace`                                                | `dvc-check`†                                                                                               | `dvc-check`†     |
 | `BaseNodeSpace`                                           | `stray-lockfiles`, `lint-script`, `typecheck-script`                                                       |                  |
 | `MintlifySpace`                                           |                                                                                                            | `docs-check`     |
 | `BaseFactory`                                             | `claude-md-link`, `steering`                                                                               |                  |
@@ -533,6 +533,8 @@ These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import
 | `LocalMarkdownTrackerFactory`                             | `tracker-layout`                                                                                           |                  |
 
 \* Planned only for a `bakefile.py` with PEP 723 metadata.
+
+† Fast when git tracks a `.dvc` file or a `dvc.lock`, slow otherwise.
 
 A step that only reads files is a **parallel step** (`parallel=True`): neighbouring parallel steps of one phase run at the same time. Any other step runs alone, and it is the default, so a forgotten flag costs speed and never two tools writing one file. Every built-in `pre-format` and `check` step is parallel and every `format` step runs alone, so the formatters run one at a time and the checks run together. The one exception is `managed-content-drift`: it rewrites `bake.lock`, which `pending-migrations` reads, so it runs alone. `lint-script` runs at `format` and alone because a repo's lint script may fix files; a repo whose script only reads replaces the step with `at="check", parallel=True`. A step that runs alone between two parallel steps of one phase splits them into two batches; a step that writes files belongs at `format`, apart from the `bake.lock` write at `pre-format`.
 
@@ -908,7 +910,7 @@ A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally
 | `managed-content-refresh`   | `BaseSpace`, managed content on | `post`     | project  | writes the managed files from the upgraded templates, fetching again                                                                                   |
 | `actions-up`                | `GitHubActionsSpace`            | `post`     | project  | `actions-up --yes --min-age 3`, or the days of [`release_age_days`](#release-age-delay)                                                                |
 
-- `mise-upgrade` is first at `tools` and runs alone: it can replace `uv` itself, so the uv steps start after it.
+- `mise-upgrade` is first at `tools` and runs alone: it can replace `uv` itself, so the uv steps start after it. It is at `tools` on purpose: it runs a bare `mise upgrade`, which upgrades the tools of your global mise config as well as the project's.
 - Commit `mise.lock` and the `.mise/locks/` folder beside it: `bake setup-dev` installs the versions they lock, and only `bake update` moves them, with `mise upgrade`.
 - When `mise lock --check` rejects the lock, bake runs `mise lock` once more and checks again: a new lock can lack platforms for some tools, such as the `-baseline` ones that `bun` adds. A second rejection fails `mise-tools` or `mise-upgrade`, since CI could not install the lock. `mise lock` and `mise upgrade` only warn when they cannot lock a tool in full, which happens to a tool published within mise's minimum release age (24 hours unless set). Lock an older version, or try again once the release is old enough.
 - `RustSpace` makes `uv-python-upgrade` and `uv-tool-upgrade` wait for `rustup` with `extend`, so `rustup` runs right after `mise-upgrade`. `rust-version-check` compares the project's Rust with the `stable` toolchain that `rustup` updates, and `project` comes after `tools`.

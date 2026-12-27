@@ -1,13 +1,15 @@
 import logging
 import sys
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple, NoReturn
 
 from _bake_launcher.reinvoke import reinvoke
 from _bake_launcher.target_python import CliModule
 from bake.ui import console
 from bake.utils.exceptions import BakebookError, PythonNotFoundError
-from bake.utils.settings import bake_settings
+from bake.utils.settings import ENV__BAKE_PROJECT_SYNCED, bake_settings
 
 if TYPE_CHECKING:
     from _bake_launcher.target_python import TargetPythonLookup
@@ -73,6 +75,20 @@ def _reinvoke_with_detected_python(
         extra={"target_python": str(target_python), "cli_module": cli_module},
     )
     reinvoke(target_python, cli_module, args=sys.argv[1:], bakefile_path=bakefile_path, cwd=cwd)
+
+
+def restart_after_sync(
+    bakefile_path: Path, *, cli_module: CliModule, cwd: Path
+) -> Callable[[], NoReturn]:
+    return partial(
+        reinvoke,
+        Path(sys.executable),
+        cli_module,
+        args=sys.argv[1:],
+        bakefile_path=bakefile_path,
+        cwd=cwd,
+        extra_env={ENV__BAKE_PROJECT_SYNCED: str(bakefile_path.parent.resolve())},
+    )
 
 
 DetectStatus = Literal["no_bakefile", "no_project_python", "unified", "switch"]

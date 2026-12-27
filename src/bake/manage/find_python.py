@@ -17,7 +17,11 @@ from _bake_launcher.target_python import (
     sync_script_env,
     traced_uv,
 )
-from bake.manage.script_envs import warn_if_many_script_envs
+from bake.manage.script_envs import (
+    claim_script_env,
+    remove_orphaned_script_envs,
+    warn_if_many_script_envs,
+)
 from bake.ui import console, run_uv
 from bake.utils import BakebookError
 from bake.utils.exceptions import PythonNotFoundError
@@ -113,7 +117,10 @@ def find_python_path(
 
     python_path = lookup.python
     if python_path and lookup.standalone:
-        warn_if_many_script_envs(bakefile_path.name, cache_dir=script_env_cache_dir(python_path))
+        claim_script_env(python_path, bakefile_path)
+        cache_dir = script_env_cache_dir(python_path)
+        remove_orphaned_script_envs(cache_dir)
+        warn_if_many_script_envs(bakefile_path.name, cache_dir=cache_dir)
     elif python_path is None:
         python_path = _create_project_python(bakefile_path, lookup)
 

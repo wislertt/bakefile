@@ -47,21 +47,10 @@ from bakelib.factories import (
     GlossaryTopic,
 )
 from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB
-from scripts.bench_startup.scenarios import scenario_help
-from scripts.cli_diff import cli_diff as run_cli_diff
-from scripts.demo import DemoBakebook
-from scripts.locked_pins import (
-    PYPROJECT_PATH,
-    TOOL_PINS_PATH,
-    UV_LOCK_PATH,
-    guard_invariants,
-    guard_tool_pins,
-    locked_pin_specs,
-    parse_lock_versions,
-    relax_locked_pins,
-    rewrite_locked_pins,
-    rewrite_tool_pins,
-)
+from scripts.bakefile.bench_startup.scenarios import scenario_help
+from scripts.bakefile.cli_diff import cli_diff as run_cli_diff
+from scripts.bakefile.demo import DemoBakebook
+from scripts.bakefile.locked_pins import guard_locked_pins, update_locked_pins
 
 logger = logging.getLogger(__name__)
 
@@ -179,40 +168,7 @@ class MyBakebook(
         return changed
 
     def _update_locked_pins(self) -> None:
-        original_text = PYPROJECT_PATH.read_text()
-        # exact pins cap their own upgrade, so relax them before `uv lock --upgrade`
-        relaxed_text, relaxed = relax_locked_pins(original_text)
-        if relaxed:
-            console.info(f"Relaxed {len(relaxed)} [locked] pins to base floors", markup=False)
-        if relaxed and not self.ctx.dry_run:
-            PYPROJECT_PATH.write_text(relaxed_text)
-
-        self.ctx.run("uv lock --upgrade")
-
-        lock_map = parse_lock_versions(UV_LOCK_PATH.read_text())
-        self._update_tool_pins(lock_map)
-        new_text, _changes = rewrite_locked_pins(lock_map, PYPROJECT_PATH.read_text())
-        before = locked_pin_specs(original_text)
-        after = locked_pin_specs(new_text)
-        for name in sorted(after):
-            if before.get(name) != after[name]:
-                console.info(f"[locked] {name}: {before.get(name)} -> {after[name]}", markup=False)
-        if new_text == PYPROJECT_PATH.read_text():
-            return
-        if self.ctx.dry_run:
-            console.info(f"Would update {PYPROJECT_PATH} (dry run)")
-            return
-        PYPROJECT_PATH.write_text(new_text)
-        console.success(f"Updated {PYPROJECT_PATH}")
-        # uv.lock recorded the relaxed floors; re-lock so it records the exact pins
-        self.ctx.run("uv lock")
-
-    def _update_tool_pins(self, lock_map: dict[str, set[str]]) -> None:
-        new_text, changes = rewrite_tool_pins(lock_map, TOOL_PINS_PATH.read_text())
-        for change in changes:
-            console.info(change, markup=False)
-        if changes and not self.ctx.dry_run:
-            TOOL_PINS_PATH.write_text(new_text)
+        update_locked_pins(self.ctx)
 
     def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
@@ -220,7 +176,7 @@ class MyBakebook(
             ._get_lint_steps(**options)
             .add(
                 {
-                    "locked-pins": LintStep(self._guard_locked_pins, at="check", parallel=True),
+                    "locked-pins": LintStep(guard_locked_pins, at="check", parallel=True),
                     # SonarCloud's cognitive complexity limit (python:S3776), caught before the PR
                     "complexipy": LintStep(
                         self._run_complexipy, at="check", tier="fast", parallel=True
@@ -247,21 +203,6 @@ class MyBakebook(
         tracked = [path for path in listed.stdout.split("\0") if Path(path).is_file()]
         # complexipy applies the pyproject.toml excludes to a named file only with --force-exclude
         return ["--failed", "--force-exclude", *tracked]
-
-    def _guard_locked_pins(self) -> None:
-        lock_map = parse_lock_versions(UV_LOCK_PATH.read_text())
-        violations = [
-            *guard_invariants(lock_map, PYPROJECT_PATH.read_text()),
-            *guard_tool_pins(lock_map, TOOL_PINS_PATH.read_text()),
-        ]
-        if not violations:
-            console.success(
-                "[locked] pins and tool pins consistent with base floors and uv.lock", markup=False
-            )
-            return
-        for violation in violations:
-            console.error(violation)
-        raise typer.Exit(1)
 
     def _update_examples(self) -> None:
         self._foreach(["update"], fail_fast=False)
@@ -316,7 +257,7 @@ class MyBakebook(
     ) -> None:
         # bake takes this folder off sys.path after load; imported here to keep pytest out of it
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from scripts.bench_startup.runner import bench
+        from scripts.bakefile.bench_startup.runner import bench
 
         bench(
             scenario or ["help"],

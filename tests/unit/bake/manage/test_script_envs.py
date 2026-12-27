@@ -1,10 +1,16 @@
+import os
 import sys
 from pathlib import Path
 
 import pytest
 
+from _bake_launcher import script_env_cleanup
+from _bake_launcher.target_python import TargetPythonLookup
+from bake.manage.find_python import find_python_path
 from bake.manage.script_envs import (
     count_script_envs,
+    remove_orphaned_script_envs,
+    start_script_env_cleanup,
     uv_cache_dir,
     warn_if_many_script_envs,
 )
@@ -13,6 +19,10 @@ from bake.ui.logger import strip_ansi
 from bake.utils.constants import CMD_BAKE, CMD_BAKEFILE, DEFAULT_FILE_NAME
 from bake.utils.settings import bake_settings
 from tests.utils.cli import RunCli
+
+# taken at import: a fixture turns the cleanup off for every test
+real_claim_script_env = script_env_cleanup.claim_script_env
+real_remove_orphaned_script_envs = script_env_cleanup.remove_orphaned_script_envs
 
 CACHE_ENV_VARS = ("UV_CACHE_DIR", "XDG_CACHE_HOME", "UV_NO_CACHE")
 
@@ -232,3 +242,102 @@ class TestCliWarns:
         monkeypatch.setattr(bake_settings, "bake_script_env_warn_limit", 0)
         result = run_cli(command=CMD_BAKE, dir_path=work_dir, args=["--help"])
         assert "script environments" not in result.err
+
+
+class TestCliRemovesOrphanedScriptEnvs:
+    @pytest.fixture
+    def orphaned_env(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        cache_dir = tmp_path / "uv-cache"
+        orphaned = cache_dir / "environments-v2" / "bakefile-1111111111111111"
+        orphaned.mkdir(parents=True)
+        gone = tmp_path / "gone" / DEFAULT_FILE_NAME
+        (orphaned / ".bakefile-path").write_bytes(os.fsencode(gone))
+        monkeypatch.setenv("UV_CACHE_DIR", str(cache_dir))
+        monkeypatch.setattr(script_env_cleanup, "_claimed", {})
+        monkeypatch.setattr(script_env_cleanup, "claim_script_env", real_claim_script_env)
+        monkeypatch.setattr(
+            script_env_cleanup, "remove_orphaned_script_envs", real_remove_orphaned_script_envs
+        )
+        monkeypatch.setattr(script_env_cleanup, "start_deletion", lambda _: None)
+        return orphaned
+
+    @pytest.fixture
+    def work_dir(self, tmp_path: Path) -> Path:
+        work_dir = tmp_path / "work"
+        work_dir.mkdir()
+        return work_dir
+
+    @pytest.mark.parametrize("has_bakefile", [True, False])
+    @pytest.mark.parametrize("command", [CMD_BAKE, CMD_BAKEFILE])
+    def test_with_and_without_a_bakefile(
+        self, orphaned_env: Path, work_dir: Path, run_cli: RunCli, command: str, has_bakefile: bool
+    ) -> None:
+        if has_bakefile:
+            (work_dir / DEFAULT_FILE_NAME).write_text(
+                "from bake import Bakebook\n\nbakebook = Bakebook()\n"
+            )
+        run_cli(command=command, dir_path=work_dir, args=["--help"])
+        assert not orphaned_env.exists()
+
+    @pytest.mark.parametrize("command", [CMD_BAKE, CMD_BAKEFILE])
+    def test_a_dry_run_keeps_them(
+        self, orphaned_env: Path, work_dir: Path, run_cli: RunCli, command: str
+    ) -> None:
+        result = run_cli(command=command, dir_path=work_dir, args=["-n", "--help"])
+        assert orphaned_env.exists()
+        assert "orphaned" not in result.err
+
+    def test_a_reinvoked_process_leaves_them_to_its_parent(
+        self,
+        orphaned_env: Path,
+        work_dir: Path,
+        run_cli: RunCli,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(bake_settings, "bake_reinvoked", True)
+        run_cli(command=CMD_BAKE, dir_path=work_dir, args=["--help"])
+        assert orphaned_env.exists()
+
+    def test_a_script_env_is_recorded_and_its_cache_cleaned_unless_in_a_dry_run(
+        self, orphaned_env: Path, work_dir: Path
+    ) -> None:
+        env = orphaned_env.parent / "bakefile-0000000000000000"
+        env.mkdir()
+        bakefile_path = work_dir / DEFAULT_FILE_NAME
+        bakefile_path.touch()
+        lookup = TargetPythonLookup(standalone=True, python=env / "bin" / "python")
+        start_script_env_cleanup(dry_run=True)
+        find_python_path(bakefile_path, lookup=lookup)
+        assert orphaned_env.exists()
+        assert not (env / ".bakefile-path").exists()
+
+        start_script_env_cleanup(dry_run=False)
+        find_python_path(bakefile_path, lookup=lookup)
+        assert not orphaned_env.exists()
+        assert (env / ".bakefile-path").exists()
+
+    def test_a_run_cleans_each_cache_once(self, orphaned_env: Path) -> None:
+        cache_dir = orphaned_env.parents[1]
+        start_script_env_cleanup(dry_run=False)
+        remove_orphaned_script_envs(cache_dir)
+        assert not orphaned_env.exists()
+
+        orphaned_env.mkdir()
+        gone = cache_dir.parent / "gone" / DEFAULT_FILE_NAME
+        (orphaned_env / ".bakefile-path").write_bytes(os.fsencode(gone))
+        remove_orphaned_script_envs(cache_dir)
+        assert orphaned_env.exists()
+
+        start_script_env_cleanup(dry_run=False)
+        remove_orphaned_script_envs(cache_dir)
+        assert not orphaned_env.exists()
+
+    def test_only_a_cli_starts_it(self, orphaned_env: Path, work_dir: Path) -> None:
+        env = orphaned_env.parent / "bakefile-0000000000000000"
+        env.mkdir()
+        bakefile_path = work_dir / DEFAULT_FILE_NAME
+        bakefile_path.touch()
+        lookup = TargetPythonLookup(standalone=True, python=env / "bin" / "python")
+        find_python_path(bakefile_path, lookup=lookup)
+        assert orphaned_env.exists()
+        assert not (env / ".bakefile-path").exists()

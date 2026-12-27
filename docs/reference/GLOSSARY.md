@@ -213,11 +213,19 @@ _Avoid_: branch protection (GitHub's older feature), managed ruleset
 ## Environments and releases
 
 **Bakefile-level**:
-A `bakefile.py` with its own PEP 723 inline metadata and an isolated environment.
+A `bakefile.py` with its own PEP 723 inline metadata and its own Script environment.
 _Avoid_: standalone (in prose), script mode
 
 **Project-level**:
 A `bakefile.py` with no inline metadata, using the surrounding project's environment.
+
+**Script environment**:
+The Python environment uv keeps in its cache for one Bakefile-level `bakefile.py`, identified by that file's path.
+_Avoid_: isolated environment, file-isolated venv, Env (a deployment environment)
+
+**Orphaned script environment**:
+A Script environment whose `bakefile.py` was in a folder that no longer exists, such as a deleted worktree.
+_Avoid_: dead, unused or stale environment
 
 **Zerv flow**:
 The versioning and release flow where zerv versions every pull request and semantic-release cuts releases on the main branch from conventional commits.

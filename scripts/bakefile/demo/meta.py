@@ -6,7 +6,14 @@ from bake import Step, Steps, params
 from bake._typer_compat import UsageError
 from bake.steps.runner import run_stepped
 from bakelib import MetaBakebook
-from scripts.demo._common import demo_passing, pause, scene, show_command, show_scene, stepped_flags
+from scripts.bakefile.demo._common import (
+    demo_passing,
+    pause,
+    scene,
+    show_command,
+    show_scene,
+    stepped_flags,
+)
 
 
 class MetaDemoBakebook(MetaBakebook):

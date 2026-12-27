@@ -1,6 +1,6 @@
 import pytest
 
-from scripts.cli_diff import diff_lines, plain_env
+from scripts.bakefile.cli_diff import diff_lines, plain_env
 
 
 def test_same_output_has_no_diff() -> None:

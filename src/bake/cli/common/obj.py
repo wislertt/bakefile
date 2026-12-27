@@ -2,9 +2,10 @@ import contextlib
 import logging
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 import typer
 from pydantic import ValidationError
@@ -34,7 +35,7 @@ from bake.utils.constants import (
     GET_BAKEFILE_OBJECT,
     get_default_bake_log,
 )
-from bake.utils.exceptions import BakebookError, BakefileNotFoundError
+from bake.utils.exceptions import BakebookError, BakefileNotFoundError, ProjectSyncedError
 from bake.utils.settings import _LOG_LEVELS_TO_VERBOSITY, bake_settings
 
 from .exception_handler import typer_exception_handler
@@ -51,7 +52,7 @@ from .params import (
     VerbosityOption,
     validate_file_name,
 )
-from .reinvocation import _reinvoke_with_detected_python
+from .reinvocation import _reinvoke_with_detected_python, restart_after_sync
 
 if TYPE_CHECKING:
     from _bake_launcher.handover import Handover
@@ -120,6 +121,28 @@ class BakefileObject:
             return self.resolution.searched[0]
         return self.start_dir.resolve()
 
+    def _enter_target_python(self, cli_module: CliModule) -> None:
+        # exits with the child's code when another Python has to run the command
+        _reinvoke_with_detected_python(
+            self.bakefile_path,
+            cli_module=cli_module,
+            cwd=self.invocation_dir,
+            lookup=self.target_lookup,
+        )
+        trace.handover("in_process")
+
+    def _load_bakebook(
+        self, bakefile_path: Path, restart: Callable[[], NoReturn] | None
+    ) -> "Bakebook":
+        try:
+            return get_bakebook_from_target_dir_path(
+                target_dir_path=bakefile_path, bakebook_name=self.bakebook_name
+            )
+        except ProjectSyncedError:
+            if restart is None:
+                raise
+            restart()
+
     def get_bakebook(
         self,
         allow_missing: bool,
@@ -129,25 +152,20 @@ class BakefileObject:
         if self.bakebook is not None:
             return
 
+        restart = None
         if reinvoke_cli_module is not None:
-            # Check re-invocation with resolved bakefile path
-            # If re-invocation happens, process is replaced and we don't return
-            _reinvoke_with_detected_python(
-                self.bakefile_path,
-                cli_module=reinvoke_cli_module,
-                cwd=self.invocation_dir,
-                lookup=self.target_lookup,
-            )
-            # If returned above, we're in the correct Python
-            trace.handover("in_process")
+            self._enter_target_python(reinvoke_cli_module)
+            if self.bakefile_path is not None:
+                # built before the load: the sync may replace bake on disk, under its lazy imports
+                restart = restart_after_sync(
+                    self.bakefile_path, cli_module=reinvoke_cli_module, cwd=self.invocation_dir
+                )
 
         try:
             bakefile_path = self.bakefile_path or self._resolve()
             if self.resolution is not None and not self.resolution.found:
                 raise BakefileNotFoundError(self.resolution.not_found_message())
-            self.bakebook = get_bakebook_from_target_dir_path(
-                target_dir_path=bakefile_path, bakebook_name=self.bakebook_name
-            )
+            self.bakebook = self._load_bakebook(bakefile_path, restart)
         except BakefileNotFoundError as e:
             if allow_missing:
                 return

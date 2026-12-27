@@ -12,7 +12,7 @@ The design rules that hold in more than one area of this repo. They shape a chan
 
 ### Library scope
 
-`src/` holds only general-purpose code. A piece may be opinionated, but any repo can opt into it as it is, and nothing in it names or assumes a specific project. A need specific to particular projects, teams or organisations belongs outside `src/`, in code that subclasses and overrides ours (`docs/site/concepts/sharing-tasks.mdx`). Every part that differs between downstream repos or stacks is a named seam, so extending bakefile never means copying its code or using a private name. A change that needs such a copy has found a missing seam. A managed template or its `.expected` file holds only text that fits any user's repo; a fact about this repo goes in this repo's editable blocks.
+`src/` holds only general-purpose code. A piece may be opinionated, but any repo can opt into it as it is, and nothing in it names or assumes a specific project. A need specific to particular projects, teams or organisations belongs outside `src/`, in code that subclasses and overrides ours (`docs/site/concepts/sharing-tasks.mdx`). A part that differs between downstream repos or stacks is a named seam, so extending bakefile there never means copying its code or using a private name. Add a seam only when the need looks general, so that other repos can have it too. A need of one repo is solved in that repo, even when it has to copy code there. A managed template or its `.expected` file holds only text that fits any user's repo; a fact about this repo goes in this repo's editable blocks.
 
 Areas: all of `src/`.
 

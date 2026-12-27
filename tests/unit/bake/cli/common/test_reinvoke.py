@@ -8,11 +8,18 @@ from unittest.mock import patch
 
 import pytest
 
+from _bake_launcher import lazy_imports
 from _bake_launcher.lazy_imports import EXIT_BAKEFILE_NOT_LOADED as NOT_LOADED
 from _bake_launcher.reinvoke import reinvoke, run_cli
-from bake.cli.common.reinvocation import _reinvoke_with_detected_python, detect_target_python
+from bake.cli.common.obj import BakefileObject
+from bake.cli.common.reinvocation import (
+    _reinvoke_with_detected_python,
+    detect_target_python,
+    restart_after_sync,
+)
 from bake.ui.logger.capsys import strip_ansi
-from bake.utils import ENV__BAKE_REINVOKED, bake_settings
+from bake.utils import ENV__BAKE_PROJECT_SYNCED, ENV__BAKE_REINVOKED, bake_settings
+from bake.utils.constants import DEFAULT_BAKEBOOK_NAME, DEFAULT_FILE_NAME
 from tests.utils.startup_trace import venv_python
 
 
@@ -41,7 +48,7 @@ def subprocess_mock(monkeypatch: pytest.MonkeyPatch):
     """Mock subprocess.Popen to capture calls and prevent actual execution."""
     calls = []
 
-    def fake_popen(args, env=None, cwd=None):
+    def fake_popen(args, env=None, cwd=None, **_):
         _ = cwd
         calls.append(SubprocessCall(args=args, env=env or {}))
         return FakeChild(0)
@@ -91,6 +98,62 @@ def test_reinvoke_with_detected_python(
         assert call.args[1:3] == ["-P", "-c"]
         assert call.args[4] == "bake.cli.bake"
         assert call.env.get(ENV__BAKE_REINVOKED) == "1"
+
+
+@pytest.mark.parametrize("bakefile", ["project/bakefile.py", "link/bakefile.py"])
+def test_a_restart_after_a_sync_names_the_real_project_folder(
+    bakefile: str,
+    subprocess_mock: list[SubprocessCall],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    (tmp_path / "link").symlink_to(project, target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+
+    restart = restart_after_sync(Path(bakefile), cli_module="bake.cli.bake", cwd=tmp_path)
+    with pytest.raises(SystemExit):
+        restart()
+
+    assert subprocess_mock[0].env[ENV__BAKE_PROJECT_SYNCED] == str(project.resolve())
+
+
+def test_bake_restarts_once_it_has_synced_a_missing_dependency(
+    subprocess_mock: list[SubprocessCall], tmp_path: Path
+) -> None:
+    bakefile_path = tmp_path / DEFAULT_FILE_NAME
+    bakefile_path.write_text("import nonexistent_module\n")
+    obj = BakefileObject(
+        chdir=tmp_path, file_name=DEFAULT_FILE_NAME, bakebook_name=DEFAULT_BAKEBOOK_NAME
+    )
+    obj.resolve_bakefile_path()
+
+    with patch("bake.bakebook.get.run_uv") as sync, pytest.raises(SystemExit) as exc_info:
+        obj.get_bakebook(allow_missing=False, reinvoke_cli_module="bake.cli.bake")
+
+    assert exc_info.value.code == 0
+    sync.assert_called_once()
+    [restarted] = subprocess_mock
+    assert restarted.args[4] == "bake.cli.bake"
+    assert restarted.env[ENV__BAKE_PROJECT_SYNCED] == str(tmp_path.resolve())
+
+
+def test_bake_restarts_when_the_sync_installs_a_release_without_the_bootstrap_file(
+    subprocess_mock: list[SubprocessCall], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = Path(lazy_imports.__file__).read_text(encoding="utf-8")
+    restart = restart_after_sync(
+        tmp_path / DEFAULT_FILE_NAME, cli_module="bake.cli.bake", cwd=tmp_path
+    )
+    monkeypatch.setattr(lazy_imports, "__file__", str(tmp_path / "removed_by_the_sync.py"))
+
+    with pytest.raises(SystemExit) as exc_info:
+        restart()
+
+    assert exc_info.value.code == 0
+    [restarted] = subprocess_mock
+    assert restarted.args[3].endswith(source)
 
 
 def test_reinvoke_graceful_degradation_on_error(
@@ -155,7 +218,7 @@ def default_sigterm() -> Generator[None]:
 
 
 def _reinvoke_exit_code(child: FakeChild, *, signal_before_start: int | None = None) -> object:
-    def fake_popen(args, env=None, cwd=None):
+    def fake_popen(args, env=None, cwd=None, **_):
         _ = args, env, cwd
         if signal_before_start is not None:
             signal.raise_signal(signal_before_start)
@@ -228,7 +291,7 @@ def test_an_ignored_sigint_stays_ignored_for_the_child() -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     seen: list[object] = []
 
-    def fake_popen(args, env=None, cwd=None):
+    def fake_popen(args, env=None, cwd=None, **_):
         _ = args, env, cwd
         seen.append(signal.getsignal(signal.SIGINT))
         return FakeChild(0)
@@ -246,7 +309,7 @@ def test_reinvoke_failed_child_with_broken_env_prints_hint(
     """Child re-invoke fails AND env cannot import CLI module -> actionable hint on stderr."""
     monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
 
-    def fake_popen_fails(args, env=None, cwd=None):
+    def fake_popen_fails(args, env=None, cwd=None, **_):
         _ = args, env, cwd
         return FakeChild(1)
 
@@ -303,7 +366,7 @@ def test_reinvoke_failed_child_with_healthy_env_no_hint(
     """Child re-invoke fails but env is healthy -> no remediation hint, exit code preserved."""
     monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
 
-    def fake_popen_fails(args, env=None, cwd=None):
+    def fake_popen_fails(args, env=None, cwd=None, **_):
         _ = args, env, cwd
         return FakeChild(1)
 
@@ -325,7 +388,7 @@ def _run_cli_returning(*codes: int) -> tuple[list[str], object]:
     pythons: list[str] = []
     remaining = list(codes)
 
-    def fake_popen(args, env=None, cwd=None):
+    def fake_popen(args, env=None, cwd=None, **_):
         _ = env, cwd
         pythons.append(args[0])
         return FakeChild(remaining.pop(0))

@@ -816,4 +816,4 @@ The runner enforces none of these; bakelib's own commands follow them, and a bak
 
 A method that must do work after the run is a `@command` with `@stepped_options()` under it: the method takes the [shared flags](#running-one) as `**options: Unpack[SteppedOptions]`, hands them on to a stepped command (`self.ship(**options)`), then does its own work unless `options.get("plan")` is set. `@stepped_options` takes `fail_fast=` as `@stepped_command` does, and `without=` names flags to leave out.
 
-`SteppedDemoBakebook` in this repo's `scripts/demo/stepped.py` is a working example with three tiers, a machine lock and a written wait. Run `bake demo stepped --plan`, then try `-s`, `-f`, `--tier` and `-a` on it.
+`SteppedDemoBakebook` in this repo's `scripts/bakefile/demo/stepped.py` is a working example with three tiers, a machine lock and a written wait. Run `bake demo stepped --plan`, then try `-s`, `-f`, `--tier` and `-a` on it.

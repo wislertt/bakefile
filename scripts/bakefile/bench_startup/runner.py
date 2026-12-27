@@ -11,8 +11,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bake import console
-from scripts.bench_startup.analysis import interleave, phase_durations, split_importtime, spread
-from scripts.bench_startup.scenarios import SCENARIOS, Scenario
+from scripts.bakefile.bench_startup.analysis import (
+    interleave,
+    phase_durations,
+    split_importtime,
+    spread,
+)
+from scripts.bakefile.bench_startup.scenarios import SCENARIOS, Scenario
 from tests.utils.startup_trace import REPO_ROOT, run_traced
 
 WORK_DIR = Path(tempfile.gettempdir()) / "bake-bench-startup"

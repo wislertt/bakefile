@@ -1,15 +1,20 @@
 import importlib
 import json
+import os
 import sys
 from pathlib import Path
 
 import pytest
 
-from _bake_launcher import cli, trace
+from _bake_launcher import cli, script_env_cleanup, trace
 from _bake_launcher.handover import Handover
 from _bake_launcher.target_python import TargetPythonLookup
 from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
+
+# taken at import: a fixture turns the cleanup off for every test
+claim_script_env = script_env_cleanup.claim_script_env
+remove_orphaned_script_envs = script_env_cleanup.remove_orphaned_script_envs
 
 BAKEFILE = """\
 from bake import Bakebook, command, console
@@ -387,3 +392,108 @@ def test_ctrl_c_while_importing_bake_in_process_exits_130(
         assert getattr(raised.value, "code", None) == 130
         # nothing is left for the interpreter to print
         assert raised.value.__suppress_context__
+
+
+@pytest.fixture
+def orphaned_env(project: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    environments = project.parent / "uv-cache" / "environments-v2"
+    orphaned = environments / "bakefile-1111111111111111"
+    orphaned.mkdir(parents=True)
+    (orphaned / ".bakefile-path").write_bytes(os.fsencode(project.parent / "gone" / "bakefile.py"))
+    python = environments / "bakefile-0000000000000000" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    _target(monkeypatch, python, standalone=True)
+    monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
+    monkeypatch.setattr(script_env_cleanup, "_claimed", {})
+    monkeypatch.setattr(script_env_cleanup, "claim_script_env", claim_script_env)
+    monkeypatch.setattr(
+        script_env_cleanup, "remove_orphaned_script_envs", remove_orphaned_script_envs
+    )
+    return orphaned
+
+
+def test_bake_removes_orphaned_script_envs_before_it_counts_them(
+    orphaned_env: Path,
+    trace_file: Path,
+    reinvoked: list[dict],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(script_env_cleanup, "start_deletion", lambda _: None)
+    monkeypatch.setenv("BAKE_SCRIPT_ENV_WARN_LIMIT", "2")
+    monkeypatch.setattr(bake_settings, "bake_script_env_warn_limit", 2)
+
+    code, out, err = _run(monkeypatch, capfd, ["bake", "hello"])
+
+    assert (code, out, err) == (0, "", "")
+    assert _launcher_path(trace_file) == ("fast", None)
+    assert len(reinvoked) == 1
+    assert not orphaned_env.exists()
+
+
+@pytest.mark.parametrize(
+    ("argv", "removed"),
+    [
+        (["bake", "hello"], True),
+        (["bake", "-n", "hello"], False),
+        (["bakefile", "export"], True),
+    ],
+)
+def test_a_project_level_run_removes_orphaned_script_envs(
+    orphaned_env: Path,
+    project: Path,
+    trace_file: Path,
+    reinvoked: list[dict],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    argv: list[str],
+    removed: bool,
+) -> None:
+    monkeypatch.setattr(script_env_cleanup, "start_deletion", lambda _: None)
+    monkeypatch.setenv("UV_CACHE_DIR", str(orphaned_env.parents[1]))
+    _target(monkeypatch, project / ".venv" / "bin" / "python")
+
+    code, _, _ = _run(monkeypatch, capfd, argv)
+
+    assert code == 0
+    assert _launcher_path(trace_file) == ("fast", None)
+    assert len(reinvoked) == 1
+    assert orphaned_env.exists() is not removed
+
+
+def test_a_dry_run_records_nothing_in_the_script_env(
+    orphaned_env: Path,
+    reinvoked: list[dict],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    _run(monkeypatch, capfd, ["bake", "-n", "hello"])
+
+    [call] = reinvoked
+    assert call["python"].parents[1].is_dir()
+    assert not (call["python"].parents[1] / ".bakefile-path").exists()
+    assert orphaned_env.exists()
+
+
+def test_bake_goes_on_and_warns_when_the_script_env_cleanup_cannot_start(
+    orphaned_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    ran_on: list[Path] = []
+
+    def reinvoke(python: Path, *_args: object, **_kwargs: object) -> None:
+        ran_on.append(python)
+        raise SystemExit(0)
+
+    monkeypatch.setattr("bake.cli.common.reinvocation.reinvoke", reinvoke)
+    lookup = cli.resolve_target_python
+    monkeypatch.setattr("bake.manage.find_python.resolve_target_python", lookup)
+    monkeypatch.setattr(script_env_cleanup, "start_deletion", _boom)
+
+    code, _, err = _run(monkeypatch, capfd, ["bake", "-v", "hello"])
+
+    assert code == 0
+    assert len(ran_on) == 1
+    assert "Could not remove orphaned script environments: boom" in err
+    assert not orphaned_env.exists()

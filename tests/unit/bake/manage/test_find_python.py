@@ -292,12 +292,14 @@ class TestSyncScriptEnv:
 
         assert "bakefile.py.lock is out of date, run `bakefile lock`" in str(exc_info.value)
 
-    def test_an_environment_uv_deleted_names_no_cache(self, tmp_path: Path) -> None:
+    def test_an_environment_deleted_after_the_sync_names_both_causes(self, tmp_path: Path) -> None:
         with (
             patch("bake.manage.find_python.run_uv", return_value=synced(tmp_path / "gone")),
-            pytest.raises(ScriptEnvError, match="UV_NO_CACHE"),
+            pytest.raises(ScriptEnvError, match="Unset UV_NO_CACHE") as exc_info,
         ):
             sync_script_env(tmp_path / DEFAULT_FILE_NAME, run_uv_captured)
+
+        assert "give it its own UV_CACHE_DIR" in str(exc_info.value)
 
     @pytest.mark.parametrize("stdout", ["", "not json", "[]", '{"sync": {}}', '{"sync": null}'])
     def test_unreadable_output_stops_with_a_plain_error(
