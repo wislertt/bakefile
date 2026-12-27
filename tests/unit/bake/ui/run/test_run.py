@@ -2096,7 +2096,7 @@ class TestKeyboardInterrupt:
     def test_ctrl_c_with_stream_false_kills_process_tree(self) -> None:
         """Test that KeyboardInterrupt during run() with stream=False
         waits for proc and re-raises."""
-        mock_proc = mock.Mock(spec=subprocess.Popen)
+        mock_proc = mock.Mock(spec=subprocess.Popen, stdout=mock.Mock())
         mock_proc.communicate.side_effect = KeyboardInterrupt()
         mock_proc.pid = 12345
         mock_proc.wait.return_value = None
@@ -2199,7 +2199,7 @@ class TestSigterm:
         assert (code, ended) == (143, [True, False])
 
     def test_an_unsplit_command_is_killed_before_the_interrupt_goes_on(self) -> None:
-        mock_proc = mock.Mock(spec=subprocess.Popen, pid=12345, returncode=None)
+        mock_proc = mock.Mock(spec=subprocess.Popen, pid=12345, returncode=None, stdout=mock.Mock())
         mock_proc.communicate.side_effect = SigtermInterrupt()
 
         with (
