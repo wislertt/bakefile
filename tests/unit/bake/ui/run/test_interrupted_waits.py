@@ -259,11 +259,11 @@ class TestASignalRecordedDuringAWait:
         splitter = OutputSplitter(stream=False)
         lock = mock.MagicMock()
 
-        def acquire(**_: float) -> bool:
+        def locked() -> bool:
             signal_on_second_pass()
-            return not busy
+            return busy
 
-        lock.acquire.side_effect = acquire
+        lock.locked.side_effect = locked
         monkeypatch.setattr(splitter, "_fd_lock", lambda _fd: lock)
         monkeypatch.setattr(splitter, "_try_select_read", lambda _fd, _timeout: (True, True))
         monkeypatch.setattr(splitter, "_handle_data", lambda *_: True)

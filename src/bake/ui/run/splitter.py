@@ -341,10 +341,11 @@ class OutputSplitter:
 
     def _rescue_chunk(self, pty_fd: int, target, output_list) -> bool:
         lock = self._fd_lock(pty_fd)
-        # a reader stalled on the terminal must not block the caller's check for a signal
-        if not lock.acquire(timeout=0.1):
+        if lock.locked():
+            # a reader stalled on the terminal must not block the caller's check for a signal
+            time.sleep(0.005)
             return True
-        try:
+        with lock:
             # select inside the lock: with it held, a ready fd is
             # guaranteed to still have the selected chunk on read
             select_works, ready = self._try_select_read(pty_fd, 0.02)
@@ -355,8 +356,6 @@ class OutputSplitter:
             except OSError:
                 return False
             return self._handle_data(data, target, output_list)
-        finally:
-            lock.release()
 
     def attach(self, proc: subprocess.Popen):
         threads = []
