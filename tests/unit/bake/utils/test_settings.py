@@ -1,6 +1,7 @@
 import logging
 import os
 import runpy
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from bake.ui.logger.deferred import LoggingSetupError
 from bake.utils import settings as settings_module
 from bake.utils.settings import (
+    ENV__BAKE_PROJECT_SYNCED,
     ENV__BAKE_REINVOKED,
     BakeSettings,
     PlatformType,
@@ -16,16 +18,23 @@ from bake.utils.settings import (
 
 
 class TestReinvokedMarker:
+    @pytest.mark.parametrize(
+        ("marker", "value", "expected"),
+        [
+            (ENV__BAKE_REINVOKED, "1", True),
+            (ENV__BAKE_PROJECT_SYNCED, "/project", Path("/project")),
+        ],
+    )
     def test_reinvoked_process_keeps_the_marker_in_settings_but_not_for_its_subprocesses(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, marker: str, value: str, expected: object, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv(ENV__BAKE_REINVOKED, "1")
+        monkeypatch.setenv(marker, value)
 
         # a fresh copy: a reload would give later tests a second settings object
         fresh = runpy.run_path(settings_module.__file__)
 
-        assert fresh["bake_settings"].bake_reinvoked is True
-        assert ENV__BAKE_REINVOKED not in os.environ
+        assert getattr(fresh["bake_settings"], marker.lower().removeprefix("_")) == expected
+        assert marker not in os.environ
 
 
 class TestSetupBakeLogging:

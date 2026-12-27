@@ -4,11 +4,13 @@ sidebarTitle: Import errors
 description: bakefile.py fails to import after uv sync. Clean the uv cache, check PEP 723 dependencies, sync all extras and groups, or compile-check the file for real bugs.
 ---
 
-When a `bakefile.py` in a `pyproject.toml` project fails to import because a dependency is missing, `bake` runs `uv sync` automatically and retries. If loading still fails:
+When a `bakefile.py` in a `pyproject.toml` project fails to import because a dependency is missing, `bake` runs `uv sync` automatically and starts again in a new process, so it uses the packages the sync installed. If loading still fails:
 
 ```
 Failed to load bakebook after dependency sync. Try running `uv cache clean` to resolve potential caching issues.
 ```
+
+The first `bake` after an upgrade can also show this when the project environment still holds an older bakefile, which retries in the same process with the old packages loaded. The sync did work, so run the command again.
 
 For a [PEP 723](/concepts/pep723) `bakefile.py`, `bake` syncs the environment before each run, so it reports the missing module without a retry.
 

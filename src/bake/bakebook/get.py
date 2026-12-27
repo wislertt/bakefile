@@ -4,9 +4,8 @@ import sys
 import types
 from collections.abc import Generator
 from contextlib import chdir, contextmanager
-from importlib.abc import Loader
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, NoReturn, TypeVar
 
 from _bake_launcher.resolution import BakefileResolution as BakefileResolution
 from _bake_launcher.resolution import ResolvedBy as ResolvedBy
@@ -15,7 +14,7 @@ from _bake_launcher.resolution import resolve_bakefile_path as _resolve_bakefile
 from bake.manage.find_python import is_standalone_bakefile
 from bake.ui import console, style
 from bake.ui.run import run_uv
-from bake.utils.exceptions import BakebookError, BakefileNotFoundError
+from bake.utils.exceptions import BakebookError, BakefileNotFoundError, ProjectSyncedError
 from bake.utils.settings import bake_settings
 
 if TYPE_CHECKING:
@@ -70,16 +69,22 @@ def resolve_bakefile_path(
     return resolution
 
 
-def retry_load_module_with_uv_sync(
-    target_dir_path: Path,
-    error: ImportError,
-    parent_dir: str,
-    loader: Loader,
-    module: types.ModuleType,
-    dry_run: bool = False,
-):
-    logger.debug(f"Missing dependency: {error.name}. Running sync...")
+def sync_project_after_import_error(
+    target_dir_path: Path, error: ImportError, parent_dir: str
+) -> NoReturn:
+    if bake_settings.bake_project_synced == Path(parent_dir).resolve():
+        error_message = (
+            f"Failed get bakebook from: {target_dir_path} even after sync.\n"
+            f"{error.__class__.__name__}: {error}"
+        )
+        logger.debug(error_message)
+        console.error(
+            "Failed to load bakebook after dependency sync. "
+            f"Try running {style.code('uv cache clean')} to resolve potential caching issues."
+        )
+        raise BakebookError(error_message) from error
 
+    logger.debug(f"Missing dependency: {error.name}. Running sync...")
     try:
         run_uv(
             # --inexact keeps the other members of a uv workspace in the shared venv
@@ -89,7 +94,6 @@ def retry_load_module_with_uv_sync(
             stream=True,
             check=True,
             echo=True,
-            dry_run=dry_run,
         )
     except Exception as sync_error:
         # Without this, the failure (typer.Exit from check=True) escapes from
@@ -103,19 +107,9 @@ def retry_load_module_with_uv_sync(
         )
         raise BakebookError(error_message) from None
 
-    try:
-        loader.exec_module(module)
-    except Exception as e:
-        error_message = (
-            f"Failed get bakebook from: {target_dir_path} even after sync.\n"
-            f"{e.__class__.__name__}: {e}"
-        )
-        logger.debug(error_message)
-        console.error(
-            "Failed to load bakebook after dependency sync. "
-            f"Try running {style.code('uv cache clean')} to resolve potential caching issues."
-        )
-        raise BakebookError(error_message) from e
+    raise ProjectSyncedError(
+        f"Failed to import bakefile: {error}.\nSynced the project environment. Run it again."
+    ) from None
 
 
 def load_module(target_dir_path: Path) -> types.ModuleType:
@@ -141,14 +135,7 @@ def load_module(target_dir_path: Path) -> types.ModuleType:
         except Exception as e:
             # bake has already synced an inline bakefile's environment to its lock
             if isinstance(e, ImportError) and not is_standalone_bakefile(target_dir_path):
-                retry_load_module_with_uv_sync(
-                    target_dir_path=target_dir_path,
-                    error=e,
-                    parent_dir=parent_dir,
-                    loader=spec.loader,
-                    module=module,
-                )
-                return module
+                sync_project_after_import_error(target_dir_path, e, parent_dir)
             error_message = (
                 f"Failed get bakebook from: {target_dir_path}.\n{e.__class__.__name__}: {e}"
             )

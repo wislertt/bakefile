@@ -11,11 +11,11 @@ from bake.bakebook.get import (
     get_target_dir_path,
     load_module,
     resolve_bakefile_path,
-    retry_load_module_with_uv_sync,
     validate_bakebook,
 )
 from bake.utils.constants import DEFAULT_BAKEBOOK_NAME, DEFAULT_FILE_NAME
-from bake.utils.exceptions import BakebookError, BakefileNotFoundError
+from bake.utils.exceptions import BakebookError, BakefileNotFoundError, ProjectSyncedError
+from bake.utils.settings import bake_settings
 
 
 class TestGetTargetDirPath:
@@ -116,19 +116,6 @@ class TestLoadModule:
         ):
             load_module(module_path)
 
-    def test_load_module_import_error_calls_retry(self, tmp_path: Path) -> None:
-        module_path = tmp_path / "test_module.py"
-        module_path.write_text("import nonexistent_module")
-
-        with patch("bake.bakebook.get.retry_load_module_with_uv_sync") as mock_retry:
-            load_module(module_path)
-            mock_retry.assert_called_once()
-            args = mock_retry.call_args[1]
-            assert args["target_dir_path"] == module_path
-            assert isinstance(args["error"], ImportError)
-            assert args["parent_dir"] == str(tmp_path)
-            assert args["module"] is not None
-
     def test_an_inline_bakefile_that_fails_to_import_is_not_synced_again(
         self, tmp_path: Path
     ) -> None:
@@ -208,118 +195,83 @@ class TestGetBakebookFromTargetDirPath:
             get_bakebook_from_target_dir_path(fake_path, DEFAULT_BAKEBOOK_NAME)
 
 
-class TestRetryLoadModuleWithUvSyncDryRun:
-    def test_dry_run_project_level_bakefile(self, uv_project_folder_without_dep: Path) -> None:
-        import importlib.util
-
-        bakefile_path = uv_project_folder_without_dep / DEFAULT_FILE_NAME
-        parent_dir = str(uv_project_folder_without_dep)
-
-        error = ImportError("No module named 'test_package'", name="test_package")
-
-        spec = importlib.util.spec_from_file_location("bakefile", bakefile_path)
-        assert spec is not None and spec.loader is not None
-
-        module = importlib.util.module_from_spec(spec)
-        loader_mock = MagicMock(spec=spec.loader)
-
-        with patch("bake.bakebook.get.run_uv") as mock_run_uv:
-            retry_load_module_with_uv_sync(
-                target_dir_path=bakefile_path,
-                error=error,
-                parent_dir=parent_dir,
-                loader=loader_mock,
-                module=module,
-                dry_run=True,
-            )
-
-            mock_run_uv.assert_called_once_with(
-                ("sync", "--frozen", "--inexact", "--all-groups", "--all-extras"),
-                cwd=parent_dir,
-                capture_output=True,
-                stream=True,
-                check=True,
-                echo=True,
-                dry_run=True,
-            )
-            loader_mock.exec_module.assert_called_once_with(module)
-
-    def test_exec_module_fails_after_the_sync(self, uv_project_folder_without_dep: Path) -> None:
-        import importlib.util
-
-        bakefile_path = uv_project_folder_without_dep / DEFAULT_FILE_NAME
-        parent_dir = str(uv_project_folder_without_dep)
-
-        error = ImportError("No module named 'missing_package'", name="missing_package")
-
-        spec = importlib.util.spec_from_file_location("bakefile", bakefile_path)
-        assert spec is not None and spec.loader is not None
-
-        module = importlib.util.module_from_spec(spec)
-        loader_mock = MagicMock(spec=spec.loader)
-        loader_mock.exec_module.side_effect = ImportError("Still missing dependency")
+class TestSyncProjectAfterImportError:
+    def test_a_sync_asks_for_a_fresh_process(self, tmp_path: Path) -> None:
+        bakefile_path = tmp_path / DEFAULT_FILE_NAME
+        bakefile_path.write_text("import nonexistent_module")
 
         with (
             patch("bake.bakebook.get.run_uv") as mock_run_uv,
-            patch("bake.ui.console.error") as mock_console_error,
+            pytest.raises(ProjectSyncedError, match="No module named 'nonexistent_module'"),
         ):
-            with pytest.raises(BakebookError, match="Failed get bakebook from"):
-                retry_load_module_with_uv_sync(
-                    target_dir_path=bakefile_path,
-                    error=error,
-                    parent_dir=parent_dir,
-                    loader=loader_mock,
-                    module=module,
-                    dry_run=True,
-                )
+            load_module(bakefile_path)
 
-            mock_run_uv.assert_called_once()
-            mock_console_error.assert_called_once()
-            assert "uv cache clean" in mock_console_error.call_args[0][0]
+        mock_run_uv.assert_called_once_with(
+            ("sync", "--frozen", "--inexact", "--all-groups", "--all-extras"),
+            cwd=str(tmp_path),
+            capture_output=True,
+            stream=True,
+            check=True,
+            echo=True,
+        )
 
-
-class TestRetryLoadModuleSyncFailure:
-    def test_sync_failure_raises_clean_bakebook_error(self, tmp_path: Path) -> None:
-        import importlib.util
-
+    def test_an_import_error_after_the_sync_is_final(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ) -> None:
         bakefile_path = tmp_path / DEFAULT_FILE_NAME
-        bakefile_path.write_text("import x\n")
+        bakefile_path.write_text("import nonexistent_module")
+        monkeypatch.setattr(bake_settings, "bake_project_synced", tmp_path.resolve())
 
-        error = ModuleNotFoundError("No module named 'x'", name="x")
+        with (
+            patch("bake.bakebook.get.run_uv") as mock_run_uv,
+            pytest.raises(BakebookError, match="even after sync") as exc_info,
+        ):
+            load_module(bakefile_path)
 
-        spec = importlib.util.spec_from_file_location("bakefile", bakefile_path)
-        assert spec is not None and spec.loader is not None
+        mock_run_uv.assert_not_called()
+        assert isinstance(exc_info.value.__cause__, ImportError)
+        assert "Failed to load bakebook after dependency sync" in capfd.readouterr().err
 
-        module = importlib.util.module_from_spec(spec)
-        loader_mock = MagicMock(spec=spec.loader)
+    def test_the_marker_names_the_project_behind_a_symlink(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = tmp_path / "project"
+        project.mkdir()
+        (project / DEFAULT_FILE_NAME).write_text("import nonexistent_module")
+        link = tmp_path / "link"
+        link.symlink_to(project, target_is_directory=True)
+        monkeypatch.setattr(bake_settings, "bake_project_synced", project.resolve())
+
+        with (
+            patch("bake.bakebook.get.run_uv") as mock_run_uv,
+            pytest.raises(BakebookError, match="even after sync"),
+        ):
+            load_module(link / DEFAULT_FILE_NAME)
+
+        mock_run_uv.assert_not_called()
+
+    def test_a_marker_naming_another_project_does_not_stop_the_sync(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        bakefile_path = tmp_path / DEFAULT_FILE_NAME
+        bakefile_path.write_text("import nonexistent_module")
+        monkeypatch.setattr(bake_settings, "bake_project_synced", tmp_path.resolve() / "other")
+
+        with patch("bake.bakebook.get.run_uv") as mock_run_uv, pytest.raises(ProjectSyncedError):
+            load_module(bakefile_path)
+
+        mock_run_uv.assert_called_once()
+
+    def test_a_failed_sync_raises_a_clean_bakebook_error(self, tmp_path: Path) -> None:
+        bakefile_path = tmp_path / DEFAULT_FILE_NAME
+        bakefile_path.write_text("import nonexistent_module")
 
         with (
             patch("bake.bakebook.get.run_uv", side_effect=typer.Exit(2)),
-            pytest.raises(BakebookError, match="No module named 'x'") as exc_info,
+            pytest.raises(BakebookError, match="No module named 'nonexistent_module'") as exc_info,
         ):
-            retry_load_module_with_uv_sync(
-                target_dir_path=bakefile_path,
-                error=error,
-                parent_dir=str(tmp_path),
-                loader=loader_mock,
-                module=module,
-            )
+            load_module(bakefile_path)
 
         # no __cause__: cli prints one clean line instead of a traceback
         assert exc_info.value.__cause__ is None
-        assert "uv sync" in str(exc_info.value)
-        loader_mock.exec_module.assert_not_called()
-
-    def test_load_module_sync_failure_no_raw_exit(self, tmp_path: Path) -> None:
-        # full chain: missing import + failing sync -> BakebookError, not typer.Exit
-        module_path = tmp_path / "test_module.py"
-        module_path.write_text("import nonexistent_module")
-
-        def fake_run_uv(*_args: object, **_kwargs: object) -> None:
-            raise typer.Exit(2)  # what _check_exit_code raises on sync failure
-
-        with (
-            patch("bake.bakebook.get.run_uv", side_effect=fake_run_uv),
-            pytest.raises(BakebookError),
-        ):
-            load_module(module_path)
+        assert "Auto 'uv sync' failed" in str(exc_info.value)

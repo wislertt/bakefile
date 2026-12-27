@@ -3,7 +3,7 @@ import signal
 import subprocess
 import sys
 import threading
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
@@ -109,9 +109,9 @@ def reinvoke(
     args: Sequence[str],
     bakefile_path: Path | None,
     cwd: Path | None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> NoReturn:
-    env = os.environ.copy()
-    env[ENV__BAKE_REINVOKED] = "1"
+    env = {**os.environ, ENV__BAKE_REINVOKED: "1", **(extra_env or {})}
     trace.handover("reinvoke")
 
     returncode = run_cli(python, cli_module, args, env=env, cwd=cwd)

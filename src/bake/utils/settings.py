@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 ENV_NO_COLOR = "NO_COLOR"
 # Internal variables: one bake process sets them for another (CODING_STANDARDS.md)
 ENV__BAKE_RUN_SUMMARY_FILE = "_BAKE_RUN_SUMMARY_FILE"
+ENV__BAKE_PROJECT_SYNCED = "_BAKE_PROJECT_SYNCED"
 ENV__BAKE_CONCURRENCY_BUDGET = "_BAKE_CONCURRENCY_BUDGET"
 ENV__BAKE_ROW_WIDTH = "_BAKE_ROW_WIDTH"
 
@@ -71,6 +72,7 @@ class BakeSettings(BaseSettings):
     platform: PlatformType = Field(default_factory=_detect_platform)
     bake_reinvoked: bool = Field(default=False, alias=ENV__BAKE_REINVOKED)
     bake_nested: bool = Field(default=False, alias=ENV__BAKE_NESTED)
+    bake_project_synced: Path | None = Field(default=None, alias=ENV__BAKE_PROJECT_SYNCED)
     bake_config_dir: Path | None = None
     xdg_config_home: Path | None = None
     # up to ~0.15 GB per env with bakefile[lib], so this warns at roughly 5 GB
@@ -141,3 +143,4 @@ class BakeSettings(BaseSettings):
 bake_settings = BakeSettings()
 # read once into settings; any process started from here (a nested bake too) starts fresh
 os.environ.pop(ENV__BAKE_REINVOKED, None)
+os.environ.pop(ENV__BAKE_PROJECT_SYNCED, None)

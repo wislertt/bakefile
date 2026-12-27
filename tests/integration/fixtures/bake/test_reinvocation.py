@@ -8,8 +8,14 @@ import pytest
 
 from bake.ui import run
 from bake.ui.logger import find_log, has_messages_in_logs, parse_pretty_log, strip_ansi
-from bake.utils import ENV__BAKE_REINVOKED
-from tests.utils.startup_trace import installed_command, run_traced
+from bake.utils import ENV__BAKE_PROJECT_SYNCED, ENV__BAKE_REINVOKED
+from tests.utils.startup_trace import (
+    NO_ACTIVE_VENV,
+    installed_command,
+    project_with_repo_venv,
+    run_traced,
+    venv_python,
+)
 
 
 def test_reinvocation_actually_switches_python(
@@ -358,3 +364,88 @@ def test_nested_bake_in_another_bakefile_dir_switches_to_its_own_python(
     inner_python = next(line for line in lines if line.startswith("inner=")).removeprefix("inner=")
     assert outer != sys.executable
     assert inner_python not in (outer, sys.executable)
+
+
+_TOOLKIT_PYPROJECT = """\
+[project]
+name = "toolkit"
+version = "{version}"
+requires-python = ">=3.11"
+
+[build-system]
+requires = ["uv_build"]
+build-backend = "uv_build"
+"""
+
+_USES_TOOLKIT = """\
+from bake import Bakebook, console
+from toolkit import added_in_2
+
+bakebook = Bakebook()
+
+
+@bakebook.command()
+def hello():
+    console.echo(f"toolkit={added_in_2}")
+"""
+
+
+def _write_toolkit(project: Path, version: str, code: str) -> None:
+    package = project / "toolkit" / "src" / "toolkit"
+    package.mkdir(parents=True, exist_ok=True)
+    (package / "__init__.py").write_text(code)
+    (project / "toolkit" / "pyproject.toml").write_text(_TOOLKIT_PYPROJECT.format(version=version))
+
+
+@pytest.fixture
+def upgraded_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    for name, value in {"UV_OFFLINE": "1", **NO_ACTIVE_VENV}.items():
+        monkeypatch.setenv(name, value)
+    project = project_with_repo_venv(tmp_path / "project", {"bakefile.py": _USES_TOOLKIT})
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "p"\nversion = "0"\nrequires-python = ">=3.11"\n'
+        'dependencies = ["toolkit"]\n\n[tool.uv.sources]\ntoolkit = { path = "toolkit" }\n'
+    )
+    _write_toolkit(project, "1", "")
+    run(["uv", "sync", "--inexact"], cwd=project, capture_output=True)
+    _write_toolkit(project, "2", 'added_in_2 = "new"\n')
+    run(["uv", "lock"], cwd=project, capture_output=True)
+    return project
+
+
+@pytest.mark.parametrize("starts_in_the_project_env", [False, True])
+def test_the_first_bake_after_an_upgrade_runs_on_the_synced_packages(
+    upgraded_lock: Path, starts_in_the_project_env: bool
+) -> None:
+    python = venv_python(upgraded_lock / ".venv") if starts_in_the_project_env else sys.executable
+
+    traced = run_traced([str(python), "-m", "bake.cli.bake", "hello"], cwd=upgraded_lock)
+
+    assert traced.result.returncode == 0, traced.result.stderr
+    assert traced.result.stdout.count("toolkit=new") == 1
+
+
+def test_a_marker_leaked_from_another_project_does_not_stop_the_sync(
+    upgraded_lock: Path, tmp_path: Path
+) -> None:
+    traced = run_traced(
+        [sys.executable, "-m", "bake.cli.bake", "hello"],
+        cwd=upgraded_lock,
+        env={ENV__BAKE_PROJECT_SYNCED: str(tmp_path / "other")},
+    )
+
+    assert traced.result.returncode == 0, traced.result.stderr
+    assert traced.result.stdout.count("toolkit=new") == 1
+
+
+def test_an_import_the_sync_cannot_fix_fails_once_with_one_sync(upgraded_lock: Path) -> None:
+    bakefile = upgraded_lock / "bakefile.py"
+    bakefile.write_text(bakefile.read_text().replace("added_in_2", "added_in_3"))
+
+    traced = run_traced([sys.executable, "-m", "bake.cli.bake", "hello"], cwd=upgraded_lock)
+
+    assert traced.result.returncode == 1
+    err = strip_ansi(traced.result.stderr)
+    assert err.count("Failed to load bakebook after dependency sync") == 1
+    assert err.count("cannot import name 'added_in_3'") == 1
+    assert err.count("\N{CHECK MARK} uv sync") == 1

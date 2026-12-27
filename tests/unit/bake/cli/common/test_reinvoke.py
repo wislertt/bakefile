@@ -10,9 +10,13 @@ import pytest
 
 from _bake_launcher.lazy_imports import EXIT_BAKEFILE_NOT_LOADED as NOT_LOADED
 from _bake_launcher.reinvoke import reinvoke, run_cli
-from bake.cli.common.reinvocation import _reinvoke_with_detected_python, detect_target_python
+from bake.cli.common.reinvocation import (
+    _reinvoke_with_detected_python,
+    detect_target_python,
+    restart_after_sync,
+)
 from bake.ui.logger.capsys import strip_ansi
-from bake.utils import ENV__BAKE_REINVOKED, bake_settings
+from bake.utils import ENV__BAKE_PROJECT_SYNCED, ENV__BAKE_REINVOKED, bake_settings
 from tests.utils.startup_trace import venv_python
 
 
@@ -91,6 +95,25 @@ def test_reinvoke_with_detected_python(
         assert call.args[1:3] == ["-P", "-c"]
         assert call.args[4] == "bake.cli.bake"
         assert call.env.get(ENV__BAKE_REINVOKED) == "1"
+
+
+@pytest.mark.parametrize("bakefile", ["project/bakefile.py", "link/bakefile.py"])
+def test_a_restart_after_a_sync_names_the_real_project_folder(
+    bakefile: str,
+    subprocess_mock: list[SubprocessCall],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    (tmp_path / "link").symlink_to(project, target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+
+    restart = restart_after_sync(Path(bakefile), cli_module="bake.cli.bake", cwd=tmp_path)
+    with pytest.raises(SystemExit):
+        restart()
+
+    assert subprocess_mock[0].env[ENV__BAKE_PROJECT_SYNCED] == str(project.resolve())
 
 
 def test_reinvoke_graceful_degradation_on_error(
