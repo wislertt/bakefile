@@ -2501,7 +2501,7 @@ class TestIgnoredSigint:
         assert returncode == -signal.SIGTERM
 
 
-def _signal_held_then_raise(error: Exception) -> None:
+def _interrupt_then_raise(error: Exception) -> None:
     signal.raise_signal(signal.SIGINT)
     raise error
 
@@ -2523,8 +2523,8 @@ class TestSigintGuard:
         error = FileNotFoundError("no such command")
 
         with pytest.raises(KeyboardInterrupt) as raised, main._sigint_guard():
-            # the guard still holds the signal, as it does until the command has started
-            _signal_held_then_raise(error)
+            # no wait runs before the error, so only the end of the guard can raise the signal
+            _interrupt_then_raise(error)
 
         assert raised.value.__context__ is error
 
