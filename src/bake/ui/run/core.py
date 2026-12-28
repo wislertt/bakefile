@@ -121,6 +121,8 @@ class _Life:
         finally:
             self.over.set()
             recorder.live.discard(self.over)
+            # Python drops a Ctrl-C that lands in the clean-up of a `Popen` on the main thread
+            self._group = None
             self.done.set()
 
     def _live(self, terminal: Terminal) -> None:
@@ -302,10 +304,11 @@ class _Life:
             return
         # the runner hangs, in a display for example, so the exit waits for it no more
         recorder.live.discard(self.over)
-        if self._group is not None:
+        group = self._group
+        if group is not None:
             self._timed_out = self._deadline is not None and time.monotonic() >= self._deadline
             if sys.platform != "win32":
-                self._group.send(signal.SIGKILL)
+                group.send(signal.SIGKILL)
 
     def report_display_error(self) -> None:
         if self._display_error is None or isinstance(self._display_error, (OSError, ValueError)):

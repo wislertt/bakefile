@@ -669,3 +669,18 @@ Path({str(kept)!r}).write_text(result.stdout + result.stderr)
     subprocess.run([sys.executable, "-c", script], check=False, timeout=20)
 
     assert kept.read_text() == "a\nb\n"
+
+
+def test_a_ctrl_c_as_a_command_is_cleaned_up_is_not_lost(monkeypatch: pytest.MonkeyPatch) -> None:
+    clean_up = subprocess.Popen.__del__
+
+    # Python drops what is raised in here
+    def interrupted(proc: subprocess.Popen[bytes]) -> None:
+        monkeypatch.undo()
+        os.kill(os.getpid(), signal.SIGINT)
+        clean_up(proc)
+
+    monkeypatch.setattr(subprocess.Popen, "__del__", interrupted)
+
+    with pytest.raises(KeyboardInterrupt):
+        execute(sh("true"), Heard())
