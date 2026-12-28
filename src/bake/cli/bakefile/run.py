@@ -1,4 +1,5 @@
 import logging
+import shlex
 from pathlib import Path
 
 import typer
@@ -48,11 +49,11 @@ def run(ctx: Context) -> None:
         script_path = first_arg_path.resolve()
         remaining_args = ctx.args[1:]
         cmd = [str(python_path), str(script_path), *remaining_args]
-        echo_cmd = f"python {first_arg} {' '.join(remaining_args)}"
+        echo_cmd = shlex.join(["python", first_arg, *remaining_args])
         cwd = script_path.parent
     else:
         cmd = [str(python_path), "-m", *ctx.args]
-        echo_cmd = f"python -m {' '.join(ctx.args)}"
+        echo_cmd = shlex.join(["python", "-m", *ctx.args])
         cwd = bakefile_path.parent if bakefile_path else None
 
     _run(

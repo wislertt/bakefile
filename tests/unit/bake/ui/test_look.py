@@ -17,6 +17,7 @@ from bake.ui.look import (
     result_line,
     start_line,
     total_line,
+    whole_line,
 )
 from bake.utils.settings import bake_settings
 
@@ -58,15 +59,15 @@ def test_format_duration_switches_to_minutes_at_one_minute(seconds: float, expec
     assert format_duration(seconds) == expected
 
 
-def test_workflow_commands_leave_the_gutter_whole_so_github_reads_them() -> None:
+def test_of_the_workflow_commands_only_a_mask_leaves_the_gutter() -> None:
     file = io.StringIO()
     console = Console(file=file, width=30, force_terminal=True, force_interactive=False)
     long_error = "::error file=a.py,line=3::" + "x" * 40
     lines = [long_error, "\x1b[33m::warning::w\x1b[0m", "::add-mask::secret", "plain"]
     print_lines(console, gutter_block(lines, marks=UNICODE_MARKS))
     assert strip_ansi(file.getvalue()).splitlines() == [
-        long_error,
-        "::warning::w",
+        f"  │ {long_error}",
+        "  │ ::warning::w",
         "::add-mask::secret",
         "  │ plain",
     ]
@@ -181,7 +182,14 @@ def test_a_later_line_of_a_row_is_no_live_command(command: str) -> None:
 
 def test_a_line_break_inside_a_tool_line_starts_no_command() -> None:
     raw = "::warning::a\n::error::x"
-    assert _printed_plain(GutterLine(raw)) == ["::warning::a", f"{MARKS.gutter} ::error::x"]
+    assert _printed_plain(GutterLine(raw)) == [
+        f"  {MARKS.gutter} ::warning::a",
+        f"{MARKS.gutter} ::error::x",
+    ]
+    assert _printed_plain(whole_line(raw)) == [
+        f"{MARKS.gutter} ::warning::a",
+        f"{MARKS.gutter} ::error::x",
+    ]
 
 
 def test_defused_text_keeps_its_styles_and_blank_lines() -> None:

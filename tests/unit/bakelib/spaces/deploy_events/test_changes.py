@@ -19,6 +19,7 @@ from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.utils.data_branch import UPLOAD_PACK
 from tests.utils.deploy_events import older_format
 from tests.utils.git import without_git_options
+from tests.utils.runs import captured
 
 HEAD = "1" * 40
 PARENT = "2" * 40
@@ -56,16 +57,16 @@ class FakeGit:
         args = tuple(self.fetch_head if arg == "FETCH_HEAD" else arg for arg in cmd[1:])
         self.commands.append(args)
         if args in self.stalled:
-            raise subprocess.TimeoutExpired(cmd, 60)
+            raise subprocess.TimeoutExpired(kwargs.get("echo_cmd") or cmd, 60)
         self.fetch_head = self.fetched.get(args) or self.fetch_head
         if args[0] == "interpret-trailers":
             body = Path(args[-1]).read_text(encoding="utf-8")
             self.parsed.append(body)
-            return subprocess.CompletedProcess(cmd, 0, stdout=self.trailers.get(body, ""))
+            return captured(cmd, 0, self.trailers.get(body, ""))
         code, out = self.replies[args]
         if code and kwargs.get("check", True):
             raise subprocess.CalledProcessError(code, cmd, out, "")
-        return subprocess.CompletedProcess(cmd, code, stdout=out, stderr="")
+        return captured(cmd, code, out)
 
     def deep_clone(self) -> None:
         self.on("rev-parse", "--is-shallow-repository", out="false\n")
@@ -872,7 +873,7 @@ def test_a_stalled_storage_read_stops_at_the_first_time_limit(
 
     def stalled(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         limits.append(kwargs.get("timeout"))
-        raise subprocess.TimeoutExpired(cmd, 60)
+        raise subprocess.TimeoutExpired(kwargs.get("echo_cmd") or cmd, 60)
 
     monkeypatch.setattr(ctx, "run", stalled)
 

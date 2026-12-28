@@ -11,8 +11,7 @@ def load(module: str) -> ModuleType:
         raise RuntimeError(f"{module} failed to load: {error}") from error
 
 
-# a property wins over the submodule of the same name, which Python 3.15 writes into the
-# package's `__dict__` without calling `__setattr__` when a lazy import resolves
+# a property: Python 3.15 writes the submodule into `__dict__` without calling `__setattr__`
 def function_over_submodule(package: str, name: str) -> Any:
     patched: list[Any] = []
 

@@ -333,7 +333,6 @@ class TestMoveToArbitreMigration:
                         "stream": False,
                         "echo": False,
                         "capture_output": True,
-                        "clean_capture_output": False,
                         "dry_run": False,
                         "cwd": None,
                         "env": None,

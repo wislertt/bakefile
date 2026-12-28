@@ -4,10 +4,10 @@ import threading
 import time
 import traceback
 from collections.abc import Callable, Collection, Generator, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
+from functools import partial
 from itertools import groupby
 from typing import Any, Generic, Unpack
 
@@ -33,7 +33,7 @@ from bake.ui.look import (
     supports_unicode,
     total_line,
 )
-from bake.ui.run.main import _sigint_guard, wait_interruptibly
+from bake.ui.run.result import RunError
 from bake.ui.run.step import (
     ROW_INDENT,
     Window,
@@ -462,7 +462,7 @@ def _show_error(exc: Exception) -> None:
     step = current_step()
     for line in lines:
         if step is not None and step.window is not None:
-            # the window's gutter lets a command out, so the line goes in already defused
+            # the window's gutter lets a mask out, so the line goes in already defused
             step.window.wrote(defuse_commands(Text(line)).plain)
         else:
             print_lines(console.err, [GutterLine(line, gutter=True)])
@@ -541,7 +541,7 @@ def _run_step_showing_its_error(
     try:
         with _exit_fails_the_step():
             _run_step(ctx, step, stop)
-    except typer.Exit:
+    except (RunError, typer.Exit):
         raise
     except Exception as exc:
         _show_error(exc)
@@ -604,19 +604,33 @@ def _run_one(
     result.record(item.name, code, status, warning_output("\n".join(output)))
 
 
+# a step that waits for a machine lock runs no command an interrupt could end
+class _Stop(threading.Event):
+    def __init__(self, display: StepBatch) -> None:
+        super().__init__()
+        self._display = display
+
+    def is_set(self) -> bool:
+        return super().is_set() or self._display.interrupted
+
+    def wait(self, timeout: float | None = None) -> bool:
+        return super().wait(timeout) or self._display.interrupted
+
+
 @dataclass
 class _Together:
     ctx: Context
     options: StepRunOptions
-    stop: threading.Event
+    display: StepBatch
+    stop: _Stop
     # None while a step runs; a step that never started has no entry
     codes: dict[str, int | None]
     statuses: dict[str, RowStatus]
     outputs: dict[str, list[str]]
 
-    def run_in_row(self, display: StepBatch, item: PlannedStep) -> int:
+    def run_in_row(self, item: PlannedStep) -> int:
         try:
-            with display.step(item.name, fold=item.step.fold):
+            with self.display.step(item.name, fold=item.step.fold):
                 try:
                     _run_step_showing_its_error(self.ctx, item.step, self.stop)
                     self.statuses[item.name] = _row_status()
@@ -631,15 +645,17 @@ class _Together:
             return exit_code_of(exc)
         return 0
 
-    def work(self, display: StepBatch, item: PlannedStep) -> None:
+    def work(self, item: PlannedStep) -> None:
         if self.stop.is_set():
             return
         self.codes[item.name] = None
         with self.ctx.in_thread():
-            code = self.run_in_row(display, item)
+            code = self.run_in_row(item)
         if self.options.fail_fast and code:
             self.stop.set()
-        self.codes[item.name] = code
+        # a step the interrupt ended counts as interrupted, whatever it returns
+        if not self.display.interrupted:
+            self.codes[item.name] = code
 
 
 def _record_together(
@@ -668,28 +684,13 @@ def _run_together(
     workers: int,
     name_width: int,
 ) -> None:
-    together = _Together(ctx, options, threading.Event(), {}, {}, {})
-    executor = ThreadPoolExecutor(max_workers=workers)
     names = [item.name for item in batch]
-    codes_at_interrupt: dict[str, int | None] | None = None
+    display = StepBatch(names, collapse=not ctx.show_output, name_width=name_width)
+    together = _Together(ctx, options, display, _Stop(display), {}, {}, {})
     try:
-        with (
-            _sigint_guard() as once,
-            StepBatch(names, collapse=not ctx.show_output, name_width=name_width) as display,
-        ):
-            try:
-                for future in [executor.submit(together.work, display, item) for item in batch]:
-                    wait_interruptibly(future.result, once)
-            except KeyboardInterrupt:
-                together.stop.set()
-                # read before the display ends the running commands, which then exit non-zero
-                codes_at_interrupt = dict(together.codes)
-                executor.shutdown(wait=False, cancel_futures=True)
-                raise
-        executor.shutdown()
+        display.run([partial(together.work, item) for item in batch], workers)
     finally:
-        final = together.codes if codes_at_interrupt is None else codes_at_interrupt
-        _record_together(result, names, final, together.statuses, together.outputs)
+        _record_together(result, names, together.codes, together.statuses, together.outputs)
 
 
 def row_name_width(plan: Sequence[PlannedStep]) -> int:

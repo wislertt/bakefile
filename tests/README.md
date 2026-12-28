@@ -121,6 +121,7 @@ The modules of `tests/utils/` whose use the name does not show:
 
 - `fake_fnox.py` - `FakeFnox`: stands in for the `fnox` CLI with a store, a remote, the credentials that remote asks for and an error code to fail each verb with, plus the codes fnox reports for a missing entry and a lost age key, and `ERROR_FORMS`, the ways fnox prints an error
 - `design_doc.py` - `design_doc_differences`: the managed files, Editable blocks and Template hooks that differ between the parts tables of the Factory design doc (`src/bakelib/factories/README.md` and the files it points to) and a set of managed files. A row or a file heading marked "(planned)" is skipped. `list_under`: the items of the list below a heading, which the check of the "Which home for which content" list compares
+- `core.py` - for the tests of the core of `run()`: `Heard`, a display that notes what it is told, `sh` and `helper`, which build commands, and `running`, the processes whose arguments hold a mark
 - `deploy_events.py` - `older_format`: a deploy event's JSON without its `unit`, the format bake no longer reads
 - `markdown.py` - `section`: the text of one `## ` section of a Markdown file
 - `interrupt.py` - `SecondCtrlC`: sends a second Ctrl-C at a chosen point after the first, so a test of a signal race needs no timing

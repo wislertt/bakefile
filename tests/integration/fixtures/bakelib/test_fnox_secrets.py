@@ -195,7 +195,7 @@ def test_github_actions_masks_each_line_of_a_fetched_and_a_cached_value(
     for source in ("fetched", "cached"):
         result = fnox_project.bake_bytes("secret", "get", KEY, GITHUB_ACTIONS="true")
 
-        masks = b"::add-mask::fake-one\n::add-mask:: fake\t50%2525\n"
+        masks = b"\n::add-mask::fake-one\n::add-mask:: fake\t50%2525\n"
         assert result.stderr == masks, source
 
 

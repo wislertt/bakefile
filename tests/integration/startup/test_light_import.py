@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+from importlib import import_module
 
 import pytest
 
@@ -21,6 +22,12 @@ LIGHT_STATEMENTS = [
     "from bake.utils.constants import ENV__BAKE_NESTED, INTERNAL_ENV_PREFIX",
     "import bake.utils._concurrency",
     "import bake.utils._sigterm",
+    "from bake import run",
+    "from bake.ui import run",
+    "import bake.ui.run.core",
+    "import bake.ui.run.main",
+    "import bake.ui.plain_lines",
+    "import bake.utils.environment",
 ]
 
 
@@ -69,6 +76,15 @@ def test_public_name_imports_first_in_a_fresh_interpreter(package: str, name: st
     )
 
 
+# `bake.ui.run` as an attribute is the function, so only `sys.modules` holds the package
+@pytest.mark.parametrize("name", sorted(import_module("bake.ui.run").__all__))
+def test_public_name_of_the_run_folder_imports_first_in_a_fresh_interpreter(name: str) -> None:
+    _run_fresh(
+        f"from bake.ui.run import {name}\nimport sys\n"
+        f"assert {name} is getattr(sys.modules['bake.ui.run'], {name!r})"
+    )
+
+
 @pytest.mark.parametrize("mode", IMPORT_MODES)
 @pytest.mark.parametrize(
     "before",
@@ -76,6 +92,8 @@ def test_public_name_imports_first_in_a_fresh_interpreter(package: str, name: st
         "",
         "import bake.ui.run",
         "import bake.ui.run.main",
+        "import bake.ui.run.core",
+        "from bake.ui.run import RunError\nRunError",
         "from bake import run",
         "from bake.ui.run.main import run as loaded\nloaded",
         "import bake.cli.bake",

@@ -1,0 +1,550 @@
+import _thread
+import atexit
+import math
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Generator
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
+from types import FrameType
+from typing import Any
+from weakref import WeakSet
+
+SLICE = 0.1
+JOIN_LIMIT = 1.0
+# with an alarm each millisecond on a busy computer, two were too few
+LEVELS = 8
+# a group kill and a launcher that forwards the signal deliver two for one wish
+ONE_ASK = 0.25
+# `stop` takes at most 6 s, its readers and the display 1 s each
+LEAVE_AFTER = 10.0
+EXIT_LIMIT = 7.0
+
+TERM_AT = 3.5
+# an outer program's SIGTERM at 3.5 s kills this one when it cannot record it
+UNSEEN_TERM_AT = 2.5
+TERM_AGAIN_AT = 4.5
+KILL_AT = 5.0
+STEPS_APART = 0.5
+KILL_LIMIT = 1.0
+
+# an ask that is no signal: another handler's exception, a failed neighbour
+NO_SIGNAL = 0
+# the program's end: a wish to stop, but not one to hurry
+ENDING = -1
+
+Note = tuple[float, int]
+
+
+# a KeyboardInterrupt so that every Ctrl-C cleanup also runs on SIGTERM
+class SigtermInterrupt(KeyboardInterrupt):  # NOSONAR
+    pass
+
+
+# bake's own SIGTERM handler: the recorder may stand in for it, and calls it at the end
+class RaisesSigterm:
+    seen = False
+
+    def __call__(self, signum: int, frame: FrameType | None) -> None:
+        raise NotImplementedError
+
+
+class Flag:
+    # an exception from a signal handler can leave a threading.Event locked for ever
+    def __init__(self) -> None:
+        self._set = False
+        self._lock = threading.Lock()
+        self._lock.acquire()
+
+    def set(self) -> None:
+        if not self._set:
+            self._set = True
+            self._lock.release()
+
+    def wait(self, seconds: float) -> bool:
+        if not self._set and self._lock.acquire(timeout=max(0.0, seconds)):
+            self._lock.release()
+        return self._set
+
+    def __bool__(self) -> bool:
+        return self._set
+
+
+# a program ended by a signal runs no `finally`, so the files to delete are known here
+class TempFiles:
+    def __init__(self) -> None:
+        self.forget()
+
+    def forget(self) -> None:
+        # a signal handler that calls run() may come while its own thread holds it
+        self._lock = threading.RLock()
+        self._paths: set[str] = set()
+
+    def create(self, suffix: str) -> tuple[int, str]:
+        import tempfile  # pre-3.15-lazy
+
+        with self._lock:
+            fd, path = tempfile.mkstemp(suffix=suffix)
+            self._paths.add(path)
+        return fd, path
+
+    def delete(self, path: str) -> None:
+        with suppress(FileNotFoundError):
+            os.unlink(path)
+        self._paths.discard(path)
+
+    def delete_all(self) -> None:
+        for path in list(self._paths):
+            with suppress(OSError):
+                self.delete(path)
+
+    # no thread creates another one inside
+    @contextmanager
+    def all_deleted(self) -> Generator[None]:
+        with self._lock:
+            self.delete_all()
+            yield
+
+
+temp_files = TempFiles()
+
+
+class _Recorder:
+    def __init__(self) -> None:
+        self.live: set[Flag] = set()
+        self.ending_at: float | None = None
+        self._notes: list[Note] = []
+        self._users: set[Asks] = set()
+        self.known: WeakSet[Asks] = WeakSet()
+        self._before: dict[int, Any] = {}
+        self._opened_at = 0.0
+        self._pid = os.getpid()
+
+    def open(self, user: "Asks") -> bool:
+        if threading.current_thread() is not threading.main_thread():
+            return False
+        if not self._users:
+            # any other may be a run in a thread, which has yet to see an old note
+            if len(self.known) == 1:
+                self._notes.clear()
+            self._opened_at = time.monotonic()
+        self._users.add(user)
+        for number in signal.SIGINT, signal.SIGTERM:
+            old = signal.getsignal(number)
+            if number in self._before or not _may_take(number, old):
+                continue
+            # noted first: an exception right after signal.signal still finds it
+            self._before[number] = old
+            try:
+                signal.signal(number, self._note)
+            except ValueError:
+                # a sub-interpreter calls its thread the main one, but may set no handler
+                if signal.getsignal(number) != self._note:
+                    self._before.clear()
+                    self._users.discard(user)
+                    return False
+                raise
+        return True
+
+    def close(self, user: "Asks") -> None:
+        if user in self._users and len(self._users) == 1:
+            self._put_back()
+        self._users.discard(user)
+
+    def is_open(self) -> bool:
+        return bool(self._users)
+
+    def _put_back(self) -> None:
+        for number, old in list(self._before.items()):
+            if signal.getsignal(number) == self._note:
+                signal.signal(number, old)
+            del self._before[number]
+
+    def _note(self, number: int, frame: FrameType | None) -> None:
+        _ = frame
+        if os.getpid() != self._pid:
+            # a forked child got the signal before its fork hook ran
+            self.forget_parent()
+            signal.raise_signal(number)
+            return
+        old = self._before.get(number)
+        # bake is already on its way out: a second SIGTERM must not cut a cleanup's run()
+        if isinstance(old, RaisesSigterm) and old.seen:
+            return
+        self._notes.append((time.monotonic(), number))
+
+    def heard_since(self, since: float) -> list[Note]:
+        # nothing starts any more in a program that a SIGTERM is about to end
+        term_since = min(since, self._opened_at) if self._users else since
+        return [n for n in self._notes if n[0] >= (term_since if n[1] == signal.SIGTERM else since)]
+
+    def forget_parent(self) -> None:
+        self._put_back()
+        self._pid = os.getpid()
+        self._users.clear()
+        self._notes.clear()
+        self.live.clear()
+        self.ending_at = None
+        temp_files.forget()
+
+    def wait_for_all(self) -> None:
+        limit = time.monotonic() + EXIT_LIMIT
+        while time.monotonic() < limit and not all(list(self.live)):
+            time.sleep(0.01)
+
+    def end_all(self) -> None:
+        self.ending_at = time.monotonic()
+        if all(list(self.live)):
+            return
+        asks = Asks()
+        asks.open()
+        try:
+            self.wait_for_all()
+        finally:
+            asks.close()
+
+
+def _may_take(number: int, old: object) -> bool:
+    if number == signal.SIGINT:
+        # None: a handler set in C, which signal.signal cannot put back
+        return old is not None and old is not signal.SIG_IGN
+    return old is signal.SIG_DFL or isinstance(old, RaisesSigterm)
+
+
+shared_asks: ContextVar["Asks | None"] = ContextVar("shared_asks", default=None)
+
+
+class Asks:
+    def __init__(self, *, sigint_stops: bool = True) -> None:
+        self._sigint_stops = sigint_stops
+        self._started_at = math.inf
+        self.cause: BaseException | None = None
+        self._own: list[Note] = []
+        self._pid = os.getpid()
+        self._is_open = False
+        self._records = False
+        self._watcher: subprocess.Popen[bytes] | None = None
+        self._watched_at: float | None = None
+        shared = shared_asks.get()
+        self._parent = shared if shared is not None and shared._is_usable() else None
+        self._since = time.monotonic()
+        recorder.known.add(self)
+
+    def _is_usable(self) -> bool:
+        # a job that outlived a stopped batch still hears its asks, and may start nothing
+        return self._pid == os.getpid() and (self._is_open or self.count() > 0)
+
+    def open(self) -> None:
+        self._is_open = True
+        if self._parent is None:
+            self._records = recorder.open(self)
+            if not self._records:
+                self._watcher = _start_watcher()
+
+    def close(self) -> None:
+        recorder.close(self)
+        self._is_open = False
+        watcher = self._watcher
+        if watcher is not None and watcher.stdin is not None:
+            watcher.kill()
+            self._note_watcher(watcher.wait())
+            watcher.stdin.close()
+            self._watcher = None
+
+    @property
+    def records_signals(self) -> bool:
+        return self._records if self._parent is None else self._parent.records_signals
+
+    def note_start(self) -> None:
+        self._started_at = time.monotonic()
+
+    def add(self, number: int = NO_SIGNAL) -> None:
+        self._own.append((time.monotonic(), number))
+
+    def blame(self, error: BaseException) -> None:
+        self.cause = self.cause or error
+        self.add()
+
+    def _notes(self) -> list[Note]:
+        if self._parent is not None:
+            return [*self._parent._notes(), *self._own]
+        notes = [*self._own, *recorder.heard_since(self._since)]
+        if (watcher := self._watcher) is not None:
+            self._note_watcher(watcher.poll())
+        if self._watched_at is not None:
+            notes.append((self._watched_at, signal.SIGINT))
+        if recorder.ending_at is not None and not self._records:
+            notes.append((recorder.ending_at, ENDING))
+        return notes
+
+    def _note_watcher(self, code: int | None) -> None:
+        if code == -signal.SIGINT and self._watched_at is None:
+            self._watched_at = time.monotonic()
+
+    def _all(self) -> list[tuple[float, set[int]]]:
+        asks: list[tuple[float, set[int]]] = []
+        for at, number in sorted(self._notes()):
+            # one from before the start never reached the command
+            if number == signal.SIGINT and not self._sigint_stops and at > self._started_at:
+                continue
+            if not asks or at - asks[-1][0] >= ONE_ASK:
+                asks.append((at, set()))
+            asks[-1][1].add(number)
+        return asks
+
+    def count(self) -> int:
+        return len(self._all())
+
+    def steps_on(self, known: int, last: int) -> int:
+        asks = [numbers for _, numbers in self._all()[known:] if numbers != {ENDING}]
+        # at the second SIGTERM, an outer program's stop is about to kill this one
+        is_last = sum(signal.SIGTERM in numbers for numbers in asks) > 1
+        return last if is_last else min(len(asks), last)
+
+    def first_at(self) -> float | None:
+        return next((at for at, _ in self._all()), None)
+
+    def heard(self, number: int) -> bool:
+        return any(n == number for _, n in self._notes())
+
+    def error(self) -> BaseException | None:
+        if self.heard(signal.SIGTERM):
+            return SigtermInterrupt()
+        if self.cause is not None:
+            return self.cause
+        return KeyboardInterrupt() if self._notes() else None
+
+
+def _start_watcher() -> "subprocess.Popen[bytes] | None":
+    # Python runs no handler off the main thread; a terminal's Ctrl-C ends this shell instead
+    if sys.platform == "win32" or not _may_take(signal.SIGINT, signal.getsignal(signal.SIGINT)):
+        return None
+    try:
+        return subprocess.Popen(
+            ["/bin/sh", "-c", "read _"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd="/",
+        )
+    except OSError:
+        return None
+
+
+recorder = _Recorder()
+# after `end_all`: a daemon thread may never come to its own cleanup
+atexit.register(temp_files.delete_all)
+atexit.register(recorder.end_all)
+if sys.platform != "win32":
+    # without the hook, a child busy in C code would not end until that code returns
+    os.register_at_fork(after_in_child=recorder.forget_parent)
+
+
+# an exception of the caller's own signal handler can land on any line here: it counts as an ask
+def attend(
+    asks: Asks, thread: threading.Thread, begun: Flag, done: Flag, must_leave: Callable[[], bool]
+) -> BaseException | None:
+    starter = _Starter(asks, thread)
+
+    def wait(caught: BaseException | None) -> BaseException | None:
+        if caught is not None:
+            starter.give_up()
+            asks.blame(caught)
+        starter.go()
+        # the thread looks for asks after it sets `begun`, so one of the two sees the other
+        while (begun or asks.cause is None) and not must_leave():
+            if done.wait(SLICE):
+                starter.join()
+                break
+        asks.close()
+        return asks.error()
+
+    try:
+        return _insist(wait, None, LEVELS)
+    # one more than the levels take: the thread stops the work without a waiter
+    except BaseException:
+        asks.close()
+        asks.add()
+        raise
+
+
+Wait = Callable[[BaseException | None], BaseException | None]
+
+
+# an exception can land on the loop's jump back, outside its `try`: the level above takes it
+def _insist(wait: Wait, caught: BaseException | None, levels: int) -> BaseException | None:
+    while True:
+        try:
+            return _insist(wait, caught, levels - 1) if levels else wait(caught)
+        # nothing but a store: a call here would let the next exception out
+        except BaseException as error:
+            caught = error
+
+
+# one C call starts the thread: an exception inside Thread.start comes out as another error
+class _Starter:
+    def __init__(self, asks: Asks, thread: threading.Thread) -> None:
+        self._asks = asks
+        self._thread = thread
+        self._left = [asks.open, self._begin]
+        self._has_ended = Flag()
+        self._native_id: int | None = None
+
+    def go(self) -> None:
+        while self._left:
+            self._left[0]()
+            self._left.pop(0)
+
+    def give_up(self) -> None:
+        self._left.clear()
+
+    def join(self) -> None:
+        self._has_ended.wait(JOIN_LIMIT)
+        self._thread.join(JOIN_LIMIT)
+        wait_until_unlisted(self._native_id, self._thread.native_id)
+
+    def _begin(self) -> None:
+        _thread.start_new_thread(self._start, ())
+
+    def _start(self) -> None:
+        self._native_id = threading.get_native_id()
+        try:
+            self._thread.start()
+        except BaseException as error:
+            self._asks.blame(error)
+        finally:
+            self._has_ended.set()
+
+
+# Linux lists a joined thread for a moment more, and a fork right then warns about it
+def wait_until_unlisted(*thread_ids: int | None) -> None:
+    tasks = [f"/proc/self/task/{thread_id}" for thread_id in thread_ids]
+    limit = time.monotonic() + JOIN_LIMIT
+    while any(map(os.path.exists, tasks)) and time.monotonic() < limit:
+        time.sleep(0.0001)
+
+
+def pass_on_sigterm(asked: BaseException | None) -> None:
+    if not isinstance(asked, SigtermInterrupt):
+        return
+    if threading.current_thread() is not threading.main_thread() or recorder.is_open():
+        return
+    handler = signal.getsignal(signal.SIGTERM)
+    if isinstance(handler, RaisesSigterm):
+        handler(signal.SIGTERM, None)
+    elif handler is signal.SIG_DFL and _dies_of_sigterm():
+        # runs in other threads end too, and start nothing new
+        recorder.ending_at = time.monotonic()
+        recorder.wait_for_all()
+        with temp_files.all_deleted():
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(1)
+        recorder.ending_at = None
+
+
+def _dies_of_sigterm() -> bool:
+    if sys.platform == "win32":
+        return True
+    blocked = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+    return os.getpid() != 1 and signal.SIGTERM not in blocked
+
+
+class Group:
+    def __init__(self, proc: subprocess.Popen[bytes], *, own_session: bool) -> None:
+        self._proc = proc
+        self._own_session = own_session
+        self._is_gone = False
+
+    @property
+    def code(self) -> int | None:
+        return self._proc.returncode
+
+    # once gone, the number can belong to another program: it is never signalled again
+    def is_gone(self) -> bool:
+        if not self._is_gone and self._proc.poll() is not None:
+            self._is_gone = not self._own_session or not _has_members(self._proc.pid)
+        return self._is_gone
+
+    def send(self, number: int) -> None:
+        if self.is_gone():
+            return
+        if sys.platform == "win32":
+            _kill_tree(self._proc)
+        elif self._own_session:
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(self._proc.pid, number)
+        else:
+            with suppress(PermissionError):
+                self._proc.send_signal(number)
+
+    def wait_until_gone(self, seconds: float) -> None:
+        limit = time.monotonic() + seconds
+        while time.monotonic() < limit and not self.is_gone():
+            time.sleep(0.01)
+
+    def steps(self) -> list[tuple[int, float]]:
+        if sys.platform == "win32":
+            return [(signal.SIGTERM, 0.0)]
+        # the command ignores what its caller ignores
+        is_ignored = signal.getsignal(signal.SIGINT) is signal.SIG_IGN
+        first = signal.SIGTERM if is_ignored or not self._own_session else signal.SIGINT
+        # a further SIGTERM tells a program in between to kill its own command before it dies
+        return [
+            (first, 0.0),
+            (signal.SIGTERM, TERM_AT),
+            (signal.SIGTERM, TERM_AGAIN_AT),
+            (signal.SIGKILL, KILL_AT),
+        ]
+
+
+if sys.platform == "win32":
+
+    def _has_members(pid: int) -> bool:
+        _ = pid
+        return False
+
+    def _kill_tree(proc: "subprocess.Popen[bytes]") -> None:
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            proc.kill()
+
+else:
+
+    def _has_members(pid: int) -> bool:
+        try:
+            os.killpg(pid, 0)
+        # macOS answers "not permitted" for a group of zombies
+        except (ProcessLookupError, PermissionError):
+            return False
+        return True
+
+
+# ends when nobody is left, or after 6 s
+def stop(group: Group, asks: Asks) -> None:
+    steps = group.steps()
+    began = stepped_at = time.monotonic()
+    known = min(asks.count(), 1)
+    step = 0
+    while step < len(steps) and not group.is_gone():
+        # a floor, not one more step: an ask just after a timed step would count twice
+        floor = asks.steps_on(known, len(steps) - 1)
+        after = steps[step][1]
+        if after == TERM_AT and not asks.records_signals:
+            after = UNSEEN_TERM_AT
+        due = min(began + after, stepped_at + STEPS_APART) if floor else began + after
+        if step <= floor or time.monotonic() >= due:
+            step = max(step, floor)
+            group.send(steps[step][0])
+            step, stepped_at = step + 1, time.monotonic()
+        time.sleep(0.01)
+    group.wait_until_gone(KILL_LIMIT)

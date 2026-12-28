@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from bake import Context
+from bake.ui.run import CapturedProcess
 
 
 @dataclass(frozen=True)
@@ -35,3 +36,8 @@ def record_runs(monkeypatch: pytest.MonkeyPatch, stdout: str = "") -> list[Run]:
 def passing_tools(ctx: Context) -> Any:
     passed = subprocess.CompletedProcess(args="", returncode=0, stdout="", stderr="")
     return patch.object(ctx, "run", return_value=passed)
+
+
+def captured(args: Any, code: int = 0, stdout: str = "", stderr: str = "") -> CapturedProcess:
+    raw = (stdout.encode(errors="surrogateescape"), stderr.encode(errors="surrogateescape"))
+    return CapturedProcess(args, code, (stdout, stderr), raw)

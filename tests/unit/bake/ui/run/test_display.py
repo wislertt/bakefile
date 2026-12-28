@@ -1,6 +1,6 @@
 import pytest
 
-from bake.ui.look import UNICODE_MARKS
+from bake.ui.look import MARKS, UNICODE_MARKS
 from bake.ui.run.display import (
     ECHO_WIDTH,
     BatchDisplay,
@@ -145,12 +145,6 @@ def test_more_running_entries_than_rows_end_in_a_count_of_the_rest() -> None:
     assert len(lines) == 5
 
 
-def test_output_began_names_the_entry_without_its_command() -> None:
-    d = display("examples/a", "b")
-
-    assert [line.plain for line in d.output_began(1)] == ["● b"]
-
-
 class TestWindow:
     def _running(self, command: str | None = "bake build", *, window: int = 3) -> BatchDisplay:
         d = BatchDisplay([Entry("app", command)], window=window, marks=UNICODE_MARKS)
@@ -274,4 +268,8 @@ def test_a_group_name_from_outside_stays_on_its_own_line() -> None:
 
     lines = [line.plain for line in d.apply(EntryEnded(0, 1, 1.0))]
 
-    assert lines[:3] == ["::group::a%0A::error::50%25", "::warning::from the tool", "::endgroup::"]
+    assert lines[:3] == [
+        "::group::a%0A::error::50%25",
+        f"{MARKS.gutter} ::warning::from the tool",
+        "::endgroup::",
+    ]

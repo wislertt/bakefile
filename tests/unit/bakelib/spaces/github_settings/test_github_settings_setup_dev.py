@@ -85,7 +85,7 @@ def _stub_gh(
         # gh prints nothing, not [], for a repo with no labels
         stdout = json.dumps([{"name": name} for name in labels]) if labels else ""
         # gh colours its JSON when colour is forced
-        if stdout and kwargs.get("color", True):
+        if stdout and "NO_COLOR" not in (kwargs.get("env") or {}):
             stdout = f"\033[1;37m{stdout}\033[m"
         return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
 

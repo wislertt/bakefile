@@ -1,5 +1,4 @@
 import contextlib
-import io
 import logging
 import os
 import re
@@ -18,9 +17,9 @@ from bake import Context
 from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
-from bake.ui.run import CapturedProcess, main, run, run_script, run_uv
-from bake.ui.run.main import _FailedRun
+from bake.ui.run import CapturedProcess, RunError, run, run_script, run_uv, window
 from tests.utils.errors import all_an_error_holds
+from tests.utils.interrupt import wait_until
 
 SECRET = "SECRETVALUE-do-not-show-123"
 
@@ -54,15 +53,14 @@ class _NoLive:
 
 @pytest.fixture
 def terminal(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(main, "_can_spin", lambda: True)
-    monkeypatch.setattr(main.console.err, "is_interactive", True)
-    monkeypatch.setattr(main, "_make_live", _NoLive)
+    monkeypatch.setattr(console.err, "is_interactive", True)
+    monkeypatch.setattr(os, "isatty", lambda _fd: True)
+    monkeypatch.setattr(window, "_make_live", _NoLive)
 
 
 @pytest.fixture
 def no_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(main, "_can_spin", lambda: False)
-    monkeypatch.setattr(main.console.err, "is_interactive", False)
+    monkeypatch.setattr(console.err, "is_interactive", False)
 
 
 def _in_thread(*args: Any, **options: Any) -> Any:
@@ -160,7 +158,11 @@ class TestTheResultIsTheSameHoweverItLooks:
 
 @every_way
 class TestATimeout:
-    PRINTS_THEN_SLEEPS = "import time; print('so far', flush=True); time.sleep(60)"
+    # SIGINT comes first and would print a traceback
+    PRINTS_THEN_SLEEPS = (
+        "import signal, time; signal.signal(signal.SIGINT, signal.SIG_DFL); "
+        "print('so far', flush=True); time.sleep(60)"
+    )
 
     @pytest.mark.usefixtures("terminal")
     def test_it_holds_the_text_so_far(self, way: Way, options: dict[str, Any]) -> None:
@@ -181,9 +183,7 @@ class TestATimeout:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell")
-@pytest.mark.parametrize(
-    "options", [{}, {"stream": True}, {"stream": True, "collapse": True}], ids=str
-)
+@pytest.mark.parametrize("options", [{}, {"stream": True}, {"collapse": True}], ids=str)
 @pytest.mark.usefixtures("terminal")
 def test_a_timeout_ends_the_wait_for_a_helper_that_holds_the_output(
     options: dict[str, Any], tmp_path: Path
@@ -198,31 +198,29 @@ def test_a_timeout_ends_the_wait_for_a_helper_that_holds_the_output(
                 **options,
             )
     finally:
-        os.kill(int(helper.read_text()), 9)
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(int(helper.read_text()), 9)
 
     assert raised.value.stdout == "left\n"
 
 
-@pytest.mark.parametrize("redact", [False, True])
 @pytest.mark.parametrize(
-    "options", [{}, {"stream": True}, {"stream": True, "collapse": True}], ids=str
+    "options", [{}, {"stream": True}, {"collapse": True}, {"redact": True}], ids=str
 )
 @pytest.mark.usefixtures("terminal")
 def test_a_timeout_in_the_middle_of_a_character_is_still_a_timeout(
-    options: dict[str, Any], redact: bool
+    options: dict[str, Any],
 ) -> None:
     with pytest.raises(subprocess.TimeoutExpired) as raised:
         run(
             r"printf 'ok \342\202'; sleep 60",
             capture_output=True,
             timeout=1,
-            decode_errors="strict",
-            redact=redact,
             **options,
         )
 
-    assert raised.value.stdout == (None if redact else "ok \ufffd")
-    assert ("sleep" in all_an_error_holds(raised.value)) is not redact
+    assert raised.value.stdout == (None if options.get("redact") else "ok \ufffd")
+    assert ("sleep" in all_an_error_holds(raised.value)) is ("redact" not in options)
 
 
 class TestWhatIsPrinted:
@@ -270,21 +268,12 @@ class TestWhatIsPrinted:
 
     @pytest.mark.usefixtures("no_terminal")
     def test_a_shown_capture_shows_a_prompt_before_its_line_ends(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, capfd: pytest.CaptureFixture[str]
     ) -> None:
-        asked = threading.Event()
-
-        class Screen(io.BytesIO):
-            def write(self, data: Any) -> int:
-                if b"name? " in data:
-                    asked.set()
-                return super().write(data)
-
-        monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(Screen()))
         read_end, write_end = os.pipe()
 
         def answer() -> None:
-            if asked.wait(10):
+            if wait_until(lambda: "name? " in capfd.readouterr().out, timeout=10):
                 os.write(write_end, b"Ada\n")
             os.close(write_end)
 
@@ -302,23 +291,19 @@ class TestWhatIsPrinted:
 
         assert result.stdout.split() == ["name?", "hi", "Ada"]
 
-    @pytest.mark.parametrize("error", [None, BrokenPipeError()], ids=["text-only", "closed"])
-    def test_a_stdout_that_takes_no_bytes_does_not_change_the_result(
-        self, error: OSError | None, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        class Closed(io.StringIO):
-            def write(self, _text: str) -> int:
-                assert error is not None
-                raise error
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file descriptors")
+    def test_a_closed_stdout_does_not_change_the_result(self) -> None:
+        script = (
+            "import os, sys\n"
+            "from bake.ui.run import run\n"
+            "read_end, write_end = os.pipe()\n"
+            "os.close(read_end)\n"
+            "os.dup2(write_end, 1)\n"
+            "result = run('head -c 1000000 /dev/zero', capture_output=True, stream=True)\n"
+            "os._exit(0 if len(result.stdout_bytes) == 1_000_000 else 1)\n"
+        )
 
-        stdout = io.StringIO() if error is None else Closed()
-        monkeypatch.setattr(sys, "stdout", stdout)
-
-        result = run(_writes(b"x" * 1_000_000), capture_output=True, stream=True, timeout=60)
-
-        assert result.stdout_bytes == b"x" * 1_000_000
-        if error is None:
-            assert stdout.getvalue() == result.stdout
+        assert subprocess.run([sys.executable, "-c", script], timeout=60).returncode == 0
 
     @pytest.mark.usefixtures("no_terminal")
     def test_stream_false_beside_a_capture_changes_nothing(
@@ -331,10 +316,6 @@ class TestWhatIsPrinted:
         printed = capfd.readouterr()
         assert (result.stdout, result.stderr, printed.out) == ("out\n", "err\n", "")
         assert len(_lines(printed.err)) == 2
-
-    def test_collapse_beside_a_capture_needs_stream(self) -> None:
-        with pytest.raises(ValueError, match="stream=True"):
-            run("true", capture_output=True, collapse=True)
 
     @pytest.mark.usefixtures("no_terminal")
     def test_run_script_and_ctx_are_quiet_too(
@@ -368,14 +349,14 @@ class TestAFailure:
     ) -> None:
         _ = capfd.readouterr()
 
-        with pytest.raises(typer.Exit) as raised:
+        with pytest.raises(RunError) as raised:
             run(_python(self.NUMBERED), capture_output=True, echo=echo, echo_cmd="numbered")
 
         printed = capfd.readouterr()
         assert self._under_gutter(printed.err) == [f"line {i}" for i in range(31, 81)]
         assert f"{MARKS.fail} numbered  exit 4" in strip_ansi(printed.err)
         error = raised.value
-        assert isinstance(error, _FailedRun)
+        assert isinstance(error, RunError)
         assert (error.exit_code, error.returncode) == (4, 4)
         assert error.stdout is not None
         assert error.stdout.replace("\r\n", "\n") == self.ALL
@@ -388,7 +369,7 @@ class TestAFailure:
     ) -> None:
         _ = capfd.readouterr()
 
-        with pytest.raises(typer.Exit), console.step("Build", collapse=True):
+        with pytest.raises(RunError), console.step("Build", collapse=True):
             run(_python(self.NUMBERED), capture_output=True)
 
         shown = [line for line in self._under_gutter(capfd.readouterr().err) if "line" in line]
@@ -410,7 +391,7 @@ class TestAFailure:
     ) -> None:
         _ = capfd.readouterr()
 
-        with pytest.raises(typer.Exit):
+        with pytest.raises(RunError):
             run(_writes(out, err, 1), capture_output=True, echo_cmd="demo")
 
         assert [line.strip() for line in self._under_gutter(capfd.readouterr().err)] == shown
@@ -434,13 +415,28 @@ class TestAFailure:
     ) -> None:
         _ = capfd.readouterr()
 
-        with pytest.raises(_FailedRun) as raised:
+        with pytest.raises(RunError) as raised:
             run("echo boom; exit 3", capture_output=True, stream=True)
 
         printed = capfd.readouterr()
         assert printed.out == "boom\n"
         assert "boom" not in _lines(printed.err)[-1].replace("echo boom", "")
         assert raised.value.stdout == "boom\n"
+
+    @pytest.mark.usefixtures("terminal")
+    @pytest.mark.parametrize("options", [{}, {"stream": True}], ids=["quiet", "shown"])
+    def test_a_timeout_in_a_step_leaves_the_result_and_the_output(
+        self, options: dict[str, Any], capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+        command = "echo boom; exec sleep 5"
+
+        with pytest.raises(subprocess.TimeoutExpired):
+            _in_step(command, capture_output=True, timeout=0.5, **options)
+
+        shown = _lines(capfd.readouterr().err)
+        assert any("timed out" in line for line in shown)
+        assert sum(line.endswith(" boom") for line in shown) == 1
 
 
 @every_way
@@ -470,7 +466,7 @@ def test_captured_output_goes_into_no_log_record(
 
 @pytest.mark.parametrize("screen", ["terminal", "no_terminal"])
 @pytest.mark.parametrize(
-    "options", [{}, {"stream": True}, {"stream": True, "collapse": True}], ids=str
+    "options", [{}, {"capture_output": True}, {"capture_output": True, "stream": False}], ids=str
 )
 class TestRedact:
     def test_nothing_shows_the_command_the_output_or_the_input(
@@ -484,8 +480,8 @@ class TestRedact:
         request.getfixturevalue(screen)
         echo = f"import sys; print({SECRET!r}); sys.stderr.write(sys.stdin.read()); sys.exit(3)"
 
-        with caplog.at_level(logging.DEBUG), pytest.raises(typer.Exit) as raised:
-            run(_python(echo), capture_output=True, redact=True, input=SECRET, **options)
+        with caplog.at_level(logging.DEBUG), pytest.raises(RunError) as raised:
+            run(_python(echo), redact=True, input=SECRET, **options)
 
         printed = capfd.readouterr()
         assert SECRET not in printed.out + printed.err
@@ -499,7 +495,7 @@ class TestRedact:
         request.getfixturevalue(screen)
 
         with pytest.raises(FileNotFoundError) as raised:
-            run([SECRET], capture_output=True, redact=True, **options)
+            run([SECRET], redact=True, **options)
 
         assert SECRET not in all_an_error_holds(raised.value)
 
@@ -511,7 +507,6 @@ class TestRedact:
         with pytest.raises(subprocess.TimeoutExpired) as timed_out:
             run(
                 [*_python("import time; time.sleep(60)"), SECRET],
-                capture_output=True,
                 redact=True,
                 timeout=0.1,
                 **options,
@@ -519,22 +514,6 @@ class TestRedact:
 
         assert timed_out.value.args == ("<redacted>", 0.1)
         assert SECRET not in all_an_error_holds(timed_out.value)
-
-    def test_a_decode_error_does_not_hold_the_output(
-        self, options: dict[str, Any], screen: str, request: pytest.FixtureRequest
-    ) -> None:
-        request.getfixturevalue(screen)
-
-        with pytest.raises(UnicodeDecodeError) as undecodable:
-            run(
-                _writes(SECRET.encode() + b"\xff"),
-                capture_output=True,
-                redact=True,
-                decode_errors="strict",
-                **options,
-            )
-
-        assert SECRET not in all_an_error_holds(undecodable.value)
 
     def test_an_error_the_caller_was_handling_is_left_alone(
         self, options: dict[str, Any], screen: str, request: pytest.FixtureRequest
@@ -546,7 +525,7 @@ class TestRedact:
             try:
                 raise earlier
             except subprocess.TimeoutExpired:
-                run([SECRET], capture_output=True, redact=True, **options)
+                run([SECRET], redact=True, **options)
 
         assert raised.value.__context__ is earlier
         assert (earlier.cmd, earlier.output) == ("earlier", "its output")

@@ -31,7 +31,7 @@ Mechanical rules live in the automated checks (`bake lint --all-tiers`). This fi
 
 ## Tool output
 
-- Read a tool's output in its machine form (`-z`, `--json`), and pass `color=False` to `ctx.run` when code parses it. Parsing the text of `git clean -n` once deleted a tracked file.
+- Read a tool's output in its machine form (`-z`, `--json`), and pass `env=PLAIN_OUTPUT_ENV` (`bakelib.utils.plain_output`) to `ctx.run` for a tool that colours a captured output when `FORCE_COLOR` or `CLICOLOR_FORCE` is inherited, as `gh` does. Parsing the text of `git clean -n` once deleted a tracked file.
 
 ## Type checking
 

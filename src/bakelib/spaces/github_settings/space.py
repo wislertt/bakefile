@@ -17,6 +17,7 @@ from bakelib.managed_content import (
 )
 from bakelib.spaces.base import SetupDevStep, SetupDevSteps
 from bakelib.utils import Fetch
+from bakelib.utils.plain_output import PLAIN_OUTPUT_ENV
 
 from ._declarations import (
     GitHubLabel,
@@ -359,7 +360,7 @@ class GitHubSettingsSpace(_GitHubDeclarationsSpace):
             check=False,
             echo=False,
             stream=False,
-            color=False,
+            env=PLAIN_OUTPUT_ENV,
             dry_run=False,
         )
         if result.returncode != 0:

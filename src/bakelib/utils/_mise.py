@@ -13,8 +13,8 @@ import typer
 from typing_extensions import Unpack
 
 from bake import Context, console
-from bake.ui.run import StrOrNoneCompletedProcess
-from bake.ui.run.main import RunKwargs
+from bake.ui.run import RunError, StrOrNoneCompletedProcess
+from bake.ui.run.options import RunKwargs
 
 MISE_CONFIGS = (".mise.toml", "mise.toml")
 MISE_LOCK = "mise.lock"
@@ -165,7 +165,7 @@ def _mise_refuses(ctx: Context, config: Path) -> bool:
 def lock_mise_release_age(ctx: Context, config: Path) -> None:
     try:
         lock_mise_tools(ctx)
-    except typer.Exit:
+    except (RunError, typer.Exit):
         # asked while the line is still there: without it, mise may accept the config
         if _mise_refuses(ctx, config):
             console.text(
@@ -214,7 +214,6 @@ def _list_local_mise_tools(
         stream=False,
         echo=False,
         capture_output=True,
-        clean_capture_output=False,  # parsed as JSON below
         dry_run=False,
         cwd=cwd,
         env=env,

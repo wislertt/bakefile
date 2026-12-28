@@ -82,10 +82,7 @@ class BakeSettings(BaseSettings):
         return global_bake_dir(self.bake_config_dir, self.xdg_config_home)
 
     def colors_enabled(self) -> bool:
-        # Permission gate for color output: False is absolute; True only
-        # permits (per-call knobs like console no_color= or run(color=False)
-        # can still opt out). The field is a sticky off-switch (env/.env at
-        # startup); the live env read keeps runtime changes working.
+        # the field holds what `.env` said at startup, and a program may set the variable later
         if self.no_color:
             return False
         return os.environ.get(ENV_NO_COLOR, "") == ""

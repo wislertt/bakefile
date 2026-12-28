@@ -21,6 +21,7 @@ from bakelib.refreshable_cache.fnox import (
 )
 from bakelib.refreshable_cache.registry import RefreshableCacheRegistry
 from bakelib.refreshable_cache.utils import UserInputFetchFn, can_prompt
+from bakelib.utils.plain_output import PLAIN_OUTPUT_ENV
 
 
 def _real_bin(name: str) -> str | None:
@@ -262,7 +263,7 @@ def _warn(
 
     def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         if argv[1:] == ["config-files"]:
-            assert kwargs["env"] == {"NO_GRAPHICS": None}
+            assert kwargs["env"] == {**PLAIN_OUTPUT_ENV, "NO_GRAPHICS": None}
             return subprocess.CompletedProcess(argv, 0, stdout=f"{fnox_toml}\n", stderr="")
         envs.append(kwargs["env"])
         return subprocess.CompletedProcess(argv, 0, stdout="fake-fallback\n", stderr=warning)
@@ -294,6 +295,7 @@ def test_a_default_that_hides_a_failed_provider_is_a_failed_fetch(
     # RUST_LOG=error in the shell, or `if_missing = "ignore"` on the key, would hide the warning
     assert envs == [
         {
+            **PLAIN_OUTPUT_ENV,
             "NO_GRAPHICS": "1",
             "FNOX_A_TOKEN": "fake-seed",
             "RUST_LOG": "warn",
@@ -354,7 +356,7 @@ def test_a_key_without_a_default_keeps_its_if_missing_and_its_warnings(
     other = 'OTHER = { provider = "bws", value = "id", default = "d" }\n'
     envs = _warn(monkeypatch, tmp_path, "WARN any words", f"{PLAIN}{other}")
     assert fetch_from_fnox("MY_KEY") == "fake-fallback"
-    assert envs == [{"NO_GRAPHICS": "1", "RUST_LOG": "warn"}]
+    assert envs == [{**PLAIN_OUTPUT_ENV, "NO_GRAPHICS": "1", "RUST_LOG": "warn"}]
 
 
 ANSWER = 'Received error\n  │ message from server: [400 Bad Request] {"error":"invalid_client"}'

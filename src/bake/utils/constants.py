@@ -27,7 +27,7 @@ def get_default_bake_log(file_name_base: str = DEFAULT_FILE_NAME_BASE) -> str:
 DEFAULT_BAKE_LOG = get_default_bake_log()
 
 ENV_NO_COLOR = "NO_COLOR"
-# Internal variables: one bake process sets them for another (CODING_STANDARDS.md)
+# Internal variables: one bake process sets them for another
 ENV__BAKE_RUN_SUMMARY_FILE = "_BAKE_RUN_SUMMARY_FILE"
 ENV__BAKE_PROJECT_SYNCED = "_BAKE_PROJECT_SYNCED"
 ENV__BAKE_CONCURRENCY_BUDGET = "_BAKE_CONCURRENCY_BUDGET"

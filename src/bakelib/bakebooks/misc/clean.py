@@ -273,7 +273,6 @@ def list_git_clean_candidates(ctx: Context) -> list[str]:
         stream=False,
         echo=True,
         capture_output=True,
-        clean_capture_output=False,  # output is parsed as NUL-separated paths
         dry_run=False,
     ).stdout
     candidates: list[str] = []

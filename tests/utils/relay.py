@@ -1,16 +1,10 @@
-from typing import Any
+import pytest
 
-from bake.ui.run import main
+from bake.ui import console
+from bake.ui.run import run
 
 
-def run_on_a_pty(cmd: str | list[str], **options: Any) -> int:
-    # what a live command gets on a terminal, where bake shows a spinner until its first output
-    result = main._run_with_split(
-        cmd,
-        isinstance(cmd, str),
-        None,
-        capture_output=False,
-        on_first_output=lambda: None,
-        **options,
-    )
-    return result.returncode
+def run_collapsed(cmd: list[str]) -> object:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(console.err, "is_interactive", True)
+        return run(cmd, collapse=True)

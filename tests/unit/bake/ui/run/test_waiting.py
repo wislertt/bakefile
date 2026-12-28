@@ -1,26 +1,28 @@
+import contextlib
 import io
 import os
 import re
 import signal
+import subprocess
 import sys
 import threading
 import time
+import types
+from functools import partial
 from pathlib import Path
 
 import pytest
 import typer
-from rich.live import Live
 
 from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
 from bake.ui.run import run
-from bake.ui.run.main import _sigint_deferred
 from bake.ui.run.step_batch import StepBatch
 from bake.ui.run.waiting import Call, call_together, waiting
 from bake.utils._sigterm import SIGTERM_EXIT_CODE, sigterm_interrupts
 from bake.utils.settings import bake_settings
-from tests.utils.interrupt import interrupt_once_waiting, sigterm_bake_while_it_runs, wait_until
+from tests.utils.interrupt import ctrl_c_once, sigterm_bake_while_it_runs
 
 COMMAND = "fnox get DB_PASSWORD"
 ERASE_LINE, SHOW_CURSOR = "\x1b[2K", "\x1b[?25h"
@@ -219,228 +221,145 @@ def test_without_its_rows_a_wait_shows_nothing_in_a_log(log: io.StringIO) -> Non
     assert log.getvalue() == ""
 
 
-@pytest.mark.usefixtures("default_sigint")
-def test_ctrl_c_ends_the_running_children_and_one_that_starts_after_it(
-    monkeypatch: pytest.MonkeyPatch, terminal: io.StringIO
-) -> None:
-    interrupt = interrupt_once_waiting(monkeypatch)
-    codes: list[int] = []
+SLEEP = [sys.executable, "-c", "import time; time.sleep(20)"]
 
-    def child() -> None:
-        sleep = [sys.executable, "-c", "import time; time.sleep(20)"]
-        codes.append(
-            run(sleep, stream=False, capture_output=True, check=False, echo=False).returncode
-        )
+
+def _sleep(ends: list[str]) -> None:
+    try:
+        run(SLEEP, stream=False, capture_output=True, check=False, echo=False)
+        ends.append("ended by itself")
+    except KeyboardInterrupt:
+        ends.append("interrupted")
+        raise
+
+
+@pytest.mark.usefixtures("default_sigint")
+def test_ctrl_c_ends_the_running_child_and_one_that_starts_after_it(terminal: io.StringIO) -> None:
+    ends: list[str] = []
+    running = threading.Event()
 
     def two_children() -> None:
-        interrupt()
-        child()
-        child()
+        running.set()
+        with contextlib.suppress(KeyboardInterrupt):
+            _sleep(ends)
+        _sleep(ends)
 
-    never_started = Call("NEXT", COMMAND, child)
+    never_started = Call("NEXT", COMMAND, lambda: _sleep(ends))
     interrupted = Call("DB_PASSWORD", COMMAND, two_children)
+    ctrl_c_once(running.is_set)
     with pytest.raises(KeyboardInterrupt):
         call_together([interrupted, never_started], max_workers=1)
 
-    assert interrupted.future.exception() is None
-    assert len(codes) == 2
-    assert 0 not in codes
+    assert isinstance(interrupted.future.exception(timeout=0), KeyboardInterrupt)
+    assert ends == ["interrupted", "interrupted"]
     assert never_started.future.cancelled()
     assert terminal.getvalue().rindex(SHOW_CURSOR) > terminal.getvalue().rindex("\x1b[?25l")
 
 
-def _sleep(codes: list[int]) -> None:
-    sleep = [sys.executable, "-c", "import time; time.sleep(20)"]
-    codes.append(run(sleep, stream=False, capture_output=True, check=False, echo=False).returncode)
-
-
-@pytest.mark.usefixtures("log")
-def test_ctrl_c_ends_the_children_of_a_group_inside_a_parallel_step() -> None:
-    codes: list[int] = []
-    raised: list[BaseException] = []
-    fetched, running = Call("FETCHED", COMMAND, lambda: None), threading.Event()
-
-    def slow() -> None:
-        running.set()
-        _sleep(codes)
-
-    def in_step(batch: StepBatch) -> None:
-        try:
-            with batch.step("secrets"):
-                call_together([fetched, Call("SLOW", COMMAND, slow)], max_workers=2)
-        except KeyboardInterrupt as exc:
-            raised.append(exc)
-
-    with pytest.raises(KeyboardInterrupt), StepBatch(["secrets"]) as batch:
-        worker = threading.Thread(target=in_step, args=(batch,))
-        worker.start()
-        assert running.wait(timeout=20)
-        raise KeyboardInterrupt
-
-    worker.join(timeout=30)
-    assert fetched.future.exception(timeout=0) is None
-    assert 0 not in codes
-    # the caller of the group saves nothing, since the group raises
-    assert len(raised) == 1
-
-
+@pytest.mark.usefixtures("default_sigint")
 @pytest.mark.parametrize("live", [True, False])
+@pytest.mark.parametrize("depth", [1, 3])
 def test_ctrl_c_ends_the_children_of_a_group_inside_nested_parallel_steps(
-    monkeypatch: pytest.MonkeyPatch, live: bool
+    monkeypatch: pytest.MonkeyPatch, live: bool, depth: int
 ) -> None:
     _console(monkeypatch, live=live)
-    codes: list[int] = []
     ends: list[str] = []
+    raised: list[BaseException] = []
     running = threading.Event()
 
     def slow() -> None:
         running.set()
-        _sleep(codes)
+        _sleep(ends)
 
-    call = Call("SLOW", COMMAND, slow)
+    fetched, call = Call("FETCHED", COMMAND, lambda: None), Call("SLOW", COMMAND, slow)
 
-    def refresh() -> None:
-        try:
-            call_together([call], max_workers=1)
-            ends.append("saved")
-        except KeyboardInterrupt:
-            ends.append("interrupted")
+    def nested(left: int) -> None:
+        batch = StepBatch(["secrets"], collapse=True)
 
-    def in_step(batch: StepBatch, depth: int) -> None:
-        with batch.step("secrets"):
-            if depth == 0:
-                refresh()
-                return
-            with StepBatch(["secrets"], collapse=True) as inner:
-                worker = threading.Thread(target=in_step, args=(inner, depth - 1))
-                worker.start()
-                worker.join()
+        def in_step() -> None:
+            with batch.step("secrets"):
+                if left > 1:
+                    nested(left - 1)
+                    return
+                try:
+                    call_together([fetched, call], max_workers=2)
+                except KeyboardInterrupt as error:
+                    # the caller of the group saves nothing, since the group raises
+                    raised.append(error)
+                    raise
 
-    with pytest.raises(KeyboardInterrupt), StepBatch(["secrets"], collapse=True) as batch:
-        outermost = threading.Thread(target=in_step, args=(batch, 2))
-        outermost.start()
-        assert running.wait(timeout=20)
-        raise KeyboardInterrupt
+        batch.run([in_step], 1)
 
-    outermost.join(timeout=30)
+    ctrl_c_once(running.is_set)
+    with pytest.raises(KeyboardInterrupt):
+        nested(depth)
+
+    assert len(raised) == 1
+    assert fetched.future.exception(timeout=0) is None
     assert ends == ["interrupted"]
-    assert call.future.exception(timeout=20) is None
-    assert len(codes) == 1
-    assert codes[0] != 0
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no process groups")
 @pytest.mark.usefixtures("default_sigint", "terminal")
-def test_ctrl_c_ends_a_helper_that_ignores_sigterm_and_outlives_its_leader(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    interrupt = interrupt_once_waiting(monkeypatch)
-    ready, ended = tmp_path / "ready", tmp_path / "ended"
-    helper = f"trap '' TERM; touch '{ready}'; sleep 20; touch '{ended}'"
+def test_ctrl_c_ends_a_helper_that_ignores_it_and_outlives_its_leader(tmp_path: Path) -> None:
+    pid = tmp_path / "pid"
+    helper = f"trap '' INT TERM; echo $$ > '{pid}'; while :; do sleep 0.1; done"
+    script = ["sh", "-c", 'sh -c "$1" & wait', "sh", helper]
+    call = Call("DB_PASSWORD", COMMAND, partial(run, script, stream=False, capture_output=True))
+    ctrl_c_once(lambda: pid.exists() and pid.read_text() != "")
 
-    def interrupt_when_ready() -> None:
-        while not ready.exists():
-            time.sleep(0.01)
-        interrupt()
-
-    def fetch() -> int:
-        threading.Thread(target=interrupt_when_ready, daemon=True).start()
-        script = ["sh", "-c", 'sh -c "$1" & wait', "sh", helper]
-        return run(script, stream=False, capture_output=True, check=False, echo=False).returncode
-
-    call = Call("DB_PASSWORD", COMMAND, fetch)
     with pytest.raises(KeyboardInterrupt):
         call_together([call], max_workers=1)
 
-    assert call.future.result(timeout=20) == -signal.SIGTERM
-    assert not ended.exists()
-
-
-@pytest.mark.usefixtures("default_sigint", "terminal")
-def test_a_second_ctrl_c_does_not_cut_the_kill_short(monkeypatch: pytest.MonkeyPatch) -> None:
-    interrupt = interrupt_once_waiting(monkeypatch)
-    codes: list[int] = []
-    stop = Live.stop
-
-    def interrupted_stop(live: Live) -> None:
-        signal.raise_signal(signal.SIGINT)
-        stop(live)
-
-    monkeypatch.setattr(Live, "stop", interrupted_stop)
-    if sys.platform != "win32":
-        killpg = os.killpg
-
-        def interrupted_killpg(group: int, signum: int) -> None:
-            signal.raise_signal(signal.SIGINT)
-            killpg(group, signum)
-
-        monkeypatch.setattr(os, "killpg", interrupted_killpg)
-
-    def fetch() -> None:
-        interrupt()
-        _sleep(codes)
-
-    call = Call("DB_PASSWORD", COMMAND, fetch)
-    with pytest.raises(KeyboardInterrupt):
-        call_together([call], max_workers=1)
-
-    # on Windows the kill may outlast the group's own wait for its workers
-    assert call.future.exception(timeout=20) is None
-    assert len(codes) == 1
-    assert codes[0] != 0
+    found = subprocess.run(["ps", "-p", pid.read_text().strip()], capture_output=True, check=False)
+    assert found.returncode == 1
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 @pytest.mark.usefixtures("default_sigint", "terminal")
-def test_a_sigterm_after_a_ctrl_c_does_not_cut_the_kill_short(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("second", ["SIGINT", "SIGTERM"])
+def test_a_signal_after_a_ctrl_c_does_not_cut_the_kill_short(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, second: str
 ) -> None:
-    interrupt = interrupt_once_waiting(monkeypatch)
-    ready = tmp_path / "ready"
+    pid = tmp_path / "pid"
     killpg = os.killpg
 
-    def killpg_then_sigterm(group: int, signum: int) -> None:
+    def killpg_then_signal(group: int, signum: int) -> None:
         killpg(group, signum)
         if signum == signal.SIGTERM:
-            signal.raise_signal(signal.SIGTERM)
+            signal.raise_signal(getattr(signal, second))
 
-    monkeypatch.setattr(os, "killpg", killpg_then_sigterm)
+    monkeypatch.setattr(os, "killpg", killpg_then_signal)
+    script = f"trap '' INT TERM; echo $$ > '{pid}'; while :; do sleep 0.1; done"
+    call = Call("DB_PASSWORD", COMMAND, partial(run, script, stream=False, capture_output=True))
+    ctrl_c_once(lambda: pid.exists() and pid.read_text() != "")
 
-    def interrupt_when_ready() -> None:
-        assert wait_until(ready.exists)
-        interrupt()
-
-    def fetch() -> int:
-        threading.Thread(target=interrupt_when_ready, daemon=True).start()
-        script = ["sh", "-c", f"trap '' TERM; touch '{ready}'; sleep 5"]
-        return run(script, stream=False, capture_output=True, check=False, echo=False).returncode
-
-    call = Call("DB_PASSWORD", COMMAND, fetch)
-    with pytest.raises(SystemExit) as raised, sigterm_interrupts():
+    with pytest.raises((KeyboardInterrupt, SystemExit)) as raised, sigterm_interrupts():
         call_together([call], max_workers=1)
 
-    assert raised.value.code == SIGTERM_EXIT_CODE
-    assert call.future.result(timeout=20) == -signal.SIGKILL
+    code = SIGTERM_EXIT_CODE if second == "SIGTERM" else None
+    assert getattr(raised.value, "code", None) == code
+    found = subprocess.run(["ps", "-p", pid.read_text().strip()], capture_output=True, check=False)
+    assert found.returncode == 1
 
 
 @pytest.mark.usefixtures("default_sigint")
 def test_a_ctrl_c_inside_the_handler_of_another_does_not_hang() -> None:
     inside: list[str] = []
 
-    def interrupt_again(_frame: object, event: str, _arg: object) -> None:
-        if event == "return" and not inside:
+    def interrupt_again(frame: types.FrameType, event: str, _arg: object) -> None:
+        if event == "return" and frame.f_code.co_name == "_note" and not inside:
             inside.append(event)
             signal.raise_signal(signal.SIGINT)
 
-    with _sigint_deferred() as interrupted:
-        sys.setprofile(interrupt_again)
-        try:
-            signal.raise_signal(signal.SIGINT)
-        finally:
-            sys.setprofile(None)
+    sys.setprofile(interrupt_again)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            run(f"kill -INT {os.getpid()}", interactive=True)
+    finally:
+        sys.setprofile(None)
 
     assert inside
-    assert interrupted.is_set()
 
 
 def test_an_ended_call_keeps_its_live_row_until_the_group_ends(terminal: io.StringIO) -> None:

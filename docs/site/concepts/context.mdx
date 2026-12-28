@@ -1,6 +1,6 @@
 ---
 title: Context
-description: ctx.run() executes CLI commands through subprocess. Control streaming, error handling, working directory, environment, timeout, and dry-run, set messages aside for the run summary, and read the invocation directory.
+description: Run commands with ctx.run(), group them into steps, run a script, preview with a dry run, set messages aside for the run summary, and read the invocation directory.
 ---
 
 The `Bakebook` class provides a `.ctx` property for accessing CLI context. Tasks use it to run real commands:
@@ -33,73 +33,28 @@ class MyBakebook(Bakebook):
         )
 ```
 
-## run options
+## ctx.run
 
-| Option           | Default  | Description                                                                                                        |
-| ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------ |
-| `capture_output` | `False`  | Capture stdout/stderr into the result, without showing them. `False` streams live.                                 |
-| `stream`         | `None`   | Show the output live: on, unless it is captured. `True` shows a captured command too.                              |
-| `input`          | `None`   | Text or bytes for the command's stdin (see [Output](#output)).                                                     |
-| `check`          | `True`   | Raise an error if the command exits non-zero.                                                                      |
-| `cwd`            | `None`   | Working directory for the command.                                                                                 |
-| `env`            | `None`   | Extra environment variables for the command.                                                                       |
-| `timeout`        | `None`   | Kill the command after this many seconds.                                                                          |
-| `echo`           | `True`   | Show the command and its result (see [Output](#output)). `False` prints nothing but a failure with `check=True`.   |
-| `dry_run`        | from CLI | Force dry-run on or off for this single call.                                                                      |
-| `collapse`       | `False`  | Show the latest output lines while the command runs and only the result line after a pass (see [Output](#output)). |
-| `interactive`    | `False`  | Run the command on bake's own terminal, so it can prompt for a password (see [Output](#output)).                   |
-
-`run` returns a `subprocess.CompletedProcess`, so with `capture_output=True` you can read what the command printed:
+`self.ctx.run` is [`run()`](/usage/run) with one difference: `dry_run` is filled in from `bake --dry-run`. A command that fails raises, and bake ends with the command's exit code. With `capture_output=True` you can read what the command printed:
 
 ```python
-result = self.ctx.run("git rev-parse --short HEAD", capture_output=True)
-commit = result.stdout.strip()
+commit = self.ctx.run("git rev-parse --short HEAD", capture_output=True).stdout.strip()
 ```
 
-The text is exactly what the command wrote, with no colour added. `result.stdout_bytes` and `result.stderr_bytes` hold the same output undecoded, for a command that prints binary data. A captured command shows only its two lines; add `stream=True` to watch its output as well:
-
-```python
-result = self.ctx.run("terraform plan", capture_output=True, stream=True)
-```
-
-Extra `subprocess.Popen` keyword arguments also pass through.
+[run()](/usage/run) has the common jobs, every option, how to hide a secret, and what `run()` promises.
 
 ## Output
 
-`run` shows a command the way `bake foreach -c 1` shows one entry: `❯ <cmd>` before its output, then a result line with the time.
+`run` prints a line before the command's output and a result line after it, both on stderr:
 
-```
+```text
 ❯ uv lock --upgrade
 Resolved 42 packages in 12ms
 ✓ uv lock --upgrade  0.4s
 ✗ pytest  exit 1  3.2s
 ```
 
-On an interactive terminal a spinner shows the command until it prints anything, so a quiet command leaves only its result line. A failure is never silent: it ends with `✗ <cmd>  exit N  time`, also with `check=False`. With `check=True`, the last 50 lines of a captured command's output follow under a `│` gutter, unless `stream=True` already showed them.
-
-`collapse=True` keeps a long, noisy command to one line once it passes. While it runs, the last 8 output lines show under the spinner; a failure keeps all of its output under the gutter, even with `echo=False`:
-
-```
-⠹ docker build -t app .                                           12.3s
-  │ #7 [3/5] RUN pip install -r requirements.txt
-  │ #7 1.2 Collecting fastapi
-✓ docker build -t app .  48.2s                     ← after a pass
-```
-
-Beside `capture_output=True` it needs `stream=True`. Without an interactive terminal (CI, piped) the command streams as usual. `run_script` and `run_uv` take it too.
-
-`interactive=True` is for a command that asks you something on the terminal, like `sudo` asking for a password. Other commands run without a controlling terminal, so such a prompt fails with `sudo: a terminal is required`. The command gets bake's own terminal and keyboard; bake prints `❯ <cmd>` before it and the result line after it, with no spinner. Ctrl-C goes to the command, then stops bake. Bake never sees the output, so `capture_output`, `stream=False`, `collapse` and `redact` raise a `ValueError` with it. Inside a `collapse=True` step the step's window pauses while the command runs.
-
-```python
-self.ctx.run("brew upgrade --yes", interactive=True)
-```
-
-`input` sends text or bytes to the command's stdin, unchanged. Bake never prints or logs it, so pass a secret there and not in the command line, which any process list shows. Add `redact=True` when the command's output may hold the secret:
-
-```python
-login = ["docker", "login", "-u", "me", "--password-stdin", "registry.example.com"]
-self.ctx.run(login, input=token)
-```
+A captured command shows only the two lines. `collapse=True` keeps a long, noisy command to one line once it passes, also in `run_script` and `run_uv`. See [What you see](/usage/run#what-you-see).
 
 ## Steps
 
@@ -120,7 +75,7 @@ mise all tools are installed
 ✓ Setting up tools  0.9s
 ```
 
-Steps nest and print flat. `collapse=True` folds every `ctx.run` of the step into one spinner line with the last 8 output lines below it, and leaves only `✓ name  time` after a pass. A failure prints the `✗` line, one result line per finished command and the failing command's full output under a `│` gutter. Without an interactive terminal, and under `bake -n`, the step prints as without `collapse`. In GitHub Actions the outermost step becomes a folded `::group::`, with its result line after the group. A `bake` run inside a step, or started by `foreach`, prints as it would locally inside that group: no groups or annotations of its own, since GitHub cannot nest groups.
+Steps nest and print flat. `collapse=True` folds every `ctx.run` of the step into one spinner line with the last 8 output lines below it, and leaves only `✓ name  time` after a pass. A failure prints the `✗` line, one result line per finished command and the failing command's full output under a `│` gutter. The window pauses while an `interactive=True` command runs. Without an interactive terminal, and under `bake -n`, the step prints as without `collapse`. In GitHub Actions the outermost step becomes a folded `::group::`, with its result line after the group. A `bake` run inside a step, or started by `foreach`, prints as it would locally inside that group: no groups or annotations of its own, since GitHub cannot nest groups.
 
 ## Run summary
 
@@ -173,7 +128,7 @@ Step 1
 Step 2
 ```
 
-It accepts most of the same options as `run` (everything except `shell`, `echo_cmd`, and `timeout`).
+It takes every option of [`run()`](/usage/run#options).
 
 ## Dry-run
 
@@ -210,7 +165,7 @@ def clean(self) -> None:
 @command()
 def install_graphviz(self) -> None:
     if self.ctx.platform == "linux":
-        self.ctx.run("sudo apt-get install -y graphviz")
+        self.ctx.run("sudo apt-get install -y graphviz", interactive=True)
 ```
 
 ## Invocation directory

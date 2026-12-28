@@ -99,10 +99,7 @@ def get_str_from_inline_env(inline_env: str) -> str:
     parsed = run(
         cmd,
         check=False,
-        shell=True,
         capture_output=True,
-        stream=False,
-        clean_capture_output=False,
     )
     value = parsed.stdout
     return value

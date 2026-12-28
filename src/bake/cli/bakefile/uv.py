@@ -5,6 +5,7 @@ import typer
 from bake.cli.common.context import Context
 from bake.manage.run_uv import run_uv_add, run_uv_lock, run_uv_pip, run_uv_sync
 from bake.ui import console
+from bake.ui.run.result import exit_code
 from bake.utils.exceptions import BakebookError, PythonNotFoundError
 
 PipCommand = Literal[
@@ -36,7 +37,7 @@ def pip(
     try:
         cmd = [command, *ctx.args]
         result = run_uv_pip(bakefile_path=bakefile_path, cmd=cmd, dry_run=ctx.obj.dry_run)
-        raise typer.Exit(result.returncode)
+        raise typer.Exit(exit_code(result.returncode))
     except (PythonNotFoundError, BakebookError) as e:
         console.error(str(e))
         raise typer.Exit(code=1) from None
@@ -61,7 +62,7 @@ def add(ctx: Context) -> None:
 
     try:
         result = run_uv_add(bakefile_path=bakefile_path, cmd=args, dry_run=ctx.obj.dry_run)
-        raise typer.Exit(result.returncode)
+        raise typer.Exit(exit_code(result.returncode))
     except (PythonNotFoundError, BakebookError) as e:
         console.error(str(e))
         raise typer.Exit(code=1) from None
@@ -96,7 +97,7 @@ def lock(
 
     try:
         result = run_uv_lock(bakefile_path=bakefile_path, cmd=args, dry_run=ctx.obj.dry_run)
-        raise typer.Exit(result.returncode)
+        raise typer.Exit(exit_code(result.returncode))
     except (PythonNotFoundError, BakebookError) as e:
         console.error(str(e))
         raise typer.Exit(code=1) from None
@@ -140,7 +141,7 @@ def sync(
 
     try:
         result = run_uv_sync(bakefile_path=bakefile_path, cmd=args, dry_run=ctx.obj.dry_run)
-        raise typer.Exit(result.returncode)
+        raise typer.Exit(exit_code(result.returncode))
     except (PythonNotFoundError, BakebookError) as e:
         console.error(str(e))
         raise typer.Exit(code=1) from None

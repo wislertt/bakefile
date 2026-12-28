@@ -1,3 +1,4 @@
+from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
 from types import ModuleType
 from unittest.mock import patch
@@ -11,6 +12,9 @@ from bake.bakebook.stepped import SteppedOptions, stepped_command, stepped_optio
 from bake.steps.init import InitStep
 from bake.steps.steps import Skip, Step, StepOutcome, Steps, StepsError, Warn
 from tests.utils.lazy_exports import real_import, type_checking_names
+
+# the attribute `bake.ui.run` is the function
+RUN = import_module("bake.ui.run")
 
 STEPPED_EXPORTS = {
     "InitStep": InitStep,
@@ -76,6 +80,7 @@ def test_exports_the_stepped_engine_like_command(name: str) -> None:
 def test_type_checkers_see_every_public_name() -> None:
     assert type_checking_names(bake) == set(bake.__all__)
     assert type_checking_names(bake.ui) == set(bake.ui.__all__)
+    assert type_checking_names(RUN) == set(RUN.__all__)
 
 
 @pytest.mark.parametrize("name", sorted({*bake.__all__} - {"__version__"}))
@@ -87,12 +92,12 @@ def test_lazy_name_is_the_object_its_module_defines(
     assert getattr(bake, name) is real_import(bake, name)
 
 
-@pytest.mark.parametrize("package", [bake, bake.ui, bake.utils])
+@pytest.mark.parametrize("package", [bake, bake.ui, RUN, bake.utils])
 def test_unknown_name_raises_attribute_error(package: ModuleType) -> None:
     with pytest.raises(AttributeError, match="no_such_name"):
         package.no_such_name  # noqa: B018
 
 
-@pytest.mark.parametrize("package", [bake, bake.ui, bake.utils])
+@pytest.mark.parametrize("package", [bake, bake.ui, RUN, bake.utils])
 def test_dir_lists_every_public_name(package: ModuleType) -> None:
     assert set(dir(package)) >= set(package.__all__)

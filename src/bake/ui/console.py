@@ -3,12 +3,12 @@ import os
 import sys
 import textwrap
 from collections.abc import Generator, Iterable, Iterator
-from contextlib import AbstractContextManager, contextmanager, redirect_stderr
-from typing import TYPE_CHECKING, Any, Literal, NotRequired, TextIO
+from contextlib import AbstractContextManager, contextmanager, nullcontext, redirect_stderr
+from typing import IO, TYPE_CHECKING, Any, Literal, NotRequired, TextIO, cast
 
 import rich
 import rich.style
-import typer
+from rich._null_file import NULL_FILE
 from rich.console import Console as RichConsole
 from rich.console import JustifyMethod, OverflowMethod, RenderableType
 from rich.emoji import Emoji
@@ -23,6 +23,7 @@ from bake.ui.look import (
     RowStatus,
     defuse_commands,
     escape_command_data,
+    is_workflow_command,
     result_line,
     start_line,
     supports_unicode,
@@ -31,11 +32,17 @@ from bake.ui.look import (
     total_line,
     unstyled,
 )
+from bake.ui.open_lines import open_lines
+from bake.ui.plain_lines import isatty
+from bake.ui.run.open_step import current_step
+from bake.ui.run.output import unlocked
 from bake.ui.style import BLUE, BOLD_BLUE, BOLD_GREEN
-from bake.utils.settings import bake_settings
+from bake.utils.environment import environment
 
 if TYPE_CHECKING:
     from bake.ui.run.step import Window
+
+environment.read_dotenv()
 
 OVERFLOW_DEFAULT = "ignore"
 CROP_DEFAULT = False
@@ -44,16 +51,16 @@ _FORCE_TERMINAL_DEFAULT = (
     # Force terminal mode in GitHub Actions to enable ANSI color output.
     # Without this, rich auto-detects no TTY and disables colors.
     # By default, use None for auto-detection (preserves normal behavior).
-    True if bake_settings.github_actions else None
+    True if environment.github_actions else None
 )
 
 
-def _force_interactive(stream: TextIO) -> bool | None:
+def _force_interactive(stream: TextIO | None) -> bool | None:
     # A forced terminal in GitHub Actions is still a log: never redraw lines in place.
-    if bake_settings.github_actions:
+    if environment.github_actions:
         return False
     # bake's FORCE_COLOR makes rich read a pipe as a terminal: right for colour, not redrawing
-    if "TTY_INTERACTIVE" not in os.environ and not stream.isatty():
+    if "TTY_INTERACTIVE" not in os.environ and not isatty(stream):
         return False
     return None
 
@@ -61,7 +68,7 @@ def _force_interactive(stream: TextIO) -> bool | None:
 _LEGACY_WINDOWS_DEFAULT = (
     # Force disable legacy Windows mode in GitHub Actions to use ANSI codes.
     # GitHub Actions Windows runners support ANSI, but rich may auto-detect legacy mode.
-    False if bake_settings.github_actions else None
+    False if environment.github_actions else None
 )
 
 ARROW = MARKS.cmd
@@ -130,6 +137,14 @@ VERBATIM: _VerbatimKwargs = {"markup": False, "highlight": False, "emoji": False
 
 
 class Console(RichConsole):
+    @RichConsole.file.getter
+    def file(self) -> IO[str]:
+        file = super().file
+        if getattr(file, "closed", False):
+            # bake's own lines are dropped where the program closed its stderr
+            return NULL_FILE if self.stderr else file
+        return unlocked(cast("TextIO", file))
+
     def print(
         self,
         *objects: Any,
@@ -148,38 +163,56 @@ class Console(RichConsole):
         soft_wrap: bool | None = None,
         new_line_start: bool = False,
     ) -> None:
-        return super().print(
-            *objects,
-            sep=sep,
-            end=end,
-            style=style,
-            justify=justify,
-            overflow=overflow,
-            no_wrap=no_wrap,
-            emoji=emoji,
-            markup=markup,
-            highlight=highlight,
-            width=width,
-            height=height,
-            crop=crop,
-            soft_wrap=soft_wrap,
-            new_line_start=new_line_start,
-        )
+        breaks_line = self._breaks_open_line(objects)
+        if end.endswith("\n"):
+            # before the print: a command that ends meanwhile may leave a new one
+            open_lines.close(self._fd)
+        # one write for both, so no command gets in between
+        with self if breaks_line else nullcontext():
+            if breaks_line:
+                super().print()
+            super().print(
+                *objects,
+                sep=sep,
+                end=end,
+                style=style,
+                justify=justify,
+                overflow=overflow,
+                no_wrap=no_wrap,
+                emoji=emoji,
+                markup=markup,
+                highlight=highlight,
+                width=width,
+                height=height,
+                crop=crop,
+                soft_wrap=soft_wrap,
+                new_line_start=new_line_start,
+            )
+
+    @property
+    def _fd(self) -> int:
+        return 2 if self.stderr else 1
+
+    # GitHub runs a workflow command only at the start of a line
+    def _breaks_open_line(self, objects: tuple[Any, ...]) -> bool:
+        if not (environment.github_actions and objects and open_lines.may_be_open(self._fd)):
+            return False
+        return is_workflow_command(str(objects[0]))
 
 
 out = Console(
     stderr=False,
-    no_color=not bake_settings.colors_enabled(),
+    no_color=not environment.allows_colors,
     # no_color alone still renders bold and dim
-    color_system="auto" if bake_settings.colors_enabled() else None,
+    color_system="auto" if environment.allows_colors else None,
     force_terminal=_FORCE_TERMINAL_DEFAULT,
     force_interactive=_force_interactive(sys.stdout),
     legacy_windows=_LEGACY_WINDOWS_DEFAULT,
 )
 err = Console(
     stderr=True,
-    no_color=not bake_settings.colors_enabled(),
-    color_system="auto" if bake_settings.colors_enabled() else None,
+    no_color=not environment.allows_colors,
+    color_system="auto" if environment.allows_colors else None,
     force_terminal=_FORCE_TERMINAL_DEFAULT,
     force_interactive=_force_interactive(sys.stderr),
     legacy_windows=_LEGACY_WINDOWS_DEFAULT,
@@ -268,9 +301,6 @@ def _rendered(console: Console, message: str, kwargs: PrintKwargs) -> Text:
 
 
 def _step_window() -> "Window | None":
-    # lazy: bake.ui.run imports this module
-    from bake.ui.run.step import current_step
-
     step = current_step()
     return None if step is None else step.window
 
@@ -396,9 +426,6 @@ def skip(
 
 
 def _in_step() -> bool:
-    # lazy: bake.ui.run imports this module
-    from bake.ui.run.step import current_step
-
     return current_step() is not None
 
 
@@ -406,6 +433,9 @@ def step(
     name: str, *, collapse: bool = False, dry_run: bool = False, name_width: int = 0
 ) -> AbstractContextManager[None]:
     # lazy: bake.ui.run imports this module
+    from bake.ui.run.apart import STEP, load
+
+    load(*STEP)
     from bake.ui.run.step import step as _step
 
     return _step(name, collapse=collapse, dry_run=dry_run, name_width=name_width)
@@ -502,7 +532,7 @@ def echo_rendered(renderable: RenderableType) -> None:
 
 @contextmanager
 def guarded_stderr() -> Generator[None]:
-    if not bake_settings.github_actions:
+    if not environment.github_actions:
         yield
         return
     held = io.StringIO()
@@ -626,10 +656,10 @@ def script_block(
     print_kwargs.update(kwargs)
     console = _get_console(stderr, no_color=no_color)
     script_text = _rendered(console, formatted.strip("\n"), print_kwargs)
-    # not github_actions_workflow_commands(): a nested bake's output can reach the log too
-    if bake_settings.github_actions:
+    # not takes_workflow_commands: a nested bake's output can reach the log too
+    if environment.github_actions:
         script_text = defuse_commands(script_text)
-    if bake_settings.github_actions_workflow_commands() and not _in_step():
+    if environment.takes_workflow_commands and not _in_step():
         # GitHub folds the group into one row; groups cannot nest, so block() keeps its rules.
         console.print(f"::group::{escape_command_data(title)}", **print_kwargs)
         console.print(script_text, **print_kwargs)
@@ -656,7 +686,7 @@ def warning(
     no_color: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
-    if bake_settings.github_actions_workflow_commands():
+    if environment.takes_workflow_commands:
         _annotation("warning", message, stderr=stderr, no_color=no_color, **kwargs)
         return
     _marked(
@@ -688,7 +718,7 @@ def error(
         first, *rest = reason.strip().splitlines() or [""]
         message = f"{message}: {first}" if first else message
         kwargs = {**kwargs, **VERBATIM}
-    if bake_settings.github_actions_workflow_commands():
+    if environment.takes_workflow_commands:
         fold = False
         _annotation("error", message, stderr=stderr, no_color=no_color, **kwargs)
     else:
@@ -713,13 +743,29 @@ def flush() -> None:
 
 
 def github_action_add_mask(value: str) -> None:
-    # not github_actions_workflow_commands(): a nested bake masks too, or its secret reaches the log
-    if not bake_settings.github_actions:
+    # not takes_workflow_commands: a nested bake masks too, or its secret reaches the log
+    if not environment.github_actions:
         return
     lines = value.replace("\r\n", "\n").split("\n")
     # a log may show a bare \r as a line break, so its parts are masked too
     parts = dict.fromkeys(part for line in lines for part in (line, *line.split("\r")))
     escaped = [escape_command_data(part) for part in parts if part.strip()]
-    masks = "".join(f"::add-mask::{part}\n" for part in escaped)
+    if not escaped:
+        return
+    # always a line break first: any program may have left a line open, and a mask in it is missed
+    masks = "\n" + "".join(f"::add-mask::{part}\n" for part in escaped)
+    open_lines.close(2)
     # past Rich and as bytes: any change to the value (markup, tab, encoding) masks another string
-    typer.echo(masks.encode(), nl=False, err=True)
+    _write_stderr(masks)
+
+
+def _write_stderr(text: str) -> None:
+    if sys.stderr is None:
+        return
+    raw = getattr(sys.stderr, "buffer", None)
+    sys.stderr.flush()
+    if raw is None:
+        sys.stderr.write(text)
+    else:
+        raw.write(text.encode())
+    sys.stderr.flush()

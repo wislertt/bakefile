@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.constants import CMD_BAKE
@@ -70,8 +69,7 @@ def test_a_traceback_holds_no_live_command_in_github_actions(
     args: list[str],
     github_actions: bool,
 ) -> None:
-    settings = bake_settings.model_copy(update={"github_actions": github_actions})
-    monkeypatch.setattr(console, "bake_settings", settings)
+    monkeypatch.setattr(bake_settings, "github_actions", github_actions)
     (tmp_path / "bakefile.py").write_text(bakefile)
 
     captured = run_cli(command=CMD_BAKE, dir_path=tmp_path, args=args)

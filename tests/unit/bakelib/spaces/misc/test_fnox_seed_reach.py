@@ -124,7 +124,7 @@ def test_github_actions_masks_a_seed_and_a_resolved_value(
     MemoryCache._storage.clear()
     monkeypatch.setitem(os.environ, SEED, "fake-seed")
     assert Book().resolve_secret("API_KEY") == "fake-api"
-    assert capsys.readouterr().err == "::add-mask::fake-seed\n::add-mask::fake-api\n"
+    assert capsys.readouterr().err == "\n::add-mask::fake-seed\n\n::add-mask::fake-api\n"
 
 
 @pytest.mark.usefixtures("no_prompt")

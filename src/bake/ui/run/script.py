@@ -1,16 +1,46 @@
-import logging
+import contextlib
+import os
+import subprocess
+import sys
+from collections.abc import Generator
+from functools import partial
+from typing import Literal, Unpack, overload
 
-from typing_extensions import Unpack
-
-from bake.ui import console
-from bake.ui.run import StrOrNoneCompletedProcess, run
-from bake.ui.run.main import RunScriptKwargs, empty_result
-
-logger = logging.getLogger(__name__)
+from bake.ui.run.apart import apart, load
+from bake.ui.run.main import (
+    StrOrNoneCompletedProcess,
+    dry_run_result,
+    encoded,
+    find_sh,
+    run_argv,
+)
+from bake.ui.run.options import REDACTED, Options, RunKwargs, refuse_unknown
+from bake.ui.run.result import CapturedProcess
+from bake.ui.run.stopping import temp_files
 
 
 def argv_to_multiline_cmd(args: list[str]) -> str:
     return " \\\n  ".join(args)
+
+
+@overload
+def run_script(
+    title: str,
+    script: str,
+    *,
+    capture_output: Literal[True],
+    **kwargs: Unpack[RunKwargs],
+) -> CapturedProcess: ...
+
+
+@overload
+def run_script(
+    title: str,
+    script: str,
+    *,
+    capture_output: Literal[False] = False,
+    **kwargs: Unpack[RunKwargs],
+) -> subprocess.CompletedProcess[None]: ...
 
 
 def run_script(
@@ -18,48 +48,75 @@ def run_script(
     script: str,
     *,
     capture_output: bool = False,
-    **kwargs: Unpack[RunScriptKwargs],
+    **kwargs: Unpack[RunKwargs],
 ) -> StrOrNoneCompletedProcess:
-    """Run a multi-line script with shebang support.
+    """Run the text of a script from a temporary file, which is deleted afterwards.
 
-    Creates a temporary file with the script content and executes it. On Unix,
-    the file is made executable and run directly (kernel handles shebang). On
-    Windows, the shebang is parsed and the interpreter is invoked explicitly.
+    Its ``#!`` line decides what runs it; without one, ``/bin/sh`` does. It
+    prints the script under its title, then takes every option of :func:`run`,
+    with the same defaults. Lines, logs and errors name the script by its
+    title, or by ``echo_cmd``.
 
-    For cross-platform UTF-8 support in scripts with non-ASCII characters, pass
-    appropriate environment variables. Example for Python scripts:
-        run_script("My Script", script, env={"PYTHONIOENCODING": "utf-8"})
-
-    Parameters
-    ----------
-    title : str
-        Display title for the script (shown in console output).
-    script : str
-        Multi-line script content to execute.
-    env : dict[str, str] | None, optional
-        Environment variables for the subprocess. Merged with system environment
-        to preserve critical variables like SYSTEMROOT on Windows. User-provided
-        variables override defaults.
-    **kwargs
-        Additional arguments passed to :func:`run`. Common options include:
-        - keep_temp_file: bool to skip temp file cleanup (for debugging)
+    On Windows, Python writes text in the console's encoding: pass
+    ``env={"PYTHONIOENCODING": "utf-8"}`` for a script that prints UTF-8.
     """
+    load("tempfile")
+    refuse_unknown("run_script", kwargs, RunKwargs.__optional_keys__)
+    options = Options(capture_output=capture_output, **kwargs)
     script = script.strip()
+    shown = title if options.echo_cmd is None else options.echo_cmd
+    if options.echo:
+        load("bake.ui.console", "beautysh")
+        apart(partial(_print_script, title, _shown_text(script, options)))
+    if options.dry_run:
+        return dry_run_result(script, shown, options)
+    with _temp_script(script, options) as argv:
+        return run_argv(argv, script, shown, options, is_announced=True)
 
-    if kwargs.get("echo", True):
-        console.script_block(title, script)
 
-    if kwargs.pop("dry_run", False):
-        logger.debug(f"[dry-run] {title}", extra={"cwd": kwargs.get("cwd")})
-        return empty_result(script, capture_output=capture_output)
+def _print_script(title: str, text: str) -> None:
+    from bake.ui import console  # pre-3.15-lazy
 
-    # run() must not re-echo: the script block above is the display
-    kwargs["echo"] = False
-    return run(
-        script,
-        capture_output=capture_output,
-        shell=True,
-        # the window and a failure's result line name the script by its title, not its first line
-        echo_cmd=title if kwargs.get("collapse") else None,
-        **kwargs,
-    )
+    console.script_block(title, text)
+
+
+def _shown_text(script: str, options: Options) -> str:
+    if options.echo_cmd is not None:
+        return options.echo_cmd
+    return REDACTED if options.redact else script
+
+
+@contextlib.contextmanager
+def _temp_script(script: str, options: Options) -> Generator[list[str]]:
+    content = encoded(script, "script", options)
+    fd, path = temp_files.create(".sh")
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(content)
+        yield _script_argv(script, path)
+    finally:
+        temp_files.delete(path)
+
+
+def _script_argv(script: str, path: str) -> list[str]:
+    has_shebang = script.startswith("#!")
+    if sys.platform == "win32":
+        interpreter = _interpreter(script) if has_shebang else None
+        return [interpreter or find_sh(), path]
+    if not has_shebang:
+        return ["/bin/sh", path]
+    os.chmod(path, 0o700)
+    return [path]
+
+
+# Windows reads no #! line
+def _interpreter(script: str) -> str | None:
+    import shutil  # pre-3.15-lazy
+
+    shebang = script.splitlines()[0][2:].strip()
+    if shebang.startswith("/usr/bin/env "):
+        shebang = shebang.split()[1]
+        if not os.path.isabs(shebang):
+            return shutil.which(shebang)
+        return shebang if os.path.exists(shebang) else None
+    return shebang

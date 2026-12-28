@@ -4,6 +4,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,7 +36,6 @@ from tests.unit.bakelib.bakebooks.secret.test_secret_refresh import (
 )
 from tests.utils.cli import read_terminal
 from tests.utils.fake_fnox import FakeFnox
-from tests.utils.interrupt import interrupt_once_waiting
 
 KEYS = tuple(f"KEY_{number}" for number in range(8))
 BAD_KEYS = ("BAD_0", "BAD_1")
@@ -210,7 +210,6 @@ def test_ctrl_c_while_fetching_saves_nothing_and_marks_every_key(
     monkeypatch: pytest.MonkeyPatch, events: _Events
 ) -> None:
     shown = _live_terminal(monkeypatch)
-    interrupt = interrupt_once_waiting(monkeypatch)
 
     def check(key: str) -> Callable[[], None]:
         def refuse_bad() -> None:
@@ -224,7 +223,7 @@ def test_ctrl_c_while_fetching_saves_nothing_and_marks_every_key(
             return subprocess.CompletedProcess(argv, 0, "", "")
         if argv[-1] == "KEY_0":
             return subprocess.CompletedProcess(argv, 0, VALUE, "")
-        interrupt()
+        signal.raise_signal(signal.SIGINT)
         # only the kill on Ctrl-C ends this child in time
         sleep = [sys.executable, "-c", "import time; time.sleep(20)"]
         return run(sleep, stream=False, capture_output=True, check=False, echo=False)
@@ -292,7 +291,7 @@ def test_ctrl_c_in_a_later_fetch_tells_only_what_was_saved() -> None:
     assert _lines(result.stderr)[-1] == (f"{MARKS.fail} refresh  1 refreshed, 1 interrupted  TIME")
 
 
-@pytest.mark.usefixtures("events")
+@pytest.mark.usefixtures("events", "default_sigint")
 @pytest.mark.parametrize("stop_at", ["save", "fetch"])
 def test_ctrl_c_on_a_parallel_step_ends_the_running_save_and_starts_no_other(
     monkeypatch: pytest.MonkeyPatch, stop_at: str
@@ -323,7 +322,7 @@ def test_ctrl_c_on_a_parallel_step_ends_the_running_save_and_starts_no_other(
     rows: list[str] = []
     ended_with: list[BaseException] = []
 
-    def refresh(batch: StepBatch) -> None:
+    def refresh() -> None:
         try:
             with batch.step("secrets"):
                 step = current_step()
@@ -336,19 +335,18 @@ def test_ctrl_c_on_a_parallel_step_ends_the_running_save_and_starts_no_other(
                     rows.extend(_lines("\n".join(rows_of_step)))
         except BaseException as e:
             ended_with.append(e)
+            raise
 
     def interrupt_the_batch() -> None:
-        with StepBatch(["secrets"]) as batch:
-            worker.append(threading.Thread(target=refresh, args=(batch,), daemon=True))
-            worker[0].start()
-            assert reached.wait(timeout=20)
-            raise KeyboardInterrupt
+        assert reached.wait(timeout=20)
+        signal.raise_signal(signal.SIGINT)
+        time.sleep(0.2)
+        interrupted.set()
 
-    worker: list[threading.Thread] = []
+    batch = StepBatch(["secrets"])
+    threading.Thread(target=interrupt_the_batch, daemon=True).start()
     with pytest.raises(KeyboardInterrupt):
-        interrupt_the_batch()
-    interrupted.set()
-    worker[0].join(timeout=20)
+        batch.run([refresh], 1)
 
     assert [type(e) for e in ended_with] == [KeyboardInterrupt]
     assert saved == ["KEY_0"]

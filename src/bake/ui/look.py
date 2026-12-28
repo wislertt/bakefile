@@ -1,17 +1,28 @@
 import re
-import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Literal, Self
 
 from rich.color import ColorSystem
 from rich.console import Console, ConsoleOptions
 from rich.segment import Segment
 from rich.text import Text
 
-from bake.utils.settings import bake_settings
-
-UNICODE_ENCODINGS = {"utf-8", "utf-16", "utf-32", "utf-16-le", "utf-16-be"}
+from bake.ui.line_parts import (
+    ASCII_MARKS,
+    MARKS,
+    UNICODE_MARKS,
+    Marks,
+    RowName,
+    RowStatus,
+    command_parts,
+    format_duration,
+    mark_part,
+    name_parts,
+    padding,
+    result_parts,
+    supports_unicode,
+)
+from bake.utils.environment import environment
 
 __all__ = [
     "ASCII_MARKS",
@@ -26,8 +37,9 @@ __all__ = [
     "defuse_commands",
     "escape_command_data",
     "format_duration",
+    "group_block",
     "gutter_block",
-    "is_lifted_command",
+    "is_workflow_command",
     "print_lines",
     "result_line",
     "start_line",
@@ -36,102 +48,8 @@ __all__ = [
     "to_plain",
     "total_line",
     "unstyled",
-    "whole_lines",
+    "whole_line",
 ]
-
-
-@dataclass(frozen=True, slots=True)
-class Marks:
-    start: str
-    ok: str
-    fail: str
-    warn: str
-    skip: str
-    cmd: str
-    gutter: str
-    frame_top: str
-    frame_bottom: str
-    points_at: str
-    ellipsis: str
-    spinner: tuple[str, ...]
-
-
-UNICODE_MARKS = Marks(
-    start="●",
-    ok="✓",
-    fail="✗",
-    warn="!",
-    skip="-",
-    cmd="❯",  # noqa: RUF001
-    gutter="│",
-    frame_top="┌",
-    frame_bottom="└",
-    points_at="←",
-    ellipsis="…",
-    spinner=tuple("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"),
-)
-ASCII_MARKS = Marks(
-    start="*",
-    ok="+",
-    fail="x",
-    warn="!",
-    skip="-",
-    cmd=">",
-    gutter="|",
-    frame_top="/",
-    frame_bottom="\\",
-    points_at="<-",
-    ellipsis="...",
-    spinner=("|", "/", "-", "\\"),
-)
-
-
-def supports_unicode() -> bool:
-    return (sys.stdout.encoding or "").lower() in UNICODE_ENCODINGS
-
-
-MARKS = UNICODE_MARKS if supports_unicode() else ASCII_MARKS
-
-# how a row that exited 0 ended: a non-zero exit is always a failure
-RowStatus = Literal["passed", "warned", "skipped"]
-
-
-def format_duration(seconds: float) -> str:
-    if seconds < 60:
-        return f"{seconds:.1f}s"
-    minutes, secs = divmod(int(seconds), 60)
-    return f"{minutes}m{secs:02d}s"
-
-
-class RowName(str):
-    __slots__ = ("verb",)
-    verb: str
-
-    def __new__(cls, verb: str, name: str) -> Self:
-        row = super().__new__(cls, f"{verb} {name}")
-        row.verb = verb
-        return row
-
-
-def _append_name(line: Text, name: str, style: str) -> None:
-    if isinstance(name, RowName):
-        line.append(name.verb, style="blue")
-        name = name[len(name.verb) :]
-    line.append(name, style=style)
-
-
-def _pad(name: str, name_width: int) -> str:
-    return " " * max(0, name_width - len(name))
-
-
-def _mark(exit_code: int, status: RowStatus, marks: Marks) -> tuple[str, str]:
-    if exit_code:
-        return marks.fail, "red"
-    if status == "warned":
-        return marks.warn, "yellow"
-    if status == "skipped":
-        return marks.skip, "dim"
-    return marks.ok, "green"
 
 
 def result_line(
@@ -148,26 +66,20 @@ def result_line(
     indent: int = 0,
     marks: Marks = MARKS,
 ) -> Text:
-    mark, colour = _mark(exit_code, status, marks)
-    if exit_code and not state:
-        state, note = f"exit {exit_code}", ""
-    if note_style is None:
-        note_style = "yellow" if status == "warned" else "dim"
-    line = Text(" " * indent)
-    line.append(mark, style=colour)
-    line.append(" ")
-    _append_name(line, name, name_style)
-    gap = _pad(name, name_width) + "  "
-    for text, style in (
-        (state, colour),
-        (note, note_style),
-        ("" if seconds is None else format_duration(seconds), "dim"),
-    ):
-        if text:
-            line.append(gap)
-            line.append(text, style=style)
-            gap = "  "
-    return line
+    parts = result_parts(
+        name,
+        exit_code,
+        seconds,
+        name_width=name_width,
+        name_style=name_style,
+        status=status,
+        state=state,
+        note=note,
+        note_style=note_style,
+        indent=indent,
+        marks=marks,
+    )
+    return Text.assemble(*parts)
 
 
 def counts_text(
@@ -186,7 +98,7 @@ def total_line(
     status: RowStatus = "passed",
     marks: Marks = MARKS,
 ) -> Text:
-    line = Text.assemble(_mark(exit_code, status, marks), " ")
+    line = Text.assemble(mark_part(exit_code, status, marks), " ")
     if name:
         line.append(name, style="bold")
         line.append("  ")
@@ -208,20 +120,13 @@ def start_line(
     line = Text(" " * indent)
     line.append(marks.start, style="blue")
     line.append(" ")
-    _append_name(line, name, "bold")
+    for part in name_parts(name, "bold"):
+        line.append(*part)
     detail = note if command is None else f"$ {command}"
     if detail:
-        line.append(_pad(name, name_width))
+        line.append(padding(name, name_width))
         line.append(f"  {detail}", style="dim")
     return line
-
-
-# a group stays out: GitHub cannot nest one inside the group the outer bake opened
-_LIFTED_COMMAND = re.compile(r"::(?!(?:end)?group::)[a-z][a-z-]*(?: .*?)?::")
-
-
-def is_lifted_command(line: str) -> bool:
-    return _LIFTED_COMMAND.match(line) is not None
 
 
 def escape_command_data(text: str) -> str:
@@ -233,13 +138,17 @@ def escape_command_data(text: str) -> str:
 _LIVE_COMMAND = re.compile(r"\s*::.*?::")
 
 
+def is_workflow_command(line: str) -> bool:
+    return _LIVE_COMMAND.match(line) is not None
+
+
 # GitHub runs an old-style command (`##[error]x`) anywhere in a line, so a gutter does not stop one
 _OLD_COMMAND = re.compile(r"##(?=\[)")
 _MASK = re.compile(r"\s*::add-mask::", re.IGNORECASE)
 
 
 def _break_old_commands(text: Text, *, keep_first: bool) -> Text:
-    if not bake_settings.github_actions or "##[" not in text.plain:
+    if not environment.github_actions or "##[" not in text.plain:
         return text
     # a changed mask would hide another string
     start = text.plain.find("\n") if keep_first and _MASK.match(text.plain) else 0
@@ -271,13 +180,20 @@ def defuse_commands(text: Text, *, keep_first: bool = False) -> Text:
 class GutterLine(Text):
     # wraps only on an interactive terminal, so CI logs and files keep each line whole
     def __init__(
-        self, raw: str, *, marks: Marks = MARKS, styled: bool = True, gutter: bool | None = None
+        self,
+        raw: str,
+        *,
+        marks: Marks = MARKS,
+        styled: bool = True,
+        gutter: bool | None = None,
+        is_own_command: bool = False,
     ) -> None:
-        # a tool's own command is one line: a later line comes from text inside a name or message
-        body = defuse_commands(Text.from_ansi(raw.rsplit("\r", 1)[-1]), keep_first=True)
+        body = Text.from_ansi(raw.rsplit("\r", 1)[-1])
+        # the one command let through: without its mask, a secret stands in the log
+        is_mask = _MASK.match(body.plain) is not None
         if gutter is None:
-            # a workflow command works only at the start of a line, as an annotation or mask
-            gutter = not is_lifted_command(body.plain)
+            gutter = not is_mask
+        body = defuse_commands(body, keep_first=gutter or is_mask or is_own_command)
         super().__init__("  " if gutter else "")
         if gutter:
             self.append(marks.gutter, style="dim" if styled else "")
@@ -286,10 +202,17 @@ class GutterLine(Text):
         self._raw = raw
         self._marks = marks
         self._gutter = gutter
+        self._is_own_command = is_own_command
         self._prefix_len = 3 + len(marks.gutter) if gutter else 0
 
     def plain_copy(self) -> "GutterLine":
-        return GutterLine(self._raw, marks=self._marks, styled=False, gutter=self._gutter)
+        return GutterLine(
+            self._raw,
+            marks=self._marks,
+            styled=False,
+            gutter=self._gutter,
+            is_own_command=self._is_own_command,
+        )
 
     def body(self) -> Text:
         return self.divide([self._prefix_len])[1]
@@ -319,7 +242,7 @@ class _GutterRender:
 
 
 def cmd_line(command: str, *, marks: Marks = MARKS) -> Text:
-    return Text.assemble((marks.cmd, "bold green"), f" {command}")
+    return Text.assemble(*command_parts(command, marks=marks))
 
 
 _STYLES = Console()
@@ -337,9 +260,18 @@ def gutter_block(lines: list[str], *, marks: Marks = MARKS) -> list[Text]:
     return [GutterLine(line, marks=marks) for line in lines]
 
 
-def whole_lines(lines: list[str]) -> list[Text]:
-    # inside a GitHub group, which frames them, lines go out as written
-    return [GutterLine(line, gutter=False) for line in lines]
+# held output with no gutter: a group or an open block frames it
+def whole_line(line: str) -> Text:
+    return GutterLine(line, gutter=False)
+
+
+def group_block(name: str, lines: list[str]) -> list[Text]:
+    start = f"::group::{escape_command_data(name)}"
+    return [
+        GutterLine(start, gutter=False, is_own_command=True),
+        *map(whole_line, lines),
+        GutterLine("::endgroup::", gutter=False, is_own_command=True),
+    ]
 
 
 def unstyled(console: Console, style: str) -> str:

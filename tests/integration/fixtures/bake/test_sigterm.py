@@ -38,9 +38,17 @@ with sigterm_interrupts():
 """
 
 
-def test_sigterm_ends_a_forked_child_as_it_would_without_bake(tmp_path: Path) -> None:
+FORK_WHILE_RECORDING = FORK_IN_A_COMMAND.replace(
+    "bake.utils._sigterm import sigterm_interrupts", "bake.ui.run.stopping import Asks"
+).replace("with sigterm_interrupts():", "asks = Asks()\nasks.open()\nif True:")
+
+
+@pytest.mark.parametrize(
+    "source", [FORK_IN_A_COMMAND, FORK_WHILE_RECORDING], ids=["command", "recorder"]
+)
+def test_sigterm_ends_a_forked_child_as_it_would_without_bake(tmp_path: Path, source: str) -> None:
     script = tmp_path / "fork_in_a_command.py"
-    script.write_text(FORK_IN_A_COMMAND, encoding="utf-8")
+    script.write_text(source, encoding="utf-8")
 
     result = subprocess.run(
         [sys.executable, "-W", "ignore::DeprecationWarning", str(script)],

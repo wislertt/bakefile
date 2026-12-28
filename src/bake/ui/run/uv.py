@@ -1,10 +1,13 @@
+import shlex
 import subprocess
-from typing import Literal, overload
+from typing import Literal, Unpack, overload
 
-from typing_extensions import Unpack
 from uv import find_uv_bin
 
-from bake.ui.run.main import CapturedProcess, RunUvKwargs, StrOrNoneCompletedProcess, run
+from bake.ui.run.apart import load
+from bake.ui.run.main import StrOrNoneCompletedProcess, run
+from bake.ui.run.options import RunUvKwargs, refuse_unknown
+from bake.ui.run.result import CapturedProcess
 
 
 @overload
@@ -31,15 +34,8 @@ def run_uv(
     capture_output: bool = True,
     **kwargs: Unpack[RunUvKwargs],
 ) -> StrOrNoneCompletedProcess:
-    uv_bin = find_uv_bin()
-    echo = kwargs.get("echo", True)
-    if kwargs.get("collapse"):
-        kwargs.setdefault("stream", True)
-
-    return run(
-        [uv_bin, *cmd],
-        capture_output=capture_output,
-        shell=False,
-        echo_cmd="uv " + " ".join(cmd) if echo else None,
-        **kwargs,
-    )
+    load("uv")
+    refuse_unknown("run_uv", kwargs, RunUvKwargs.__optional_keys__)
+    # a redacted call names nothing of the command
+    echo_cmd = None if kwargs.get("redact") else shlex.join(["uv", *cmd])
+    return run([find_uv_bin(), *cmd], capture_output=capture_output, echo_cmd=echo_cmd, **kwargs)

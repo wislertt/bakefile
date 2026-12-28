@@ -197,7 +197,6 @@ class MyBakebook(
             dry_run=False,
             echo=False,
             capture_output=True,
-            clean_capture_output=False,
         )
         # git still lists a tracked file deleted from disk
         tracked = [path for path in listed.stdout.split("\0") if Path(path).is_file()]

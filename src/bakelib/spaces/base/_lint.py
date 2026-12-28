@@ -5,6 +5,7 @@ from typing import ClassVar, Unpack
 import typer
 
 from bake import CmdType, SteppedOptions, console, stepped_command
+from bake.ui.run.result import exit_code
 from bakelib.utils._release_age import ReleaseAgeFile
 from bakelib.utils.project_dir import in_project_dir, project_cwd
 
@@ -65,7 +66,7 @@ class _LintSpace(_MigrationsSpace):
         console.error(
             "If files changed, run `bake lint` again. Fix by hand what the tool could not fix."
         )
-        raise typer.Exit(fixed.returncode or 1)
+        raise typer.Exit(exit_code(fixed.returncode) or 1)
 
     def _lint_standalone_bakefile(self) -> None:
         self.ctx.run("bakefile lint")
