@@ -136,8 +136,9 @@ class InteractiveInStep:
     def started(self, pid: int) -> None:  # NOSONAR
         pass
 
+    # part of the display, but `wants_lines` is False
     def line(self, raw: bytes) -> None:  # NOSONAR
-        pass
+        pass  # pragma: no cover
 
     def ended(self, end: End) -> None:
         self._plain.ended(end)

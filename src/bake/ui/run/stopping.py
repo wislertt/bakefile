@@ -51,7 +51,7 @@ class RaisesSigterm:
     seen = False
 
     def __call__(self, signum: int, frame: FrameType | None) -> None:
-        raise NotImplementedError
+        raise NotImplementedError  # pragma: no cover
 
 
 class Flag:
@@ -370,7 +370,7 @@ def attend(
     try:
         return _insist(wait, None, LEVELS)
     # one more than the levels take: the thread stops the work without a waiter
-    except BaseException:
+    except BaseException:  # pragma: no cover
         asks.close()
         asks.add()
         raise

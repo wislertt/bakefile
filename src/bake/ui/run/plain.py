@@ -71,8 +71,9 @@ class Plain:
     def started(self, pid: int) -> None:  # NOSONAR
         pass
 
+    # part of the display, but `wants_lines` is False
     def line(self, raw: bytes) -> None:  # NOSONAR
-        pass
+        pass  # pragma: no cover
 
     def ended(self, end: End) -> None:
         if end.open_line and _breaks_open_line():

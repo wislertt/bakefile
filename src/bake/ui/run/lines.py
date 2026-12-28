@@ -34,8 +34,9 @@ class Lines:
     def ended(self, end: End) -> None:  # NOSONAR
         pass
 
+    # nothing calls it
     def close(self) -> None:  # NOSONAR
-        pass
+        pass  # pragma: no cover
 
 
 def execute_lines(command: Command, on_line: Callable[[str], None]) -> int:
