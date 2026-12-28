@@ -288,7 +288,14 @@ def _print_message(
         return
     text = message if isinstance(message, Text) else _rendered(target, message, kwargs)
     said = Text(kwargs.get("sep", " ")).join([*chrome, text])
-    target.print(defuse_commands(said), **kwargs)
+    target.print(defuse_commands(_coloured_or_plain(target, said)), **kwargs)
+
+
+def _coloured_or_plain(console: Console, said: Text) -> Text:
+    # rich drops its own styles there, not the codes inside a text; stdout is data, kept as given
+    if not console.stderr or console.color_system is not None or "\x1b" not in said.plain:
+        return said
+    return Text(strip_ansi(said.plain))
 
 
 def _rendered(console: Console, message: str, kwargs: PrintKwargs) -> Text:
@@ -457,7 +464,8 @@ def _print_guarded(message: Text, *, fold: bool, stderr: bool, no_color: bool) -
         return
     # a plain print can go out through err, which has colours
     shown = to_plain(said) if no_color else said
-    _loose_target(console).print(shown, soft_wrap=True, **VERBATIM)
+    target = _loose_target(console)
+    target.print(_coloured_or_plain(target, shown), soft_wrap=True, **VERBATIM)
 
 
 def text(message: str | Text, *, stderr: bool = True, no_color: bool = False) -> None:

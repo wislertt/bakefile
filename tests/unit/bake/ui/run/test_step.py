@@ -261,6 +261,19 @@ class TestStepCollapse:
             for window in windows:
                 stop(window)
 
+    def test_a_stop_caught_around_an_inner_step_keeps_the_cursor_hidden_until_the_outer_ends(
+        self, err: io.StringIO, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(console.err, "is_interactive", True)
+
+        with console.step("outer", collapse=True):
+            with pytest.raises(KeyboardInterrupt), console.step("inner", collapse=True):
+                raise KeyboardInterrupt
+            assert "\x1b[?25l" in err.getvalue()
+            assert "\x1b[?25h" not in err.getvalue()
+
+        assert err.getvalue().count("\x1b[?25h") == 1
+
     def test_dry_run_prints_a_plain_step(self, live: list[str], err: io.StringIO) -> None:
         with console.step("Build", collapse=True, dry_run=True):
             run("exit 2", dry_run=True)

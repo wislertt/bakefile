@@ -5,7 +5,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 from unittest import mock
 
 import pytest
@@ -861,6 +861,60 @@ def test_a_no_color_message_inside_a_step_is_recorded_plain(
     console.info("kept", label="note", no_color=True, style="bold")
 
     assert window.record == ["held back", "[note] kept"]
+
+
+@pytest.mark.usefixtures("local_run")
+@pytest.mark.parametrize("color_system", [None, "standard"])
+@pytest.mark.parametrize(
+    "say",
+    [
+        console.error,
+        lambda said: console.error("Failed", cause=said),
+        console.warning,
+        console.success,
+        console.info,
+        console.skip,
+        lambda said: console.prefix(said, label="DEPLOY"),
+        console.text,
+        lambda said: console.row("name", said),
+        console.details,
+        lambda said: console.total("name", said),
+    ],
+    ids=[
+        "error",
+        "cause",
+        "warning",
+        "success",
+        "info",
+        "skip",
+        "prefix",
+        "text",
+        "row",
+        "details",
+        "total",
+    ],
+)
+def test_the_colour_codes_in_a_message_reach_stderr_only_with_colour(
+    monkeypatch: pytest.MonkeyPatch,
+    say: Callable[[str], None],
+    color_system: Literal["standard"] | None,
+) -> None:
+    buf = io.StringIO()
+    shown = console.Console(
+        file=buf,
+        stderr=True,
+        force_terminal=color_system is not None,
+        color_system=color_system,
+        no_color=False,
+        legacy_windows=False,
+    )
+    monkeypatch.setattr(console, "err", shown)
+
+    say("a \x1b[31mred\x1b[0m word")
+
+    assert "a red word" in strip_ansi(buf.getvalue())
+    assert ("\x1b[31mred\x1b[0m" in buf.getvalue()) == (color_system is not None)
+    assert ("\x1b" in buf.getvalue()) == (color_system is not None)
 
 
 def _err(capsys: Capture) -> str:

@@ -490,6 +490,6 @@ def step(
             yield
     except KeyboardInterrupt:
         # it may have cut short the start or the end of the window, which hides the cursor
-        if collapse and console.err.is_interactive:
+        if collapse and folded is None and console.err.is_interactive:
             print_end(lambda: console.err.control(Control.show_cursor(True)))
         raise
