@@ -64,7 +64,7 @@ class _Crew:
         try:
             with self._area:
                 self._run_jobs()
-        except BaseException as error:
+        except BaseException as error:  # NOSONAR
             self._asks.blame(error)
         self.done.set()
 
@@ -76,7 +76,7 @@ class _Crew:
                 thread = threading.Thread(target=self._work, name="bake-work", daemon=True)
                 thread.start()
                 threads.append(thread)
-        except BaseException as error:
+        except BaseException as error:  # NOSONAR
             self._asks.blame(error)
         for thread in threads:
             thread.join()
@@ -90,7 +90,7 @@ class _Crew:
                 return
             try:
                 self._context.copy().run(job)
-            except BaseException as error:
+            except BaseException as error:  # NOSONAR
                 self._errors[index] = error
                 if isinstance(error, KeyboardInterrupt):
                     self._asks.blame(error)

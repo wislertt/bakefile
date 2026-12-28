@@ -99,7 +99,7 @@ class TempFiles:
         self._paths.discard(path)
 
     def delete_all(self) -> None:
-        for path in list(self._paths):
+        for path in list(self._paths):  # NOSONAR
             with suppress(OSError):
                 self.delete(path)
 
@@ -160,7 +160,7 @@ class _Recorder:
         return bool(self._users)
 
     def _put_back(self) -> None:
-        for number, old in list(self._before.items()):
+        for number, old in list(self._before.items()):  # NOSONAR
             if signal.getsignal(number) == self._note:
                 signal.signal(number, old)
             del self._before[number]
@@ -385,7 +385,7 @@ def _insist(wait: Wait, caught: BaseException | None, levels: int) -> BaseExcept
         try:
             return _insist(wait, caught, levels - 1) if levels else wait(caught)
         # nothing but a store: a call here would let the next exception out
-        except BaseException as error:
+        except BaseException as error:  # NOSONAR
             caught = error
 
 
@@ -418,7 +418,7 @@ class _Starter:
         self._native_id = threading.get_native_id()
         try:
             self._thread.start()
-        except BaseException as error:
+        except BaseException as error:  # NOSONAR
             self._asks.blame(error)
         finally:
             self._has_ended.set()

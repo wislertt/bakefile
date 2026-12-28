@@ -68,10 +68,10 @@ class Plain:
         if self._echo and not self._is_announced:
             plain_lines.print_parts(command_parts(self._text))
 
-    def started(self, pid: int) -> None:
+    def started(self, pid: int) -> None:  # NOSONAR
         pass
 
-    def line(self, raw: bytes) -> None:
+    def line(self, raw: bytes) -> None:  # NOSONAR
         pass
 
     def ended(self, end: End) -> None:
@@ -96,7 +96,7 @@ class Plain:
 class Unsaid:
     def __init__(self, name: str, options: Options, end: End) -> None:
         self._name = name
-        self._on_failure = OnFailure.of(replace(options, check=True))
+        self._on_failure = OnFailure.of(replace(options, check=True))  # NOSONAR
         is_needed = self._on_failure.shows_tail
         self._end = replace(
             end,

@@ -137,7 +137,7 @@ class _Life:
         try:
             if self._asks.error() is None:
                 is_stopped = not self._watch(self._start())
-        except BaseException as error:
+        except BaseException as error:  # NOSONAR
             self._failure = error
         if self._group is not None and is_stopped:
             stop(self._group, self._asks)
@@ -276,7 +276,7 @@ class _Life:
         if self._display_error is None:
             try:
                 getattr(self._display, name)(*args)
-            except BaseException as error:
+            except BaseException as error:  # NOSONAR
                 self._display_error = error
 
     # the rest is called by the caller's thread

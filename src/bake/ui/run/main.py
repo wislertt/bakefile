@@ -218,10 +218,10 @@ def _command(
 ) -> Command:
     show = options.shows_output and not display.wants_lines
     forces_color = options.shows_output and not options.capture_output and _keeps_color(sys.stdout)
-    stdin, input = options.stdin, options.input
+    stdin, given = options.stdin, options.input
     if stdin == subprocess.PIPE:
         # nobody writes to it: the command reads an empty input
-        stdin, input = None, b""
+        stdin, given = None, b""
     return Command(
         argv,
         shown,
@@ -230,7 +230,7 @@ def _command(
             options.env, held=options.capture_output or not show, forces_color=forces_color
         ),
         stdin=stdin,
-        input=_input_bytes(input, options),
+        input=_input_bytes(given, options),
         timeout=options.timeout,
         show=show,
         keep=_kept(options),

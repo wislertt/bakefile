@@ -121,7 +121,7 @@ class Reader(threading.Thread):
                 self._last_data_at = time.monotonic()
                 self._take(data)
                 self._taken_until, self._read_since = self._read_since, time.monotonic()
-        except BaseException as error:
+        except BaseException as error:  # NOSONAR
             self.error = error
         finally:
             with self._lock:

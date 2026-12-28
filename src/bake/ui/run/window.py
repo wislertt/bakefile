@@ -41,7 +41,7 @@ class Folded:
         self._live = _make_live(LiveFrame(self._display, self._lock, self._now))
         self._live.start()
 
-    def started(self, pid: int) -> None:
+    def started(self, pid: int) -> None:  # NOSONAR
         pass
 
     def line(self, raw: bytes) -> None:
@@ -97,7 +97,7 @@ class InStep:
     def starting(self) -> None:
         self._window.command_started(self._name, echo=self._echo)
 
-    def started(self, pid: int) -> None:
+    def started(self, pid: int) -> None:  # NOSONAR
         pass
 
     def line(self, raw: bytes) -> None:
@@ -133,15 +133,15 @@ class InteractiveInStep:
         self._plain.starting()
         self._in_step.starting()
 
-    def started(self, pid: int) -> None:
+    def started(self, pid: int) -> None:  # NOSONAR
         pass
 
-    def line(self, raw: bytes) -> None:
+    def line(self, raw: bytes) -> None:  # NOSONAR
         pass
 
     def ended(self, end: End) -> None:
         self._plain.ended(end)
         self._in_step.ended(end)
 
-    def close(self) -> None:
+    def close(self) -> None:  # NOSONAR
         pass

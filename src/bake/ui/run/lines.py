@@ -17,10 +17,10 @@ class Lines:
         self._asks = asks
         self._on_line = on_line
 
-    def starting(self) -> None:
+    def starting(self) -> None:  # NOSONAR
         pass
 
-    def started(self, pid: int) -> None:
+    def started(self, pid: int) -> None:  # NOSONAR
         pass
 
     def line(self, raw: bytes) -> None:
@@ -31,10 +31,10 @@ class Lines:
         except BaseException as error:  # NOSONAR
             self._asks.blame(error)
 
-    def ended(self, end: End) -> None:
+    def ended(self, end: End) -> None:  # NOSONAR
         pass
 
-    def close(self) -> None:
+    def close(self) -> None:  # NOSONAR
         pass
 
 

@@ -69,7 +69,7 @@ def apart(job: Callable[[], Made]) -> Made:
     def work() -> None:
         try:
             made.append(context.run(job))
-        except BaseException as error:
+        except BaseException as error:  # NOSONAR
             errors.append(error)
         finally:
             ended.release()
@@ -77,7 +77,7 @@ def apart(job: Callable[[], Made]) -> Made:
     _thread.start_new_thread(work, ())
     # in slices, since Windows takes no signal in an endless wait
     while not ended.acquire(timeout=0.1):
-        pass
+        pass  # NOSONAR
     if errors:
         raise errors[0]
     return made[0]
