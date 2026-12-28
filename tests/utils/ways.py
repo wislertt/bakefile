@@ -109,7 +109,8 @@ class Program:
         assert self.leader is not None
         os.write(self.leader, b"\x03")
 
-    def end(self, timeout: float = 20) -> int:
+    # to draw 80,000 lines again takes 25 s on a busy CI runner with Python 3.11
+    def end(self, timeout: float = 90) -> int:
         code = self.process.wait(timeout)
         if self.leader is not None and self.marks_on_screen:
             assert wait_until(lambda: self._last_mark() in self.screen, timeout=5)
