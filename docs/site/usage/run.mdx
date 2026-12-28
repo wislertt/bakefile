@@ -388,6 +388,7 @@ Three exceptions:
     - the stop arrives in the split second in which the inner program starts a worker thread, before its `run()` listens. The command can then start after the stop, and run on until it ends by itself. This needs an inner program that is not a bake command, or a bake command that catches the Ctrl-C and returns as if nothing happened
     - the programs are three deep, the command ignores both SIGINT and SIGTERM, and Ctrl-C is pressed twice
 - **The exact exit code when two signals arrive within milliseconds.**
+- **Two Ctrl-C presses within 0.25 seconds** count as one. On a stalled computer, so can two that are further apart. Press again.
 
 ### Jobs for other tools
 
