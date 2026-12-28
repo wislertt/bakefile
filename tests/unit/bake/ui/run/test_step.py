@@ -1,5 +1,6 @@
 import importlib
 import io
+import os
 import re
 import signal
 import subprocess
@@ -9,6 +10,7 @@ from collections.abc import Callable, Iterator
 
 import pytest
 import typer
+from rich.live import Live
 
 from bake.cli.common.context import context
 from bake.ui import console, run
@@ -220,6 +222,44 @@ class TestStepCollapse:
         lines = _lines(err)
         assert re.fullmatch(rf"{MARKS.ok} Build  {TIME}", lines[0])
         assert lines[1:] == []
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    @pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
+    @pytest.mark.parametrize("moment", ["start", "stop"])
+    def test_a_stop_as_the_window_starts_or_ends_leaves_the_cursor_shown(
+        self,
+        moment: str,
+        number: signal.Signals,
+        err: io.StringIO,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(console.err, "is_interactive", True)
+        windows: list[Live] = []
+        start, stop = Live.start, Live.stop
+
+        def started(window: Live, refresh: bool = False) -> None:
+            windows.append(window)
+            start(window, refresh)
+            if moment == "start":
+                os.kill(os.getpid(), number)
+
+        def stopped(_window: Live) -> None:
+            # and the thread that ends the window is left before it writes
+            os.kill(os.getpid(), number)
+
+        monkeypatch.setattr(Live, "start", started)
+        monkeypatch.setattr(Live, "stop", stopped)
+        try:
+            with (
+                pytest.raises((KeyboardInterrupt, SystemExit)),
+                sigterm_interrupts(),
+                step_module.step("build", collapse=True),
+            ):
+                pass
+            assert err.getvalue().rfind("\x1b[?25h") > err.getvalue().rfind("\x1b[?25l") >= 0
+        finally:
+            for window in windows:
+                stop(window)
 
     def test_dry_run_prints_a_plain_step(self, live: list[str], err: io.StringIO) -> None:
         with console.step("Build", collapse=True, dry_run=True):

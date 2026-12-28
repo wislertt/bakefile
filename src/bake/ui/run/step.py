@@ -8,6 +8,7 @@ from contextvars import copy_context
 from dataclasses import dataclass
 
 from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
+from rich.control import Control
 from rich.live import Live
 from rich.text import Text
 
@@ -471,17 +472,24 @@ def step(
     group = outer is None and environment.takes_workflow_commands
     indent = 0 if folded is not None else ROW_INDENT * step_depth()
     # a dry run prints each command, which a collapsing window would hide
-    own = _open(name, folded, group, collapse and not dry_run, name_width, indent)
-    row = OpenStep(
-        own or folded,
-        name,
-        outer,
-        name_width,
-        quiet_commands=quiet_commands and own is None and folded is None and not group,
-    )
+    collapse = collapse and not dry_run
+    try:
+        own = _open(name, folded, group, collapse, name_width, indent)
+        row = OpenStep(
+            own or folded,
+            name,
+            outer,
+            name_width,
+            quiet_commands=quiet_commands and own is None and folded is None and not group,
+        )
 
-    def ended(exit_code: int, row: OpenStep) -> None:
-        _end(name, exit_code, time.monotonic() - t0, folded, own, group, row, indent, dry_run)
+        def ended(exit_code: int, row: OpenStep) -> None:
+            _end(name, exit_code, time.monotonic() - t0, folded, own, group, row, indent, dry_run)
 
-    with _entered(row, ended):
-        yield
+        with _entered(row, ended):
+            yield
+    except KeyboardInterrupt:
+        # it may have cut short the start or the end of the window, which hides the cursor
+        if collapse and console.err.is_interactive:
+            print_end(lambda: console.err.control(Control.show_cursor(True)))
+        raise
