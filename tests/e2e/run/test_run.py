@@ -104,8 +104,12 @@ def test_a_dry_run_shows_the_commands_and_runs_none(
     assert not (project / "ran").exists()
 
 
+SLEEP = "import time; time.sleep(60)"
+
+
+# by the program: a framework Python on macOS runs under another path than `sys.executable`
 def _sleepers(mark: str) -> int:
-    return sum(line.startswith(sys.executable) for line in processes(mark).values())
+    return sum(f"-c {SLEEP} {mark}" in line for line in processes(mark).values())
 
 
 @pytest.mark.usefixtures("default_sigint")
@@ -129,7 +133,7 @@ def test_a_stopped_bake_leaves_no_process_and_the_terminal_as_it_was(
 ) -> None:
     # the helper, its shell and every bake above them hold the mark in their arguments
     mark = str(tmp_path)
-    sleeper = shlex.join([sys.executable, "-S", "-E", "-c", "import time; time.sleep(60)", mark])
+    sleeper = shlex.join([sys.executable, "-S", "-E", "-c", SLEEP, mark])
     command = f"stty -echo; {sleeper} & {sleeper}"
     with bake(*task, "--cmd", command) as session:
         assert session.until(lambda: _sleepers(mark) == sleepers, timeout=60), session.shown()
