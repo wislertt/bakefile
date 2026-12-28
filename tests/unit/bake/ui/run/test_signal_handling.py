@@ -21,7 +21,7 @@ SETS_HANDLERS = {
 STARTS_THREADS = {
     "bake/ui/run/core.py::execute": "it records every ask while its thread runs",
     "bake/ui/run/output.py::feed": "its thread only writes input",
-    "bake/ui/run/step.py::_beside": "its thread only prints how a step ended",
+    "bake/ui/run/step.py::_Ending": "its thread only prints how a step ended",
     "bake/ui/run/window.py::Folded.close": "its thread only erases the live rows",
     "bake/ui/run/workers.py::_Crew._run_jobs": "its caller records every ask while they run",
     "bake/ui/run/workers.py::workers": "it records every ask while its thread runs",
@@ -39,7 +39,13 @@ def _functions(body: list[ast.stmt], prefix: str = "") -> Iterator[tuple[str, as
 
 def _scan(source: str) -> tuple[set[str], set[str]]:
     sets_handlers, starts_threads = set(), set()
-    for name, function in _functions(ast.parse(source).body):
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            bases = {ast.unparse(base).rpartition(".")[2] for base in node.bases}
+            if "Thread" in bases:
+                starts_threads.add(node.name)
+    for name, function in _functions(tree.body):
         calls = {ast.unparse(n.func) for n in ast.walk(function) if isinstance(n, ast.Call)}
         if calls & {"signal.signal", "signal"}:
             sets_handlers.add(name)
@@ -63,3 +69,7 @@ def test_only_the_shared_code_handles_signals() -> None:
 @pytest.mark.parametrize("start", ["ThreadPoolExecutor()", "threading.Thread(target=work)"])
 def test_the_scan_catches_a_runner_of_its_own(start: str) -> None:
     assert _scan(f"def go():\n    signal.signal(2, stop)\n    {start}") == ({"go"}, {"go"})
+
+
+def test_the_scan_catches_a_thread_class() -> None:
+    assert _scan("class Go(threading.Thread):\n    pass") == (set(), {"Go"})
