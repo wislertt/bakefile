@@ -7,7 +7,6 @@ import subprocess
 import sys
 import threading
 import time
-import types
 from functools import partial
 from pathlib import Path
 
@@ -17,7 +16,7 @@ import typer
 from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
-from bake.ui.run import run
+from bake.ui.run import run, stopping
 from bake.ui.run.step_batch import StepBatch
 from bake.ui.run.waiting import Call, call_together, waiting
 from bake.utils._sigterm import SIGTERM_EXIT_CODE, sigterm_interrupts
@@ -345,22 +344,21 @@ def test_a_signal_after_a_ctrl_c_does_not_cut_the_kill_short(
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 @pytest.mark.usefixtures("default_sigint")
-def test_a_ctrl_c_inside_the_handler_of_another_does_not_hang() -> None:
-    inside: list[str] = []
+def test_a_ctrl_c_inside_the_handler_of_another_does_not_hang(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class InterruptedNotes(list[stopping.Note]):
+        def append(self, note: stopping.Note) -> None:
+            super().append(note)
+            if len(self) == 1:
+                signal.raise_signal(signal.SIGINT)
 
-    def interrupt_again(frame: types.FrameType, event: str, _arg: object) -> None:
-        if event == "return" and frame.f_code.co_name == "_note" and not inside:
-            inside.append(event)
-            signal.raise_signal(signal.SIGINT)
+    notes = InterruptedNotes()
+    monkeypatch.setattr(stopping.recorder, "_notes", notes)
+    with pytest.raises(KeyboardInterrupt):
+        run(f"kill -INT {os.getpid()}", interactive=True)
 
-    sys.setprofile(interrupt_again)
-    try:
-        with pytest.raises(KeyboardInterrupt):
-            run(f"kill -INT {os.getpid()}", interactive=True)
-    finally:
-        sys.setprofile(None)
-
-    assert inside
+    assert [number for _, number in notes] == [signal.SIGINT, signal.SIGINT]
 
 
 def test_an_ended_call_keeps_its_live_row_until_the_group_ends(terminal: io.StringIO) -> None:
