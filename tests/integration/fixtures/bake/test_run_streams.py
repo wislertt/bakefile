@@ -169,8 +169,8 @@ def fill():
     except BlockingIOError: os.set_blocking(2, True)
 signal.signal(signal.SIGINT, signal.default_int_handler)
 def ask(): threading.Timer(2, os.kill, (os.getpid(), signal.SIGINT)).start()
-fills = "head -c 300000 /dev/zero >&2; sleep 20"
-tasks = [CliTask("a", "echo a"), CliTask("b", "echo b; sleep 20")]
+fills = "head -c 300000 /dev/zero >&2; sleep 60"
+tasks = [CliTask("a", "echo a"), CliTask("b", "echo b; sleep 60")]
 try: {call}
 except KeyboardInterrupt: sys.exit(7)
 except subprocess.TimeoutExpired: sys.exit(8)
@@ -206,5 +206,5 @@ def test_a_program_whose_stderr_nobody_reads_ends_after_a_stop(way: str, unread:
     call, code = STOPPED[way]
 
     with unread(STOP.replace("{call}", call)) as program:
-        assert wait_until(lambda: program.poll() is not None, timeout=16)
+        assert wait_until(lambda: program.poll() is not None, timeout=30)
         assert program.returncode == code

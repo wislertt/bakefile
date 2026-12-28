@@ -40,13 +40,17 @@ CALLS: dict[str, Call] = {
     "passes": (MARK, {}),
     "fails": (f"{MARK}; exit 3", {}),
     "fails unchecked": (f"{MARK}; exit 3", {"check": False}),
-    "times out": (f"{MARK}; exec sleep 30", {"timeout": 0.4}),
-    "times out unchecked": (f"{MARK}; exec sleep 30", {"timeout": 0.4, "check": False}),
     "passes unsaid": (MARK, {"echo": False}),
     "fails unsaid": (f"{MARK}; exit 3", {"echo": False}),
     "fails unsaid, unchecked": (f"{MARK}; exit 3", {"echo": False, "check": False}),
     "200 lines": (f"{LINES}; exit 1", {}),
-    "200 lines, then a timeout": (f"{LINES}; exec sleep 30", {"timeout": 0.4}),
+}
+TIMEOUTS: dict[str, Call] = {
+    "times out": (f"{MARK}; exec sleep 30", {"timeout": 1.5}),
+    "times out unchecked": (f"{MARK}; exec sleep 30", {"timeout": 1.5, "check": False}),
+}
+LATE_TIMEOUT: dict[str, Call] = {
+    "200 lines, then a timeout": (f"{LINES}; exec sleep 30", {"timeout": 1.5}),
 }
 MISSING: dict[str, Call] = {"missing": (["no-such-program"], {})}
 
@@ -61,6 +65,9 @@ def played(tmp_path_factory: pytest.TempPathFactory) -> Played:
     def play_once(way: str) -> Program:
         if way not in programs:
             calls = CALLS if way in SCRIPTS else CALLS | MISSING
+            # each one takes its whole timeout, so only the ways that look at it make it
+            calls |= TIMEOUTS if way in (*LIVE, *HIDDEN) else {}
+            calls |= LATE_TIMEOUT if way in (*HIDDEN, "script-captured") else {}
             programs[way] = play(tmp_path_factory.mktemp(way), way, calls, terminal=True)
         return programs[way]
 
@@ -227,7 +234,7 @@ def test_what_run_prints_never_reaches_stdout(way: str, tmp_path: Path) -> None:
     calls: dict[str, Call] = {
         "passes": ("cat bytes", {}),
         "fails": ("cat bytes; exit 3", {}),
-        "times out": ("cat bytes; exec sleep 30", {"timeout": 0.4}),
+        "times out": ("cat bytes; exec sleep 30", {"timeout": 1.5}),
         "previewed": ("cat bytes", {"dry_run": True}),
     }
 

@@ -99,7 +99,7 @@ def test_what_ctx_run_gives_is_what_run_gives(tmp_path: Path) -> None:
         "is captured": ("echo out; echo err >&2", CAPTURE),
         "fails": ("echo out; exit 3", CAPTURE),
         "fails unchecked": (["false"], {"check": False}),
-        "times out": ("echo out; exec sleep 9", {**CAPTURE, "timeout": 0.4}),
+        "times out": ("echo out; exec sleep 30", {**CAPTURE, "timeout": 1.5}),
         "is previewed": ("exit 3", {"dry_run": True}),
     }
     names = ("cmd", "returncode", "stdout", "stderr", "raised", "message")

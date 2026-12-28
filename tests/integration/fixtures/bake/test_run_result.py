@@ -35,7 +35,7 @@ CALLS: dict[str, Call] = {
     **{f"code {code}": (f"exit {code}", {"check": False}) for code in (0, 1, 3)},
     "killed": ("kill -KILL $$", {"check": False}),
     "fails": ("echo out; echo err >&2; exit 3", {}),
-    "times out": ("printf 'so far'; exec sleep 30", {"timeout": 0.4, "check": False}),
+    "times out": ("printf 'so far'; exec sleep 30", {"timeout": 1.5, "check": False}),
     "missing in a string": ("no-such-program", {"check": False}),
     "missing in a string, checked": ("no-such-program", {}),
     "shell": ("ps -o args= -p $$ | cat > shell", {}),

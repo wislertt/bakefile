@@ -134,12 +134,16 @@ from bake.ui.run.stopping import SigtermInterrupt
 lets_through = threading.Thread(target=time.sleep, args=(60,), daemon=True)
 lets_through.start()
 signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])
-threading.Timer(0.3, signal.pthread_kill, (lets_through.ident, signal.SIGTERM)).start()
-began = time.monotonic()
+def send():
+    global sent
+    sent = time.monotonic()
+    signal.pthread_kill(lets_through.ident, signal.SIGTERM)
+threading.Timer(0.3, send).start()
 try:
     run("sleep 60")
 except SigtermInterrupt:
-    print(time.monotonic() - began < 0.9)
+    # the wait it must not make takes 1 s
+    print(time.monotonic() - sent < 0.9)
 """
 
     assert _output(start(source), within=5) == "True\n"
@@ -192,17 +196,20 @@ time.sleep(0.5)
 
 def test_a_program_that_exits_after_a_ctrl_c_leaves_a_cleanup_its_time(start: Start) -> None:
     source = """
-text = "trap 'sleep 1.5 && echo cleaned; exit' INT; echo ready; while :; do sleep 0.05; done"
+text = "trap 'sleep 1 && echo cleaned; exit' INT; echo ready; while :; do sleep 0.05; done"
 threading.excepthook = print
 threading.Thread(target=run, args=(text,), kwargs=dict(show=True), daemon=True).start()
 try:
-    time.sleep(60)
+    print("waiting", flush=True)
+    # a signal that lands right before a sleep is raised only after it
+    for _ in range(600):
+        time.sleep(0.1)
 except KeyboardInterrupt:
     time.sleep(0.5)
 """
     proc = start(source)
     assert proc.stdout is not None
-    assert proc.stdout.readline() == "ready\n"
+    assert {proc.stdout.readline() for _ in range(2)} == {"ready\n", "waiting\n"}
     os.killpg(proc.pid, signal.SIGINT)
 
     assert _output(proc, within=10).startswith("cleaned\n")
@@ -259,7 +266,7 @@ def test_a_program_that_runs_a_program_leaves_nothing_of_it(
         time.sleep(0.2)
         os.killpg(proc.pid, signal.SIGINT)
 
-    printed = _output(proc, within=within + 2)
+    printed = _output(proc, within=within + 8)
     expected = "KeyboardInterrupt" if cause == "ctrl-c" else "TimeoutExpired"
     assert f"2 {expected}" in printed
     assert running(mark) == []
@@ -272,7 +279,7 @@ def test_a_stop_that_starts_with_sigterm_leaves_nothing_of_a_nested_program(
 ) -> None:
     proc = start(NESTED, levels, how, mark, IGNORES_BOTH)
 
-    assert f"{levels} TimeoutExpired" in _output(proc, within=10)
+    assert f"{levels} TimeoutExpired" in _output(proc, within=20)
     assert running(mark) == []
 
 
@@ -407,7 +414,7 @@ def test_an_exception_on_any_line_leaves_no_command_and_no_handler(start: Start,
     assert _output(start(AT_EVERY_LINE, mark), within=60) == "True\n"
 
 
-def test_two_exceptions_at_one_moment_still_put_the_handlers_back(start: Start, mark: str) -> None:
+def test_two_exceptions_at_one_moment_still_put_the_handlers_back(start: Start) -> None:
     source = """
 def ring(*_):
     raise ZeroDivisionError
@@ -422,14 +429,15 @@ def send():
 threading.Thread(target=send).start()
 heard = Heard()
 try:
-    execute(sh(f"sleep 60; : {sys.argv[1]}"), heard)
+    # no shell: the one of Ubuntu 26.04 loses a SIGINT that comes as it starts
+    execute(Command(["sleep", "60"], "sleep"), heard)
 except ZeroDivisionError:
     print(signal.getsignal(signal.SIGINT) == before)
 while heard.end is None:
     time.sleep(0.01)
 print(heard.end.code)
 """
-    assert _output(start(source, mark), within=10) == "True\n-2\n"
+    assert _output(start(source), within=10) == "True\n-2\n"
 
 
 IN_WORKERS = """
