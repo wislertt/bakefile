@@ -979,6 +979,52 @@ def test_a_no_color_call_prints_a_text_with_codes_as_the_text_without_them(
     assert "red" in (without.err if stderr else without.out)
 
 
+@pytest.mark.parametrize(
+    "say",
+    [
+        console.echo,
+        lambda said, **kwargs: console.echo(ValueError(said), **kwargs),
+        console.info,
+        console.cmd,
+        lambda said, **kwargs: console.script_block("title", said, **kwargs),
+    ],
+    ids=["echo", "exception", "info", "cmd", "script_block"],
+)
+@pytest.mark.parametrize("kwargs", [{}, {"highlight": True}], ids=["default", "highlight"])
+@pytest.mark.usefixtures("local_run")
+def test_the_highlighter_leaves_a_text_with_codes_as_written(
+    colour_err: io.StringIO, say: Callable[..., None], kwargs: dict[str, Any]
+) -> None:
+    text = "\x1b[31mred 12\x1b[0m done"
+
+    say(text, stderr=True, **kwargs)
+
+    assert text in colour_err.getvalue()
+
+
+@pytest.mark.usefixtures("local_run")
+def test_echo_highlights_a_text_without_codes(colour_err: io.StringIO) -> None:
+    console.echo("red 12", stderr=True)
+
+    assert colour_err.getvalue() == "red \x1b[1;36m12\x1b[0m\n"
+
+
+@pytest.mark.usefixtures("local_run")
+@pytest.mark.parametrize("say", [console.echo, console.info])
+@pytest.mark.parametrize("markup", [True, False])
+def test_markup_does_not_read_a_code_as_a_tag(
+    colour_err: io.StringIO, capsys: Capture, say: Callable[..., None], markup: bool
+) -> None:
+    text = "[\x1b[32mok\x1b[m] [bold]x[/bold]"
+
+    say(text, stderr=True, markup=markup)
+    say(text, stderr=True, markup=markup, no_color=True)
+
+    shown = "\x1b[1mx\x1b[0m" if markup else "[bold]x[/bold]"
+    assert f"[\x1b[32mok\x1b[m] {shown}\n" in colour_err.getvalue()
+    assert capsys.readouterr().err.endswith("[ok] x\n" if markup else "[ok] [bold]x[/bold]\n")
+
+
 @pytest.mark.parametrize("stderr", [False, True])
 def test_echo_keeps_the_codes_of_its_text_without_colour(capsys: Capture, stderr: bool) -> None:
     text = "a \x1b[31mred\x1b[0m word"

@@ -53,6 +53,7 @@ console.info(f"Run [code]bakefile init --inline[/code] to create one")
 - `console.success("tests[unit] passed", markup=False)` keeps the green mark, prints message literally
 - With markup on (default), rich parses the message: `[unit]`-style tags are consumed, stray `[/tag]` raises `MarkupError`
 - For message text that may contain brackets (paths, globs, subprocess output), pass `markup=False`
+- A text that already holds ANSI codes is never highlighted, also with `highlight=True`: a style inside a code would break it
 - For text that must print exactly as written (no markup, highlighting or emoji shortcodes), spread `**console.VERBATIM`: `console.error(str(exc), **console.VERBATIM)`
 - Inside a step shown as one row (a collapsing step's window), a stderr helper's message goes into that window with the step's output, so it is gone when the step passes
 - While a live area shows on the terminal, stdout on that terminal is treated like stderr: `echo`, `info`, `skip` and `success` go into the window, and `warning`, `error` and `prefix` print above the live area. A redirected stdout keeps getting every line, so data still reaches a pipe. In GitHub Actions a workflow command that bake prints starts on its own line, also after output that ended without a newline (see `run()` below)

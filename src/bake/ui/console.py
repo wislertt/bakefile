@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import sys
 import textwrap
 from collections.abc import Generator, Iterable, Iterator
@@ -12,6 +13,7 @@ from rich._null_file import NULL_FILE
 from rich.console import Console as RichConsole
 from rich.console import ConsoleOptions, JustifyMethod, OverflowMethod, RenderableType
 from rich.emoji import Emoji
+from rich.highlighter import ReprHighlighter
 from rich.rule import Rule
 from rich.segment import Segment
 from rich.text import Text
@@ -137,7 +139,27 @@ class _VerbatimKwargs(TypedDict):
 VERBATIM: _VerbatimKwargs = {"markup": False, "highlight": False, "emoji": False}
 
 
+class _Highlighter(ReprHighlighter):
+    def highlight(self, text: Text) -> None:
+        # a style put inside a code breaks it, and one after it ends the code's colour
+        if "\x1b" not in text.plain:
+            super().highlight(text)
+
+
+# a code whose `[` and what follows read as a markup tag, as in `\x1b[m]`
+_CODE_LIKE_A_TAG = re.compile(r"\x1b(?=\[[a-z#/@][^\[]*?\])")
+
+
 class Console(RichConsole):
+    def __init__(self, **kwargs: Any) -> None:
+        kwargs.setdefault("highlighter", _Highlighter())
+        super().__init__(**kwargs)
+
+    def render_str(self, text: str, *, markup: bool | None = None, **kwargs: Any) -> Text:
+        if markup or (markup is None and self._markup):
+            text = _CODE_LIKE_A_TAG.sub(r"\g<0>\\", text)
+        return super().render_str(text, markup=markup, **kwargs)
+
     @RichConsole.file.getter
     def file(self) -> IO[str]:
         file = super().file
