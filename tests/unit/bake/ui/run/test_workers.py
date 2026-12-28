@@ -16,6 +16,8 @@ from tests.utils.core import Heard, sh
 
 pytestmark = pytest.mark.usefixtures("default_sigint")
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="no process groups on Windows")
+# no shell: the one of Ubuntu 26.04 loses a SIGINT that comes as it starts
+SLEEP = Command(["sleep", "60"], "sleep")
 
 
 def test_every_job_runs_with_no_more_than_the_limit_at_a_time() -> None:
@@ -87,7 +89,7 @@ def test_an_ask_stops_every_command_and_starts_no_other_job() -> None:
 
     def run() -> None:
         try:
-            execute(sh("sleep 60"), Heard())
+            execute(SLEEP, Heard())
         except BaseException as error:
             errors.append(type(error).__name__)
             raise
@@ -100,7 +102,7 @@ def test_an_ask_stops_every_command_and_starts_no_other_job() -> None:
         workers([run, run, ask, run], 3, asks)
 
     assert errors == ["KeyboardInterrupt", "KeyboardInterrupt"]
-    assert time.monotonic() - began < 3
+    assert time.monotonic() - began < 5
 
 
 def test_a_job_that_catches_the_interrupt_can_start_no_command() -> None:
@@ -173,12 +175,12 @@ def test_an_error_of_the_callers_own_handler_stops_all_and_is_raised() -> None:
     try:
         signal.setitimer(signal.ITIMER_REAL, 0.3)
         with pytest.raises(ZeroDivisionError):
-            workers([lambda: execute(sh("sleep 60"), Heard())] * 4, 2, Asks())
+            workers([lambda: execute(SLEEP, Heard())] * 4, 2, Asks())
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, before)
 
-    assert time.monotonic() - began < 3
+    assert time.monotonic() - began < 5
 
 
 @posix_only

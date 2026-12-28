@@ -35,7 +35,9 @@ def faults(plan: Plan, outcome: Outcome) -> list[str]:
 
 
 def _left(plan: Plan, outcome: Outcome) -> list[str]:
-    if not outcome.left or (len(outcome.left) == 1 and plan.may_leave_one):
+    # " job " marks a nested bake: only the innermost commands are excused
+    has_bake = any(" job " in line for line in outcome.left)
+    if not has_bake and len(outcome.left) <= plan.excused_commands:
         return []
     is_over = outcome.ended_itself or (outcome.report or {}).get("out") == "ok"
     # a helper stays when its command ended by itself

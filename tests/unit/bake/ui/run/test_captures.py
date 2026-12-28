@@ -194,7 +194,7 @@ def test_a_timeout_ends_the_wait_for_a_helper_that_holds_the_output(
             run(
                 f"echo left; sleep 60 & echo $! > {shlex.quote(str(helper))}",
                 capture_output=True,
-                timeout=1,
+                timeout=1.5,
                 **options,
             )
     finally:
@@ -215,7 +215,7 @@ def test_a_timeout_in_the_middle_of_a_character_is_still_a_timeout(
         run(
             r"printf 'ok \342\202'; sleep 60",
             capture_output=True,
-            timeout=1,
+            timeout=1.5,
             **options,
         )
 
@@ -429,10 +429,10 @@ class TestAFailure:
         self, options: dict[str, Any], capfd: pytest.CaptureFixture[str]
     ) -> None:
         _ = capfd.readouterr()
-        command = "echo boom; exec sleep 5"
+        command = "echo boom; exec sleep 30"
 
         with pytest.raises(subprocess.TimeoutExpired):
-            _in_step(command, capture_output=True, timeout=0.5, **options)
+            _in_step(command, capture_output=True, timeout=1.5, **options)
 
         shown = _lines(capfd.readouterr().err)
         assert any("timed out" in line for line in shown)

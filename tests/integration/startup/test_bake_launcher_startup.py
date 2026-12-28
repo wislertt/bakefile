@@ -52,7 +52,9 @@ def slow_cleanup(marker: Path):
     signal.signal(signal.SIGTERM, _on_sigterm)
     try:
         print("slow_cleanup is ready", flush=True)
-        time.sleep(60)
+        # a signal that lands right before a sleep is raised only after it
+        for _ in range(600):
+            time.sleep(0.1)
     finally:
         time.sleep(1)
         marker.touch()

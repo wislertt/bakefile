@@ -108,7 +108,7 @@ def test_a_timeout_leaves_nothing_running(way: str, tmp_path: Path) -> None:
 def test_an_exception_at_any_moment_leaves_nothing_running(
     way: str, setup: str, raised: str, tmp_path: Path
 ) -> None:
-    moments = [0.0005, 0.002, 0.004, 0.008, 0.015, 0.03, 0.06, 1]
+    moments = [0.0005, 0.002, 0.004, 0.008, 0.015, 0.03, 0.06, 2]
     calls: dict[str, Call] = {}
     for number, moment in enumerate(moments):
         (tmp_path / str(number)).mkdir()
@@ -203,7 +203,7 @@ def test_a_stop_is_sigint_then_sigterm_then_a_kill(tmp_path: Path) -> None:
     running = {}
     for name, obeyed in obeys.items():
         cmd = f"exec {sys.executable} -c '{LOGS_SIGNALS}' {obeyed}"
-        calls: dict[str, Call] = {"stop": (cmd, {"timeout": 1.5})}
+        calls: dict[str, Call] = {"stop": (cmd, {"timeout": 4})}
         running[name] = playing(tmp_path / name, name.split()[0], calls)
     programs = {name: program.__enter__() for name, program in running.items()}
     try:
@@ -222,7 +222,7 @@ def test_a_stop_is_sigint_then_sigterm_then_a_kill(tmp_path: Path) -> None:
             name
         )
         if obeys[name] != "SIGINT":
-            assert times[signals.index("SIGTERM")] - times[0] < 4, name
+            assert times[signals.index("SIGTERM")] - times[0] < 4.4, name
         assert not _is_running(int((program.here / "command").read_text())), name
         ended = (program.here / "told").stat().st_mtime - (program.here / "signals").stat().st_mtime
         assert ended < 4, name
@@ -426,6 +426,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from bake import Bakebook, command
 
+def sleep_a_minute():
+    # a signal that lands right before a sleep is raised only after it
+    for _ in range(600):
+        time.sleep(0.1)
+
 class Book(Bakebook):
     @command()
     def late(self, start: float = 0, end: float = 0) -> None:
@@ -440,7 +445,7 @@ class Book(Bakebook):
         try:
             Path("ready").touch()
             # not join(): Python 3.11 takes a thread whose join() was interrupted for ended
-            time.sleep(60)
+            sleep_a_minute()
         finally:
             stopped.set()
             time.sleep(end)
@@ -453,7 +458,7 @@ class Book(Bakebook):
     def cleans_up(self) -> None:
         try:
             Path("ready").touch()
-            time.sleep(60)
+            sleep_a_minute()
         finally:
             with ThreadPoolExecutor() as pool:
                 pool.submit(self.ctx.run, "touch cleaned").result()

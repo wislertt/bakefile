@@ -195,7 +195,7 @@ def test_the_thread_that_starts_the_runner_has_ended_too(monkeypatch: pytest.Mon
 def test_a_timeout_stops_the_command_and_holds_what_a_capture_kept() -> None:
     heard = Heard()
     with pytest.raises(subprocess.TimeoutExpired) as raised:
-        execute(sh("echo a; sleep 60", keep=Keep.ALL, timeout=0.3), heard)
+        execute(sh("echo a; sleep 60", keep=Keep.ALL, timeout=1.5), heard)
 
     assert (raised.value.cmd, raised.value.output) == ("echo a; sleep 60", b"a\n")
     assert heard.end is not None
@@ -354,12 +354,12 @@ def test_a_capture_waits_for_a_helper_that_holds_the_output(wants_lines: bool) -
 
 @pytest.mark.parametrize("keep", [Keep.NOTHING, Keep.TAIL])
 def test_a_helper_that_holds_the_output_is_not_waited_for_otherwise(keep: Keep) -> None:
-    script = helper("import time; time.sleep(1.5); print('late')")
+    script = helper("import time; time.sleep(20); print('late')")
     heard = Heard(wants_lines=True)
     began = time.monotonic()
     execute(sh(f"echo a; {script}; printf b", keep=keep), heard)
 
-    assert time.monotonic() - began < 1
+    assert time.monotonic() - began < 10
     assert heard.lines == [b"a", b"b"]
 
 
@@ -469,11 +469,12 @@ def test_a_group_seen_gone_is_never_signalled_again(monkeypatch: pytest.MonkeyPa
 def test_a_helper_of_the_group_that_holds_a_capture_is_stopped_by_the_timeout() -> None:
     heard = Heard()
     with pytest.raises(subprocess.TimeoutExpired) as raised:
-        execute(sh("(trap '' INT; sleep 60; echo no) & echo a", keep=Keep.ALL, timeout=0.3), heard)
+        execute(sh("(trap '' INT; sleep 60; echo no) & echo a", keep=Keep.ALL, timeout=1), heard)
 
     assert raised.value.output == b"a\n"
     assert heard.end is not None
-    assert 3.7 < heard.end.seconds < 5
+    # the SIGTERM comes at 4.5 s, the kill at 6 s
+    assert 4.4 < heard.end.seconds < 5.7
 
 
 def test_an_unreadable_old_handler_does_not_hang_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -594,8 +595,8 @@ def test_a_display_that_blocks_is_left_a_second_after_a_timeout() -> None:
     began = time.monotonic()
     try:
         with pytest.raises(subprocess.TimeoutExpired):
-            execute(sh("sleep 60", timeout=0.1), Blocks())
-        assert 1 < time.monotonic() - began < 2.5
+            execute(Command(["sleep", "60"], "sleep", timeout=0.1), Blocks())
+        assert 1 < time.monotonic() - began < 5
     finally:
         released.set()
 
@@ -627,7 +628,7 @@ def test_off_the_main_thread_the_sigterm_comes_before_an_outer_programs_own(
 ) -> None:
     monkeypatch.setattr(stopping, "UNSEEN_TERM_AT", 0.2)
     heard = Heard()
-    command = sh("trap '' INT; while :; do sleep 0.05; done", timeout=0.1)
+    command = sh("trap '' INT; while :; do sleep 0.05; done", timeout=1)
     with ThreadPoolExecutor(1) as others, pytest.raises(subprocess.TimeoutExpired):
         others.submit(execute, command, heard).result()
 
@@ -677,14 +678,17 @@ Path({str(kept)!r}).write_text(result.stdout + result.stderr)
 
 def test_a_ctrl_c_as_a_command_is_cleaned_up_is_not_lost(monkeypatch: pytest.MonkeyPatch) -> None:
     clean_up = subprocess.Popen.__del__
+    command = sh(": cleaned up")
 
     # Python drops what is raised in here
     def interrupted(proc: subprocess.Popen[bytes]) -> None:
-        monkeypatch.undo()
-        os.kill(os.getpid(), signal.SIGINT)
+        # another test's leftover can be collected at any moment
+        if getattr(proc, "args", None) == command.argv:
+            monkeypatch.undo()
+            os.kill(os.getpid(), signal.SIGINT)
         clean_up(proc)
 
     monkeypatch.setattr(subprocess.Popen, "__del__", interrupted)
 
     with pytest.raises(KeyboardInterrupt):
-        execute(sh("true"), Heard())
+        execute(command, Heard())

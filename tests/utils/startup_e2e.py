@@ -99,7 +99,9 @@ def log_lines():
 @bakebook.command()
 def sleepy():
     print("sleepy is ready", flush=True)
-    time.sleep(60)
+    # a signal that lands right before a sleep is raised only after it
+    for _ in range(600):
+        time.sleep(0.1)
 
 
 @bakebook.command()

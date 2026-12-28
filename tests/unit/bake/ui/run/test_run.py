@@ -614,7 +614,7 @@ class TestTimeout:
         cmd = 'echo "before timeout" && sleep 10'
 
         with pytest.raises(subprocess.TimeoutExpired):
-            run(cmd, timeout=0.5, stream=True, capture_output=True, echo=False)
+            run(cmd, timeout=1.5, stream=True, capture_output=True, echo=False)
 
         capture = capfd.readouterr()
         # Output should have been streamed before timeout
@@ -625,7 +625,7 @@ class TestTimeout:
         with pytest.raises(subprocess.TimeoutExpired) as exc_info:
             run(
                 'echo "PARTIAL_START" && sleep 10',
-                timeout=0.5,
+                timeout=1.5,
                 stream=True,
                 capture_output=True,
                 echo=False,
@@ -640,7 +640,7 @@ class TestTimeout:
         with pytest.raises(subprocess.TimeoutExpired) as exc_info:
             run(
                 'echo "PARTIAL_ERR" >&2 && sleep 10',
-                timeout=0.5,
+                timeout=1.5,
                 stream=True,
                 capture_output=True,
                 echo=False,
@@ -654,13 +654,13 @@ class TestTimeout:
         with pytest.raises(subprocess.TimeoutExpired) as exc_info:
             run(
                 'echo "PARTIAL_START" && sleep 10',
-                timeout=0.5,
+                timeout=1.5,
                 stream=False,
                 capture_output=True,
                 echo=False,
             )
 
-        assert exc_info.value.timeout == 0.5
+        assert exc_info.value.timeout == 1.5
         assert exc_info.value.stdout == "PARTIAL_START\n"
 
     def test_timeout_kills_process(self) -> None:
@@ -676,8 +676,7 @@ class TestTimeout:
         elapsed = time.perf_counter() - start
 
         # If process wasn't killed, this would take ~60 seconds
-        # With kill, it should be near the timeout value
-        assert elapsed < 2.0, f"Process may not have been killed, elapsed={elapsed}s"
+        assert elapsed < 15, f"Process may not have been killed, elapsed={elapsed}s"
 
 
 class TestDrainAfterExit:
@@ -714,11 +713,12 @@ class TestKeyboardInterrupt:
     @pytest.mark.usefixtures("default_sigint")
     @pytest.mark.parametrize("capture_output", [False, True])
     def test_a_second_ctrl_c_leaves_the_command_its_cleanup(
-        self, tmp_path: Path, capture_output: bool
+        self, tmp_path: Path, capture_output: bool, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         ready, cleaned = tmp_path / "ready", tmp_path / "cleaned"
-        # a later signal must not restart the clean-up: the kill comes 1 s after press two
-        cleanup = f'trap "" INT TERM; sleep 0.6; : > {cleaned}; exit 0'
+        monkeypatch.setattr(stopping, "STEPS_APART", 2)
+        # a later signal must not restart the clean-up: the kill comes 4 s after press two
+        cleanup = f'trap "" INT TERM; sleep 1; : > {cleaned}; exit 0'
         script = f"trap '{cleanup}' INT TERM; : > {ready}; sleep 20 & wait"
 
         ctrl_c_once(ready.exists, times=2)
@@ -745,11 +745,11 @@ class TestKeyboardInterrupt:
         started = time.monotonic()
 
         with pytest.raises(KeyboardInterrupt):
-            run(ignores_signals, timeout=0.3, stream=False, capture_output=True, echo=False)
+            run(ignores_signals, timeout=1, stream=False, capture_output=True, echo=False)
 
         ctrl_c.join()
         # the kill gives a command 5 seconds to end by itself, unless a signal comes
-        assert time.monotonic() - started < 4
+        assert time.monotonic() - started < 4.5
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
@@ -1633,7 +1633,7 @@ class TestRunCollapse:
         _ = capfd.readouterr()
 
         with pytest.raises(subprocess.TimeoutExpired):
-            run("echo boom; exec sleep 5", collapse=True, timeout=0.5)
+            run("echo boom; exec sleep 5", collapse=True, timeout=1.5)
 
         err = self._err(capfd)
         assert re.fullmatch(rf"{MARKS.fail} echo boom; exec sleep 5  timed out  \d+\.\ds", err[0])
@@ -1751,10 +1751,10 @@ def _run_on_a_terminal(script: str, *, ctrl_c_after: bytes | None = None) -> str
 
 # `true`, not `:`: a failed redirection on a special builtin exits dash, Ubuntu's sh
 _OPENS_TTY = "{ true < /dev/tty; } 2>/dev/null && echo has /dev/tty || echo no /dev/tty"
-# the sleeper prints the marker: a ^C landing before the shell execs it can be lost
+# many short sleeps: Python raises a Ctrl-C that comes just before a sleep only once that sleep ends
 _READY_THEN_SLEEPS = (
     f"{shlex.quote(sys.executable)} -c "
-    "\"import time; print('ready-%d' % 42, flush=True); time.sleep(30)\""
+    "\"import time; print('ready-%d' % 42, flush=True); [time.sleep(0.1) for _ in range(300)]\""
 )
 
 

@@ -25,6 +25,8 @@ if sys.platform != "win32":
 
 COLOR = ("FORCE_COLOR", "CLICOLOR_FORCE")
 SAYS_COLOR = f"import os; print([os.environ.get(name) for name in {COLOR}])"
+# a helper waits in here until the test makes the file, 20 s at most
+UNTIL_GO = "for _ in $(seq 200); do [ ! -e go ] || break; sleep 0.1; done"
 
 
 def _printed(capfd: pytest.CaptureFixture[str]) -> tuple[str, list[str]]:
@@ -125,7 +127,10 @@ def test_a_capture_gets_no_forced_colour_on_a_terminal(
 @pytest.mark.usefixtures("colorful")
 @pytest.mark.parametrize("in_actions", [False, True])
 def test_what_a_helper_writes_after_a_plain_run_is_still_shown(
-    in_actions: bool, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    in_actions: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr(bake_settings, "github_actions", in_actions)
     shown = ""
@@ -136,9 +141,10 @@ def test_what_a_helper_writes_after_a_plain_run_is_still_shown(
         return shown == "main\nlate\n"
 
     began = time.monotonic()
-    run("(sleep 1; echo late) & echo main", echo=False)
+    run(f"({UNTIL_GO}; echo late) & echo main", echo=False, cwd=tmp_path)
 
-    assert time.monotonic() - began < 0.9
+    assert time.monotonic() - began < 10
+    (tmp_path / "go").touch()
     assert wait_until(is_shown)
 
 
@@ -161,7 +167,7 @@ def test_a_capture_that_times_out_shows_its_last_50_lines(
     check: bool, capfd: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(subprocess.TimeoutExpired):
-        run("seq 1 60; exec sleep 20", capture_output=True, timeout=1, check=check)
+        run("seq 1 60; exec sleep 20", capture_output=True, timeout=1.5, check=check)
 
     _, err = _printed(capfd)
     assert re.search(r"  timed out  \d+\.\ds$", err[1])
@@ -253,10 +259,10 @@ def test_commands_that_overlap_leave_the_terminal_as_it_was_before_the_first(
         "    try: run(command, timeout=timeout, capture_output=True)\n"
         "    except subprocess.TimeoutExpired: pass\n"
         f"first = threading.Thread(target=stopped, args=('stty -echo -icanon; touch {raw}; "
-        "exec sleep 20', 2))\n"
+        "exec sleep 60', 2))\n"
         "first.start()\n"
         f"while not Path({str(raw)!r}).exists(): time.sleep(0.01)\n"
-        f"stopped('touch {late}; exec sleep 20', 4)\n"
+        f"stopped('touch {late}; exec sleep 60', 4)\n"
         f"first.join(); Path({str(over)!r}).touch()\n"
         f"while Path({str(over)!r}).exists(): time.sleep(0.01)\n"
     )
@@ -265,7 +271,7 @@ def test_commands_that_overlap_leave_the_terminal_as_it_was_before_the_first(
         line_mode = termios.ECHO | termios.ICANON
         assert wait_until(late.exists)
         assert termios.tcgetattr(terminal.follower)[3] & line_mode == 0
-        assert wait_until(over.exists, timeout=12)
+        assert wait_until(over.exists, timeout=30)
         assert termios.tcgetattr(terminal.follower)[3] & line_mode == line_mode
         over.unlink()
         assert terminal.program.wait(timeout=10) == 0
@@ -303,7 +309,7 @@ def test_a_fold_times_out_while_the_terminal_takes_no_output(tmp_path: Path) -> 
     )
 
     with on_an_unread_terminal(script):
-        assert wait_until(lambda: caught.exists() and caught.read_text() != "", timeout=12)
+        assert wait_until(lambda: caught.exists() and caught.read_text() != "", timeout=30)
         assert caught.read_text() == "TimeoutExpired"
 
 
@@ -332,7 +338,7 @@ def test_a_program_ends_by_itself_after_a_stop_while_its_terminal_takes_no_outpu
     )
 
     with on_an_unread_terminal(script) as program:
-        assert wait_until(lambda: program.poll() is not None, timeout=12)
+        assert wait_until(lambda: program.poll() is not None, timeout=30)
         assert program.returncode == 7
 
 
@@ -357,7 +363,7 @@ def test_a_step_ends_while_the_terminal_takes_no_output(tmp_path: Path, ending: 
     )
 
     with on_an_unread_terminal(script) as program:
-        assert wait_until(lambda: program.poll() is not None, timeout=12)
+        assert wait_until(lambda: program.poll() is not None, timeout=30)
         if ending == "SIGTERM":
             assert program.returncode == -signal.SIGTERM
             return
@@ -598,13 +604,16 @@ def test_a_server_left_running_in_github_actions_outlives_the_program(tmp_path: 
     alive = tmp_path / "alive"
     script = (
         "from bake.ui.run import run\n"
-        f"run('(sleep 1; echo late; echo alive > {alive}) & echo main', echo=False)\n"
+        f"run('({UNTIL_GO}; echo late; echo alive > {alive}) & echo main', echo=False)\n"
     )
     env = {**os.environ, "CI": "true", "GITHUB_ACTIONS": "true"}
     log = tmp_path / "log"
     with log.open("wb") as file:
-        subprocess.run([sys.executable, "-c", script], env=env, stdout=file, check=True)
+        subprocess.run(
+            [sys.executable, "-c", script], env=env, stdout=file, check=True, cwd=tmp_path
+        )
     assert not alive.exists()
+    (tmp_path / "go").touch()
 
     assert wait_until(alive.exists)
     assert log.read_text() == "main\nlate\n"
