@@ -16,6 +16,7 @@ from weakref import WeakSet
 
 SLICE = 0.1
 JOIN_LIMIT = 1.0
+NOTE_DELAY = 0.005
 # with an alarm each millisecond on a busy computer, two were too few
 LEVELS = 8
 # a group kill and a launcher that forwards the signal deliver two for one wish
@@ -260,6 +261,9 @@ class Asks:
         return self._records if self._parent is None else self._parent.records_signals
 
     def note_start(self) -> None:
+        if not self._sigint_stops:
+            # only the main thread notes a signal: let it note one from before the start first
+            time.sleep(NOTE_DELAY)
         self._started_at = time.monotonic()
 
     def add(self, number: int = NO_SIGNAL) -> None:

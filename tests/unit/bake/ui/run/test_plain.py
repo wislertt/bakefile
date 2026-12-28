@@ -418,6 +418,29 @@ def test_a_ctrl_c_while_a_failed_folded_step_prints_ends_the_program_cleanly() -
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_a_ctrl_c_before_the_start_counts_when_python_hands_it_over_after_the_start() -> None:
+    script = (
+        "import os, signal, sys, threading\n"
+        "from bake.ui.run.stopping import Asks\n"
+        "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+        "sys.setswitchinterval(5)\n"
+        "asks = Asks(sigint_stops=False)\n"
+        "asks.open()\n"
+        "def start():\n"
+        "    os.kill(os.getpid(), signal.SIGINT)\n"
+        "    asks.note_start()\n"
+        "thread = threading.Thread(target=start)\n"
+        "thread.start()\n"
+        "thread.join()\n"
+        "sys.exit(7 if asks.count() == 1 else 1)\n"
+    )
+
+    result = subprocess.run([sys.executable, "-c", script], check=False)
+
+    assert result.returncode == 7
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 def test_a_ctrl_c_just_before_an_interactive_command_starts_is_not_lost(tmp_path: Path) -> None:
     script = (
         "import os, signal, sys\nfrom bake.ui import run\n"
