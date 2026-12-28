@@ -35,7 +35,7 @@ def faults(plan: Plan, outcome: Outcome) -> list[str]:
 
 
 def _left(plan: Plan, outcome: Outcome) -> list[str]:
-    if not outcome.left or (len(outcome.left) == 1 and plan.may_leave_one):
+    if len(outcome.left) <= plan.may_be_left:
         return []
     is_over = outcome.ended_itself or (outcome.report or {}).get("out") == "ok"
     # a helper stays when its command ended by itself
