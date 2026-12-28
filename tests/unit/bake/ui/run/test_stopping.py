@@ -5,11 +5,21 @@ import sys
 import threading
 import time
 from collections.abc import Generator
+from pathlib import Path
 from weakref import WeakSet
 
 import pytest
 
-from bake.ui.run.stopping import Asks, Flag, SigtermInterrupt, recorder
+from bake.ui.run import stopping
+from bake.ui.run.stopping import (
+    Asks,
+    Flag,
+    Group,
+    SigtermInterrupt,
+    pass_on_sigterm,
+    recorder,
+    temp_files,
+)
 from bake.utils._sigterm import current_sigterm_handler, sigterm_interrupts
 from tests.utils.interrupt import wait_until
 
@@ -159,6 +169,78 @@ def test_a_second_ctrl_c_adds_to_the_first_one_of_the_watcher(
     assert (asks.count(), asks.first_at()) == (2, first_at)
 
 
+def test_without_a_shell_for_the_watcher_the_asks_still_open(
+    asks: Asks, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_: object, **__: object) -> None:
+        raise OSError
+
+    monkeypatch.setattr(recorder, "open", lambda _: False)
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    asks.open()
+
+    assert asks.error() is None
+
+
+def test_an_error_of_the_old_handler_as_the_asks_open_is_raised(
+    asks: Asks, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = signal.getsignal(signal.SIGINT)
+    real = signal.signal
+
+    def interrupted(number: int, handler: signal.Handlers) -> None:
+        real(number, handler)
+        raise ValueError("of the caller")
+
+    with monkeypatch.context() as patch, pytest.raises(ValueError, match="of the caller"):
+        patch.setattr(signal, "signal", interrupted)
+        asks.open()
+    asks.close()
+
+    assert signal.getsignal(signal.SIGINT) == before
+
+
+def test_a_signal_a_forked_child_gets_goes_to_the_old_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(stopping, "recorder", stopping._Recorder())
+    got: list[int] = []
+    before = signal.signal(signal.SIGINT, lambda number, _: got.append(number))
+    try:
+        asks = Asks()
+        asks.open()
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "getpid", lambda: -1)
+            signal.raise_signal(signal.SIGINT)
+        asks.close()
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+    assert got == [signal.SIGINT]
+    assert asks.count() == 0
+
+
+def test_a_sigterm_ends_the_program_after_its_temp_files_and_starts_nothing_new(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fd, path = temp_files.create(".sh")
+    os.close(fd)
+    seen: list[tuple[int, int, bool, int]] = []
+    # a real one ends the program here
+    monkeypatch.setattr(
+        os, "kill", lambda pid, n: seen.append((pid, n, Path(path).exists(), Asks().count()))
+    )
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    before = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    try:
+        pass_on_sigterm(SigtermInterrupt())
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+    assert seen == [(os.getpid(), signal.SIGTERM, False, 1)]
+    assert Asks().count() == 0
+
+
 def test_a_second_sigterm_in_a_bake_command_is_no_ask(asks: Asks) -> None:
     if sys.platform == "win32":
         pytest.skip("bake sets no SIGTERM handler on Windows")
@@ -179,3 +261,30 @@ def test_a_flag_wakes_its_waiter() -> None:
     assert flag.wait(5)
     flag.set()
     assert flag
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no process groups on Windows")
+def test_the_number_of_a_group_that_is_gone_gets_no_signal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    proc = subprocess.Popen(["true"], start_new_session=True)
+    proc.wait()
+    group = Group(proc, own_session=True)
+    assert wait_until(group.is_gone)
+
+    monkeypatch.setattr(os, "killpg", lambda *_: pytest.fail("another program was signalled"))
+    group.send(signal.SIGKILL)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="taskkill is of Windows")
+def test_a_command_ends_even_where_taskkill_does_not_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(*_: object, **__: object) -> None:
+        raise OSError
+
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    monkeypatch.setattr(subprocess, "run", refuse)
+    Group(proc, own_session=True).send(signal.SIGTERM)
+
+    assert proc.wait(10) != 0

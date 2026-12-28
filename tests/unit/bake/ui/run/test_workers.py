@@ -2,6 +2,8 @@ import signal
 import sys
 import threading
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 import pytest
@@ -206,3 +208,13 @@ def test_workers_inside_a_job_hear_the_same_ask() -> None:
         signal.signal(signal.SIGTERM, before)
 
     assert errors == ["SigtermInterrupt", "SigtermInterrupt"]
+
+
+def test_an_area_that_cannot_be_entered_is_the_error_and_no_job_runs() -> None:
+    @contextmanager
+    def area() -> Generator[None]:
+        raise OSError("no terminal")
+        yield
+
+    with pytest.raises(OSError, match="no terminal"):
+        workers([lambda: pytest.fail("a job")], 1, Asks(), area())

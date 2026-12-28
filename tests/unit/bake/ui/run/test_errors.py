@@ -285,3 +285,8 @@ def test_a_secret_that_cannot_be_encoded_is_in_no_error(way: Callable[[str], Any
         way(f"echo {SECRET}\udc80")
 
     assert SECRET not in all_an_error_holds(raised.value)
+
+
+def test_an_input_that_cannot_be_encoded_raises_the_codecs_own_error() -> None:
+    with pytest.raises(UnicodeEncodeError, match="surrogates"):
+        run(_python("input()"), input="a\udc80")

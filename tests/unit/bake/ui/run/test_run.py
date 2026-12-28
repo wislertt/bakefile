@@ -1229,6 +1229,22 @@ class TestRunLines:
         with pytest.raises(ProcessLookupError):
             os.kill(int(pid), 0)
 
+    def test_a_sigterm_ends_the_command_and_reaches_the_programs_own_handler(self) -> None:
+        seen: list[str] = []
+
+        def _terminated(line: str) -> None:
+            seen.append(line)
+            signal.raise_signal(signal.SIGTERM)
+
+        before = signal.getsignal(signal.SIGTERM)
+        with pytest.raises(SystemExit) as exit_info, sigterm_interrupts():
+            main.run_lines("echo $$; exec sleep 30", on_line=_terminated)
+
+        assert exit_info.value.code == 143
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(seen[0]), 0)
+        assert signal.getsignal(signal.SIGTERM) == before
+
     def test_what_the_line_handler_raises_on_the_last_line_is_raised(self) -> None:
         def _boom(_line: str) -> None:
             raise RuntimeError("stop")
@@ -1625,6 +1641,15 @@ class TestRunCollapse:
         err = self._err(capfd)
         assert re.fullmatch(rf"{MARKS.fail} echo boom; exec sleep 5  timed out  \d+\.\ds", err[0])
         assert err[1:] == [f"  {MARKS.gutter} boom"]
+
+    @pytest.mark.usefixtures("live", "default_sigint")
+    def test_a_ctrl_c_is_no_failure_of_the_command(self, capfd: pytest.CaptureFixture[str]) -> None:
+        _ = capfd.readouterr()
+
+        with pytest.raises(KeyboardInterrupt):
+            run(f"echo boom; kill -INT {os.getpid()}; exec sleep 5", collapse=True)
+
+        assert self._err(capfd) == []
 
     @pytest.mark.usefixtures("live")
     def test_the_live_area_goes_when_a_line_cannot_be_read(

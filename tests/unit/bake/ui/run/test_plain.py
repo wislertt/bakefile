@@ -202,6 +202,21 @@ def test_a_failure_is_said_even_with_echo_false(capfd: pytest.CaptureFixture[str
     assert re.fullmatch(rf"{MARKS.fail} exit 3  exit 3  \d+\.\ds", err[0])
 
 
+@pytest.mark.usefixtures("log_console")
+def test_a_failure_the_caller_let_pass_is_said_when_it_is_raised_after_all(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    result = run("exit 3", check=False, echo=False)
+    assert _printed(capfd) == ("", [])
+
+    with pytest.raises(RunError):
+        result.check_returncode()
+
+    _, err = _printed(capfd)
+    assert len(err) == 1
+    assert re.fullmatch(rf"{MARKS.fail} exit 3  exit 3  \d+\.\ds", err[0])
+
+
 def test_a_command_given_a_pipe_nobody_writes_to_reads_an_empty_input() -> None:
     result = run("cat; echo end", stdin=subprocess.PIPE, capture_output=True, echo=False, timeout=9)
 
@@ -243,7 +258,7 @@ def test_commands_that_overlap_leave_the_terminal_as_it_was_before_the_first(
         f"while not Path({str(raw)!r}).exists(): time.sleep(0.01)\n"
         f"stopped('touch {late}; exec sleep 20', 4)\n"
         f"first.join(); Path({str(over)!r}).touch()\n"
-        "input()\n"
+        f"while Path({str(over)!r}).exists(): time.sleep(0.01)\n"
     )
 
     with on_a_terminal(script) as terminal:
@@ -252,6 +267,26 @@ def test_commands_that_overlap_leave_the_terminal_as_it_was_before_the_first(
         assert termios.tcgetattr(terminal.follower)[3] & line_mode == 0
         assert wait_until(over.exists, timeout=12)
         assert termios.tcgetattr(terminal.follower)[3] & line_mode == line_mode
+        over.unlink()
+        assert terminal.program.wait(timeout=10) == 0
+
+
+# a program that changes the terminal while another one uses it is stopped by the system
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX terminals")
+def test_a_program_in_the_background_leaves_the_terminal_alone_and_goes_on() -> None:
+    background = (
+        "import subprocess, sys\nfrom bake.ui import run\n"
+        "try: run('exec sleep 9', timeout=0.1, capture_output=True)\n"
+        "except subprocess.TimeoutExpired: sys.exit(7)\n"
+    )
+    script = (
+        "import subprocess, sys\n"
+        f"command = [sys.executable, '-c', {background!r}]\n"
+        "sys.exit(subprocess.Popen(command, process_group=0).wait(10))\n"
+    )
+
+    with on_a_terminal(script) as terminal:
+        assert terminal.program.wait(timeout=15) == 7
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX terminals")

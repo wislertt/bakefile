@@ -303,6 +303,18 @@ def test_a_reader_that_dies_is_the_runs_error(monkeypatch: pytest.MonkeyPatch) -
         execute(sh("echo a; sleep 60", keep=Keep.ALL, show=True), Heard())
 
 
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_fault_inside_the_run_is_never_taken_for_a_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(_: object) -> None:
+        raise MemoryError
+
+    monkeypatch.setattr(output.Reader, "finish", fail)
+    with pytest.raises(RuntimeError, match="true ended without a result"):
+        execute(sh("true", keep=Keep.ALL), Heard())
+
+
 def test_a_start_that_fails_raises_the_systems_error() -> None:
     heard = Heard()
     with pytest.raises(FileNotFoundError) as raised:
@@ -470,6 +482,39 @@ def test_a_closed_stdout_does_not_stop_a_plain_command(monkeypatch: pytest.Monke
     assert execute(sh("true", show=True), Heard()).code == 0
 
 
+def test_a_pipe_that_is_full_for_a_moment_gets_the_whole_output() -> None:
+    read, write = os.pipe()
+    os.set_blocking(write, False)
+    data = bytes(range(256)) * 1024
+    with ThreadPoolExecutor(1) as others, os.fdopen(read, "rb") as reader:
+        writing = others.submit(output.write_all, write, data)
+        time.sleep(0.05)
+        got = reader.read(len(data))
+        writing.result()
+        os.close(write)
+
+    assert got == data
+
+
+# Windows cannot look into a pipe: a read that waits is taken to have found it empty
+def test_on_windows_a_reader_settles_while_a_helper_holds_its_pipe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    read, write = os.pipe()
+    reader = output.Reader(os.fdopen(read, "rb"), Keep.TAIL)
+    reader.start()
+    try:
+        os.write(write, b"a\n")
+        ended_at = time.monotonic()
+        assert not reader.has_settled(ended_at)
+        assert wait_until(lambda: reader.has_settled(ended_at - output.SETTLE_LIMIT))
+        assert reader.finish() == b"a\n"
+    finally:
+        os.close(write)
+        reader.join(5)
+
+
 def test_a_screen_that_takes_nothing_more_does_not_cut_a_capture(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -567,6 +612,53 @@ def test_a_command_stuck_behind_its_display_is_killed_at_the_last_limit(
         released.set()
 
 
+def test_off_the_main_thread_the_sigterm_comes_before_an_outer_programs_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(stopping, "UNSEEN_TERM_AT", 0.2)
+    heard = Heard()
+    command = sh("trap '' INT; while :; do sleep 0.05; done", timeout=0.1)
+    with ThreadPoolExecutor(1) as others, pytest.raises(subprocess.TimeoutExpired):
+        others.submit(execute, command, heard).result()
+
+    assert heard.end is not None
+    assert heard.end.code == -signal.SIGTERM
+    assert heard.end.seconds < stopping.TERM_AT
+
+
 def test_no_shared_asks_are_left_behind() -> None:
     execute(sh("true"), Heard())
     assert shared_asks.get() is None
+
+
+def test_a_command_in_a_daemon_thread_does_not_outlive_the_program(tmp_path: Path) -> None:
+    mark = f"daemon{os.getpid()}x"
+    up = tmp_path / "up"
+    script = f"""
+import threading, time
+from pathlib import Path
+from bake import run
+command = "touch {up}; sleep 30; : {mark}"
+threading.Thread(target=run, args=(command,), kwargs={{"echo": False}}, daemon=True).start()
+while not Path({str(up)!r}).exists():
+    time.sleep(0.01)
+"""
+    ended = subprocess.run([sys.executable, "-c", script], check=False, timeout=20)
+
+    assert ended.returncode == 0
+    assert running(mark) == []
+
+
+def test_a_capture_is_whole_in_a_program_whose_stdout_is_closed(tmp_path: Path) -> None:
+    kept = tmp_path / "kept"
+    script = f"""
+import os
+from pathlib import Path
+from bake import run
+os.close(1)
+result = run("echo a", capture_output=True, stream=True)
+Path({str(kept)!r}).write_text(result.stdout)
+"""
+    subprocess.run([sys.executable, "-c", script], check=False, timeout=20)
+
+    assert kept.read_text() == "a\n"

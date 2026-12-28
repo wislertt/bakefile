@@ -33,6 +33,7 @@ styles = ("bold", "bold green", "dim", "red", "green", "yellow", "blue", "")
 print_parts([(f"{style}, ", style) for style in styles] + [("", "red"), ("end", "")])
 Path(sys.argv[2]).write_text(f"{is_interactive()} {width()} {'rich' in sys.modules}")
 # the light way ends here: these need rich
+run("true # \\t tab", dry_run=True)
 run("true # \\t tab, trailing  ")
 run("echo a; exit 3", check=False, stream=False)
 """
@@ -95,3 +96,26 @@ def test_a_line_without_rich_looks_as_with_it(
 
 def _without_times(screen: bytes) -> bytes:
     return re.sub(rb"\d+\.\ds", b"T", screen)
+
+
+# as a program without a console, one that closed its stderr, and one with a log in its place
+@pytest.mark.parametrize("stderr", ["None", "closed", "Log()"])
+def test_a_command_runs_where_stderr_is_no_real_one(stderr: str) -> None:
+    script = f"""
+import io, sys
+from bake import run
+
+class Log:
+    def write(self, text): print("logged", text.split()[1])
+    def flush(self): pass
+
+closed = io.StringIO()
+closed.close()
+sys.stderr = {stderr}
+run("true", echo_cmd="name", stream=False)
+print("ran")
+"""
+    ended = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+
+    said = "logged name\n" * 2 if stderr == "Log()" else ""
+    assert (ended.returncode, ended.stdout, ended.stderr) == (0, f"{said}ran\n", "")

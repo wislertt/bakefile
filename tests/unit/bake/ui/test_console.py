@@ -353,6 +353,30 @@ class TestGitHubActions:
         assert captured.err == (f"\n{said}" if said else "").encode()
         assert captured.out == b""
 
+    def test_mask_reaches_a_stderr_that_takes_only_text(
+        self, local_run: BakeSettings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        local_run.github_actions = True
+        shown = io.StringIO()
+        monkeypatch.setattr(sys, "stderr", shown)
+        console.github_action_add_mask("a\tb")
+        assert shown.getvalue() == "\n::add-mask::a\tb\n"
+
+    def test_a_program_without_a_stderr_can_mask(
+        self, local_run: BakeSettings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        local_run.github_actions = True
+        monkeypatch.setattr(sys, "stderr", None)
+        console.github_action_add_mask("my-secret-token")
+
+
+def test_a_line_for_a_closed_stderr_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    closed = io.StringIO()
+    closed.close()
+    monkeypatch.setattr(sys, "stderr", closed)
+
+    console.err.print("nobody reads this")
+
 
 OUTSIDE = "a\n::error::x\n  ::warning file=a::y"
 

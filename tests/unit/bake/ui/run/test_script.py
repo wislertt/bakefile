@@ -280,6 +280,16 @@ def test_a_redacted_script_shows_only_its_title(capfd: pytest.CaptureFixture[str
     assert result.args == "Log in"
 
 
+def test_echo_cmd_is_shown_in_place_of_the_script(capfd: pytest.CaptureFixture[str]) -> None:
+    _ = capfd.readouterr()
+
+    run_script("Log in", "echo SECRET-123 > /dev/null", echo_cmd="login --quiet")
+
+    printed = capfd.readouterr()
+    assert "SECRET-123" not in printed.out + printed.err
+    assert "login --quiet" in printed.err
+
+
 @pytest.mark.parametrize(
     ("script", "found"),
     [
