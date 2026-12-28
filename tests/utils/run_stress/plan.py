@@ -67,7 +67,7 @@ class Plan:
         return shows or (self.way in ("thread", "script") and not self.capture)
 
     @property
-    def may_be_left(self) -> int:
+    def excused_commands(self) -> int:
         # docs/site/usage/run.mdx refuses this one: the innermost program has no time to end them
         if self.kind == "no-signal" and self.nest == "two" and self.cause == "two-ctrl-c":
             return len(self.names)

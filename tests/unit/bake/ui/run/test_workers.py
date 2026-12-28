@@ -102,7 +102,7 @@ def test_an_ask_stops_every_command_and_starts_no_other_job() -> None:
         workers([run, run, ask, run], 3, asks)
 
     assert errors == ["KeyboardInterrupt", "KeyboardInterrupt"]
-    assert time.monotonic() - began < 8
+    assert time.monotonic() - began < 5
 
 
 def test_a_job_that_catches_the_interrupt_can_start_no_command() -> None:
@@ -180,7 +180,7 @@ def test_an_error_of_the_callers_own_handler_stops_all_and_is_raised() -> None:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, before)
 
-    assert time.monotonic() - began < 8
+    assert time.monotonic() - began < 5
 
 
 @posix_only

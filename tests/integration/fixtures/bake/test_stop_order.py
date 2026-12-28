@@ -9,7 +9,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from bake.ui.run.stopping import ONE_ASK, UNSEEN_TERM_AT, Asks, Group, stop
+from bake.ui.run.stopping import ONE_ASK, Asks, Group, stop
 
 if sys.platform == "win32":
     pytest.skip("no process groups on Windows", allow_module_level=True)
@@ -70,9 +70,8 @@ def _stop_and_list(script: str, *, own_session: bool = True) -> list[tuple[str, 
 def _assert_steps(got: list[tuple[str, float]], expected: list[tuple[str, float]]) -> None:
     assert [name for name, _ in got] == [name for name, _ in expected]
     for (name, at), (_, expected_at) in zip(got, expected, strict=True):
-        # 1 s later is where the SIGTERM of a program that records signals comes
-        slack = 0.8 if expected_at == UNSEEN_TERM_AT else 1.2
-        assert expected_at - 0.05 <= at < expected_at + slack, (name, got)
+        # under 1 s, or a step that comes a whole second late passes
+        assert expected_at - 0.05 <= at < expected_at + 0.9, (name, got)
 
 
 def test_a_command_that_ends_on_nothing_gets_each_step_at_its_time() -> None:

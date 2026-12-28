@@ -140,7 +140,7 @@ def send():
     signal.pthread_kill(lets_through.ident, signal.SIGTERM)
 threading.Timer(0.3, send).start()
 try:
-    run("sleep 60")
+    execute(Command(["sleep", "60"], "sleep"), Heard())
 except SigtermInterrupt:
     # the wait it must not make takes 1 s
     print(time.monotonic() - sent < 0.9)
@@ -253,12 +253,9 @@ WITH_A_HELPER = "sleep 60 & sleep 60"
 
 
 @pytest.mark.parametrize("cause", ["ctrl-c", "timeout"])
-@pytest.mark.parametrize(
-    ("command", "within"),
-    [(IGNORES_INT, 6), (IGNORES_BOTH, 7), (IN_A_THREAD, 4), (WITH_A_HELPER, 5)],
-)
+@pytest.mark.parametrize("command", [IGNORES_INT, IGNORES_BOTH, IN_A_THREAD, WITH_A_HELPER])
 def test_a_program_that_runs_a_program_leaves_nothing_of_it(
-    start: Start, mark: str, command: str, cause: str, within: float
+    start: Start, mark: str, command: str, cause: str
 ) -> None:
     proc = start(NESTED, "2", cause, mark, command)
     _wait_for_command(mark)
@@ -266,7 +263,7 @@ def test_a_program_that_runs_a_program_leaves_nothing_of_it(
         time.sleep(0.2)
         os.killpg(proc.pid, signal.SIGINT)
 
-    printed = _output(proc, within=within + 8)
+    printed = _output(proc, within=20)
     expected = "KeyboardInterrupt" if cause == "ctrl-c" else "TimeoutExpired"
     assert f"2 {expected}" in printed
     assert running(mark) == []

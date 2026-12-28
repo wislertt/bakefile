@@ -1751,7 +1751,7 @@ def _run_on_a_terminal(script: str, *, ctrl_c_after: bytes | None = None) -> str
 
 # `true`, not `:`: a failed redirection on a special builtin exits dash, Ubuntu's sh
 _OPENS_TTY = "{ true < /dev/tty; } 2>/dev/null && echo has /dev/tty || echo no /dev/tty"
-# a ^C can be lost before the shell execs the sleeper, and is raised only after a sleep it precedes
+# many short sleeps: Python raises a Ctrl-C that comes just before a sleep only once that sleep ends
 _READY_THEN_SLEEPS = (
     f"{shlex.quote(sys.executable)} -c "
     "\"import time; print('ready-%d' % 42, flush=True); [time.sleep(0.1) for _ in range(300)]\""
