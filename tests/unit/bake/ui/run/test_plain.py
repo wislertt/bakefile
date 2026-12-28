@@ -367,6 +367,56 @@ def test_a_step_ends_while_the_terminal_takes_no_output(tmp_path: Path, ending: 
         )
 
 
+def _in_a_step_on_a_full_pipe(body: str) -> str:
+    return (
+        "import os, signal, sys, time\n"
+        "for name in ('CI', 'GITHUB_ACTIONS'): os.environ.pop(name, None)\n"
+        "from bake.ui.run.step import step\n"
+        "from bake.utils._sigterm import sigterm_interrupts\n"
+        "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+        "try:\n"
+        "    with sigterm_interrupts(), step('build'):\n"
+        "        os.set_blocking(2, False)\n"
+        "        try:\n"
+        "            while True: os.write(2, b'x')\n"
+        "        except BlockingIOError: os.set_blocking(2, True)\n"
+        "        print('full', flush=True)\n"
+        f"        {body}\n"
+        "except KeyboardInterrupt: sys.exit(130)\n"
+        "except ValueError: sys.exit(1)\n"
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.parametrize(("number", "code"), [("SIGINT", 130), ("SIGTERM", 143)])
+def test_a_stopped_step_does_not_wait_for_a_pipe_that_nobody_reads(number: str, code: int) -> None:
+    body = f"os.kill(os.getpid(), signal.{number}); time.sleep(20)"
+    with subprocess.Popen(
+        [sys.executable, "-c", _in_a_step_on_a_full_pipe(body)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    ) as program:
+        try:
+            assert program.wait(timeout=12) == code
+        finally:
+            program.kill()
+
+
+# `less` reads on only when you scroll
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX pipes")
+def test_a_failed_step_waits_for_a_pipe_whose_reader_pauses() -> None:
+    with subprocess.Popen(
+        [sys.executable, "-c", _in_a_step_on_a_full_pipe("raise ValueError")],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    ) as program:
+        assert program.stdout is not None
+        assert program.stdout.readline() == b"full\n"
+        time.sleep(2)
+        assert "✗ build" in program.communicate(timeout=12)[1].decode()
+        assert program.returncode == 1
+
+
 FAILS = "run('echo the-reason; exit 3', capture_output=True)"
 
 
