@@ -121,7 +121,7 @@ def _nest(r: random.Random, way: str, cause: str, kind: str, *, unread: bool) ->
     # a thread cannot record the SIGTERM that follows, so its program can end before the command
     ends_first = cause != "ctrl-c" or way == "thread"
     outlives = kind == "no-signal" or (kind == "no-sigint" and ends_first)
-    # it hangs every time, and has a test of its own
+    # docs/site/usage/run.mdx refuses this one: it can hang
     hangs = way == "interactive" and unread
     if is_told_alone or outlives or hangs:
         del nests["thread"]

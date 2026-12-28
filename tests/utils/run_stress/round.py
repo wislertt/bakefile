@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from tests.utils.run_stress.judge import Outcome, faults
-from tests.utils.run_stress.plan import Plan
+from tests.utils.run_stress.plan import Plan, make
 from tests.utils.session import Session, kill, left_running, processes
 from tests.utils.startup_e2e import StartupSandbox
 
@@ -163,10 +163,10 @@ class Round:
         return "\n".join([*parts, self.session.shown()])
 
 
-def play(plan: Plan, folder: Path, sandbox: StartupSandbox) -> str:
+def play(seed: str, folder: Path, sandbox: StartupSandbox) -> str:
     # what went wrong, or nothing
-    played = Round(plan, folder / re.sub(r"\W", "_", plan.seed), sandbox)
+    played = Round(make(seed), folder / re.sub(r"\W", "_", seed), sandbox)
     found = played.play()
-    told = "\n".join([f"{plan.seed}: {'; '.join(found)}", played.told()]) if found else ""
+    told = "\n".join([f"{seed}: {'; '.join(found)}", played.told()]) if found else ""
     shutil.rmtree(played.folder)
     return told
