@@ -168,6 +168,14 @@ def test_parse_pretty_log_with_malformed_json_in_extra() -> None:
     assert result[0][LogKey.PROCESS_NAME.value] == "MainProcess"
 
 
+def test_parse_pretty_log_with_the_line_ends_of_windows() -> None:
+    line = "2024-01-01 00:00:00.000 +00:00 | INFO   | mod:func:1 - {} - {{}} - {{}}\r\n"
+
+    result = parse_pretty_log(line.format("one") + line.format("two"))
+
+    assert [log[LogKey.MESSAGE.value] for log in result] == ["one", "two"]
+
+
 def test_has_message_in_logs() -> None:
     """Test has_message_in_logs function."""
     logs = [

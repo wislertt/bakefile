@@ -34,7 +34,7 @@ def _safe_parse_dict_str(dict_str: str, unparsed_key: str = "_unparsed") -> dict
 def parse_pretty_log(pretty_output: str) -> list[LogType]:
     """Parse pretty log format back into structured log entries."""
     # Strip ANSI codes first
-    clean_output = strip_ansi(pretty_output)
+    clean_output = strip_ansi(pretty_output).replace("\r\n", "\n")
 
     log_pattern = re.compile(
         r"(?P<timestamp>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} [+-]\d{2}:\d{2}) \| "
