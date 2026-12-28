@@ -85,7 +85,7 @@ def test_run_script_echo_and_dry_run_combinations(
 
 
 def test_run_script_basic_execution() -> None:
-    result = run_script("Test", "echo hello")
+    result = run_script("Test", "echo hello", capture_output=True)
 
     assert result.returncode == 0
     assert result.stdout is not None
@@ -93,14 +93,15 @@ def test_run_script_basic_execution() -> None:
 
 
 def test_run_script_dry_run_skips_execution() -> None:
-    result = run_script("Test", "echo hello", dry_run=True)
+    result = run_script("Test", "echo hello", dry_run=True, capture_output=True)
 
     assert result.returncode == 0
     assert result.stdout == ""
 
 
-def test_run_script_capture_false_returns_none() -> None:
-    result = run_script("Test", "echo hello", capture_output=False)
+def test_run_script_shows_its_output_by_default(capfd: pytest.CaptureFixture[str]) -> None:
+    result = run_script("Test", "echo hello")
+    assert "hello\n" in capfd.readouterr().out
 
     assert result.returncode == 0
     assert result.stdout is None
@@ -112,7 +113,7 @@ def test_run_script_multi_line_script() -> None:
         echo hello
         echo world
     """)
-    result = run_script("Multi-line", script)
+    result = run_script("Multi-line", script, capture_output=True)
 
     assert result.returncode == 0
     assert result.stdout is not None
@@ -128,7 +129,7 @@ def test_run_script_with_python_shebang() -> None:
         print("hello from python")
         sys.exit(0)
     """)
-    result = run_script("Python Shebang", script)
+    result = run_script("Python Shebang", script, capture_output=True)
 
     assert result.returncode == 0
     assert result.stdout is not None
@@ -210,7 +211,9 @@ def test_run_script_utf8_characters() -> None:
 
         sys.exit(0)
     """)
-    result = run_script("UTF-8 Test", script, env={"PYTHONIOENCODING": "utf-8"})
+    result = run_script(
+        "UTF-8 Test", script, env={"PYTHONIOENCODING": "utf-8"}, capture_output=True
+    )
 
     assert result.returncode == 0
     assert result.stdout is not None
@@ -228,7 +231,7 @@ def test_run_script_syntax_error_propagates() -> None:
         print("hello"
         # Missing closing parenthesis
     """)
-    result = run_script("Syntax Error Test", script, check=False)
+    result = run_script("Syntax Error Test", script, check=False, capture_output=True)
 
     assert result.returncode != 0
     assert result.stderr is not None
@@ -242,7 +245,7 @@ def test_run_script_runtime_error_propagates() -> None:
         # This script has a runtime error
         raise ValueError("This is a test error")
     """)
-    result = run_script("Runtime Error Test", script, check=False)
+    result = run_script("Runtime Error Test", script, check=False, capture_output=True)
 
     assert result.returncode != 0
     assert result.stderr is not None
@@ -257,7 +260,7 @@ def test_run_script_nonzero_exit_propagates() -> None:
         print("about to exit with error")
         sys.exit(42)
     """)
-    result = run_script("Non-Zero Exit Test", script, check=False)
+    result = run_script("Non-Zero Exit Test", script, check=False, capture_output=True)
 
     assert result.returncode == 42
     assert result.stdout is not None
@@ -272,14 +275,16 @@ def test_run_script_keep_temp_file() -> None:
     """)
 
     # Run with keep_temp_file=True
-    result = run_script("Keep Temp File Test", script, keep_temp_file=True)
+    result = run_script("Keep Temp File Test", script, keep_temp_file=True, capture_output=True)
 
     assert result.returncode == 0
     assert result.stdout is not None
     assert "temp file test" in result.stdout
 
     # Run again to verify temp files can be created multiple times
-    result2 = run_script("Keep Temp File Test 2", script, keep_temp_file=True, echo=False)
+    result2 = run_script(
+        "Keep Temp File Test 2", script, keep_temp_file=True, echo=False, capture_output=True
+    )
 
     assert result2.returncode == 0
     assert result2.stdout is not None
@@ -298,7 +303,9 @@ def test_run_script_keep_temp_file_with_error() -> None:
     """)
 
     # Run with keep_temp_file=True and check=False
-    result = run_script("Keep Temp File On Error", script, keep_temp_file=True, check=False)
+    result = run_script(
+        "Keep Temp File On Error", script, keep_temp_file=True, check=False, capture_output=True
+    )
 
     assert result.returncode != 0
     assert result.stderr is not None

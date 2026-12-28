@@ -303,8 +303,6 @@ class DvcSpace(SecretUtils, BaseSpace):
         result = self.ctx.run(
             ["dvc", "data", "status", "--json"],
             capture_output=True,
-            check=False,
-            stream=False,  # streamed capture arrives ANSI-wrapped, unparsable
         )
         return json.loads(result.stdout or "{}")
 

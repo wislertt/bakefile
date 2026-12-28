@@ -109,7 +109,10 @@ class FakeNpm:
                 return self._view(args, spec)
             case ["npm", "publish", tarball, "--tag", tag, *_]:
                 self._userconfig(args)
-                return self._publish(args, Path(tarball), tag)
+                result = self._publish(args, Path(tarball), tag)
+                if kwargs.get("stream"):
+                    typer.echo(result.stderr, err=True, nl=False)
+                return result
             case ["npm", "ping", *_]:
                 self._userconfig(args)
                 self.ping_failures -= 1
@@ -513,6 +516,7 @@ def test_a_publish_npm_refuses_for_a_version_it_does_not_serve_fails(
 
     assert code == 1
     assert f"Publishing {spec} to npm failed." in " ".join(output.split())
+    assert "npm error code E403" in output
     assert f"{MAIN}@1.2.3-rc.1" not in npm.attempts
 
 

@@ -4,7 +4,7 @@ from typing import Literal, overload
 from typing_extensions import Unpack
 from uv import find_uv_bin
 
-from bake.ui.run.main import RunUvKwargs, StrOrNoneCompletedProcess, run
+from bake.ui.run.main import CapturedProcess, RunUvKwargs, StrOrNoneCompletedProcess, run
 
 
 @overload
@@ -13,7 +13,7 @@ def run_uv(
     *,
     capture_output: Literal[True] = True,
     **kwargs: Unpack[RunUvKwargs],
-) -> subprocess.CompletedProcess[str]: ...
+) -> CapturedProcess: ...
 
 
 @overload
@@ -33,8 +33,8 @@ def run_uv(
 ) -> StrOrNoneCompletedProcess:
     uv_bin = find_uv_bin()
     echo = kwargs.get("echo", True)
-    # run() streams by default; run_uv callers expect quiet capture unless they ask to collapse
-    kwargs.setdefault("stream", bool(kwargs.get("collapse")))
+    if kwargs.get("collapse"):
+        kwargs.setdefault("stream", True)
 
     return run(
         [uv_bin, *cmd],

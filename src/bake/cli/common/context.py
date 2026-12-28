@@ -8,7 +8,7 @@ import typer
 from typing_extensions import Unpack
 
 from bake._typer_compat import ClickContext, TyperCommand, pop_context, push_context
-from bake.ui.run import CmdType, StrOrNoneCompletedProcess, SubprocessEnv
+from bake.ui.run import CapturedProcess, CmdType, StrOrNoneCompletedProcess, SubprocessEnv
 from bake.ui.run import run as _run
 from bake.ui.run.main import DecodeErrors, PopenKwargs, RunKwargs
 from bake.ui.run.script import run_script as _run_script
@@ -100,16 +100,16 @@ class Context(typer.Context):
         self,
         cmd: CmdType,
         *,
-        capture_output: Literal[True] = True,
+        capture_output: Literal[True],
         **kwargs: Unpack[RunKwargs],
-    ) -> subprocess.CompletedProcess[str]: ...
+    ) -> CapturedProcess: ...
 
     @overload
     def run(
         self,
         cmd: CmdType,
         *,
-        capture_output: Literal[False],
+        capture_output: Literal[False] = False,
         **kwargs: Unpack[RunKwargs],
     ) -> subprocess.CompletedProcess[None]: ...
 
@@ -133,7 +133,7 @@ class Context(typer.Context):
         capture_output: bool = False,
         check: bool = True,
         cwd: Path | str | None = None,
-        stream: bool = True,
+        stream: bool | None = None,
         collapse: bool = False,
         echo: bool = True,
         dry_run: bool | None = None,

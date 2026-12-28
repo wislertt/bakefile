@@ -1,3 +1,4 @@
+import codecs
 import contextlib
 import ctypes
 import errno
@@ -11,10 +12,12 @@ from collections.abc import Callable
 from typing import Any, TextIO
 
 from bake.utils._sigterm import InterruptOnce
+from bake.utils.settings import bake_settings
 
 # No PTY locks needed - each thread reads from its own PTY fd independently
 # Locks were causing race conditions where threads waited while their process exited
 
+_PIPE_CHUNK = 65536
 _READ_CHUNK = 4096  # tty line discipline delivers ~4KB per read regardless of ask
 
 # Declared unconditionally so type checkers and tests on every platform see
@@ -65,6 +68,16 @@ def _reader_should_drain(proc: subprocess.Popen) -> bool:
     return proc.poll() is not None
 
 
+def _is_data(stdout: TextIO) -> bool:
+    # redirected away from bake's own lines, so the command's bytes must reach it untouched
+    if stdout.isatty() or bake_settings.github_actions_workflow_commands():
+        return False
+    try:
+        return not os.path.sameopenfile(stdout.fileno(), sys.stderr.fileno())
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
 class OutputSplitter:
     def __init__(
         self,
@@ -88,15 +101,35 @@ class OutputSplitter:
         self._stdout_data = b""
         self._stderr_data = b""
         self._open_lines: set[TextIO] = set()
+        self._failed_targets: set[TextIO] = set()
+        self._decoders: dict[TextIO, codecs.IncrementalDecoder] = {}
 
     def _read_stream(self, stream, target, output_list):
-        for line in iter(stream.readline, b""):
+        if not self._capture:
+            for line in iter(stream.readline, b""):
+                if self._stream:
+                    self._first_output()
+                    self._write(target, line)
+            stream.close()
+            return
+        # by chunk: a prompt shows before its line ends (an unbuffered pipe has no read1)
+        read = getattr(stream, "read1", stream.read)
+        while data := read(_PIPE_CHUNK):
+            output_list.append(data)
             if self._stream:
-                self._first_output()
-                self._write(target, line)
-            if self._capture:
-                output_list.append(line)
+                self._show_captured(target, data)
         stream.close()
+
+    def _show_captured(self, target, data: bytes) -> None:
+        if target in self._failed_targets:
+            return
+        # a screen that fails must not change what is captured
+        try:
+            self._first_output()
+            self._write(target, data)
+        except (OSError, ValueError):
+            self._failed_targets.add(target)
+            self._open_lines.discard(target)
 
     def _handle_data(self, data: bytes, target, output_list) -> bool:
         """Handle data chunk: return False if data is empty (EOF)."""
@@ -110,12 +143,25 @@ class OutputSplitter:
         return True
 
     def _write(self, target, data: bytes) -> None:
-        target.buffer.write(data)
-        target.buffer.flush()
+        self._put(target, data)
         if data.endswith(b"\n"):
             self._open_lines.discard(target)
         else:
             self._open_lines.add(target)
+
+    def _put(self, target, data: bytes) -> None:
+        buffer = getattr(target, "buffer", None)
+        if buffer is not None:
+            buffer.write(data)
+            buffer.flush()
+            return
+        # a replaced stdout can take text only, such as a StringIO or a notebook's
+        decoder = self._decoders.get(target)
+        if decoder is None:
+            decoder = codecs.getincrementaldecoder(self._encoding or "utf-8")(errors="replace")
+            self._decoders[target] = decoder
+        target.write(decoder.decode(data))
+        target.flush()
 
     def _first_output(self) -> None:
         if self._on_first_output is None:
@@ -402,17 +448,20 @@ class OutputSplitter:
 
         return threads
 
-    def finalize(self, threads):
+    def finalize(self, threads, timeout: float | None = None):
         for t, data_list, name in threads:
-            t.join()
+            t.join(timeout)
             if name == "stdout":
-                self._stdout_data = b"".join(data_list)
+                self._stdout_data = b"".join(tuple(data_list))
             else:
-                self._stderr_data = b"".join(data_list)
+                self._stderr_data = b"".join(tuple(data_list))
+        if timeout is not None:
+            # a reader that a helper keeps alive must not print after the run
+            self._stream = False
         # bake's next line must start at column 0, or GitHub Actions misses a ::error:: on it
-        for target in self._open_lines:
-            target.buffer.write(b"\n")
-            target.buffer.flush()
+        for target in tuple(self._open_lines):
+            if not (self._capture and target is sys.stdout and _is_data(target)):
+                self._put(target, b"\n")
         self._open_lines.clear()
 
     @property

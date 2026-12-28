@@ -43,6 +43,7 @@ from bake.ui.run.step import step as run_step
 from bake.utils._sigterm import InterruptOnce, SigtermInterrupt, sigterm_interrupts
 from tests.utils.interrupt import signal_bake_while_it_runs, sigterm_bake_while_it_runs, wait_until
 from tests.utils.misc import flaky_on_macos_ci
+from tests.utils.relay import run_on_a_pty
 
 
 def test_run_simple_command(capfd: pytest.CaptureFixture[str]) -> None:
@@ -60,12 +61,12 @@ def test_run_simple_command(capfd: pytest.CaptureFixture[str]) -> None:
     assert any("[done] echo hello" in log["message"] for log in logs)
 
 
-def test_pty_capture_survives_reader_starvation(
-    monkeypatch: pytest.MonkeyPatch,
+def test_pty_relay_survives_reader_starvation(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """macOS discards unread PTY master data shortly after the last slave fd
     closes. Under CPU contention the reader thread may not run until after
-    that window, so capture must not depend on the reader winning the race."""
+    that window, so the relay must not depend on the reader winning the race."""
     orig_read_pty = main.OutputSplitter._read_pty
 
     def starved_read_pty(self, *args: Any, **kwargs: Any) -> None:
@@ -74,14 +75,15 @@ def test_pty_capture_survives_reader_starvation(
 
     monkeypatch.setattr(main.OutputSplitter, "_read_pty", starved_read_pty)
 
-    result = run([sys.executable, "-c", "print('STARVE-MARKER')"], capture_output=True, echo=False)
+    assert run_on_a_pty([sys.executable, "-c", "print('STARVE-MARKER')"]) == 0
 
-    assert result.returncode == 0
-    assert "STARVE-MARKER" in (result.stdout or "")
+    assert "STARVE-MARKER" in capfd.readouterr().out
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS PTY wait-syscall data loss only")
-def test_pty_reader_never_polls_the_child(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pty_reader_never_polls_the_child(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
     """Any wait syscall (poll/waitpid/waitid) that observes the PTY child
     reapable makes macOS discard unread master data. The reader loop must
     check process state without a wait syscall on darwin."""
@@ -91,10 +93,9 @@ def test_pty_reader_never_polls_the_child(monkeypatch: pytest.MonkeyPatch) -> No
 
     monkeypatch.setattr(subprocess.Popen, "poll", boom)
 
-    result = run([sys.executable, "-c", "print('NOPOLL-MARKER')"], capture_output=True, echo=False)
+    assert run_on_a_pty([sys.executable, "-c", "print('NOPOLL-MARKER')"]) == 0
 
-    assert result.returncode == 0
-    assert "NOPOLL-MARKER" in (result.stdout or "")
+    assert "NOPOLL-MARKER" in capfd.readouterr().out
 
 
 def test_run_with_elapsed_time_in_logs(capfd: pytest.CaptureFixture[str]) -> None:
@@ -173,7 +174,7 @@ def test_run_failed_spawn_does_not_leak_pty_fds() -> None:
     before = fd_count()
     for _ in range(3):
         with contextlib.suppress(FileNotFoundError):
-            run(["bake-nonexistent-cmd-xyz"], capture_output=True, echo=False)
+            run_on_a_pty(["bake-nonexistent-cmd-xyz"])
 
     assert fd_count() == before
 
@@ -190,7 +191,9 @@ print(f"{cols}x{rows}")
 class TestPtyWinsize:
     pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="PTY winsize is POSIX-only")
 
-    def test_pty_gets_parent_terminal_size(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_pty_gets_parent_terminal_size(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ) -> None:
         # struct winsize is (ws_row, ws_col, ...): 100 cols, 30 rows
         parent_ws = struct.pack("HHHH", 30, 100, 0, 0)
         real_ioctl = fcntl.ioctl
@@ -204,12 +207,12 @@ class TestPtyWinsize:
 
         monkeypatch.setattr(fcntl, "ioctl", fake_ioctl)
 
-        result = run([sys.executable, "-c", _WINSIZE_CHILD], capture_output=True, echo=False)
+        run_on_a_pty([sys.executable, "-c", _WINSIZE_CHILD])
 
-        assert "100x30" in result.stdout
+        assert "100x30" in capfd.readouterr().out
 
     def test_pty_falls_back_to_env_when_parent_not_a_tty(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
     ) -> None:
         real_ioctl = fcntl.ioctl
 
@@ -224,9 +227,9 @@ class TestPtyWinsize:
         monkeypatch.setenv("COLUMNS", "123")
         monkeypatch.setenv("LINES", "45")
 
-        result = run([sys.executable, "-c", _WINSIZE_CHILD], capture_output=True, echo=False)
+        run_on_a_pty([sys.executable, "-c", _WINSIZE_CHILD])
 
-        assert "123x45" in result.stdout
+        assert "123x45" in capfd.readouterr().out
 
 
 _CTTY_CHILD = r"""
@@ -243,11 +246,13 @@ except OSError as e:
 class TestPtyNoCtty:
     pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="PTY path is POSIX-only")
 
-    def test_pty_child_gets_no_controlling_terminal(self) -> None:
+    def test_pty_child_gets_no_controlling_terminal(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
         # No ctty by design: kernel hangs up the whole PTY at session-leader exit
-        result = run([sys.executable, "-c", _CTTY_CHILD], capture_output=True, echo=False)
+        run_on_a_pty([sys.executable, "-c", _CTTY_CHILD])
 
-        assert "no controlling terminal" in result.stdout
+        assert "no controlling terminal" in capfd.readouterr().out
 
     # a resize that lands before run() installs its forwarder is lost on a slow runner
     @flaky_on_macos_ci()
@@ -259,7 +264,7 @@ class TestPtyNoCtty:
         outer.write_text(
             "import sys\n"
             "\n"
-            "from bake.ui import run\n"
+            "from bake.ui.run.main import run_relayed\n"
             "\n"
             'CHILD = r"""\n'
             "import signal, time\n"
@@ -277,8 +282,7 @@ class TestPtyNoCtty:
             'print(f"signals: {winch}", flush=True)\n'
             '"""\n'
             "\n"
-            "result = run([sys.executable, '-c', CHILD], capture_output=True, echo=False)\n"
-            "sys.stdout.write(result.stdout)\n"
+            "run_relayed([sys.executable, '-c', CHILD], on_first_output=lambda: None)\n"
         )
 
         mfd, sfd = pty.openpty()
@@ -376,18 +380,14 @@ class TestPipeResizeForwarding:
 
         assert count_file.read_text().strip() != "0"
 
-    def test_capture_child_receives_sigwinch_via_pty_forwarder(self, tmp_path: Path) -> None:
+    def test_pty_child_receives_sigwinch_via_pty_forwarder(self, tmp_path: Path) -> None:
         count_file = tmp_path / "winch_count"
 
         sender = threading.Thread(target=_send_sigwinch_blast)
         sender.start()
         try:
             with mock.patch.object(main, "_get_parent_terminal_size", return_value=(120, 30)):
-                run(
-                    [sys.executable, "-c", _winch_counter_child(count_file)],
-                    capture_output=True,
-                    echo=False,
-                )
+                run_on_a_pty([sys.executable, "-c", _winch_counter_child(count_file)])
         finally:
             sender.join()
 
@@ -459,26 +459,15 @@ class TestPreexecForwarding:
 
         assert "<unset>" in result.stdout
 
-    def test_columns_injected_when_stdout_is_pipe(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_columns_injected_when_stdout_is_pipe(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ) -> None:
         monkeypatch.delenv("COLUMNS", raising=False)
         monkeypatch.delenv("LINES", raising=False)
 
-        result = run([sys.executable, "-c", _COLUMNS_CHILD], capture_output=True, echo=False)
+        run([sys.executable, "-c", _COLUMNS_CHILD], echo=False)
 
-        assert "<unset>" not in result.stdout
-
-    def test_capture_only_still_gets_columns(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("COLUMNS", raising=False)
-        monkeypatch.delenv("LINES", raising=False)
-
-        result = run(
-            [sys.executable, "-c", _COLUMNS_CHILD],
-            stream=False,
-            capture_output=True,
-            echo=False,
-        )
-
-        assert "<unset>" not in result.stdout
+        assert "<unset>" not in capfd.readouterr().out
 
 
 def test_run_with_cwd(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
@@ -565,18 +554,6 @@ def test_run_returncode_in_logs(capfd: pytest.CaptureFixture[str]) -> None:
     assert done_log["returncode"] == 0
 
 
-def test_run_stdout_stderr_in_logs(capfd: pytest.CaptureFixture[str]) -> None:
-    setup_logging(level_per_module={"": logging.DEBUG}, is_pretty_log=False)
-    _ = capfd.readouterr()
-
-    run(["echo", "output"], capture_output=True)
-
-    logs = capsys_to_logs(capfd)
-    done_log = next(log for log in logs if "[done]" in log["message"])
-    assert "stdout" in done_log
-    assert "output" in done_log["stdout"]
-
-
 def test_run_stream_with_capture_false_returns_none_stdout_stderr(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -646,32 +623,6 @@ def test_capture_to_logs_pretty_with_extra_parses_correctly(
     assert log["count"] == 42
 
 
-def test_run_stream_preserves_colors_with_pty(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """With stream=True the PTY keeps colors in the live view; capture is clean text."""
-    # Use Python to generate colored output (works on all platforms)
-    python_code = """print('\\033[32mGreen text\\033[0m')
-print('\\033[1;34mBlue bold text\\033[0m')
-print('\\033[33mYellow text\\033[0m')"""
-    script = [sys.executable, "-c", python_code]
-
-    result = run(script, stream=True, capture_output=True)
-
-    assert "[32m" not in result.stdout
-    assert "Green text" in result.stdout
-    assert "Blue bold text" in result.stdout
-    assert "Yellow text" in result.stdout
-
-    capture = capfd.readouterr()
-    assert "[32m" in capture.out
-    assert "[1;34m" in capture.out
-    assert "[33m" in capture.out
-    assert "Green text" in capture.out
-    assert "Blue bold text" in capture.out
-    assert "Yellow text" in capture.out
-
-
 @pytest.mark.parametrize(
     "stream, capture_output",
     [
@@ -711,180 +662,6 @@ def test_run_stderr_is_captured_and_streamed(
         assert "error message" in capture.err
     else:
         assert capture.err == ""
-
-
-class TestPtyCaptureCleanup:
-    pytestmark = pytest.mark.skipif(
-        sys.platform == "win32", reason="PTY capture path is POSIX-only"
-    )
-
-    def _run_capture(self, child_code: str) -> str:
-        result = run(
-            [sys.executable, "-c", child_code],
-            stream=True,
-            capture_output=True,
-            echo=False,
-        )
-        assert isinstance(result.stdout, str)
-        return result.stdout
-
-    def test_carriage_return_frames_collapse_to_final_frame(self) -> None:
-        """Progress-bar \r frames collapse to the final frame in captured stdout."""
-        child = r"""
-import sys
-sys.stdout.write("\r[##                  ] 10%")
-sys.stdout.write("\r[####                ] 20%")
-sys.stdout.write("\r[####################] 100%\n")
-sys.stdout.write("DONE\n")
-"""
-        assert self._run_capture(child) == "[####################] 100%\nDONE\n"
-
-    def test_ansi_and_carriage_return_both_cleaned(self) -> None:
-        """ANSI color codes are stripped and \r frames collapsed in captured stdout."""
-        child = r"""
-import sys
-sys.stdout.write("\x1b[32m\r[##  ] 10%\x1b[0m")
-sys.stdout.write("\r\x1b[32m[####] 100%\x1b[0m\n")
-"""
-        assert self._run_capture(child) == "[####] 100%\n"
-
-    def test_mid_line_overwrite_keeps_last_segment(self) -> None:
-        """A bare \r mid-line keeps only the segment after it, per line."""
-        child = r"""
-import sys
-sys.stdout.write("start\n")
-sys.stdout.write("mid\roverwrite\n")
-sys.stdout.write("end\n")
-"""
-        assert self._run_capture(child) == "start\noverwrite\nend\n"
-
-    def test_capture_without_trailing_newline(self) -> None:
-        """Collapsed capture with no trailing newline stays unterminated."""
-        child = r"""
-import sys
-sys.stdout.write("\rfoo\rbar")
-"""
-        assert self._run_capture(child) == "bar"
-
-    def test_trailing_carriage_return_keeps_content(self) -> None:
-        """A final bare \r (truncated frame) keeps the preceding content."""
-        child = r"""
-import sys
-sys.stdout.write("partial\r")
-"""
-        assert self._run_capture(child) == "partial"
-
-    def test_partial_overwrite_keeps_last_segment(self) -> None:
-        """Partial overwrite `abc\\rX` keeps `X` (last-wins; terminal would show `Xbc`)."""
-        child = r"""
-import sys
-sys.stdout.write("abc\rX\n")
-"""
-        assert self._run_capture(child) == "X\n"
-
-    def test_stderr_frames_collapse_too(self) -> None:
-        """stderr runs through its own PTY and gets the same cleanup (tqdm writes there)."""
-        child = r"""
-import sys
-sys.stderr.write("\r[##  ] 10%")
-sys.stderr.write("\r[####] 100%\n")
-"""
-        result = run(
-            [sys.executable, "-c", child],
-            stream=True,
-            capture_output=True,
-            echo=False,
-        )
-        assert isinstance(result.stderr, str)
-        assert result.stderr == "[####] 100%\n"
-
-    def test_timeout_partial_output_collapses_frames(self) -> None:
-        """TimeoutExpired partial output gets the same collapse (truncated frame keeps content)."""
-        child = r"""
-import sys, time
-sys.stdout.write("frame-one\r")
-sys.stdout.flush()
-time.sleep(10)
-"""
-        with pytest.raises(subprocess.TimeoutExpired) as exc_info:
-            run(
-                [sys.executable, "-c", child],
-                timeout=0.5,
-                stream=True,
-                capture_output=True,
-                echo=False,
-            )
-        stdout = exc_info.value.stdout
-        assert isinstance(stdout, str)
-        assert stdout == "frame-one"
-
-    def test_explicit_crlf_survives_onlcr_doubling(self) -> None:
-        """Explicit \r\n becomes \r\r\n on the PTY; normalize-then-collapse yields one line."""
-        child = r"""
-import sys
-sys.stdout.write("x\r\n")
-"""
-        assert self._run_capture(child) == "x\n"
-
-    def test_empty_capture_stays_empty(self) -> None:
-        """No output stays the empty string."""
-        child = "pass"
-        assert self._run_capture(child) == ""
-
-    def test_pipe_capture_keeps_literal_carriage_return(self) -> None:
-        """Pipe path (no PTY) must NOT collapse a deliberate literal \r."""
-        child = r"""
-import sys
-sys.stdout.write("a\rb\n")
-"""
-        result = run(
-            [sys.executable, "-c", child],
-            stream=False,
-            capture_output=True,
-            echo=False,
-        )
-        assert isinstance(result.stdout, str)
-        assert result.stdout == "a\rb\n"
-
-    def test_clean_capture_output_false_returns_raw_frames(self) -> None:
-        """clean_capture_output=False keeps \r frames and ANSI verbatim in the capture."""
-        child = r"""
-import sys
-sys.stdout.write("\x1b[32m\r[##  ]\x1b[0m")
-sys.stdout.write("\r\x1b[32m[####]\x1b[0m\n")
-"""
-        result = run(
-            [sys.executable, "-c", child],
-            stream=True,
-            capture_output=True,
-            clean_capture_output=False,
-            echo=False,
-        )
-        assert isinstance(result.stdout, str)
-        assert result.stdout == "\x1b[32m\r[##  ]\x1b[0m\r\x1b[32m[####]\x1b[0m\n"
-
-    def test_clean_capture_output_false_noop_on_pipe(self) -> None:
-        """clean_capture_output=False with stream=False is a silent no-op (already raw)."""
-        child = r"""
-import sys
-sys.stdout.write("a\rb\n")
-"""
-        result = run(
-            [sys.executable, "-c", child],
-            stream=False,
-            capture_output=True,
-            clean_capture_output=False,
-            echo=False,
-        )
-        assert isinstance(result.stdout, str)
-        assert result.stdout == "a\rb\n"
-
-    def test_clean_capture_output_false_noop_without_capture(self) -> None:
-        """clean_capture_output=False without capture_output is a silent no-op."""
-        result = run(["echo", "x"], clean_capture_output=False, echo=False)
-
-        assert result.returncode == 0
-        assert result.stdout is None
 
 
 class TestStringCommand:
@@ -948,13 +725,15 @@ class TestStringCommand:
         content = (tmp_path / "test.txt").read_text()
         assert content.strip() == "test content"
 
-    def test_preserves_colors_with_pty(self, capfd: pytest.CaptureFixture[str]) -> None:
-        result = run('printf "\\033[32mGreen\\033[0m\\n"', shell=True, capture_output=True)
+    def test_a_capture_keeps_the_colors_a_command_prints(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        cmd = 'printf "\\033[32mGreen\\033[0m\\n"'
 
-        assert result.returncode == 0
-        assert "[32m" in capfd.readouterr().out
-        assert "[32m" not in result.stdout
-        assert "Green" in result.stdout
+        result = run(cmd, shell=True, capture_output=True, stream=True)
+
+        assert result.stdout == "\033[32mGreen\033[0m\n"
+        assert capfd.readouterr().out == result.stdout
 
     @pytest.mark.parametrize(
         "cmd,capture_output",
@@ -1406,7 +1185,7 @@ class TestTimeout:
             )
 
         assert exc_info.value.timeout == 0.5
-        assert exc_info.value.stdout == b"PARTIAL_START\n"
+        assert exc_info.value.stdout == "PARTIAL_START\n"
 
     def test_timeout_kills_process(self) -> None:
         """Timed out process is killed (not left running)."""
@@ -1439,7 +1218,9 @@ class TestDrainAfterExit:
         assert "main done" in result.stdout
         assert "LATE FROM GRANDCHILD" in result.stdout
 
-    def test_drain_timeout_cap_drops_late_output_and_returns(self) -> None:
+    def test_drain_timeout_cap_drops_late_output_and_returns(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
         script = (
             "import subprocess, sys\n"
             "subprocess.Popen([sys.executable, '-c', "
@@ -1448,17 +1229,12 @@ class TestDrainAfterExit:
         )
 
         start = time.perf_counter()
-        result = run(
-            [sys.executable, "-c", script],
-            capture_output=True,
-            stream=True,
-            echo=False,
-            drain_timeout=0.5,
-        )
+        run_on_a_pty([sys.executable, "-c", script], drain_timeout=0.5)
         elapsed = time.perf_counter() - start
 
-        assert "main done" in result.stdout
-        assert "NEVER SEEN" not in result.stdout
+        printed = capfd.readouterr().out
+        assert "main done" in printed
+        assert "NEVER SEEN" not in printed
         assert elapsed < 2.5, f"drain cap not honored, elapsed={elapsed}s"
 
     def test_drain_timeout_default_is_10s(self) -> None:
@@ -1836,22 +1612,26 @@ class TestDecodeErrorsParameter:
 
         assert "�" in result.stdout
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="PTY path is POSIX-only")
-    def test_surrogateescape_on_pty_split_path(self) -> None:
-        """decode_errors='surrogateescape' also applies on the PTY split path."""
+    def test_surrogateescape_on_split_path(self) -> None:
+        """decode_errors='surrogateescape' also applies to a capture that is shown."""
         result = run(
             [sys.executable, "-c", _INVALID_UTF8_CHILD],
             capture_output=True,
+            stream=True,
             echo=False,
             decode_errors="surrogateescape",
         )
 
         assert result.stdout.encode("utf-8", "surrogateescape") == b"\xff\xfe"
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="PTY path is POSIX-only")
     def test_default_replaces_invalid_bytes_on_split_path(self) -> None:
-        """Default decode on the PTY split path still replaces invalid bytes."""
-        result = run([sys.executable, "-c", _INVALID_UTF8_CHILD], capture_output=True, echo=False)
+        """Default decode of a capture that is shown still replaces invalid bytes."""
+        result = run(
+            [sys.executable, "-c", _INVALID_UTF8_CHILD],
+            capture_output=True,
+            stream=True,
+            echo=False,
+        )
 
         assert "�" in result.stdout
 
@@ -2385,7 +2165,11 @@ class TestSecondSignal:
     @pytest.mark.parametrize(
         "start",
         [
-            pytest.param(lambda cmd: run(cmd, capture_output=True, echo=False), id="pty"),
+            pytest.param(run_on_a_pty, id="pty"),
+            pytest.param(
+                lambda cmd: run(cmd, stream=True, capture_output=True, echo=False),
+                id="shown-capture",
+            ),
             pytest.param(lambda cmd: run(cmd, echo=False), id="pipe"),
             pytest.param(
                 lambda cmd: run(cmd, stream=False, capture_output=True, echo=False), id="unsplit"
@@ -2427,7 +2211,10 @@ class TestSecondSignal:
 @pytest.mark.parametrize(
     "start",
     [
-        pytest.param(lambda cmd: run(cmd, capture_output=True, echo=False), id="pty"),
+        pytest.param(run_on_a_pty, id="pty"),
+        pytest.param(
+            lambda cmd: run(cmd, stream=True, capture_output=True, echo=False), id="shown-capture"
+        ),
         pytest.param(lambda cmd: run(cmd, echo=False), id="pipe"),
         pytest.param(
             lambda cmd: run(cmd, stream=False, capture_output=True, echo=False), id="unsplit"
@@ -2875,14 +2662,14 @@ class TestInput:
             with pytest.raises(subprocess.TimeoutExpired) as raised:
                 # long enough for a slow Windows runner to start the command and its helper
                 main._run_without_split(
-                    command, False, None, capture_output=True, input="x" * 1_000_000, timeout=5
+                    command, False, None, capture_output=True, input=b"x" * 1_000_000, timeout=5
                 )
         finally:
             stop.touch()
 
         assert raised.value.timeout == 5
         assert raised.value.stdout is not None
-        assert raised.value.stdout.strip() == b"left"
+        assert raised.value.stdout.strip() == "left"
 
     def test_a_large_value_for_a_command_that_never_reads_it(self) -> None:
         result = main.run(
@@ -2925,11 +2712,10 @@ class TestInput:
     @pytest.mark.parametrize(
         ("options", "message"),
         [
-            ({"stream": True, "capture_output": True}, "stream=False"),
-            ({"interactive": True}, "stream=False"),
-            ({"stream": False, "capture_output": True, "stdin": subprocess.DEVNULL}, "stdin"),
+            ({"interactive": True}, "interactive"),
+            ({"stdin": subprocess.DEVNULL}, "stdin"),
         ],
-        ids=["stream", "interactive", "stdin"],
+        ids=["interactive", "stdin"],
     )
     def test_it_is_refused_where_it_cannot_be_fed(
         self, options: dict[str, Any], message: str
@@ -3077,7 +2863,7 @@ class TestFailedCommandResultLine:
         _ = capfd.readouterr()
 
         with pytest.raises(typer.Exit) as exc_info:
-            run("echo boom; exit 3", capture_output=True)
+            run("echo boom; exit 3", stream=True, capture_output=True)
 
         assert exc_info.value.exit_code == 3
         err = self._err(capfd)
@@ -3130,7 +2916,7 @@ class TestFailedCommandResultLine:
         _ = capfd.readouterr()
 
         with pytest.raises(typer.Exit):
-            run("echo one\nexit 4", capture_output=True, echo=False)
+            run("echo one\nexit 4", stream=True, capture_output=True, echo=False)
 
         err = self._err(capfd)
         assert re.fullmatch(
@@ -3201,7 +2987,7 @@ class TestRunSpinner:
         assert re.fullmatch(rf"{MARKS.ok} echo hello  \d+\.\ds", err[-1])
         assert "hello" in captured.out
 
-    def test_captured_command_spins_without_command_line(
+    def test_a_quiet_capture_spins_between_its_two_lines(
         self, spin: list[str], capfd: pytest.CaptureFixture[str]
     ) -> None:
         _ = capfd.readouterr()
@@ -3211,8 +2997,9 @@ class TestRunSpinner:
 
         assert spin[0] == "spin"
         err = self._err(capfd)
-        assert re.fullmatch(rf"{MARKS.fail} echo boom; exit 3  exit 3  \d+\.\ds", err[0])
-        assert err[1:] == [f"  {MARKS.gutter} boom"]
+        assert err[0] == f"{MARKS.cmd} echo boom; exit 3"
+        assert re.fullmatch(rf"{MARKS.fail} echo boom; exit 3  exit 3  \d+\.\ds", err[1])
+        assert err[2:] == [f"  {MARKS.gutter} boom"]
 
     def test_echo_false_never_spins(
         self, spin: list[str], capfd: pytest.CaptureFixture[str]
@@ -3330,7 +3117,7 @@ class TestRunCollapse:
 
     @pytest.mark.usefixtures("live")
     def test_capture_output_keeps_stdout_and_stderr_apart(self) -> None:
-        result = run("echo out; echo err >&2", collapse=True, capture_output=True)
+        result = run("echo out; echo err >&2", collapse=True, stream=True, capture_output=True)
 
         assert result.stdout == "out\n"
         assert result.stderr == "err\n"
@@ -3381,7 +3168,7 @@ class TestCollapseThroughWrappers:
         uv.run_uv(["sync"], collapse=True)
         uv.run_uv(["sync"])
 
-        assert [c["stream"] for c in calls] == [True, False]
+        assert [c.get("stream") for c in calls] == [True, None]
 
     @pytest.mark.parametrize(("collapse", "echo_cmd"), [(True, "Build"), (False, None)])
     def test_run_script_names_the_window_by_its_title(
@@ -3750,9 +3537,25 @@ class TestDanglingOutputLine:
         run(["sh", "-c", r"printf 'last line\n'"], echo=False)
         assert capfd.readouterr().out == "last line\n"
 
-    def test_a_streamed_capture_ends_the_dangling_line_but_keeps_the_capture(
+    @pytest.mark.usefixtures("github_actions")
+    def test_github_actions_ends_the_dangling_line_of_a_shown_capture(
         self, capfd: pytest.CaptureFixture[str]
     ) -> None:
-        result = run(["sh", "-c", "printf 50%%"], echo=False, capture_output=True)
+        result = run(["sh", "-c", "printf 50%%"], echo=False, capture_output=True, stream=True)
         assert result.stdout == "50%"
         assert capfd.readouterr().out == "50%\n"
+
+    @pytest.mark.parametrize(
+        ("is_terminal", "printed"), [(True, b"50%\n"), (False, b"50%")], ids=["terminal", "data"]
+    )
+    def test_a_shown_capture_ends_the_dangling_line_on_a_terminal_only(
+        self, is_terminal: bool, printed: bytes, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        screen = io.BytesIO()
+        stdout = io.TextIOWrapper(screen)
+        monkeypatch.setattr(stdout, "isatty", lambda: is_terminal, raising=False)
+        monkeypatch.setattr(sys, "stdout", stdout)
+
+        result = run(["sh", "-c", "printf 50%%"], echo=False, capture_output=True, stream=True)
+
+        assert (result.stdout, screen.getvalue()) == ("50%", printed)

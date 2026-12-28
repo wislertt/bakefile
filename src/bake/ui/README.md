@@ -142,14 +142,15 @@ built
 ✓ echo resolving; sleep 0.3; echo built  0.4s
 ✓ sleep 0.8  1.0s                                    ← quiet command on a terminal
 ✗ echo 'resolving deps'; echo 'error: no s…  exit 1  0.9s
-  │ resolving deps                                   ← stream=False failure
+  │ resolving deps                                   ← captured failure
   │ error: no solution found
 ```
 
-- On an interactive POSIX terminal (stdout a terminal too) a spinner shows the command until its first output. A streamed command then prints `❯ cmd` and its raw output through the pty relay the sequential runner uses; a quiet one never prints the `❯` line. Elsewhere (piped, CI, Windows) `❯ cmd` comes first.
-- Every command ends with `✓ name  time` or `✗ name  exit N  time`, also with `check=False`. A `stream=False` failure follows with its output under the `│` gutter (stdout, then stderr), unless `redact=True`.
-- `echo=False` prints nothing, except the result line (and captured output) of a `check=True` failure.
-- Output that bake relays (the pty relay, a streamed capture, and every streamed command in GitHub Actions) that ends without a newline gets one when the command ends, so bake's next line starts at column 0. In GitHub Actions a `::error::` glued to a tool's trailing `\x1b[0m` is not an annotation. Elsewhere a streamed command writes straight to the terminal and bake cannot see where it stopped.
+- On an interactive POSIX terminal (stdout a terminal too) a spinner shows the command until its first output. A streamed command then prints `❯ cmd` and its raw output through the pty relay the sequential runner uses; one that prints nothing never gets the `❯` line. A captured command prints `❯ cmd` before the spinner. Elsewhere (piped, CI, Windows) `❯ cmd` comes first.
+- `capture_output=True` reads the output through plain pipes, never a pty, and prints only the two lines; `stream=True` beside it shows the output live too. The result holds the same exact text either way, with the undecoded output in `stdout_bytes` and `stderr_bytes`.
+- Every command ends with `✓ name  time` or `✗ name  exit N  time`, also with `check=False`. A quiet capture that fails with `check=True` follows with the last 50 lines of its output under the `│` gutter (stdout, then stderr), unless `redact=True`; the error holds all of it.
+- `echo=False` prints nothing, except the result line (and the last lines of a quiet capture) of a `check=True` failure.
+- Output that bake relays (the pty relay, a streamed capture, and every streamed command in GitHub Actions) that ends without a newline gets one when the command ends, so bake's next line starts at column 0; the captured text never gets it, nor does a stdout that is not a terminal, outside GitHub Actions. In GitHub Actions a `::error::` glued to a tool's trailing `\x1b[0m` is not an annotation. Elsewhere a streamed command writes straight to the terminal and bake cannot see where it stopped.
 - `dry_run=True` prints `❯ cmd` only.
 
 `collapse=True` (needs `stream=True`, `ValueError` otherwise) shows the latest output instead of streaming it, like `docker build`:
@@ -165,7 +166,7 @@ built
 - Only on an interactive console (`console.err.is_interactive`; no pty needed, so Windows too). Elsewhere it streams as `collapse=False` does.
 - stdout and stderr are read on two pipes, line by line, into the display (`BatchDisplay(window=8)`); the window shows their last 8 lines in arrival order, fewer on a short terminal or when several entries run (each running entry keeps its line, and the output lines are shared out), cut with `…`, a `\r` progress line at its last state. `capture_output=True` still returns them apart.
 - A pass leaves the result line. `echo=False` draws no window and leaves nothing on a pass. A failure leaves the result line and the full output under the `│` gutter, also with `echo=False` or `check=False`, since the output was only ever in the window; `redact=True` keeps it to the result line.
-- `run_script(collapse=True)` names the window by the script's title; `run_uv(collapse=True)` streams by default.
+- `run_script(collapse=True)` names the window by the script's title; `run_uv(collapse=True)`, which captures by default, sets `stream=True` itself.
 
 While the `bake` or `bakefile` CLI runs, SIGTERM raises a `KeyboardInterrupt` subclass on the main thread (`bake/utils/_sigterm.py`), so it stops commands as Ctrl-C does, and the CLI exits 143. Later SIGTERMs are ignored. While a command runs in its own session, only the first Ctrl-C or SIGTERM counts until the command, or every running command of a parallel run, is killed, so a later signal cannot leave a command running. Until then the signal handler only records the signal, since an exception raised at a random point can be dropped by Python or leave a lock held. Every wait checks the record about every 0.1 seconds and raises it. No check runs while the main thread itself writes to a terminal that takes no output, for example a command's last output. After the kill, a second Ctrl-C raises at once again, for example while bake reads the last output. A step that a signal interrupts shows the code bake exits with: 130 for Ctrl-C, 143 for SIGTERM. A SIGTERM or SIGINT that was already ignored (`trap '' TERM`, `nohup`, a script's background job) stays ignored, for bake and for the commands it runs, and a forked child (`multiprocessing`) gets back the handler from before the CLI started. Code that imports bakefile as a library gets no handler, and Windows is unchanged.
 
@@ -308,7 +309,8 @@ The console module applies the gate at console construction:
 - Empty string counts as unset
 
 Child processes: `run()` forwards the decision via `FORCE_COLOR` /
-`CLICOLOR_FORCE` injection (or `NO_COLOR=1` with `color=False`). See
+`CLICOLOR_FORCE` injection (or `NO_COLOR=1` with `color=False`), never for
+a captured command, whose output is data. See
 `_apply_color_env` in `bake/ui/run/main.py`.
 
 ---

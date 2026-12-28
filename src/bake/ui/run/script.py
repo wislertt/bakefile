@@ -1,11 +1,10 @@
 import logging
-import subprocess
 
 from typing_extensions import Unpack
 
 from bake.ui import console
 from bake.ui.run import StrOrNoneCompletedProcess, run
-from bake.ui.run.main import RunScriptKwargs
+from bake.ui.run.main import RunScriptKwargs, empty_result
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +17,7 @@ def run_script(
     title: str,
     script: str,
     *,
-    capture_output: bool = True,
+    capture_output: bool = False,
     **kwargs: Unpack[RunScriptKwargs],
 ) -> StrOrNoneCompletedProcess:
     """Run a multi-line script with shebang support.
@@ -52,12 +51,7 @@ def run_script(
 
     if kwargs.pop("dry_run", False):
         logger.debug(f"[dry-run] {title}", extra={"cwd": kwargs.get("cwd")})
-        return subprocess.CompletedProcess(
-            args=script,
-            returncode=0,
-            stdout="" if capture_output else None,
-            stderr="" if capture_output else None,
-        )
+        return empty_result(script, capture_output=capture_output)
 
     # run() must not re-echo: the script block above is the display
     kwargs["echo"] = False

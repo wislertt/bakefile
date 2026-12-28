@@ -16,6 +16,8 @@ from bake.ui.run import CliTask, ParallelCliTaskRunner, SequentialCliTaskRunner,
 from bake.ui.run.splitter import OutputSplitter
 from bake.ui.run.waiting import Call, call_together
 from bake.utils._sigterm import SIGTERM_EXIT_CODE, InterruptOnce, sigterm_interrupts
+from tests.utils.errors import all_an_error_holds
+from tests.utils.relay import run_on_a_pty
 
 SLEEP = ["sleep", "8"]
 TASKS = [CliTask("a", SLEEP), CliTask("b", SLEEP)]
@@ -38,7 +40,10 @@ def _call_together() -> None:
 
 
 WAITS = [
-    pytest.param(lambda: run(SLEEP, capture_output=True, echo=False), id="pty"),
+    pytest.param(lambda: run_on_a_pty(SLEEP), id="pty"),
+    pytest.param(
+        lambda: run(SLEEP, stream=True, capture_output=True, echo=False), id="shown-capture"
+    ),
     pytest.param(
         lambda: main._run_with_split(SLEEP, False, None, capture_output=False), id="split-pipe"
     ),
@@ -55,6 +60,19 @@ WAITS = [
     pytest.param(_call_together, id="call-together"),
     pytest.param(lambda: Sleeping().rest(concurrency=2), id="parallel-steps"),
 ]
+SPLIT = {
+    "pty": run_on_a_pty,
+    "split-pipe": lambda cmd: main._run_with_split(cmd, True, None, capture_output=False),
+    "shown-capture": lambda cmd: main._run_with_split(cmd, True, None, capture_output=True),
+}
+every_split = pytest.mark.parametrize("split", SPLIT.values(), ids=SPLIT)
+
+every_look = pytest.mark.parametrize(
+    "look",
+    [{"capture_output": True}, {"capture_output": True, "stream": True}, {}],
+    ids=["quiet", "shown", "live"],
+)
+every_signal = pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
 
 
 @pytest.fixture
@@ -121,11 +139,43 @@ class TestASignalDuringARun:
 
         assert went_on == [True]
 
-    @pytest.mark.parametrize(
-        "capture_output", [pytest.param(True, id="pty"), pytest.param(False, id="split-pipe")]
-    )
+    @every_signal
+    @every_look
+    @pytest.mark.parametrize("redact", [False, True])
+    def test_no_error_in_the_chain_names_the_command(
+        self,
+        look: dict[str, Any],
+        redact: bool,
+        signum: signal.Signals,
+        signal_soon: Callable[[signal.Signals], None],
+    ) -> None:
+        with pytest.raises((KeyboardInterrupt, SystemExit)) as raised, sigterm_interrupts():
+            signal_soon(signum)
+            run(SLEEP, echo=False, redact=redact, **look)
+
+        assert "sleep" not in all_an_error_holds(raised.value)
+
+    @every_signal
+    @every_look
+    def test_a_redacted_command_stays_hidden_when_the_signal_comes_after_its_timeout(
+        self, look: dict[str, Any], signum: signal.Signals, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        kill_process_tree = main._kill_process_tree
+
+        def signalled(proc: subprocess.Popen[bytes], once: InterruptOnce | None = None) -> None:
+            signal.raise_signal(signum)
+            kill_process_tree(proc, once)
+
+        monkeypatch.setattr(main, "_kill_process_tree", signalled)
+
+        with pytest.raises((KeyboardInterrupt, SystemExit)) as raised, sigterm_interrupts():
+            run(SLEEP, echo=False, redact=True, timeout=0.2, **look)
+
+        assert "sleep" not in all_an_error_holds(raised.value)
+
+    @every_split
     def test_a_second_ctrl_c_ends_the_wait_for_a_helper_that_holds_the_output(
-        self, capture_output: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, split: Callable[[str], object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         helper = tmp_path / "helper"
         threads = set(threading.enumerate())
@@ -144,9 +194,7 @@ class TestASignalDuringARun:
 
         try:
             with pytest.raises(KeyboardInterrupt):
-                main._run_with_split(
-                    f"sleep 8 & echo $! > '{helper}'", True, None, capture_output=capture_output
-                )
+                split(f"sleep 8 & echo $! > '{helper}'")
             elapsed = time.monotonic() - started
         finally:
             second.cancel()
@@ -158,11 +206,12 @@ class TestASignalDuringARun:
         assert elapsed < 4
 
     @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
-    @pytest.mark.parametrize(
-        "capture_output", [pytest.param(True, id="pty"), pytest.param(False, id="split-pipe")]
-    )
+    @every_split
     def test_a_signal_ends_the_write_of_the_last_newline_to_a_stalled_terminal(
-        self, capture_output: bool, signum: signal.Signals, monkeypatch: pytest.MonkeyPatch
+        self,
+        split: Callable[[str], object],
+        signum: signal.Signals,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         still_stalled: list[bool] = []
 
@@ -176,7 +225,7 @@ class TestASignalDuringARun:
         monkeypatch.setattr(sys, "stdout", stdout)
 
         with pytest.raises((KeyboardInterrupt, SystemExit)), sigterm_interrupts():
-            main._run_with_split("printf x", True, None, capture_output=capture_output)
+            split("printf x")
 
         assert still_stalled == []
 
@@ -206,7 +255,7 @@ class TestASignalDuringARun:
         started = time.monotonic()
 
         with pytest.raises(KeyboardInterrupt):
-            run(f"'{sys.executable}' -c '{writer}' & sleep 0.3", capture_output=True, echo=False)
+            run_on_a_pty(f"'{sys.executable}' -c '{writer}' & sleep 0.3")
 
         assert time.monotonic() - started < 2
 
@@ -250,6 +299,20 @@ class TestASignalRecordedDuringAWait:
 
         with pytest.raises(KeyboardInterrupt):
             main._wait_in_slices(_keeps_waiting(signal_on_second_pass, still_running), None, once)
+
+    def test_wait_in_slices_ends_a_real_timeout_with_its_full_value(
+        self, once: InterruptOnce
+    ) -> None:
+        def wait(seconds: float) -> None:
+            time.sleep(seconds)
+            raise subprocess.TimeoutExpired("sleep", seconds, output=b"out", stderr=b"err")
+
+        with pytest.raises(subprocess.TimeoutExpired) as raised:
+            main._wait_in_slices(wait, 0.25, once)
+
+        error = raised.value
+        assert error.args == ("sleep", 0.25)
+        assert (error.timeout, error.output, error.stderr) == (0.25, b"out", b"err")
 
     def test_join(self, once: InterruptOnce, signal_on_second_pass: Callable[[], None]) -> None:
         thread = mock.Mock(spec=threading.Thread)

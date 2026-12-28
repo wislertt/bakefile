@@ -57,8 +57,6 @@ def run(ctx: Context) -> None:
 
     _run(
         cmd,
-        capture_output=True,
-        stream=True,
         check=True,
         echo=True,
         cwd=cwd,

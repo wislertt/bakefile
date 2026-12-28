@@ -201,7 +201,7 @@ class NpmPublisher(Publisher):
             report.planned.append(spec)
             return name
         if not self.has_version(ctx, name, version, npm_args):
-            result = ctx.run(command, check=False, capture_output=True)
+            result = ctx.run(command, check=False, capture_output=True, stream=True)
             if result.returncode == 0:
                 console.success(f"Uploaded {spec} under {tag}", markup=False)
                 report.uploaded.append(spec)

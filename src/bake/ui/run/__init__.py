@@ -7,6 +7,7 @@ from bake.ui.run.batch import (
     spawn_env,
 )
 from bake.ui.run.main import (
+    CapturedProcess,
     CmdType,
     DecodeErrors,
     OutputSplitter,
@@ -20,6 +21,7 @@ from bake.ui.run.script import run_script
 from bake.ui.run.uv import run_uv
 
 __all__ = [
+    "CapturedProcess",
     "CliTask",
     "CmdType",
     "CompletedCliTask",
