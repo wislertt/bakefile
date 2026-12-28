@@ -1,16 +1,17 @@
 import subprocess
 import sys
+import time
 from collections.abc import Generator
 from contextlib import contextmanager
+from functools import partial
+from pathlib import Path
 from typing import ClassVar, Unpack
 
 import pytest
 import typer
 
 from bake import Bakebook, Context, Step, SteppedOptions, Steps, stepped_command
-from bake.steps import runner as step_runner
-from bake.ui.run.step_batch import StepBatch
-from tests.utils.interrupt import SecondCtrlC
+from tests.utils.interrupt import ctrl_c_once
 from tests.utils.stepped import (
     commands_ran,
     echo,
@@ -228,34 +229,40 @@ class Interrupted(Witness):
         )
 
 
-class Sleeping(Bakebook):
-    @stepped_command(help="Sleep twice at once")
+class Stubborn(Bakebook):
+    folder: ClassVar[Path]
+
+    @stepped_command(help="Ignore the first Ctrl-C twice at once")
     def rest(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
         return self._get_rest_steps()
 
     def _get_rest_steps(self) -> Steps[Step]:
-        def sleep() -> None:
-            self.ctx.run(["sleep", "20"])
+        def wait(name: str) -> None:
+            pid = self.folder / name
+            self.ctx.run(f"trap '' INT; echo $$ > '{pid}'; while :; do sleep 0.1; done")
 
-        return Steps({"a": Step(sleep, parallel=True), "b": Step(sleep, parallel=True)})
+        return Steps(
+            {name: Step(partial(wait, name), parallel=True) for name in ("first", "second")}
+        )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 @pytest.mark.usefixtures("default_sigint")
-def test_a_second_ctrl_c_cannot_leave_a_parallel_step_running(
-    real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+def test_a_second_ctrl_c_ends_parallel_steps_that_ignore_the_first(
+    real_ctx: Context, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    interrupts = SecondCtrlC(monkeypatch, step_runner, 2)
-    process_started = StepBatch._process_started
+    monkeypatch.setattr(Stubborn, "folder", tmp_path, raising=False)
+    pids = [tmp_path / "first", tmp_path / "second"]
+    ctrl_c_once(lambda: all(pid.exists() and pid.read_text() for pid in pids), times=2)
 
-    def started(batch: StepBatch, proc: subprocess.Popen[bytes]) -> None:
-        process_started(batch, proc)
-        interrupts.started(proc)
+    with real_ctx, pytest.raises(KeyboardInterrupt):
+        Stubborn().rest(concurrency=2)
 
-    monkeypatch.setattr(StepBatch, "_process_started", started)
-
-    with real_ctx:
-        interrupts.check(lambda: Sleeping().rest(concurrency=2))
+    # alone, the first one waits 3.5 s before its next step
+    assert time.time() - max(pid.stat().st_mtime for pid in pids) < 3
+    for pid in pids:
+        found = subprocess.run(["ps", "-p", pid.read_text().strip()], capture_output=True)
+        assert found.returncode == 1
 
 
 def test_ctrl_c_closes_every_open_context_innermost_first_with_keyboard_interrupt(

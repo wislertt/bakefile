@@ -226,7 +226,6 @@ class PythonSpace(BaseSpace):
             dry_run=False,
             echo=False,
             capture_output=True,
-            clean_capture_output=False,
         )
         return [path for path in (result.stdout or "").split("\0") if path]
 
@@ -482,7 +481,6 @@ class PythonSpace(BaseSpace):
             dry_run=False,
             echo=False,
             capture_output=True,
-            clean_capture_output=False,  # parsed as tokens; ANSI stripped manually below
         )
         package_name, version = strip_ansi((result.stdout or "").strip()).split()
         return package_name, version

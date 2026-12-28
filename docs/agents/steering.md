@@ -93,6 +93,7 @@ Load: pushed (in every context), pointed (reached through a pointer), skill (loa
 | `src/bake/bakebook/README.md`                              | pointed | Implement                   | Navigation, Stale steering             |
 | `src/bake/ui/README.md`                                    | pointed | Implement                   | Navigation, Stale steering             |
 | `src/bake/ui/logger/README.md`                             | pointed | Implement                   | Navigation, Stale steering             |
+| `src/bake/ui/run/README.md`                                | pointed | Implement, Automated review | Navigation, Stale steering             |
 | `src/bakelib/factories/README.md`                          | pointed | Implement, Automated review | Navigation, Stale steering             |
 | `src/bakelib/factories/_docs/base-factory.md`              | pointed | Implement, Automated review | Navigation, Stale steering             |
 | `src/bakelib/factories/_docs/tracker-factory.md`           | pointed | Implement, Automated review | Navigation, Stale steering             |

@@ -10,6 +10,7 @@ import pytest
 
 from bake import Context, console
 from bake.cli.common.context import context
+from bake.ui.open_lines import open_lines
 from bake.utils.settings import bake_settings
 from bakelib.bakebooks.misc.clean import LIST_IGNORED_COMMAND
 from bakelib.managed_content.testing import STAND_IN_GITIGNORE
@@ -31,6 +32,13 @@ __all__ = [
 def offline_gitignore_templates(monkeypatch: pytest.MonkeyPatch) -> None:
     # syncing a managed .gitignore fetches github/gitignore templates; unit tests stay offline
     monkeypatch.setattr(BaseSpace, "_get_gitignore_upstream", lambda _self: STAND_IN_GITIGNORE)
+
+
+@pytest.fixture(autouse=True)
+def no_open_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    # a command of an earlier test may have left a line open
+    monkeypatch.setattr(open_lines, "_open", set())
+    monkeypatch.setattr(open_lines, "_running", 0)
 
 
 @pytest.fixture(autouse=True)

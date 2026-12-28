@@ -1,6 +1,7 @@
 import subprocess
 from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager
+from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, overload
 
@@ -8,9 +9,11 @@ import typer
 from typing_extensions import Unpack
 
 from bake._typer_compat import ClickContext, TyperCommand, pop_context, push_context
-from bake.ui.run import CmdType, StrOrNoneCompletedProcess, SubprocessEnv
-from bake.ui.run import run as _run
-from bake.ui.run.main import DecodeErrors, PopenKwargs, RunKwargs
+from bake.ui.run.apart import STEP, load
+from bake.ui.run.main import CmdType, StrOrNoneCompletedProcess
+from bake.ui.run.main import run as _run
+from bake.ui.run.options import RunKwargs
+from bake.ui.run.result import CapturedProcess
 from bake.ui.run.script import run_script as _run_script
 from bake.ui.run.step import step as _step
 from bake.ui.summary import RunSummary
@@ -20,6 +23,10 @@ from .obj import BakefileObject
 
 if TYPE_CHECKING:
     from bake.bakebook.bakebook import Bakebook
+
+
+# not left to a lazy import: the first run loads the rest through it, where a stop still counts
+import_module("bake.ui.run.apart")
 
 
 class Context(typer.Context):
@@ -87,6 +94,7 @@ class Context(typer.Context):
     def step(
         self, name: str, *, collapse: bool = False, name_width: int = 0
     ) -> AbstractContextManager[None]:
+        load(*STEP)
         return _step(
             name,
             collapse=collapse,
@@ -100,16 +108,16 @@ class Context(typer.Context):
         self,
         cmd: CmdType,
         *,
-        capture_output: Literal[True] = True,
+        capture_output: Literal[True],
         **kwargs: Unpack[RunKwargs],
-    ) -> subprocess.CompletedProcess[str]: ...
+    ) -> CapturedProcess: ...
 
     @overload
     def run(
         self,
         cmd: CmdType,
         *,
-        capture_output: Literal[False],
+        capture_output: Literal[False] = False,
         **kwargs: Unpack[RunKwargs],
     ) -> subprocess.CompletedProcess[None]: ...
 
@@ -123,7 +131,28 @@ class Context(typer.Context):
         # dry_run=None means "inherit from the bakefile context"
         if kwargs.get("dry_run") is None:
             kwargs["dry_run"] = self.obj.dry_run
+        load()
         return _run(cmd, capture_output=capture_output, **kwargs)
+
+    @overload
+    def run_script(
+        self,
+        title: str,
+        script: str,
+        *,
+        capture_output: Literal[True],
+        **kwargs: Unpack[RunKwargs],
+    ) -> CapturedProcess: ...
+
+    @overload
+    def run_script(
+        self,
+        title: str,
+        script: str,
+        *,
+        capture_output: Literal[False] = False,
+        **kwargs: Unpack[RunKwargs],
+    ) -> subprocess.CompletedProcess[None]: ...
 
     def run_script(
         self,
@@ -131,38 +160,12 @@ class Context(typer.Context):
         script: str,
         *,
         capture_output: bool = False,
-        check: bool = True,
-        cwd: Path | str | None = None,
-        stream: bool = True,
-        collapse: bool = False,
-        echo: bool = True,
-        dry_run: bool | None = None,
-        keep_temp_file: bool = False,
-        color: bool = True,
-        env: SubprocessEnv | None = None,
-        timeout: float | None = None,
-        drain_timeout: float | None = 10.0,
-        decode_errors: DecodeErrors = "replace",
-        **kwargs: Unpack[PopenKwargs],
+        **kwargs: Unpack[RunKwargs],
     ) -> StrOrNoneCompletedProcess:
-        return _run_script(
-            title,
-            script,
-            capture_output=capture_output,
-            check=check,
-            cwd=cwd,
-            stream=stream,
-            collapse=collapse,
-            echo=echo,
-            dry_run=self.obj.dry_run if dry_run is None else dry_run,
-            keep_temp_file=keep_temp_file,
-            color=color,
-            env=env,
-            timeout=timeout,
-            drain_timeout=drain_timeout,
-            decode_errors=decode_errors,
-            **kwargs,
-        )
+        if kwargs.get("dry_run") is None:
+            kwargs["dry_run"] = self.obj.dry_run
+        load("bake.ui.run.script")
+        return _run_script(title, script, capture_output=capture_output, **kwargs)
 
 
 class BakeCommand(TyperCommand):

@@ -15,7 +15,7 @@ from rich.text import Text
 
 from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
-from bake.ui.look import ASCII_MARKS, MARKS, is_lifted_command, result_line, start_line
+from bake.ui.look import ASCII_MARKS, MARKS, is_workflow_command, result_line, start_line
 from bake.utils.settings import BakeSettings, bake_settings
 
 Capture = pytest.CaptureFixture[str]
@@ -40,10 +40,9 @@ def colour_err(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
 
 @pytest.fixture
 def local_run(monkeypatch: pytest.MonkeyPatch) -> BakeSettings:
-    # a copy, not a mock: a test sets github_actions and the methods read it
-    settings = bake_settings.model_copy(update={"github_actions": False, "bake_nested": False})
-    monkeypatch.setattr(console, "bake_settings", settings)
-    return settings
+    monkeypatch.setattr(bake_settings, "github_actions", False)
+    monkeypatch.setattr(bake_settings, "bake_nested", False)
+    return bake_settings
 
 
 def _text(buf: io.StringIO) -> str:
@@ -249,7 +248,7 @@ class TestGitHubActions:
         getattr(console, func_name)("50% done\r\nliteral %0A\nlast")
         line = f"::{func_name}::50%25 done%0D%0Aliteral %250A%0Alast"
         assert capsys.readouterr().err == f"{line}\n"
-        assert is_lifted_command(line)
+        assert is_workflow_command(line)
 
     @pytest.mark.parametrize(
         "func_name,annotation", [("error", "::error::"), ("warning", "::warning::")]
@@ -349,8 +348,34 @@ class TestGitHubActions:
         local_run.github_actions = True
         console.github_action_add_mask(secret)
         captured = capsysbinary.readouterr()
-        assert captured.err == "".join(f"::add-mask::{mask}\n" for mask in masks).encode()
+        # the line break: a command may have left a line open, and a missed mask leaks the secret
+        said = "".join(f"::add-mask::{mask}\n" for mask in masks)
+        assert captured.err == (f"\n{said}" if said else "").encode()
         assert captured.out == b""
+
+    def test_mask_reaches_a_stderr_that_takes_only_text(
+        self, local_run: BakeSettings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        local_run.github_actions = True
+        shown = io.StringIO()
+        monkeypatch.setattr(sys, "stderr", shown)
+        console.github_action_add_mask("a\tb")
+        assert shown.getvalue() == "\n::add-mask::a\tb\n"
+
+    def test_a_program_without_a_stderr_can_mask(
+        self, local_run: BakeSettings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        local_run.github_actions = True
+        monkeypatch.setattr(sys, "stderr", None)
+        console.github_action_add_mask("my-secret-token")
+
+
+def test_a_line_for_a_closed_stderr_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    closed = io.StringIO()
+    closed.close()
+    monkeypatch.setattr(sys, "stderr", closed)
+
+    console.err.print("nobody reads this")
 
 
 OUTSIDE = "a\n::error::x\n  ::warning file=a::y"
@@ -698,8 +723,7 @@ class TestStderrOverride:
 def test_github_action_add_mask_does_nothing_when_not_github_actions(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    with mock.patch("bake.ui.console.bake_settings") as mock_settings:
-        mock_settings.github_actions = False
+    with mock.patch.object(bake_settings, "github_actions", False):
         console.github_action_add_mask("my-secret-token")
         captured = capsys.readouterr()
         assert captured.out == ""
@@ -870,8 +894,8 @@ def test_line_goes_out_whole_and_as_written(capsys: Capture) -> None:
 def test_no_line_of_a_row_is_a_live_command(
     capsys: Capture, monkeypatch: pytest.MonkeyPatch, row: str | Text, nested: bool
 ) -> None:
-    settings = bake_settings.model_copy(update={"github_actions": True, "bake_nested": nested})
-    monkeypatch.setattr(console, "bake_settings", settings)
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    monkeypatch.setattr(bake_settings, "bake_nested", nested)
 
     console.text(row)
 

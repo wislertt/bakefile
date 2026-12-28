@@ -1,0 +1,125 @@
+import os
+import re
+import subprocess
+import sys
+
+import pytest
+
+if sys.platform == "win32":
+    pytest.skip("POSIX terminals", allow_module_level=True)
+
+import pty
+
+PRINTS = """
+import subprocess, sys
+from pathlib import Path
+
+if sys.argv[1] == "rich":
+    import bake.ui.console
+from bake import run
+from bake.ui.plain_lines import is_interactive, print_parts, width
+
+run(["true"])
+run("true", echo_cmd="a [bold]name[/bold] :smile: 12 'text' https://example.com " + "x" * 150)
+run("true\\necho $HOME\\n\\ntrue")
+run("true # \\u65e5\\u672c")
+run("exit 3", check=False)
+run("true", dry_run=True)
+try:
+    run("exec sleep 9", timeout=0.1)
+except subprocess.TimeoutExpired:
+    pass
+styles = ("bold", "bold green", "dim", "red", "green", "yellow", "blue", "")
+print_parts([(f"{style}, ", style) for style in styles] + [("", "red"), ("end", "")])
+Path(sys.argv[2]).write_text(f"{is_interactive()} {width()} {'rich' in sys.modules}")
+# the light way ends here: these need rich
+run("true # \\t tab", dry_run=True)
+run("true # \\t tab, trailing  ")
+run("echo a; exit 3", check=False, stream=False)
+"""
+
+
+def _variables() -> dict[str, str]:
+    dropped = ("CI", "GITHUB_ACTIONS", "NO_COLOR", "FORCE_COLOR", "COLUMNS", "LINES")
+    return {name: value for name, value in os.environ.items() if name not in dropped}
+
+
+def _played(how: str, env: dict[str, str], on_terminal: bool, told: str) -> bytes:
+    command = [sys.executable, "-c", PRINTS, how, told]
+    variables = {**_variables(), "TERM": "xterm-256color", **env}
+    if not on_terminal:
+        ended = subprocess.run(command, env=variables, capture_output=True, check=True, timeout=30)
+        return ended.stderr
+    leader, follower = pty.openpty()
+    process = subprocess.Popen(command, env=variables, stdout=follower, stderr=follower)
+    os.close(follower)
+    screen = b""
+    try:
+        while data := os.read(leader, 65536):
+            screen += data
+    # how Linux tells that nobody holds the terminal open any more
+    except OSError:
+        pass
+    finally:
+        os.close(leader)
+    assert process.wait(30) == 0
+    return screen
+
+
+# rich is slow to load, so the plain lines are written without it: nobody may see a difference
+@pytest.mark.parametrize("on_terminal", [True, False], ids=["terminal", "pipe"])
+@pytest.mark.parametrize(
+    "env",
+    [
+        {},
+        {"NO_COLOR": "1"},
+        {"FORCE_COLOR": "1"},
+        {"TERM": "dumb"},
+        {"GITHUB_ACTIONS": "true"},
+        {"COLUMNS": "40"},
+        {"TTY_COMPATIBLE": "1"},
+        {"TTY_INTERACTIVE": "0"},
+    ],
+    ids=lambda env: " ".join(env) or "nothing",
+)
+def test_a_line_without_rich_looks_as_with_it(
+    env: dict[str, str], on_terminal: bool, tmp_path: os.PathLike[str]
+) -> None:
+    seen = {}
+    for how in ("light", "rich"):
+        told = os.path.join(tmp_path, how)
+        text = _without_times(_played(how, env, on_terminal, told))
+        with open(told, encoding="utf-8") as file:
+            interactive, width, has_rich = file.read().split()
+        assert has_rich == str(how == "rich")
+        seen[how] = (text, interactive, width)
+
+    assert seen["light"] == seen["rich"]
+
+
+def _without_times(screen: bytes) -> bytes:
+    return re.sub(rb"\d+\.\ds", b"T", screen)
+
+
+# as a program without a console, one that closed its stderr, and one with a log in its place
+@pytest.mark.parametrize("stderr", ["None", "closed", "Log()"])
+def test_a_command_runs_where_stderr_is_no_real_one(stderr: str) -> None:
+    script = f"""
+import io, sys
+from bake import run
+
+class Log:
+    def write(self, text): print("logged", text.split()[1])
+    def flush(self): pass
+
+closed = io.StringIO()
+closed.close()
+sys.stderr = {stderr}
+run("true", echo_cmd="name", stream=False)
+print("ran")
+"""
+    command = [sys.executable, "-c", script]
+    ended = subprocess.run(command, env=_variables(), capture_output=True, text=True)
+
+    said = "logged name\n" * 2 if stderr == "Log()" else ""
+    assert (ended.returncode, ended.stdout, ended.stderr) == (0, f"{said}ran\n", "")

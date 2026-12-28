@@ -5,22 +5,21 @@ from dataclasses import dataclass, field
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.text import Text
 
+from bake.ui.line_parts import MAX_LIVE_WIDTH
 from bake.ui.look import (
     MARKS,
     Marks,
     RowStatus,
     counts_text,
-    escape_command_data,
     format_duration,
+    group_block,
     gutter_block,
     result_line,
     start_line,
     to_plain,
     total_line,
-    whole_lines,
 )
 
-MAX_LIVE_WIDTH = 100
 # the terminal echoes `^C` after the last row, and a wrap there would leave a row behind
 ECHO_WIDTH = 2
 TIME_WIDTH = 6
@@ -62,6 +61,8 @@ class EntryEnded:
     at: float
     status: RowStatus = "passed"
     note: str = ""
+    # said in place of `exit N`
+    state: str = ""
 
 
 Event = EntryStarted | EntryWrote | EntryEnded
@@ -75,6 +76,7 @@ class _State:
     exit_code: int | None = None
     status: RowStatus = "passed"
     note: str = ""
+    state: str = ""
     lines: list[str] = field(default_factory=list)
 
 
@@ -122,6 +124,7 @@ class BatchDisplay:
                 state.lines.append(line)
                 return []
             case EntryEnded(exit_code=exit_code, at=at, status=status, note=note):
+                state.state = event.state
                 state.ended_at, state.exit_code = at, exit_code
                 state.status, state.note = status, note
                 lines = [self._result_line(state)]
@@ -129,11 +132,7 @@ class BatchDisplay:
                     return lines
                 if self.group:
                     # GitHub folds the output under the entry's name, as it does a step's
-                    name = escape_command_data(state.entry.name)
-                    return [
-                        *whole_lines([f"::group::{name}", *state.lines, "::endgroup::"]),
-                        *lines,
-                    ]
+                    return group_block(state.entry.name, state.lines) + lines
                 return lines + gutter_block(state.lines, marks=self.marks)
 
     def frame(self, width: int, height: int, now: float) -> list[Text]:
@@ -189,11 +188,6 @@ class BatchDisplay:
             lines.append(row)
         return lines
 
-    def output_began(self, index: int) -> list[Text]:
-        # the spinner line showed the command, so the line above the raw output names the entry only
-        name = self._states[index].entry.name
-        return [start_line(name, None, indent=self.indent, marks=self.marks)]
-
     def dry_run(self) -> list[Text]:
         return [self._start_line(state) for state in self._states]
 
@@ -221,6 +215,7 @@ class BatchDisplay:
             name_width=self._name_width,
             name_style=self.name_style,
             status=state.status,
+            state=state.state,
             note=state.note,
             indent=self.indent,
             marks=self.marks,

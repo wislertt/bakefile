@@ -40,6 +40,7 @@ from bakelib.spaces.python import PythonLibSpace
 from bakelib.utils.data_branch import DataBranchError, DataBranchWrite, TreeEntry
 from tests.utils.deploy_events import older_format
 from tests.utils.git import without_git_options
+from tests.utils.runs import captured
 
 WINDOW = timedelta(days=14)
 NOW = datetime(2027, 1, 5, tzinfo=UTC)
@@ -1678,7 +1679,7 @@ class FakeGit:
             out, code = ((self.files or {})[path], 0) if path != self.lost else ("", 128)
         if code and kwargs.get("check", True):
             raise subprocess.CalledProcessError(code, cmd)
-        return subprocess.CompletedProcess(cmd, code, stdout=out, stderr="")
+        return captured(cmd, code, out)
 
 
 def _read(

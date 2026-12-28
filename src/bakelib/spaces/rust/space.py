@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import typer
 
 from bake import Context, Step, Steps, StrOrNoneCompletedProcess, console, style
+from bake.ui.run.result import exit_code
 from bakelib.spaces.base import (
     BaseSpace,
     CiStep,
@@ -68,7 +69,6 @@ def check_rust_version_matches_stable(ctx: Context, *, cwd: str | None = None):
         echo=False,
         stream=False,
         capture_output=True,
-        clean_capture_output=False,  # outputs are compared byte-for-byte below
     )
     stable_rust = ctx.run(
         "rustup run stable rustc --version",
@@ -76,7 +76,6 @@ def check_rust_version_matches_stable(ctx: Context, *, cwd: str | None = None):
         echo=False,
         stream=False,
         capture_output=True,
-        clean_capture_output=False,
         check=False,
     )
     if stable_rust.returncode != 0:
@@ -213,7 +212,7 @@ def run_rustup_update(
         highlight=False,
     )
     console.details(stderr)
-    raise typer.Exit(result.returncode)
+    raise typer.Exit(exit_code(result.returncode))
 
 
 def _pinned_channel(pin: Path) -> str | None:

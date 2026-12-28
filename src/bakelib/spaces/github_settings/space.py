@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
-from bake import Skip, Warn
+from bake import PLAIN_OUTPUT_ENV, Skip, Warn
 from bake.utils.settings import bake_settings
 from bakelib.managed_content import (
     ManagedContent,
@@ -359,7 +359,7 @@ class GitHubSettingsSpace(_GitHubDeclarationsSpace):
             check=False,
             echo=False,
             stream=False,
-            color=False,
+            env=PLAIN_OUTPUT_ENV,
             dry_run=False,
         )
         if result.returncode != 0:

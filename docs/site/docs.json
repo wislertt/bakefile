@@ -123,6 +123,7 @@
                 "group": "Usage",
                 "pages": [
                     "usage/finding-bakefile",
+                    "usage/run",
                     "usage/logging",
                     "usage/output-style",
                     "usage/settings"

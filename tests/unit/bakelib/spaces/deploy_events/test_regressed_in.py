@@ -11,6 +11,7 @@ from bakelib.spaces.deploy_events import RootDeployEventsSpace
 from bakelib.spaces.deploy_events.regressed_in import squash_message, unit_and_tag
 from bakelib.utils.data_branch import UPLOAD_PACK
 from tests.utils.git import without_git_options
+from tests.utils.runs import captured
 from tests.utils.stepped import invoke
 
 
@@ -29,7 +30,7 @@ class FakeGit:
             self.parsed.append(Path(cmd[-1]).read_text(encoding="utf-8"))
             stdout = self.trailers
         elif self.stalled and (timeout := kwargs.get("timeout")) is not None:
-            raise subprocess.TimeoutExpired(cmd, timeout)
+            raise subprocess.TimeoutExpired(kwargs.get("echo_cmd") or cmd, timeout)
         else:
             asked = {arg for arg in cmd if arg.startswith("refs/tags/")}
             stdout = "".join(
@@ -37,7 +38,7 @@ class FakeGit:
                 for tag in self.remote_tags
                 if f"refs/tags/{tag}" in asked
             )
-        return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+        return captured(cmd, 0, stdout)
 
 
 @pytest.fixture

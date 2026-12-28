@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-from bake import Context
+from bake import PLAIN_OUTPUT_ENV, Context
 from bakelib.spaces.base.ci_context import PullRequestLookupError
 from bakelib.utils.data_branch import remote_location, run_git
 
@@ -43,7 +43,7 @@ class GitHubPullRequests:
                 check=False,
                 echo=False,
                 stream=False,
-                color=False,
+                env=PLAIN_OUTPUT_ENV,
                 dry_run=False,
                 timeout=_TIMEOUT_SECONDS,
             )

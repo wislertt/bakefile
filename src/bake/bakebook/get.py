@@ -109,9 +109,7 @@ def sync_project_after_import_error(
             echo=True,
         )
     except Exception as sync_error:
-        # Without this, the failure (typer.Exit from check=True) escapes from
-        # inside the caller's `except ImportError` handler as a raw traceback.
-        # `from None` keeps console output one clean line; details go to DEBUG.
+        # raised as it is, it would end as a traceback inside the caller's `except ImportError`
         logger.debug("uv sync failed during bakebook load", exc_info=sync_error)
         error_message = (
             f"Failed to import bakefile: {error}.\n"

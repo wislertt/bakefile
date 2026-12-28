@@ -1,5 +1,6 @@
 import importlib
 import io
+import os
 import re
 import signal
 import subprocess
@@ -9,12 +10,16 @@ from collections.abc import Callable, Iterator
 
 import pytest
 import typer
+from rich.live import Live
 
 from bake.cli.common.context import context
 from bake.ui import console, run
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
+from bake.ui.run import RunError
+from bake.ui.run.open_step import OpenStep
 from bake.utils._sigterm import sigterm_interrupts
+from bake.utils.settings import bake_settings
 
 step_module = importlib.import_module("bake.ui.run.step")
 TIME = r"\d+\.\ds"
@@ -51,7 +56,7 @@ def err(monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> i
         legacy_windows=False,
     )
     monkeypatch.setattr(console, "err", tty)
-    monkeypatch.setattr(step_module.bake_settings, "github_actions", False)
+    monkeypatch.setattr(bake_settings, "github_actions", False)
     return buf
 
 
@@ -88,7 +93,7 @@ class TestStep:
         assert lines[4:] == []
 
     def test_failing_command_fails_the_step_and_re_raises(self, err: io.StringIO) -> None:
-        with pytest.raises(typer.Exit) as exc_info, console.step("Setting up tools"):
+        with pytest.raises(RunError) as exc_info, console.step("Setting up tools"):
             run("exit 3")
 
         assert exc_info.value.exit_code == 3
@@ -218,6 +223,44 @@ class TestStepCollapse:
         assert re.fullmatch(rf"{MARKS.ok} Build  {TIME}", lines[0])
         assert lines[1:] == []
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    @pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
+    @pytest.mark.parametrize("moment", ["start", "stop"])
+    def test_a_stop_as_the_window_starts_or_ends_leaves_the_cursor_shown(
+        self,
+        moment: str,
+        number: signal.Signals,
+        err: io.StringIO,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(console.err, "is_interactive", True)
+        windows: list[Live] = []
+        start, stop = Live.start, Live.stop
+
+        def started(window: Live, refresh: bool = False) -> None:
+            windows.append(window)
+            start(window, refresh)
+            if moment == "start":
+                os.kill(os.getpid(), number)
+
+        def stopped(_window: Live) -> None:
+            # and the thread that ends the window is left before it writes
+            os.kill(os.getpid(), number)
+
+        monkeypatch.setattr(Live, "start", started)
+        monkeypatch.setattr(Live, "stop", stopped)
+        try:
+            with (
+                pytest.raises((KeyboardInterrupt, SystemExit)),
+                sigterm_interrupts(),
+                step_module.step("build", collapse=True),
+            ):
+                pass
+            assert err.getvalue().rfind("\x1b[?25h") > err.getvalue().rfind("\x1b[?25l") >= 0
+        finally:
+            for window in windows:
+                stop(window)
+
     def test_dry_run_prints_a_plain_step(self, live: list[str], err: io.StringIO) -> None:
         with console.step("Build", collapse=True, dry_run=True):
             run("exit 2", dry_run=True)
@@ -248,7 +291,7 @@ class TestStepCollapse:
     def test_failure_shows_passed_results_and_the_failing_output_under_the_gutter(
         self, err: io.StringIO
     ) -> None:
-        with pytest.raises(typer.Exit), console.step("Build", collapse=True):
+        with pytest.raises(RunError), console.step("Build", collapse=True):
             run("echo one")
             run("echo boom; exit 2")
 
@@ -259,6 +302,20 @@ class TestStepCollapse:
         assert lines[2:4] == [f"{gutter}{MARKS.cmd} echo boom; exit 2", f"{gutter}boom"]
         assert re.fullmatch(rf"{gutter}{MARKS.fail} echo boom; exit 2  exit 2  {TIME}", lines[4])
         assert len(lines) == 5
+
+    @pytest.mark.usefixtures("live")
+    def test_a_quiet_failure_that_is_checked_later_shows_as_one_that_raised(
+        self, err: io.StringIO
+    ) -> None:
+        with pytest.raises(RunError), console.step("Build", collapse=True):
+            result = run("echo boom; exit 2", check=False, echo=False, capture_output=True)
+            result.check_returncode()
+
+        gutter = f"  {MARKS.gutter} "
+        lines = [line for line in _lines(err) if line]
+        assert lines[1:3] == [f"{gutter}{MARKS.cmd} echo boom; exit 2", f"{gutter}boom"]
+        assert re.fullmatch(rf"{gutter}{MARKS.fail} echo boom; exit 2  exit 2  {TIME}", lines[3])
+        assert len(lines) == 4
 
     @pytest.mark.usefixtures("live")
     @pytest.mark.parametrize(
@@ -339,7 +396,7 @@ class TestStepCollapse:
     def test_captured_output_of_a_failing_command_shows_under_the_gutter(
         self, err: io.StringIO
     ) -> None:
-        with pytest.raises(typer.Exit), console.step("Build", collapse=True):
+        with pytest.raises(RunError), console.step("Build", collapse=True):
             run("echo boom; exit 2", stream=False, capture_output=True)
 
         assert f"  {MARKS.gutter} boom" in _lines(err)
@@ -350,7 +407,7 @@ class TestStepCollapse:
     ) -> None:
         name = "x" * 200
         with (
-            pytest.raises(typer.Exit),
+            pytest.raises(RunError),
             console.step("outer", collapse=True),
             console.step(name, collapse=True),
         ):
@@ -362,7 +419,7 @@ class TestStepCollapse:
 
     @pytest.mark.usefixtures("live")
     def test_quiet_commands_leave_no_trace(self, err: io.StringIO) -> None:
-        with pytest.raises(typer.Exit), console.step("Build", collapse=True):
+        with pytest.raises(RunError), console.step("Build", collapse=True):
             run("echo probe", echo=False)
             run("exit 2")
 
@@ -370,14 +427,14 @@ class TestStepCollapse:
 
     @pytest.mark.usefixtures("live")
     def test_redacted_output_stays_out_of_the_window(self, err: io.StringIO) -> None:
-        with pytest.raises(typer.Exit), console.step("Build", collapse=True):
+        with pytest.raises(RunError), console.step("Build", collapse=True):
             run("echo SECRET-123; exit 2", redact=True)
 
         assert "SECRET-123" not in err.getvalue()
 
     @pytest.mark.usefixtures("live")
     def test_quiet_failing_command_is_still_named(self, err: io.StringIO) -> None:
-        with pytest.raises(typer.Exit), console.step("Build", collapse=True):
+        with pytest.raises(RunError), console.step("Build", collapse=True):
             run("echo boom; exit 2", echo=False)
 
         lines = [line for line in _lines(err) if line]
@@ -404,7 +461,7 @@ class TestStepCollapse:
     def test_failing_interactive_command_is_kept_in_the_failure_record(
         self, err: io.StringIO
     ) -> None:
-        with pytest.raises(typer.Exit), console.step("Build", collapse=True):
+        with pytest.raises(RunError), console.step("Build", collapse=True):
             run("exit 2", interactive=True)
 
         gutter = f"  {MARKS.gutter} "
@@ -416,7 +473,7 @@ class TestStepCollapse:
     def test_inner_step_folds_into_the_outer_window(
         self, live: list[str], err: io.StringIO
     ) -> None:
-        with pytest.raises(typer.Exit), console.step("outer", collapse=True):
+        with pytest.raises(RunError), console.step("outer", collapse=True):
             with console.step("inner", collapse=True):
                 run("true")
             run("exit 2")
@@ -441,13 +498,13 @@ class TestStepCollapse:
 class TestStepGitHubActions:
     @pytest.fixture
     def gha(self, monkeypatch: pytest.MonkeyPatch, err: io.StringIO) -> io.StringIO:
-        monkeypatch.setattr(step_module.bake_settings, "github_actions", True)
+        monkeypatch.setattr(bake_settings, "github_actions", True)
         return err
 
     def test_nested_bake_opens_no_group_inside_the_outer_bake_group(
         self, monkeypatch: pytest.MonkeyPatch, gha: io.StringIO
     ) -> None:
-        monkeypatch.setattr(step_module.bake_settings, "bake_nested", True)
+        monkeypatch.setattr(bake_settings, "bake_nested", True)
         with console.step("outer"):
             pass
 
@@ -491,7 +548,7 @@ class TestStepGitHubActions:
     def test_a_name_from_outside_starts_no_command(
         self, monkeypatch: pytest.MonkeyPatch, gha: io.StringIO, nested: bool
     ) -> None:
-        monkeypatch.setattr(step_module.bake_settings, "bake_nested", nested)
+        monkeypatch.setattr(bake_settings, "bake_nested", nested)
         with console.step("a\n::error::x"):
             pass
 
@@ -504,7 +561,7 @@ class TestStepGitHubActions:
     ) -> None:
         monkeypatch.setattr(console.err, "stderr", True)
         window = step_module.Window(None, 0, threading.Lock())
-        with step_module._entered(step_module._Step(window), lambda _code, _row: None):
+        with step_module._entered(OpenStep(window), lambda _code, _row: None):
             console.success("a\n::error::x")
             console.echo("::notice::y", stderr=True)
 
@@ -528,7 +585,7 @@ class TestCtxStep:
     def test_an_open_step_keeps_the_result_line_of_a_command_that_failed(
         self, err: io.StringIO
     ) -> None:
-        with pytest.raises(typer.Exit), context().step("Build"):
+        with pytest.raises(RunError), context().step("Build"):
             run("exit 3")
 
         assert any(

@@ -4,7 +4,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import pytest
 import typer
@@ -79,7 +79,7 @@ def invoke(bakebook: MetaBakebook, args: list[str], ctx: Context | None = None) 
 
 
 def commands(runner: FakeRunner) -> list[list[str]]:
-    return [list(task.command) for task in runner.tasks]
+    return [cast("list[str]", task.command) for task in runner.tasks]
 
 
 def envs_without_path(runner: FakeRunner) -> list[dict[str, str | None]]:

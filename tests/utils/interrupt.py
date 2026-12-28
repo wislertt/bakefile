@@ -1,4 +1,3 @@
-import _thread
 import os
 import signal
 import subprocess
@@ -7,29 +6,8 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from types import ModuleType
 
-import pytest
-
-from bake.ui.run.main import wait_interruptibly
-from bake.ui.run.waiting import call_together
-from bake.utils._sigterm import InterruptOnce
-
-
-def interrupt_once_waiting(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
-    is_waiting = threading.Event()
-
-    def wait(result: Callable[[float], object], once: InterruptOnce) -> None:
-        is_waiting.set()
-        wait_interruptibly(result, once)
-
-    def interrupt() -> None:
-        assert is_waiting.wait(timeout=20)
-        _thread.interrupt_main()
-
-    # `bake.ui.run` is also a function, so a dotted path does not reach the module
-    monkeypatch.setattr(sys.modules[call_together.__module__], "wait_interruptibly", wait)
-    return interrupt
+from bake.ui.run.stopping import ONE_ASK, recorder
 
 
 def wait_until(is_true: Callable[[], bool], *, timeout: float = 20) -> bool:
@@ -41,45 +19,18 @@ def wait_until(is_true: Callable[[], bool], *, timeout: float = 20) -> bool:
     return True
 
 
-class SecondCtrlC:
-    # sends the first Ctrl-C while `module` waits for its commands, the second a few events later
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, module: ModuleType, commands: int) -> None:
-        self._commands = commands
-        self._started: list[subprocess.Popen[bytes]] = []
-        self._events_left = 0
-        monkeypatch.setattr(module, "wait_interruptibly", self._interrupt)
-
-    def started(self, proc: subprocess.Popen[bytes]) -> None:
-        self._started.append(proc)
-
-    def _interrupt(self, _wait: object, once: InterruptOnce) -> None:
-        assert wait_until(lambda: len(self._started) == self._commands)
-        signal.raise_signal(signal.SIGINT)
-        sys.setprofile(self._signal_again)
-        once.raise_recorded()
-
-    def _signal_again(self, _frame: object, _event: str, _arg: object) -> None:
-        self._events_left -= 1
-        if self._events_left == 0:
+def ctrl_c_once(is_ready: Callable[[], bool], times: int = 1) -> None:
+    def press() -> None:
+        wait_until(is_ready)
+        for left in reversed(range(times)):
+            pressed = time.monotonic()
             signal.raise_signal(signal.SIGINT)
+            if left:
+                # a busy main thread notes it late, and two notes within ONE_ASK count as one
+                wait_until(lambda since=pressed: bool(recorder.heard_since(since)))
+                time.sleep(ONE_ASK + 0.05)
 
-    def check(self, run: Callable[[], object]) -> None:
-        for events_before_second in range(1, 62, 5):
-            self._events_left = events_before_second
-            self._started.clear()
-            try:
-                with pytest.raises(KeyboardInterrupt):
-                    run()
-            finally:
-                sys.setprofile(None)
-                returncodes = [proc.returncode for proc in self._started]
-                for proc in self._started:
-                    proc.kill()
-                    proc.wait()
-
-            assert self._events_left <= 0
-            expected = [-signal.SIGTERM] * self._commands
-            assert returncodes == expected, events_before_second
+    threading.Thread(target=press, daemon=True).start()
 
 
 def _has_ended(pid: int) -> bool:

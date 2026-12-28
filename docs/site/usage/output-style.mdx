@@ -70,7 +70,7 @@ Show a spinner while bake waits on something slow, such as the network or anothe
 - **Secrets**: it never shows a secret, or any text from a tool that handles secrets. Show only the command, which holds names and no values.
 - **Data**: commands that print data, such as `bakefile env` and `bakefile export`, have none. `bake secret get` is the exception, [as below](#while-bake-fetches-a-secret).
 
-A command run through [`ctx.run`](/concepts/context#output) is the exception: it shows its own output as it comes, so its spinner lasts only until the first output.
+A command run through [`ctx.run`](/concepts/context#output) is the exception: it shows its own output as it comes, with no spinner.
 
 ### While bake fetches a secret
 

@@ -25,6 +25,7 @@ from bakelib.utils.data_branch import (
     shown_path,
     write_data_branch,
 )
+from tests.utils.runs import captured
 
 BRANCH = "bake-data"
 TIP = "a" * 40
@@ -233,7 +234,7 @@ class FakeGit:
 
 
 def done(code: int = 0, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess[str]:
-    return subprocess.CompletedProcess([], code, stdout, stderr)
+    return captured([], code, stdout, stderr)
 
 
 @pytest.fixture
@@ -1059,7 +1060,7 @@ class StalledGit(FakeGit):
     def _answer(self, args: list[str], stdin: str) -> subprocess.CompletedProcess[str]:
         _, options, _ = self.calls[-1]
         if args[0] == self.stalled and (timeout := options.get("timeout")) is not None:
-            raise subprocess.TimeoutExpired(options["cmd"], timeout)
+            raise subprocess.TimeoutExpired(options.get("echo_cmd") or options["cmd"], timeout)
         return super()._answer(args, stdin)
 
 

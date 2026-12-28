@@ -106,6 +106,7 @@ py-lt-315 = "sys_version_info < (3, 15)"
 
 [tool.coverage.run]
 plugins = ["coverage_conditional_plugin"]
+patch = ["subprocess"]
 
 [tool.deptry]
 known_first_party = ["_bake_launcher", "bake", "bakelib", "python_package", "scripts"]

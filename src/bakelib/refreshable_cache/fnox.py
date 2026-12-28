@@ -20,7 +20,7 @@ from typing import Any, ClassVar, Literal
 from rich.text import Text
 
 from bake.steps import machine_lock
-from bake.ui.run import SubprocessEnv, run
+from bake.ui.run import PLAIN_OUTPUT_ENV, SubprocessEnv, run
 from bakelib.refreshable_cache.cache import (
     CachedT,
     CacheEntry,
@@ -226,12 +226,9 @@ def run_fnox(
     Without ``input``, fnox gets an empty stdin: bake's own may hold the value
     that ``bake secret set`` has yet to read.
 
-    ``color=False`` keeps the chain colorless: bake's runner force-sets
-    ``FORCE_COLOR``/``CLICOLOR_FORCE`` for captured children, and CLIs in
-    fnox's own child chain like ``bws`` then emit ANSI-colored JSON that
-    fnox's parser rejects. (For anything ``color=False`` can't tame, the
-    ``env`` override — ``None`` = remove a var entirely — is the escape
-    hatch.)
+    ``PLAIN_OUTPUT_ENV`` keeps the chain colorless: with an inherited
+    ``FORCE_COLOR`` or ``CLICOLOR_FORCE``, CLIs in fnox's own child chain like
+    ``bws`` emit ANSI-colored JSON that fnox's parser rejects.
     """
     try:
         return run(
@@ -241,9 +238,8 @@ def run_fnox(
             check=False,
             echo=False,
             redact=True,
-            color=False,
             # with NO_GRAPHICS set, fnox leaves the error code out of its first line
-            env={"NO_GRAPHICS": None, **(env or {})},
+            env={**PLAIN_OUTPUT_ENV, "NO_GRAPHICS": None, **(env or {})},
             input=input or "",
         )
     except FileNotFoundError as e:

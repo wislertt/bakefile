@@ -246,6 +246,36 @@ def test_bakefile_imports_the_stepped_command_decorator_beside_its_options(
     assert "compile" in run.result.stdout
 
 
+RUN_BAKEFILE = """\
+from bake import Bakebook, unwrap as public_unwrap
+from bake.ui import run
+from bake.utils import unwrap
+
+bakebook = Bakebook()
+
+
+@bakebook.command()
+def greet():
+    run(unwrap(public_unwrap("echo hi")))
+"""
+
+
+@pytest.fixture(scope="module")
+def run_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return project_with_repo_venv(
+        tmp_path_factory.mktemp("lazy_run") / "project", {"bakefile.py": RUN_BAKEFILE}
+    )
+
+
+@pytest.mark.parametrize(("in_process", "env"), _PROCESS_AND_MODE)
+def test_bakefile_calls_the_functions_that_share_a_name_with_their_module(
+    in_process: bool, env: dict[str, str], run_project: Path
+) -> None:
+    run = _bake(run_project, "greet", in_process=in_process, env=env)
+
+    assert run.result.stdout.splitlines() == ["hi"]
+
+
 MARKER = "# pre-3.15-lazy"
 
 

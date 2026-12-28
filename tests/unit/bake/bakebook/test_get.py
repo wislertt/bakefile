@@ -2,7 +2,6 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-import typer
 
 from bake import Bakebook
 from bake.bakebook.get import (
@@ -13,6 +12,7 @@ from bake.bakebook.get import (
     resolve_bakefile_path,
     validate_bakebook,
 )
+from bake.ui.run import RunError
 from bake.utils.constants import DEFAULT_BAKEBOOK_NAME, DEFAULT_FILE_NAME
 from bake.utils.exceptions import BakebookError, BakefileNotFoundError, ProjectSyncedError
 from bake.utils.settings import bake_settings
@@ -267,7 +267,7 @@ class TestSyncProjectAfterImportError:
         bakefile_path.write_text("import nonexistent_module")
 
         with (
-            patch("bake.bakebook.get.run_uv", side_effect=typer.Exit(2)),
+            patch("bake.bakebook.get.run_uv", side_effect=RunError(2, "uv")),
             pytest.raises(BakebookError, match="No module named 'nonexistent_module'") as exc_info,
         ):
             load_module(bakefile_path)

@@ -346,7 +346,7 @@ class MyBakebook(BunSpace, NodeLibSpace):
         OUT.mkdir(parents=True, exist_ok=True)
         self.ctx.run(f"npm version {version} --no-git-tag-version --allow-same-version")
         result = self.ctx.run(
-            f"npm pack --json --pack-destination {OUT}", capture_output=True, stream=False
+            f"npm pack --json --pack-destination {OUT}", capture_output=True
         )
         return [[OUT / packed["filename"] for packed in json.loads(result.stdout)]]
 

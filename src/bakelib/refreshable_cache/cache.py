@@ -13,6 +13,7 @@ from typing_extensions import TypedDict
 
 from bake._typer_compat import Exit
 from bake.ui import console
+from bake.ui.run.result import RunError
 from bakelib.refreshable_cache.utils import (
     FetchDeclinedError,
     FetchFn,
@@ -242,7 +243,7 @@ class RefreshableCache(ABC, Generic[CachedT]):
         try:
             with self._while_fetching():
                 return fetch()
-        except (SystemExit, Exit) as e:  # NOSONAR
+        except (SystemExit, Exit, RunError) as e:  # NOSONAR
             # sys.exit(0) would pass for success, and an exit message may hold a value
             stop = type(e).__name__
             msg = f"Could not fetch '{self._key}': its fetch function raised {stop}"

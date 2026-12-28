@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from bake import PLAIN_OUTPUT_ENV
 from bakelib.refreshable_cache import FnoxCache, SecretError
 from bakelib.refreshable_cache.fnox import (
     FNOX_DOES_NOT_RUN,
@@ -355,9 +356,14 @@ def test_store_calls_leave_out_the_users_age_key_and_global_config(
     fetch_from_fnox("MY_KEY")
 
     assert seen == [
-        {"NO_GRAPHICS": None, "FNOX_AGE_KEY": None, "FNOX_CONFIG_DIR": str(store)},
-        {"NO_GRAPHICS": None},
-        {"NO_GRAPHICS": "1", "RUST_LOG": "warn", "FNOX_IF_MISSING": "error"},
+        {
+            **PLAIN_OUTPUT_ENV,
+            "NO_GRAPHICS": None,
+            "FNOX_AGE_KEY": None,
+            "FNOX_CONFIG_DIR": str(store),
+        },
+        {**PLAIN_OUTPUT_ENV, "NO_GRAPHICS": None},
+        {**PLAIN_OUTPUT_ENV, "NO_GRAPHICS": "1", "RUST_LOG": "warn", "FNOX_IF_MISSING": "error"},
     ]
 
 

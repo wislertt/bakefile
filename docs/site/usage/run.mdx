@@ -1,0 +1,412 @@
+---
+title: run()
+description: run() starts a command, waits for it and gives you the result, in any Python program. Common jobs, how to hide a secret, every option, the promises it keeps, the errors it raises and what it leaves to other tools.
+---
+
+`run()` starts a command, waits for it to end, and gives you the result. It is a simpler `subprocess.run` for any program on Python 3.11 or later. [Install](/getting-started/installation) it with `uv add bakefile` or `pip install bakefile`. It needs no `bakefile.py` and no bake command around it.
+
+```python
+from bake import run
+
+run("npm ci")  # shows the output live, raises if it fails
+run(["git", "commit", "-m", message])  # a list for values, so nothing needs quoting
+sha = run("git rev-parse HEAD", capture_output=True).stdout.strip()  # exact text
+has_changes = run("git diff --quiet", check=False).returncode == 1  # a failure you expect
+run("sudo -v", interactive=True)  # it asks you something
+run("docker login -u me --password-stdin", input=token)  # a secret, never shown
+```
+
+Never put a value from outside in a string, as in `run(f"rm {path}")`: the shell runs what follows a `;` in it. Use a list, as in the second call.
+
+In a bake command, `self.ctx.run` is the same function, with `dry_run` filled in from `bake --dry-run`. See [Context](/concepts/context).
+
+## If you know subprocess.run
+
+Where this page says nothing, `run()` does what `subprocess.run` does. An option that is not [listed](#options), such as `text`, is refused. These seven things differ:
+
+- **A failure raises.** Pass `check=False` to read the code yourself.
+- **Captured output is text.** The bytes are in `result.stdout_bytes` and `result.stderr_bytes`.
+- **A string runs in a shell**, `/bin/sh`. A list runs directly. There is no `shell` option.
+- **`env` adds variables** to the current ones. A value of `None` removes one.
+- **It prints two lines** on stderr, one before the command and one after it.
+- **A command that asks you something** needs `interactive=True`.
+- **Your own SIGINT handler is not called** while `run()` waits. A Ctrl-C raises `KeyboardInterrupt` instead. [More](#signals-and-nested-programs).
+
+[Smaller differences](#smaller-differences-from-subprocess-run) are further down.
+
+## Common jobs
+
+### Read the output
+
+```python
+result = run("git status --porcelain", capture_output=True)
+files = result.stdout.splitlines()
+```
+
+A capture is quiet: you see the two lines, not the output. Add `stream=True` to see the output too. The text you get is the same.
+
+```python
+plan = run("terraform plan", capture_output=True, stream=True).stdout
+```
+
+A capture uses plain pipes and never asks for colour, so a tool may drop its colours or its progress bar.
+
+Some tools, such as `gh`, colour even a captured output when `FORCE_COLOR` is set around your program. Pass `PLAIN_OUTPUT_ENV` to get plain text from them:
+
+```python
+from bake import PLAIN_OUTPUT_ENV, run
+
+view = run("gh pr view", capture_output=True, env=PLAIN_OUTPUT_ENV).stdout
+```
+
+### Pass a value
+
+Put a value that comes from outside in a list, never in an f-string. A list also keeps `my file.txt` in one piece.
+
+```python
+run(["rm", path])
+```
+
+The items may be `Path` objects. A single `Path` is a command too, and runs directly:
+
+```python
+run(Path("scripts/build.sh"))
+```
+
+### Expect a failure
+
+```python
+result = run("grep -q TODO notes.txt", check=False)
+if result.returncode == 1:
+    print("nothing left to do")
+```
+
+To act on an error, catch it. It is a `subprocess.CalledProcessError`:
+
+```python
+import subprocess
+
+try:
+    run("npm test")
+except subprocess.CalledProcessError as error:
+    print("the tests failed with code", error.returncode)
+```
+
+After a capture, `error.stdout` and `error.stderr` hold all of the output. Its last 50 lines are on the screen already, so there is no need to print them.
+
+### Set the folder and the variables
+
+```python
+run("npm run build", cwd="web", env={"NODE_ENV": "production", "DEBUG": None})
+```
+
+This adds `NODE_ENV` and removes `DEBUG`. Every other variable stays as it is, also with `env={}`.
+
+### Send text to the command
+
+```python
+run("sort", input="pear\napple\n")
+```
+
+`input` takes text or bytes. `run()` never shows it.
+
+### Stop after some time
+
+```python
+try:
+    run("npm test", timeout=60)
+except subprocess.TimeoutExpired:
+    print("the tests took more than a minute")
+```
+
+The command first gets SIGINT, as from a Ctrl-C, so a Python command may print a `KeyboardInterrupt` traceback. Most commands end at once. One that does not is killed after 5 seconds, so `run()` can return that much after the timeout, and about 8 seconds after it in the worst case. [Promise 5](#promises) has the steps.
+
+### Keep the screen quiet
+
+```python
+run("make", stream=False)  # the two lines, and the last 50 lines if it fails or times out
+run("docker build .", collapse=True)  # a small window, then one line if it passes
+run("make", echo=False)  # the output, without the two lines
+run("make", echo=False, capture_output=True, check=False)  # nothing at all
+```
+
+### Run a command that asks something
+
+Pass `interactive=True` for every command that asks you something. No question is sure to work without it:
+
+```python
+run("sudo apt-get install -y graphviz", interactive=True)
+```
+
+Without it, a command that opens the terminal itself, such as `sudo`, `ssh` or `gpg`, fails with a text such as `a terminal is required` or `Device not configured`. A command that asks through stdin waits for an answer, even when its question is hidden. To make it fail instead, pass `stdin=subprocess.DEVNULL`.
+
+### Run a script
+
+`run_script` takes the text of a script, writes it to a temporary file, runs it and deletes the file. The `#!` line decides what runs it. Without one, `/bin/sh` does.
+
+```python
+from bake import run_script
+
+run_script(
+    title="Count",
+    script="""
+#!/usr/bin/env python3
+print(sum(range(10)))
+""",
+)
+```
+
+It prints the script under its title first. It takes every option of `run()`, with the same defaults and promises.
+
+### Use a secret
+
+Most secrets need not be in the command at all. Send the value through `input` or `env`. The printed line then holds no secret, and errors stay readable:
+
+```python
+run("docker login -u me --password-stdin", input=token)
+run('curl --fail -H "Authorization: Bearer $TOKEN" https://example.com', env={"TOKEN": token})
+```
+
+When the command or its output does hold a secret, choose what to hide:
+
+| Hide             | Pass                             | Still shown                                                      |
+| ---------------- | -------------------------------- | ---------------------------------------------------------------- |
+| the command only | `echo_cmd="deploy"`              | `deploy`, and the live output, where a tool may print the secret |
+| the output only  | `redact=True, echo_cmd="deploy"` | `deploy`, the time and the exit code                             |
+| both             | `redact=True`                    | `<redacted>`, the time and the exit code                         |
+
+`capture_output=True` alone does not hide a secret: the last 50 lines are shown if the command fails or times out.
+
+```python
+run(["deploy", "--token", token], redact=True, echo_cmd="deploy")
+key = run("gh auth token", capture_output=True, redact=True).stdout.strip()
+```
+
+`run()` hides a secret on the screen, in logs and in errors. It cannot hide the arguments of a command from a process list such as `ps`. That includes the `curl` above, where the shell fills in `$TOKEN`. `input` keeps a secret out of it.
+
+A redacted failure says only that the output was hidden, and the `stdout` and `stderr` of its error are `None`. To read the output, pass `capture_output=True, check=False` and look at `result.stderr`.
+
+### Preview without running
+
+```python
+run("npm publish", dry_run=True)
+```
+
+This prints the command, runs nothing, and returns code 0. `stdout` is empty text with `capture_output=True`, and `None` without it, as in a real run. Under `bake --dry-run`, `self.ctx.run` does the same. Code that needs the text of a command that only reads can pass `dry_run=False`:
+
+```python
+count = int(self.ctx.run("git rev-list --count HEAD", capture_output=True, dry_run=False).stdout)
+```
+
+`dry_run=True` with `echo=False` prints nothing.
+
+### Run several at once
+
+`run()` works in a thread:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+with ThreadPoolExecutor() as pool:
+    list(pool.map(run, ["npm run lint", "npm test"]))
+```
+
+In a bake command, [parallel steps](/concepts/stepped-commands) also give each command its own row, and skip and count them.
+
+In async code, use a thread too. Cancelling the task does not stop the command:
+
+```python
+await asyncio.to_thread(run, "npm test")
+```
+
+### Start a server, wait, stop it
+
+`run()` waits for its command to end, so a server needs `subprocess.Popen`:
+
+```python
+import socket
+import subprocess
+import sys
+import time
+
+server = subprocess.Popen([sys.executable, "-m", "http.server", "--bind", "127.0.0.1", "8000"])
+try:
+    for _ in range(50):
+        try:
+            socket.create_connection(("localhost", 8000), timeout=1).close()
+            break
+        except OSError:
+            time.sleep(0.2)
+    else:
+        raise RuntimeError("the server did not start")
+    run("curl --fail http://localhost:8000")
+finally:
+    server.terminate()
+    server.wait(timeout=10)
+```
+
+## What you see
+
+```text
+❯ npm ci
+...the command's own output...
+✓ npm ci  2.1s
+```
+
+- Both lines go to stderr. A failure, a timeout or a missing program ends with `✗`, and a failure with its exit code: `✗ npm ci  exit 1  2.1s`.
+- A list is shown quoted, so that you can paste it back: `git commit -m 'fix: a b'`.
+- The last line cuts a command that is long or has several lines, and ends it with `…`. The line before the output shows it whole.
+- A plain run has no spinner.
+- `echo=False` turns the lines off, except the `✗` of a failure that raises. To handle a failure in silence, add `check=False`. If you then call `check_returncode()` on the result, the failure raises, and its `✗` lines are printed, once.
+- A Ctrl-C prints no `✗` line.
+- `run()` also logs the command as shown, its folder, its exit code and its time. They go to Python's `logging` under the name `bake`, at debug level. In a bake command, [`-vvv`](/usage/logging#verbosity) shows them.
+
+| Call                                         | You see                         | You get             |
+| -------------------------------------------- | ------------------------------- | ------------------- |
+| `run(cmd)`                                   | the output, live                | the code            |
+| `run(cmd, capture_output=True)`              | only the two lines              | the exact text      |
+| `run(cmd, capture_output=True, stream=True)` | the output, live                | the same exact text |
+| `run(cmd, stream=False)`                     | only the two lines              | the code            |
+| `run(cmd, collapse=True)`                    | a small window, then the result | the code            |
+| `run(cmd, interactive=True)`                 | the command's own prompts       | the code            |
+
+- When the output was hidden, its last 50 lines are shown if the command fails with `check=True` or times out. The error of a capture holds all of it.
+- `collapse=True` shows the last 8 lines of output under the running time, and only the result line after a pass. A failure keeps all of its output.
+- `collapse=True` needs a terminal. In CI, or behind a pipe, the output is shown live instead. The same happens with `echo=False`.
+- In GitHub Actions, a command's text inside a line or block that bake prints never acts as a control line, such as `::error::`. A mask is the exception: `::add-mask::` still works there, or the secret would show. Live output passes as it is.
+- `collapse=True` goes together with `capture_output=True`: you see the window and get the text.
+
+## The result
+
+`run()` returns a `subprocess.CompletedProcess`, with `returncode` and `args`. After `capture_output=True` it also has:
+
+- `stdout` and `stderr`, as text. The text is read as UTF-8, other bytes become the replacement character `�`, and line ends stay as they are.
+- `stdout_bytes` and `stderr_bytes`, the same output, undecoded. Use them for a command that prints binary data.
+
+After `redact=True`, `result.args` holds the shown name. Printing the result or calling `check_returncode()` shows neither the command nor the output. `result.stdout` still holds the text.
+
+## Options
+
+| Option           | Default                            | For                                                        |
+| ---------------- | ---------------------------------- | ---------------------------------------------------------- |
+| `check`          | `True`                             | raise when the command fails                               |
+| `capture_output` | `False`                            | get the output                                             |
+| `stream`         | shown, unless captured or redacted | show the output of a capture too, or hide it with `False`  |
+| `cwd`            | here                               | the folder it runs in                                      |
+| `env`            | the current one                    | variables to add. `None` removes one                       |
+| `input`          | none                               | text or bytes for stdin, never shown                       |
+| `stdin`          | inherited                          | as in `subprocess`                                         |
+| `timeout`        | none                               | seconds until it is stopped                                |
+| `interactive`    | `False`                            | commands that open the terminal themselves, such as `sudo` |
+| `redact`         | `False`                            | hide the command and its output                            |
+| `echo`           | `True`                             | the printed lines                                          |
+| `echo_cmd`       | the command                        | a shorter command to show, in lines, logs and errors       |
+| `dry_run`        | `False`                            | print the line, run nothing                                |
+| `collapse`       | `False`                            | fold the output away when the command passes               |
+
+Options that contradict each other raise `ValueError`, and the message names the way out:
+
+| Option             | Not with                                                  |
+| ------------------ | --------------------------------------------------------- |
+| `interactive=True` | `capture_output`, `stream`, `collapse`, `input`, `redact` |
+| `input`            | `stdin`                                                   |
+| `collapse=True`    | `stream=False`                                            |
+| `redact=True`      | `stream=True` or `collapse=True`, since both show output  |
+
+`interactive=True` refuses `stream=False` as well. `stdin` goes with it.
+
+Any other option of `subprocess.run` or `Popen` raises `TypeError`.
+
+`redact` takes only `True` or `False`. Anything else, such as the secret itself, raises `TypeError`, and the message does not repeat the value.
+
+## Promises
+
+If one of these does not hold, it is a bug. Please [report it](https://github.com/wislertt/bakefile/issues).
+
+1. **How it looks never changes the result.** `run()` hands over the same text and code, shown, hidden, in CI or in a step. A command that checks for a terminal may itself act differently, as it does behind `| cat`.
+2. **What you wrote is what runs.** A string runs in `/bin/sh`, a list runs directly. `run()` adds or removes no environment variable except those you name. For output that is shown live and not captured, on a terminal or in GitHub Actions, it also sets the ones that keep colour, unless `NO_COLOR` is set.
+3. **stdout is data, stderr is progress.** What `run()` prints itself goes to stderr. When stdout is not a terminal, the command's own stdout reaches it untouched. Where bake keeps the output, as in a quiet call or a parallel run, none of it reaches stdout. What is shown of it goes to stderr.
+4. **A failure is never silent.** It raises, unless you pass `check=False`. Then the code is in the result. A timeout always raises, and so does a missing program in a list. In a string, the shell reports a missing program as code 127.
+5. **Nothing of the command is left running when `run()` ends early.** That covers a Ctrl-C, a timeout and any other exception raised while it waits, in a worker thread too. The cases it does not cover are [listed below](#what-stays-or-goes-on), the nested ones [after them](#signals-and-nested-programs).
+    - A stopped command gets SIGINT, as from a Ctrl-C, then SIGTERM after 3.5 seconds at most. It is killed after 5 seconds. A second Ctrl-C shortens this.
+    - An interactive command gets SIGTERM at once. So does any command when your program ignores SIGINT, as under `nohup`.
+    - In a bake command, a SIGTERM counts as a Ctrl-C, with exit code 143. Either one stops the commands of its worker threads too. After a SIGTERM, a thread that was already there starts no other command, so clean up on the main thread or in a new thread. After a Ctrl-C, a thread can start commands until your bake command has ended, and a `with ThreadPoolExecutor()` block first works through its queue. In your own program, `run()` stops the command first. Then the program ends of the SIGTERM, as before. A program that handles SIGTERM itself keeps its handler.
+    - With `interactive=True`, a Ctrl-C belongs to the command, and `run()` waits for it to end. A timeout, a SIGTERM or another exception stops only the command itself.
+6. **What you mark as secret is never shown.** With `redact=True`, the command and its output appear nowhere: not on screen, in a log or in an error. Captured output is never logged, marked or not.
+7. **It is a good guest.** It never exits your program, puts signal handlers back, and leaves a signal that your program ignores ignored. It leaves the terminal as it was after a command that was stopped. It works in a thread, and needs no bake command.
+8. **One look.** Every call that prints, prints the same lines in the same way.
+
+Three exceptions:
+
+- **To promise 2.** The `_BAKE_...` variables that bake sets for itself are never passed on, except `_BAKE_NESTED=1`. A command gets that one when bake holds its output (a capture, a folded run, a step) or when a nested bake starts it. Without this, a nested bake in GitHub Actions writes control lines into the captured text.
+- **To promise 1, on screen only.** In GitHub Actions, a capture that is also shown gets a final line break when its output lacks one. The break is never in the captured text, nor in a file or pipe that your program's stdout goes to. Without it, GitHub can miss bake's next error message.
+- **To promise 3.** In GitHub Actions, a plain live run gets that line break too, when its output lacks one and bake prints a control line next, such as `::error::`. The break goes to your program's stdout, also when that is a file or a pipe.
+
+## Errors
+
+| What happened          | Raises                                                                  |
+| ---------------------- | ----------------------------------------------------------------------- |
+| The command failed     | `RunError`, with `cmd`, `returncode`, `stdout` and `stderr`             |
+| The timeout ran out    | `subprocess.TimeoutExpired`, with the text so far                       |
+| The program is missing | `FileNotFoundError` from a list, `RunError` with code 127 from a string |
+| You pressed Ctrl-C     | `KeyboardInterrupt`                                                     |
+| It could not start     | what `subprocess.run` raises                                            |
+
+- `RunError` is a `subprocess.CalledProcessError`. Import it with `from bake import RunError`. When your program has loaded Typer, it is a `typer.Exit` too, so a Typer app ends with the command's code.
+- With `echo_cmd`, every error holds that name in place of the command, `cmd` included.
+- With `interactive=True`, the command gets the Ctrl-C first. `run()` waits for it to end, then raises `KeyboardInterrupt`, whatever its code.
+- bake's own spaces run their commands this way too. In a DVC space, a `dvc data status` that fails stops the command. It does not read as "no changes".
+- A string that starts with `#!` raises `ValueError`. Use [`run_script`](#run-a-script).
+- In a bake command or a Typer app, a command ended by a signal gives exit code 128 plus the signal's number.
+- When the system has no thread left to give, `run()` raises `RuntimeError` and leaves nothing running.
+
+## What it does not promise
+
+### Output
+
+- **The order between stdout and stderr lines.**
+- **A failure the shell does not report.** In `a | b`, or in several lines, only the last code counts. Start with `set -e`, or run `["bash", "-o", "pipefail", "-c", "a | b"]`.
+- **Output while the command still runs**, such as a function per line. Use `Popen`.
+- **stdout captured alone while stderr stays live.**
+- **Output straight to a file.** Use `>` in a string. A capture is held whole in memory.
+- **The output of an interactive command**, such as `fzf`. Use `Popen`.
+
+### What stays or goes on
+
+- **A helper the command leaves behind after it ended normally** is left alone. A capture waits until the helper closes the output, as `subprocess.run` does. Send the helper's output elsewhere, or set `timeout`. A hidden or folded run does not wait for the helper. What the helper writes later is not shown, and it may end when your program does.
+- **A helper that left the command's process group** is not stopped.
+- **A program that is killed outright** cannot stop its command. That means SIGKILL, a closed terminal, or a SIGTERM your program does not handle while only a worker thread's command runs.
+- **The rest of a string such as `a; b`** can still start after a stop. Under bash, which is `/bin/sh` on macOS, `b` starts when `a` ends in an orderly way on the Ctrl-C, as when you press it yourself. `b` is stopped too, but can run for up to 5 seconds. Write `a && b`, or start with `set -e`.
+
+### Signals and nested programs
+
+- **The command runs in its own session.** A Ctrl-Z, a closed terminal, or a signal sent to your program's group does not reach it. With `interactive=True` it does.
+- **Your own SIGINT handler** is not called during a run. `run()` raises `KeyboardInterrupt` instead. So a program that shuts itself down in such a handler does not reach that code, nor does an asyncio server that waits for `run()` in a thread.
+- **In a program that is not a bake command, a SIGTERM, or a SIGINT sent to the program alone** (`kill -INT <pid>`), while only a worker thread's command runs. It does not stop that command. A Ctrl-C in the terminal does. In a bake command, a SIGTERM stops it at once, and a SIGINT sent to bake alone only once the code of the bake command has ended.
+- **Three nested cases can leave a command running.** All need a program that uses `run()`, started by another `run()`:
+    - the inner program runs, in a worker thread, a command that ignores SIGINT. A thread cannot catch the SIGTERM that follows, so the inner program can die before it has stopped its command
+    - the stop arrives in the split second in which the inner program starts a worker thread, before its `run()` listens. The command can then start after the stop, and run on until it ends by itself. This needs an inner program that is not a bake command, or a bake command that catches the Ctrl-C and returns as if nothing happened
+    - the programs are three deep, the command ignores both SIGINT and SIGTERM, and Ctrl-C is pressed twice
+- **The exact exit code when two signals arrive within milliseconds.**
+- **Two Ctrl-C presses within 0.25 seconds** count as one. On a stalled computer, so can two that are further apart. Press again.
+
+### Jobs for other tools
+
+- **Several commands at once, or skipping, counting and retrying them.** Use bake's [steps](/concepts/stepped-commands), or your own loop or threads.
+- **Commands that ask something** without `interactive=True`.
+- **Background processes, two-way talk, and the rest of `Popen`.** Use `subprocess`.
+- **An async form.** `asyncio.to_thread` works, as [above](#run-several-at-once).
+- **Windows beyond best effort.** A string runs in Git's `sh.exe`. A fault there does not count as a broken promise.
+
+## Smaller differences from subprocess.run
+
+You will rarely meet these.
+
+- **SIGTERM waits for the command.** When your program does not handle SIGTERM, it ends once the command is stopped, up to about 7 seconds later.
+- **`sys.stdout` and `sys.stderr` are flushed** before the command starts. Output goes to the program's real stdout, also when you replaced `sys.stdout`.
+- **The command is started from another thread.** Code that hooks into `Popen` does not see your `threading.local` values. It does see context variables.
+- **A second child process exists while a worker thread waits.** It notices the Ctrl-C. A program that reaps all its children may meet it. On a system without `/bin/sh` it is missing, and a Ctrl-C does not stop that thread's command.
+- **A signal can take 0.1 seconds longer** to end the wait.
+- **After a timeout, `run()` returns within about 1 second** when a helper in its own session still holds the output. `subprocess.run` waits until the helper closes it.
+- **A screen that takes no output is left 1 second after a stop**, so the last lines may be missing there. So is a pipe whose reader has stopped reading, such as `less`, after a Ctrl-C or SIGTERM. Only a run summary still waits for that reader. After a Ctrl-C, an `interactive=True` call of a bake command that runs a command in a worker thread may return only once the screen takes output again.
+- **A command in a daemon thread is stopped** when your program ends. `subprocess.run` leaves it running.

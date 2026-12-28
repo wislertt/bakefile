@@ -7,32 +7,15 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import Any
 
+from bake.ui.run.stopping import RaisesSigterm, SigtermInterrupt, recorder
+
 SIGTERM_EXIT_CODE = 128 + signal.SIGTERM
 
 
-# a KeyboardInterrupt so that every Ctrl-C cleanup also runs on SIGTERM
-class SigtermInterrupt(KeyboardInterrupt):  # NOSONAR
-    pass
-
-
-class InterruptOnce:
-    def __init__(self) -> None:
-        self._recorded: type[KeyboardInterrupt] | None = None
-
-    def interrupt(self, kind: type[KeyboardInterrupt]) -> None:
-        # raising here, at any point of the code, could be dropped by Python or leave a lock held
-        self._recorded = self._recorded or kind
-
-    def raise_recorded(self) -> None:
-        if self._recorded is not None:
-            raise self._recorded  # NOSONAR raising an exception class is valid
-
-
-class _SigtermHandler:
+class _SigtermHandler(RaisesSigterm):
     def __init__(self, before: Callable[[int, types.FrameType | None], Any] | int) -> None:
         self.before = before
         self.seen = False
-        self.once: InterruptOnce | None = None
         self._pid = os.getpid()
 
     def __call__(self, signum: int, frame: types.FrameType | None) -> None:
@@ -45,9 +28,7 @@ class _SigtermHandler:
         # a group kill and the launcher's forwarding deliver two; the second must not cut cleanup
         if not self.seen:
             self.seen = True
-            if self.once is not None:
-                self.once.interrupt(SigtermInterrupt)
-                return
+            recorder.end_threads()
             raise SigtermInterrupt
 
 
@@ -67,21 +48,47 @@ if sys.platform != "win32":
     os.register_at_fork(after_in_child=_restore_in_forked_child)
 
 
+def _comes_from_ctrl_c(error: BaseException | None) -> bool:
+    # Typer turns it into a SystemExit
+    while error is not None and not isinstance(error, KeyboardInterrupt):
+        error = error.__context__
+    return error is not None
+
+
+# a thread that has only just started missed the Ctrl-C, and would run its command after it
+@contextmanager
+def _ctrl_c_ends_threads() -> Generator[None]:
+    # an earlier command of this process may have set it
+    recorder.go_on()
+    try:
+        yield
+    except BaseException as error:
+        if _comes_from_ctrl_c(error):
+            handler = current_sigterm_handler()
+            # a Ctrl-C belongs to an interactive command, a SIGTERM does not
+            recorder.end_all(spares_interactive=handler is None or not handler.seen)
+        raise
+
+
 @contextmanager
 def sigterm_interrupts() -> Generator[None]:
-    if sys.platform == "win32" or threading.current_thread() is not threading.main_thread():
+    if threading.current_thread() is not threading.main_thread():
         yield
         return
     before = signal.getsignal(signal.SIGTERM)
     # an ignored signal (`trap '' TERM`) stays ignored, as in the launcher
-    if before is None or before == signal.SIG_IGN:
-        yield
+    if sys.platform == "win32" or before is None or before == signal.SIG_IGN:
+        with _ctrl_c_ends_threads():
+            yield
         return
     handler = _SigtermHandler(before)
     signal.signal(signal.SIGTERM, handler)
     try:
-        yield
+        with _ctrl_c_ends_threads():
+            yield
     finally:
+        if handler.seen:
+            recorder.end_all()
         signal.signal(signal.SIGTERM, before)
         if handler.seen:
             raise SystemExit(SIGTERM_EXIT_CODE) from None

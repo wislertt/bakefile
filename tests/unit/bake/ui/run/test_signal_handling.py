@@ -12,19 +12,20 @@ import bakelib
 SOURCES = [Path(package.__file__).parent for package in (_bake_launcher, bake, bakelib)]
 SETS_HANDLERS = {
     "_bake_launcher/reinvoke.py::_child_signals",
-    "bake/ui/run/main.py::_pipe_sigwinch_forwarder",
-    "bake/ui/run/main.py::_sigint_handled_by",
-    "bake/ui/run/main.py::_sigwinch_forwarder",
+    "bake/ui/run/stopping.py::_Recorder._put_back",
+    "bake/ui/run/stopping.py::_Recorder.open",
     "bake/utils/_sigterm.py::_restore_in_forked_child",
     "bake/utils/_sigterm.py::sigterm_interrupts",
 }
-# function that starts threads without the guard -> why it may
-UNGUARDED = {
-    "bake/ui/run/batch.py::_start_workers": "its one caller holds the guard",
-    "bake/ui/run/main.py::_communicate": "its one caller, _run_without_split, holds the guard",
-    "bake/ui/run/main.py::_kill_all": "its threads kill commands, they run none",
-    "bake/ui/run/splitter.py::OutputSplitter.attach": "its threads only read output",
-    "bake/ui/run/waiting.py::_Workers.start": "its one caller, call_together, holds the guard",
+# function that starts threads -> why it may
+STARTS_THREADS = {
+    "bake/ui/run/core.py::execute": "it records every ask while its thread runs",
+    "bake/ui/run/output.py::Reader": "it only reads output, and `execute` records every ask",
+    "bake/ui/run/output.py::feed": "its thread only writes input",
+    "bake/ui/run/step.py::_Ending": "its thread only prints how a step ended",
+    "bake/ui/run/window.py::Folded.close": "its thread only erases the live rows",
+    "bake/ui/run/workers.py::_Crew._run_jobs": "its caller records every ask while they run",
+    "bake/ui/run/workers.py::workers": "it records every ask while its thread runs",
 }
 
 
@@ -38,29 +39,38 @@ def _functions(body: list[ast.stmt], prefix: str = "") -> Iterator[tuple[str, as
 
 
 def _scan(source: str) -> tuple[set[str], set[str]]:
-    sets_handlers, unguarded = set(), set()
-    for name, function in _functions(ast.parse(source).body):
+    sets_handlers, starts_threads = set(), set()
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            bases = {ast.unparse(base).rpartition(".")[2] for base in node.bases}
+            if "Thread" in bases:
+                starts_threads.add(node.name)
+    for name, function in _functions(tree.body):
         calls = {ast.unparse(n.func) for n in ast.walk(function) if isinstance(n, ast.Call)}
         if calls & {"signal.signal", "signal"}:
             sets_handlers.add(name)
         called = {call.rpartition(".")[2] for call in calls}
-        if called & {"ThreadPoolExecutor", "Thread"} and "_sigint_guard" not in called:
-            unguarded.add(name)
-    return sets_handlers, unguarded
+        if called & {"ThreadPoolExecutor", "Thread"}:
+            starts_threads.add(name)
+    return sets_handlers, starts_threads
 
 
 def test_only_the_shared_code_handles_signals() -> None:
-    sets_handlers, unguarded = set(), set()
+    sets_handlers, starts_threads = set(), set()
     for path in (path for source in SOURCES for path in source.rglob("*.py")):
         name = path.relative_to(Path(bake.__file__).parents[1]).as_posix()
         found = _scan(path.read_text(encoding="utf-8"))
         sets_handlers |= {f"{name}::{function}" for function in found[0]}
-        unguarded |= {f"{name}::{function}" for function in found[1]}
-    assert sets_handlers == SETS_HANDLERS, "use _sigint_guard, or update the list"
-    assert unguarded == UNGUARDED.keys(), "hold _sigint_guard while the threads run"
+        starts_threads |= {f"{name}::{function}" for function in found[1]}
+    assert sets_handlers == SETS_HANDLERS, "use `execute` or `workers`, or update the list"
+    assert starts_threads == STARTS_THREADS.keys(), "run them through `workers`, or update the list"
 
 
 @pytest.mark.parametrize("start", ["ThreadPoolExecutor()", "threading.Thread(target=work)"])
-def test_the_scan_catches_a_runner_without_the_guard(start: str) -> None:
+def test_the_scan_catches_a_runner_of_its_own(start: str) -> None:
     assert _scan(f"def go():\n    signal.signal(2, stop)\n    {start}") == ({"go"}, {"go"})
-    assert _scan(f"def go():\n    with _sigint_guard():\n        {start}") == (set(), set())
+
+
+def test_the_scan_catches_a_thread_class() -> None:
+    assert _scan("class Go(threading.Thread):\n    pass") == (set(), {"Go"})

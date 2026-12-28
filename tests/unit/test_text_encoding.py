@@ -45,6 +45,8 @@ def test_a_call_with_no_encoding_is_found(call: str) -> None:
         "path.write_text(text, 'utf-8')",
         "path.write_text(text, **options)",
         "formatter.write_text(text)",
+        "asks.open()",
+        "recorder.open(self)",
         "open('a', 'rb')",
         "path.open('wb')",
         "path.open(mode='ab')",

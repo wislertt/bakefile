@@ -97,8 +97,7 @@ def set_argv(argv: list[str]):
 
 def _run_chain_commands(
     remaining_args: list[str], prog_name: str, bake_app: typer.Typer, bakefile_path: Path | None
-) -> int:
-    exit_code = 0
+) -> None:
     for cmd in remaining_args:
         try:
             with set_argv([prog_name, cmd]):
@@ -106,9 +105,7 @@ def _run_chain_commands(
                 call_app_with_chdir(app=bake_app, bakefile_path=bakefile_path, prog_name=prog_name)
         except SystemExit as e:
             if e.code is not None and e.code != 0:
-                exit_code = e.code if isinstance(e.code, int) else 1
-                break
-    return exit_code
+                raise SystemExit(e.code if isinstance(e.code, int) else 1) from e
 
 
 def _check_script_envs(obj: BakefileObject) -> None:
@@ -170,13 +167,13 @@ def main(handover: "Handover | None" = None):
     trace.command_start()
     try:
         if bakefile_obj.is_chain_commands and bakefile_obj.remaining_args:
-            exit_code = _run_chain_commands(
+            _run_chain_commands(
                 remaining_args=bakefile_obj.remaining_args,
                 prog_name=prog_name,
                 bake_app=bake_app,
                 bakefile_path=bakefile_obj.bakefile_path,
             )
-            raise SystemExit(exit_code)
+            raise SystemExit(0)
         call_app_with_chdir(
             app=bake_app, bakefile_path=bakefile_obj.bakefile_path, prog_name=prog_name
         )

@@ -51,10 +51,6 @@ ALLOWED = {
         "a user's bakefile, which prints as given"
     ),
     "bake/ui/run/step.py::console.err.print(marker)": "bake's own group lines, their title escaped",
-    "bake/ui/run/step_batch.py::console.err.print("
-    "Text(text.plain) if console.err.no_color else text)": (
-        "group lines, and lines the gutter defused"
-    ),
     "bake/ui/summary.py::console.echo(text)": (
         "lines the summary defused before it cut or wrapped them"
     ),

@@ -4,8 +4,8 @@ from typing import Any
 
 import pytest
 
-# a click HelpFormatter has a write_text of its own
-NOT_FILES = {"formatter"}
+# a click HelpFormatter has a write_text of its own; an Asks and a Recorder of `run()` an open
+NOT_FILES = {"formatter", "asks", "recorder"}
 BINARY_OPENS = {"os.open", "tarfile.open"}
 
 
@@ -26,7 +26,7 @@ def _misses_encoding(call: ast.Call) -> bool:
             return not call.args
         case "write_text":
             return len(call.args) < 2 and owner not in NOT_FILES
-        case "open" if f"{owner}.open" not in BINARY_OPENS:
+        case "open" if f"{owner}.open" not in BINARY_OPENS and owner not in NOT_FILES:
             # open(path, mode), and path.open(mode)
             return "b" not in _mode(call, 1 if owner in ("", "io") else 0)
         case "fdopen":

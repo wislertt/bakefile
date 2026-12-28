@@ -9,6 +9,7 @@ from bake.bakebook.bakebook import Bakebook
 from bake.cli.common.context import Context
 from bake.ui import console
 from bake.ui.run.main import run as _run
+from bake.ui.run.result import exit_code
 from bake.utils.unwrap import unwrap
 
 from .export import _format_shell_value, _get_data
@@ -97,7 +98,7 @@ def _env(bakebook: Bakebook, env_input: EnvInput) -> None:
         except FileNotFoundError:
             console.error(f"Command not found: {env_input.cmd[0]}")
             raise typer.Exit(code=127) from None
-        raise typer.Exit(code=result.returncode)
+        raise typer.Exit(code=exit_code(result.returncode))
     elif not env_input.var_names:
         raise typer.Exit(code=0)
     elif len(env_input.var_names) > 1:

@@ -57,7 +57,7 @@ def _join(path: Path | None, part: str) -> str | None:
 
 
 def uv_env(*, colors_enabled: bool) -> dict[str, str]:
-    # what bake's run() gives a captured uv call (_prepare_subprocess_env), minus terminal size
+    # its output is held: an error printed from it keeps its colour, and no progress bar is in it
     env = {k: v for k, v in os.environ.items() if not k.startswith(INTERNAL_ENV_PREFIX)}
     env[ENV__BAKE_NESTED] = "1"
     if colors_enabled:

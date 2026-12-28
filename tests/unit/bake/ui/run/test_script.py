@@ -1,8 +1,18 @@
+import os
+import shutil
+import signal
+import subprocess
+import sys
+from pathlib import Path
 from textwrap import dedent
 
 import pytest
 
 from bake.ui import argv_to_multiline_cmd, run_script
+from bake.ui.logger.capsys import strip_ansi
+from bake.ui.look import MARKS
+from bake.ui.run.script import _interpreter
+from tests.utils.interrupt import wait_until
 
 
 @pytest.mark.parametrize(
@@ -84,23 +94,16 @@ def test_run_script_echo_and_dry_run_combinations(
         assert "Test" in capture.err
 
 
-def test_run_script_basic_execution() -> None:
-    result = run_script("Test", "echo hello")
-
-    assert result.returncode == 0
-    assert result.stdout is not None
-    assert "hello" in result.stdout
-
-
 def test_run_script_dry_run_skips_execution() -> None:
-    result = run_script("Test", "echo hello", dry_run=True)
+    result = run_script("Test", "echo hello", dry_run=True, capture_output=True)
 
     assert result.returncode == 0
     assert result.stdout == ""
 
 
-def test_run_script_capture_false_returns_none() -> None:
-    result = run_script("Test", "echo hello", capture_output=False)
+def test_run_script_shows_its_output_by_default(capfd: pytest.CaptureFixture[str]) -> None:
+    result = run_script("Test", "echo hello")
+    assert "hello\n" in capfd.readouterr().out
 
     assert result.returncode == 0
     assert result.stdout is None
@@ -112,7 +115,7 @@ def test_run_script_multi_line_script() -> None:
         echo hello
         echo world
     """)
-    result = run_script("Multi-line", script)
+    result = run_script("Multi-line", script, capture_output=True)
 
     assert result.returncode == 0
     assert result.stdout is not None
@@ -128,7 +131,7 @@ def test_run_script_with_python_shebang() -> None:
         print("hello from python")
         sys.exit(0)
     """)
-    result = run_script("Python Shebang", script)
+    result = run_script("Python Shebang", script, capture_output=True)
 
     assert result.returncode == 0
     assert result.stdout is not None
@@ -164,31 +167,6 @@ def test_run_script_concurrent_execution() -> None:
     assert "three" in all_stdout
 
 
-def test_run_script_temp_file_cleanup() -> None:
-    """Test that temp files are cleaned up after execution."""
-    # Run a multi-line script that creates a temp file (on Windows)
-    script = dedent("""
-        echo hello
-        echo world
-    """)
-    result = run_script("Temp Cleanup Test", script)
-    assert result.returncode == 0
-
-    # Run a shebang script that also creates a temp file
-    shebang_script = dedent("""
-        #!/usr/bin/env python3
-        print("python script")
-    """)
-    result2 = run_script("Shebang Temp Cleanup Test", shebang_script)
-    assert result2.returncode == 0
-
-    # On Unix, shebang scripts create temp files
-    # On Windows, multi-line scripts create temp files
-    # The test verifies that temp files are cleaned up properly
-    # (We can't easily count exact temp files due to OS variations,
-    # but the fact that tests complete without errors is a good indicator)
-
-
 def test_run_script_utf8_characters() -> None:
     """Test that scripts with non-ASCII UTF-8 characters work correctly."""
     # On Windows, Python's stdout uses cp1252 by default. To support UTF-8
@@ -210,7 +188,9 @@ def test_run_script_utf8_characters() -> None:
 
         sys.exit(0)
     """)
-    result = run_script("UTF-8 Test", script, env={"PYTHONIOENCODING": "utf-8"})
+    result = run_script(
+        "UTF-8 Test", script, env={"PYTHONIOENCODING": "utf-8"}, capture_output=True
+    )
 
     assert result.returncode == 0
     assert result.stdout is not None
@@ -228,7 +208,7 @@ def test_run_script_syntax_error_propagates() -> None:
         print("hello"
         # Missing closing parenthesis
     """)
-    result = run_script("Syntax Error Test", script, check=False)
+    result = run_script("Syntax Error Test", script, check=False, capture_output=True)
 
     assert result.returncode != 0
     assert result.stderr is not None
@@ -242,7 +222,7 @@ def test_run_script_runtime_error_propagates() -> None:
         # This script has a runtime error
         raise ValueError("This is a test error")
     """)
-    result = run_script("Runtime Error Test", script, check=False)
+    result = run_script("Runtime Error Test", script, check=False, capture_output=True)
 
     assert result.returncode != 0
     assert result.stderr is not None
@@ -257,49 +237,115 @@ def test_run_script_nonzero_exit_propagates() -> None:
         print("about to exit with error")
         sys.exit(42)
     """)
-    result = run_script("Non-Zero Exit Test", script, check=False)
+    result = run_script("Non-Zero Exit Test", script, check=False, capture_output=True)
 
     assert result.returncode == 42
     assert result.stdout is not None
     assert "about to exit with error" in result.stdout
 
 
-def test_run_script_keep_temp_file() -> None:
-    """Test that keep_temp_file parameter works correctly."""
-    script = dedent("""
-        #!/usr/bin/env python3
-        print("temp file test")
-    """)
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shells")
+@pytest.mark.parametrize("first_line", ["", "#!/bin/sh\n"], ids=["plain", "shebang"])
+@pytest.mark.parametrize("code", [0, 3])
+def test_the_temp_file_is_gone_after_the_run(first_line: str, code: int) -> None:
+    result = run_script(
+        "Where", f"{first_line}echo $0; exit {code}", check=False, capture_output=True
+    )
 
-    # Run with keep_temp_file=True
-    result = run_script("Keep Temp File Test", script, keep_temp_file=True)
-
-    assert result.returncode == 0
-    assert result.stdout is not None
-    assert "temp file test" in result.stdout
-
-    # Run again to verify temp files can be created multiple times
-    result2 = run_script("Keep Temp File Test 2", script, keep_temp_file=True, echo=False)
-
-    assert result2.returncode == 0
-    assert result2.stdout is not None
-    assert "temp file test" in result2.stdout
-
-    # Verify cleanup still happens when keep_temp_file=False (default behavior)
-    result3 = run_script("Clean Up Test", script, keep_temp_file=False)
-    assert result3.returncode == 0
+    path = Path(result.stdout.strip())
+    assert path.suffix == ".sh"
+    assert not path.exists()
+    assert result.returncode == code
 
 
-def test_run_script_keep_temp_file_with_error() -> None:
-    """Test that keep_temp_file keeps the file even when script fails."""
-    script = dedent("""
-        #!/usr/bin/env python3
-        raise ValueError("test error")
-    """)
+def test_a_script_ends_with_a_line_that_names_its_title(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    _ = capfd.readouterr()
 
-    # Run with keep_temp_file=True and check=False
-    result = run_script("Keep Temp File On Error", script, keep_temp_file=True, check=False)
+    result = run_script("Build", "echo one\necho two")
 
-    assert result.returncode != 0
-    assert result.stderr is not None
-    assert "ValueError" in result.stderr or "test error" in result.stderr
+    assert strip_ansi(capfd.readouterr().err).splitlines()[-1].startswith(f"{MARKS.ok} Build  ")
+    assert result.args == "echo one\necho two"
+
+
+def test_a_redacted_script_shows_only_its_title(capfd: pytest.CaptureFixture[str]) -> None:
+    _ = capfd.readouterr()
+
+    result = run_script("Log in", "echo SECRET-123", redact=True)
+
+    printed = capfd.readouterr()
+    assert "SECRET-123" not in printed.out + printed.err
+    assert "Log in" in printed.err
+    assert result.args == "Log in"
+
+
+def test_echo_cmd_is_shown_in_place_of_the_script(capfd: pytest.CaptureFixture[str]) -> None:
+    _ = capfd.readouterr()
+
+    run_script("Log in", "echo SECRET-123 > /dev/null", echo_cmd="login --quiet")
+
+    printed = capfd.readouterr()
+    assert "SECRET-123" not in printed.out + printed.err
+    assert "login --quiet" in printed.err
+
+
+@pytest.mark.parametrize(
+    ("script", "found"),
+    [
+        ("#!/usr/bin/python3\nx", "/usr/bin/python3"),
+        ("#!  /usr/bin/python3  \nx", "/usr/bin/python3"),
+        ("#!/usr/bin/env python3\nx", "<python3 on PATH>"),
+        (f"#!/usr/bin/env {sys.executable}\nx", sys.executable),
+        ("#!/usr/bin/env /no/such/python\nx", None),
+    ],
+)
+def test_windows_runs_a_script_with_what_its_first_line_names(
+    script: str, found: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(shutil, "which", lambda name: f"<{name} on PATH>")
+
+    assert _interpreter(script) == found
+
+
+ON_THE_MAIN_THREAD = "work()"
+# several, since one alone often still deletes its file in time
+IN_THREADS = "[threading.Thread(target=work).start() for _ in range(6)]; run('sleep 30')"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT], ids=["sigterm", "ctrl-c"])
+@pytest.mark.parametrize(
+    "body,scripts",
+    [(ON_THE_MAIN_THREAD, 1), (IN_THREADS, 6)],
+    ids=["main thread", "other threads"],
+)
+def test_a_program_ended_by_a_signal_leaves_no_script_file(
+    body: str, scripts: int, number: signal.Signals, tmp_path: Path
+) -> None:
+    program = f"""
+import signal, threading
+from bake import run, run_script
+signal.signal(signal.SIGINT, signal.default_int_handler)
+def work():
+    run_script("title", "echo > $TMPDIR/$$.up; exec sleep 30", redact=True)
+{body}
+"""
+    env = {**os.environ, "TMPDIR": str(tmp_path)}
+    process = subprocess.Popen(
+        [sys.executable, "-c", program],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        assert wait_until(lambda: len(list(tmp_path.glob("*.up"))) == scripts)
+        assert len(list(tmp_path.glob("*.sh"))) == scripts
+        process.send_signal(number)
+        code = process.wait(20)
+    finally:
+        process.kill()
+        process.wait()
+
+    assert code == -number
+    assert list(tmp_path.glob("*.sh")) == []

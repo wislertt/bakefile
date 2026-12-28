@@ -42,6 +42,11 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 |                                         | `task-version-pair`  | e2e (`startup/test_version_pairs.py`)                                    |
 |                                         | `version`            | e2e (`startup/test_sandbox.py`)                                          |
 |                                         | `task-downstream`    | drive                                                                    |
+| [Run a command](./run.md)               | `run-ways`           | e2e (`run/test_run.py`)                                                  |
+|                                         | `run-dry`            | e2e (`run/test_run.py`)                                                  |
+|                                         | `run-stops`          | e2e (`run/test_run.py`, `run/test_run_stress.py`)                        |
+|                                         | `run-window`         | drive                                                                    |
+|                                         | `run-asks`           | drive                                                                    |
 | [Manage bakefile.py](./bakefile-cli.md) | `bf-env`             | e2e (`startup/test_project_level.py`)                                    |
 |                                         | `bf-which`           | drive                                                                    |
 |                                         | `bf-lint`            | drive                                                                    |

@@ -87,7 +87,7 @@ Full documentation lives at [bakefile.wisl.dev](https://bakefile.wisl.dev):
 
 - [Why bakefile](https://bakefile.wisl.dev/getting-started/why-bakefile) - comparison with Make, Just, Task, mise, and Invoke
 - [Concepts](https://bakefile.wisl.dev/concepts/bakebook) - Bakebook, commands, context, PEP 723
-- [Usage](https://bakefile.wisl.dev/usage/finding-bakefile) - finding bakefile.py and the Global bakefile.py, logging, settings
+- [Usage](https://bakefile.wisl.dev/usage/finding-bakefile) - finding bakefile.py and the Global bakefile.py, [`run()`](https://bakefile.wisl.dev/usage/run) for any Python program, logging, settings
 - [CLI reference](https://bakefile.wisl.dev/cli/bake) - `bake` and `bakefile`
 - [bakelib](https://bakefile.wisl.dev/bakelib/spaces) - Spaces, [Factories](https://bakefile.wisl.dev/bakelib/factories), environments, cache, secrets, [managed CI workflows](https://bakefile.wisl.dev/bakelib/managed-content#the-zerv-flow), [MetaBakebook](https://bakefile.wisl.dev/bakelib/meta-bakebook) for monorepos
 - [Examples](https://bakefile.wisl.dev/examples/simple) and [troubleshooting](https://bakefile.wisl.dev/troubleshooting)

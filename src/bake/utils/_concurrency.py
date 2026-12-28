@@ -1,6 +1,6 @@
 import os
 
-from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
+from bake.utils.constants import ENV__BAKE_CONCURRENCY_BUDGET
 
 
 def auto_concurrency() -> int:

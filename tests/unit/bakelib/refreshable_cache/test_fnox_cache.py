@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from bake import PLAIN_OUTPUT_ENV
 from bakelib.refreshable_cache import FnoxCache, SecretError
 from bakelib.refreshable_cache.fnox import (
     STORE_ON_STDIN,
@@ -209,8 +210,7 @@ class TestRunFnoxEnv:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # presence-based CLIs in fnox's child chain (bws) color on var
-        # presence, so run_fnox relies on color=False (skip injection +
-        # remove force vars + NO_COLOR) rather than a hand-rolled env dict
+        # presence, so the force vars must be absent, not empty
         monkeypatch.setenv("FORCE_COLOR", "1")
         monkeypatch.setenv("CLICOLOR_FORCE", "")
         seen: dict[str, object] = {}
@@ -222,12 +222,11 @@ class TestRunFnoxEnv:
         monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
         run_fnox(["get", "K"])
 
-        assert seen["color"] is False
         assert seen["redact"] is True
         assert seen["echo"] is False
         assert seen["stream"] is False
         assert seen["check"] is False
-        assert seen["env"] == {"NO_GRAPHICS": None}
+        assert seen["env"] == {**PLAIN_OUTPUT_ENV, "NO_GRAPHICS": None}
 
     @pytest.mark.skipif(sys.platform == "win32", reason="the stand-in fnox is a shell script")
     @pytest.mark.parametrize(("passed", "received"), [(None, ""), ("fake-new", "fake-new")])

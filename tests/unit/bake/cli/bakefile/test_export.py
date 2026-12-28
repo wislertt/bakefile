@@ -182,10 +182,7 @@ class TestExportCli:
             # Byte-exact capture so values with control characters round-trip
             completed = run(
                 cmd,
-                shell=True,
                 capture_output=True,
-                stream=False,
-                clean_capture_output=False,
             )
             assert completed.returncode == 0
             results.append(completed.stdout.strip())

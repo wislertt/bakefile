@@ -1,17 +1,14 @@
-import contextlib
 import os
 import subprocess
 import sys
 import threading
 import time
-from collections import deque
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import typer
 from rich.live import Live
@@ -29,25 +26,29 @@ from bake.ui.run.display import (
     LiveFrame,
 )
 from bake.ui.run.main import (
-    COLLAPSE_LINES,
     CmdType,
     StrOrNoneCompletedProcess,
     SubprocessEnv,
-    _can_spin,
     _format_cmd_str,
-    _kill_all,
-    _kill_process_tree,
-    _make_live,
-    _sigint_guard,
     run,
     run_lines,
-    run_relayed,
-    wait_interruptibly,
 )
-from bake.ui.run.step import ROW_INDENT, StepWindow, Window, current_step, step_depth, widen_step
+from bake.ui.run.step import (
+    COLLAPSE_LINES,
+    ROW_INDENT,
+    StepWindow,
+    Window,
+    _make_live,
+    current_step,
+    step_depth,
+    widen_step,
+)
 from bake.ui.run.step_batch import StepBatch
-from bake.utils._sigterm import InterruptOnce
+from bake.ui.run.stopping import Asks
+from bake.ui.run.workers import Job, workers
 from bake.utils.settings import bake_settings
+
+NOT_STARTED = "could not start"
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +93,23 @@ def spawn_env(cwd: Path | str | None = None, prepend_venv: bool = False) -> dict
         venv_bin = os.path.join(base, ".venv", scripts)
         env["PATH"] = f"{venv_bin}{os.pathsep}{os.environ['PATH']}"
     return env
+
+
+# around a task and, so that no other starts once its row shows the failure, around its command too
+class _FailFast:
+    def __init__(self, *, is_on: bool) -> None:
+        self._is_on = is_on
+        self.has_failed = False
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, kind: type[BaseException] | None, *_: object) -> None:
+        if kind is not None:
+            self.failed()
+
+    def failed(self) -> None:
+        self.has_failed = self._is_on
 
 
 class CliTaskRunner:
@@ -196,40 +214,24 @@ class CliTaskRunner:
             **options,
         )
 
-    def _run_captured(self, workers: int) -> None:
-        if not self.tasks:
-            return
-        stop = threading.Event()
-        interrupted = threading.Event()
+    def _run_captured(self) -> None:
+        fail_fast = _FailFast(is_on=self.fail_fast)
         # state_lock guards the display; print_lock keeps an entry's lines together in the log
         state_lock = threading.Lock()
         print_lock = threading.Lock()
-        procs: set[subprocess.Popen[bytes]] = set()
-        done: list[tuple[int, CompletedCliTask]] = []
-        # read here: the executor's threads have no current step
-        outer = _outer_window()
-
-        def is_interrupted() -> bool:
-            return interrupted.is_set() or outer.interrupted
+        asks = Asks()
 
         def emit(event: Event) -> None:
             with print_lock:
-                if is_interrupted():
+                if asks.count():
                     return
                 with state_lock:
                     lines = self._display.apply(event)
                 self._print(lines)
 
-        def started(proc: subprocess.Popen[bytes]) -> None:
-            with state_lock:
-                procs.add(proc)
-                ended = interrupted.is_set()
-            _register_or_kill(proc, outer, ended=ended)
-
-        def _run(index: int, task: CliTask) -> None:
-            if stop.is_set() or is_interrupted():
-                return
-            self._print_skip_rows(index, print_lock, is_interrupted)
+        def work(index: int, task: CliTask) -> None:
+            with print_lock:
+                self._print(self._skip_rows_before(index))
             emit(EntryStarted(index, self._now()))
             lines: list[str] = []
 
@@ -237,48 +239,27 @@ class CliTaskRunner:
                 lines.append(line)
                 emit(EntryWrote(index, line))
 
-            code = run_lines(
-                task.command, on_line=on_line, on_start=started, cwd=task.cwd, env=task.env
-            )
-            if is_interrupted():
-                return
-            # set before the end event, so this worker cannot pick up the next task first
-            if self.fail_fast and code:
-                stop.set()
+            try:
+                with fail_fast:
+                    code = run_lines(task.command, on_line=on_line, cwd=task.cwd, env=task.env)
+            except (OSError, ValueError):
+                emit(EntryEnded(index, 1, self._now(), state=NOT_STARTED))
+                raise
+            if code:
+                fail_fast.failed()
             result = subprocess.CompletedProcess(task.command, code, "\n".join(lines), None)
-            with state_lock:
-                done.append((index, CompletedCliTask(task=task, result=result)))
+            self.completed.append(CompletedCliTask(task=task, result=result))
             emit(EntryEnded(index, code, self._now()))
 
-        executor = ThreadPoolExecutor(max_workers=workers)
-        running: list[subprocess.Popen[bytes]] = []
-        with _sigint_guard() as once:
-            try:
-                with self._live(state_lock):
-                    try:
-                        futures = [executor.submit(_run, *item) for item in enumerate(self.tasks)]
-                        _wait_for_all(futures, is_interrupted, once)
-                    except KeyboardInterrupt:
-                        # silence the workers before the live area is erased
-                        stop.set()
-                        with print_lock, state_lock:
-                            interrupted.set()
-                            running = list(procs)
-                        raise
-            except KeyboardInterrupt:
-                executor.shutdown(wait=False, cancel_futures=True)
-                _kill_all(running)
-                raise
-            finally:
-                self.completed = [item for _, item in sorted(done, key=lambda d: d[0])]
-        executor.shutdown()
+        workers(self._jobs(work, fail_fast), 1, asks, self._live(state_lock))
 
-    def _print_skip_rows(
-        self, started_index: int, print_lock: threading.Lock, is_interrupted: Callable[[], bool]
-    ) -> None:
-        with print_lock:
-            if not is_interrupted():
-                self._print(self._skip_rows_before(started_index))
+    def _jobs(self, work: Callable[[int, CliTask], None], fail_fast: _FailFast) -> list[Job]:
+        def job(index: int, task: CliTask) -> None:
+            if not fail_fast.has_failed:
+                with fail_fast:
+                    work(index, task)
+
+        return [partial(job, *item) for item in enumerate(self.tasks)]
 
     def _live(self, lock: threading.Lock) -> AbstractContextManager[object]:
         if self._window is not None:
@@ -326,49 +307,33 @@ class ParallelCliTaskRunner(CliTaskRunner):
             show_fail_output=self.show_fail_output,
         )
         self._display = batch.display
-        stop = threading.Event()
-        lock = threading.Lock()
-        done: list[tuple[int, CompletedCliTask]] = []
+        fail_fast = _FailFast(is_on=self.fail_fast)
+        done: dict[int, CompletedCliTask] = {}
 
         def work(index: int, task: CliTask) -> None:
-            if stop.is_set():
-                return
-            with contextlib.suppress(typer.Exit), batch.step(task.name, index=index):
+            with suppress(typer.Exit), batch.step(task.name, index=index):
                 row = current_step()
                 assert row is not None and row.window is not None
-                code, output = self._run_in_row(task, row.window)
-                if batch.interrupted:
-                    raise KeyboardInterrupt
-                # set before the row ends, so this worker cannot pick up the next task first
-                if self.fail_fast and code:
-                    stop.set()
+                try:
+                    with fail_fast:
+                        code, output = self._run_in_row(task, row.window)
+                except (OSError, ValueError):
+                    row.state = NOT_STARTED
+                    raise
+                if code:
+                    fail_fast.failed()
                 result = subprocess.CompletedProcess(task.command, code, output, None)
-                with lock:
-                    done.append((index, CompletedCliTask(task=task, result=result)))
+                done[index] = CompletedCliTask(task=task, result=result)
                 if code:
                     raise typer.Exit(code)
 
-        futures: list[Future[None]] = [Future() for _ in self.tasks]
         try:
-            with _sigint_guard() as once:
-                try:
-                    with batch:
-                        try:
-                            _start_workers(self._worker_count(), work, self.tasks, futures)
-                            for future in futures:
-                                wait_interruptibly(future.result, once)
-                        except BaseException:
-                            stop.set()
-                            raise
-                except BaseException:
-                    # the worker of a command still starting kills it, and no signal cuts that short
-                    batch.wait_for_workers([future for future in futures if not future.cancel()])
-                    raise
+            batch.run(self._jobs(work, fail_fast), self._limit())
         finally:
-            self.completed = [item for _, item in sorted(done, key=lambda d: d[0])]
+            self.completed = [item for _, item in sorted(done.copy().items())]
 
-    def _worker_count(self) -> int:
-        return min(self.max_workers or (os.cpu_count() or 4), len(self.tasks))
+    def _limit(self) -> int:
+        return self.max_workers or os.cpu_count() or 4
 
     @staticmethod
     def _run_in_row(task: CliTask, window: Window) -> tuple[int, str]:
@@ -378,13 +343,7 @@ class ParallelCliTaskRunner(CliTaskRunner):
             lines.append(line)
             window.wrote(line)
 
-        code = run_lines(
-            task.command,
-            on_line=on_line,
-            on_start=window.process_started,
-            cwd=task.cwd,
-            env=task.env,
-        )
+        code = run_lines(task.command, on_line=on_line, cwd=task.cwd, env=task.env)
         return code, "\n".join(lines)
 
 
@@ -419,18 +378,16 @@ class SequentialCliTaskRunner(CliTaskRunner):
             return self._captured_display()
         if self._collapses():
             return self._new_display(window=COLLAPSE_LINES)
-        # with the spinner, the start line waits for the entry's first output
-        return self._new_display(show_start=not _can_spin())
+        return self._new_display(show_start=True)
 
     def _run_tasks(self) -> None:
         if not self.stream or self._collapses():
-            self._run_captured(1)
+            self._run_captured()
             return
-        spin = _can_spin()
         for index, task in enumerate(self.tasks):
             self._print(self._skip_rows_before(index))
             print_lines(console.err, self._display.apply(EntryStarted(index, self._now())))
-            code = self._run_spinning(index, task) if spin else self._run_inherited(task)
+            code = self._run_inherited(task)
             result = subprocess.CompletedProcess(task.command, code, None, None)
             self.completed.append(CompletedCliTask(task=task, result=result))
             print_lines(console.err, self._display.apply(EntryEnded(index, code, self._now())))
@@ -453,79 +410,6 @@ class SequentialCliTaskRunner(CliTaskRunner):
             check=False,
             echo=False,
         ).returncode
-
-    def _run_spinning(self, index: int, task: CliTask) -> int:
-        live = self._make_live(threading.Lock())
-
-        def output_began() -> None:
-            # the spinner goes before the first raw byte is written
-            live.stop()
-            print_lines(console.err, self._display.output_began(index))
-
-        # a quiet entry never stops the spinner early, so it ends as one result line
-        with live:
-            return run_relayed(
-                task.command, on_first_output=output_began, cwd=task.cwd, env=task.env
-            )
-
-
-def _outer_window() -> Window:
-    step = current_step()
-    if step is None or step.window is None:
-        return Window(None, 0, threading.Lock())
-    return step.window
-
-
-def _register_or_kill(proc: subprocess.Popen[bytes], outer: Window, *, ended: bool) -> None:
-    if ended:
-        _kill_process_tree(proc)
-    else:
-        outer.process_started(proc)
-
-
-def _wait_for_all(
-    futures: list[Future[None]], is_interrupted: Callable[[], bool], once: InterruptOnce
-) -> None:
-    def check_interrupt() -> None:
-        if is_interrupted():
-            raise KeyboardInterrupt
-
-    def wait_for(future: Future[None], timeout: float) -> None:
-        check_interrupt()
-        future.result(timeout)
-
-    for future in futures:
-        wait_interruptibly(partial(wait_for, future), once)
-    # the last entry may end because the outer step was interrupted
-    check_interrupt()
-
-
-def _start_workers(
-    count: int,
-    work: Callable[[int, CliTask], None],
-    tasks: list[CliTask],
-    futures: list[Future[None]],
-) -> None:
-    pending = deque(enumerate(zip(tasks, futures, strict=True)))
-
-    def run_pending() -> None:
-        while True:
-            try:
-                index, (task, future) = pending.popleft()
-            except IndexError:
-                return
-            if not future.set_running_or_notify_cancel():
-                continue
-            try:
-                work(index, task)
-            except BaseException as exc:  # NOSONAR the caller raises it from the future
-                future.set_exception(exc)
-            else:
-                future.set_result(None)
-
-    for _ in range(count):
-        # daemon, since Python joins an executor's threads at exit without a limit
-        threading.Thread(target=run_pending, daemon=True).start()
 
 
 def _skips_with_started_count(tasks: list[CliTask]) -> list[tuple[int, CliTask]]:

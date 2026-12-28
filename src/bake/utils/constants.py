@@ -3,6 +3,12 @@ from pathlib import Path
 from _bake_launcher.options import DEFAULT_BAKEBOOK_NAME as DEFAULT_BAKEBOOK_NAME
 from _bake_launcher.options import DEFAULT_FILE_NAME
 
+# the launcher cannot import bake, so these strings live in _bake_launcher
+from _bake_launcher.trace import ENV__BAKE_NESTED as ENV__BAKE_NESTED
+from _bake_launcher.trace import ENV__BAKE_REINVOKED as ENV__BAKE_REINVOKED
+from _bake_launcher.trace import ENV__BAKE_STARTUP_TRACE as ENV__BAKE_STARTUP_TRACE
+from _bake_launcher.trace import INTERNAL_ENV_PREFIX as INTERNAL_ENV_PREFIX
+
 # Default value
 DEFAULT_CHDIR: Path | None = None
 DEFAULT_FILE_NAME_BASE = DEFAULT_FILE_NAME.replace(".py", "")
@@ -19,6 +25,13 @@ def get_default_bake_log(file_name_base: str = DEFAULT_FILE_NAME_BASE) -> str:
 
 
 DEFAULT_BAKE_LOG = get_default_bake_log()
+
+ENV_NO_COLOR = "NO_COLOR"
+# Internal variables: one bake process sets them for another
+ENV__BAKE_RUN_SUMMARY_FILE = "_BAKE_RUN_SUMMARY_FILE"
+ENV__BAKE_PROJECT_SYNCED = "_BAKE_PROJECT_SYNCED"
+ENV__BAKE_CONCURRENCY_BUDGET = "_BAKE_CONCURRENCY_BUDGET"
+ENV__BAKE_ROW_WIDTH = "_BAKE_ROW_WIDTH"
 
 # CLI command names
 CMD_BAKE = "bake"

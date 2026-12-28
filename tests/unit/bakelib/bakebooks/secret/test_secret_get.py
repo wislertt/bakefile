@@ -59,7 +59,7 @@ def test_get_prints_the_exact_value_and_one_newline(value: str) -> None:
 
 
 FETCHED = "fake-one\n50%\n"
-MASKS = "::add-mask::fake-one\n::add-mask::50%25\n"
+MASKS = "\n::add-mask::fake-one\n::add-mask::50%25\n"
 
 
 @dataclass(frozen=True)

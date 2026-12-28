@@ -11,6 +11,7 @@ from typing import NamedTuple, NoReturn
 from urllib.parse import unquote, urlsplit
 
 from bake import Context
+from bake.ui.run import CapturedProcess
 
 BRANCH_SETTING = "bake_data_branch"
 # a writer loses a race only to another writer's push, so 32 tries land 32 concurrent writers
@@ -90,23 +91,24 @@ def run_git(
 ) -> subprocess.CompletedProcess[str]:
     # the fixed hardening flags would crowd the failing git subcommand out of the error line
     shown = " ".join(["git", *map(_without_credentials, args)])
-    try:
-        # hooksPath on no folder, so a git call that writes the index runs no hook
-        return ctx.run(
-            ["git", "-c", f"core.hooksPath={os.devnull}", *_SAFE_CONFIG, *args],
-            capture_output=True,
-            check=check,
-            stream=False,
-            echo=False,
-            color=False,
-            dry_run=False,
-            env=_scrubbed_git_env(),
-            decode_errors=_PATH_DECODING if paths else "replace",
-            echo_cmd=shown,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise subprocess.TimeoutExpired(shown, exc.timeout) from None
+    # hooksPath on no folder, so a git call that writes the index runs no hook
+    result = ctx.run(
+        ["git", "-c", f"core.hooksPath={os.devnull}", *_SAFE_CONFIG, *args],
+        capture_output=True,
+        check=check,
+        stream=False,
+        echo=False,
+        dry_run=False,
+        env=_scrubbed_git_env(),
+        echo_cmd=shown,
+        timeout=timeout,
+    )
+    return _with_exact_paths(result) if paths else result
+
+
+def _with_exact_paths(result: CapturedProcess) -> CapturedProcess:
+    result.stdout = result.stdout_bytes.decode(errors=_PATH_DECODING)
+    return result
 
 
 class TreeEntry(NamedTuple):
@@ -249,7 +251,7 @@ class _Git:
         with contextlib.ExitStack() as stack:
             handle = stack.enter_context(stdin.open("rb")) if stdin is not None else None
             try:
-                return self.ctx.run(
+                result = self.ctx.run(
                     command,
                     capture_output=True,
                     check=False,
@@ -258,12 +260,12 @@ class _Git:
                     cwd=self.cwd,
                     env=env,
                     stdin=handle,
-                    decode_errors=_PATH_DECODING if paths else "replace",
                     # a signer may wait for its user to type a passphrase or touch a key
                     timeout=None if as_user else GIT_TIMEOUT_SECONDS,
                 )
             except subprocess.TimeoutExpired:
                 raise _GitTimeoutError(self.branch, args[0]) from None
+        return _with_exact_paths(result) if paths else result
 
     def wait_to_retry(self, attempt: int, failure: str) -> None:
         if time.monotonic() >= self.retry_until:

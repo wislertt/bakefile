@@ -1,6 +1,8 @@
 import importlib
 import io
+import os
 import subprocess
+import sys
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
@@ -446,6 +448,32 @@ class TestDvcCheck:
         assert "git add '*.dvc'" in output
         assert "bake dvc pull" in output  # un-materialized warning -> optional
         assert "unstaged meta = pushed-but-uncommitted gap" in output
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="a fake dvc in a POSIX shell")
+    def test_a_failed_data_status_is_shown_and_never_reads_as_clean(
+        self,
+        real_ctx: Context,
+        capfd: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        dvc = tmp_path / "bin" / "dvc"
+        dvc.parent.mkdir()
+        dvc.write_text("#!/bin/sh\necho \"'data.dvc' is invalid.\" >&2\nexit 255\n")
+        dvc.chmod(0o755)
+        monkeypatch.setenv("PATH", str(dvc.parent), prepend=os.pathsep)
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".dvc").mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+
+        with real_ctx, pytest.raises(typer.Exit) as raised:
+            DvcSpaceImpl().dvc_check()
+
+        printed = capfd.readouterr()
+        output = strip_ansi(printed.out + printed.err)
+        assert raised.value.exit_code == 255
+        assert "'data.dvc' is invalid." in output
+        assert "dvc state clean" not in output
 
     def test_warning_only_report_exits_zero(
         self,
