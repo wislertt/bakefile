@@ -221,7 +221,7 @@ import subprocess
 import sys
 import time
 
-server = subprocess.Popen([sys.executable, "-m", "http.server", "8000"])
+server = subprocess.Popen([sys.executable, "-m", "http.server", "--bind", "127.0.0.1", "8000"])
 try:
     for _ in range(50):
         try:
