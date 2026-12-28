@@ -1,7 +1,6 @@
 import os
 import signal
 import sys
-import termios
 import time
 from collections.abc import Generator
 from contextlib import suppress
@@ -11,6 +10,8 @@ import pytest
 
 if sys.platform == "win32":
     pytest.skip("POSIX signals and terminals", allow_module_level=True)
+
+import termios
 
 from tests.utils.interrupt import wait_until
 from tests.utils.ways import ALL, CAPTURE, Call, Program, Way, play, playing, ways

@@ -7,7 +7,7 @@ from contextvars import ContextVar
 import pytest
 
 from bake.ui.run import workers as workers_module
-from bake.ui.run.core import execute
+from bake.ui.run.core import Command, execute
 from bake.ui.run.stopping import Asks
 from bake.ui.run.workers import workers
 from tests.utils.core import Heard, sh
@@ -59,6 +59,7 @@ def test_a_job_sees_the_callers_context_and_keeps_its_own_changes() -> None:
 
 def test_a_failed_job_stops_no_other_and_the_first_error_is_raised() -> None:
     ends = []
+    sleep = Command([sys.executable, "-c", "import time; time.sleep(0.3)"], "sleep")
 
     def fail_late() -> None:
         time.sleep(0.1)
@@ -68,7 +69,7 @@ def test_a_failed_job_stops_no_other_and_the_first_error_is_raised() -> None:
         raise KeyError("second")
 
     def run() -> None:
-        ends.append(execute(sh("sleep 0.3"), Heard()).code)
+        ends.append(execute(sleep, Heard()).code)
 
     with pytest.raises(ValueError, match="first"):
         workers([fail_late, fail, run, run], 3, Asks())

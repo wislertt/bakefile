@@ -141,16 +141,29 @@ class TestRefusals:
             run("\n  #!/usr/bin/env python3\nprint(1)", dry_run=dry_run)
 
 
+OWN_ECHO = pytest.mark.skipif(
+    sys.platform == "win32", reason="Git's echo.exe splits and expands its command line itself"
+)
+
+
 class TestTheCommand:
     @pytest.mark.parametrize(
         ("cmd", "shown"),
         [
-            (["echo", "a b", "it's", ""], """echo 'a b' 'it'"'"'s' ''"""),
-            (("echo", "$HOME", "*"), "echo '$HOME' '*'"),
-            ("echo $HOME", "echo $HOME"),
-            ([Path("/bin/echo"), Path("a b")], "/bin/echo 'a b'"),
+            pytest.param(
+                ["echo", "a b", "it's", ""],
+                """echo 'a b' 'it'"'"'s' ''""",
+                id="quotes",
+                marks=OWN_ECHO,
+            ),
+            pytest.param(
+                ("echo", "$HOME", "*"), "echo '$HOME' '*'", id="shell-signs", marks=OWN_ECHO
+            ),
+            pytest.param("echo $HOME", "echo $HOME", id="string"),
+            pytest.param(
+                [Path("/bin/echo"), Path("a b")], "/bin/echo 'a b'", id="paths", marks=OWN_ECHO
+            ),
         ],
-        ids=["quotes", "shell-signs", "string", "paths"],
     )
     def test_it_is_printed_so_that_it_can_be_pasted_back(
         self, cmd: Any, shown: str, capfd: pytest.CaptureFixture[str]

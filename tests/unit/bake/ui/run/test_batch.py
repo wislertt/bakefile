@@ -403,7 +403,8 @@ class TestFailFastWithoutAnExitCode:
         )
         deploy = CliTask("deploy", ["touch", str(tmp_path / "deployed")])
 
-        with pytest.raises(FileNotFoundError):
+        # Windows names a missing folder with an error of its own
+        with pytest.raises((FileNotFoundError, NotADirectoryError)):
             make([build, deploy], fail_fast=True).run()
 
         assert not (tmp_path / "deployed").exists()

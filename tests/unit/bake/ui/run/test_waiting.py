@@ -343,6 +343,7 @@ def test_a_signal_after_a_ctrl_c_does_not_cut_the_kill_short(
     assert found.returncode == 1
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 @pytest.mark.usefixtures("default_sigint")
 def test_a_ctrl_c_inside_the_handler_of_another_does_not_hang() -> None:
     inside: list[str] = []

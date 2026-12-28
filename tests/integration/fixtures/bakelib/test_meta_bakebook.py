@@ -97,7 +97,8 @@ def bake(root: Path, *args: str) -> int:
 
 def bake_output(root: Path, *args: str) -> str:
     result = run(["bake", *args], cwd=root, check=False, capture_output=True)
-    return (result.stdout or "") + (result.stderr or "")
+    # Python ends its lines with \r\n on Windows, and a capture keeps them
+    return (result.stdout + result.stderr).replace("\r\n", "\n")
 
 
 def stamp(root: Path, sub: str) -> dict:

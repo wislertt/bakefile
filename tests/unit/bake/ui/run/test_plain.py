@@ -3,7 +3,6 @@ import re
 import signal
 import subprocess
 import sys
-import termios
 import threading
 import time
 from pathlib import Path
@@ -18,7 +17,11 @@ from bake.ui.run import RunError, main, run
 from bake.ui.run.window import Folded
 from bake.utils.settings import bake_settings
 from tests.utils.interrupt import wait_until
-from tests.utils.terminal import on_a_terminal, on_an_unread_terminal
+
+if sys.platform != "win32":
+    import termios
+
+    from tests.utils.terminal import on_a_terminal, on_an_unread_terminal
 
 COLOR = ("FORCE_COLOR", "CLICOLOR_FORCE")
 SAYS_COLOR = f"import os; print([os.environ.get(name) for name in {COLOR}])"
@@ -43,7 +46,7 @@ def test_a_stdout_that_is_no_terminal_gets_no_forced_colour(
 ) -> None:
     run([sys.executable, "-c", SAYS_COLOR], echo=False)
 
-    assert capfd.readouterr().out == "[None, None]\n"
+    assert capfd.readouterr().out.splitlines() == ["[None, None]"]
 
 
 @pytest.mark.usefixtures("colorful")
@@ -58,7 +61,7 @@ def test_a_terminal_and_github_actions_keep_the_colour(
 
     run([sys.executable, "-c", SAYS_COLOR], echo=False)
 
-    assert capfd.readouterr().out == "['1', '1']\n"
+    assert capfd.readouterr().out.splitlines() == ["['1', '1']"]
 
 
 SHOWN_BY_BAKE = {
@@ -115,7 +118,7 @@ def test_a_capture_gets_no_forced_colour_on_a_terminal(
     monkeypatch.setattr(console.err, "is_interactive", True)
     result = run([sys.executable, "-c", SAYS_COLOR], capture_output=True, **options)
 
-    assert result.stdout == "[None, None]\n"
+    assert result.stdout.splitlines() == ["[None, None]"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell")
@@ -502,7 +505,8 @@ def test_an_annotation_starts_its_line_while_a_command_of_a_worker_thread_runs(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     wrote, go_on = tmp_path / "wrote", tmp_path / "go-on"
-    command = f"printf 50%% >&2; touch {wrote}; until [ -e {go_on} ]; do sleep 0.05; done"
+    waits = f"until [ -e {go_on.as_posix()} ]; do sleep 0.05; done"
+    command = f"printf 50%% >&2; touch {wrote.as_posix()}; {waits}"
     worker = threading.Thread(target=run, args=(command,), kwargs={"echo": False})
     console.info("before")
     worker.start()
@@ -516,6 +520,7 @@ def test_an_annotation_starts_its_line_while_a_command_of_a_worker_thread_runs(
     assert capfd.readouterr().err.endswith("50%\n::error::bad\n")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell")
 @pytest.mark.usefixtures("in_actions")
 def test_an_annotation_starts_its_line_while_a_helper_left_running_writes(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]

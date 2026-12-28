@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.utils.interrupt import wait_until
-from tests.utils.terminal import on_an_unread_terminal
-
 if sys.platform == "win32":
     pytest.skip("POSIX shells", allow_module_level=True)
+
+from tests.utils.interrupt import wait_until
+from tests.utils.terminal import on_an_unread_terminal
 
 CLOSED = {"stdout": ">&-", "stderr": "2>&-", "both": ">&- 2>&-"}
 CALLS = {
