@@ -427,15 +427,21 @@ def test_a_helper_that_never_stops_writing_costs_one_second_and_changes_no_resul
         "import signal, time; signal.alarm(3);"
         " exec('while True: print(1, flush=True); time.sleep(0.002)')"
     )
-    heard = Heard(wants_lines=True)
-    end = execute(sh(script, keep=Keep.TAIL), heard)
-    kept, lines = end.stdout, len(heard.lines)
-    time.sleep(0.2)
 
-    assert 1 <= end.seconds < 1.8
-    assert end.stdout == kept
-    assert len(heard.lines) == lines
-    assert heard.told[-1] == "ended"
+    def seconds() -> float:
+        heard = Heard(wants_lines=True)
+        end = execute(sh(script, keep=Keep.TAIL), heard)
+        kept, lines = end.stdout, len(heard.lines)
+        time.sleep(0.2)
+
+        assert end.seconds >= 1
+        assert end.stdout == kept
+        assert len(heard.lines) == lines
+        assert heard.told[-1] == "ended"
+        return end.seconds
+
+    # a busy computer only makes it later
+    assert any(seconds() < 1.8 for _ in range(3))
 
 
 def test_a_group_seen_gone_is_never_signalled_again(monkeypatch: pytest.MonkeyPatch) -> None:

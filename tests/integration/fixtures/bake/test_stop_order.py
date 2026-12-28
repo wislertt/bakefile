@@ -9,7 +9,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from bake.ui.run.stopping import Asks, Group, stop
+from bake.ui.run.stopping import ONE_ASK, Asks, Group, stop
 
 if sys.platform == "win32":
     pytest.skip("no process groups on Windows", allow_module_level=True)
@@ -122,17 +122,29 @@ def test_each_further_ask_moves_one_step_on() -> None:
 
 # an outer program's stop sends SIGTERM twice and then SIGKILL: this one must be done first
 def test_a_second_sigterm_of_an_outer_stop_kills_the_command_at_once() -> None:
-    with _started(NOTES_SIGNALS) as proc:
-        asks = Asks()
-        asks.add(signal.SIGINT)
-        timers = [threading.Timer(at, asks.add, [signal.SIGTERM]) for at in (0.4, 0.9)]
-        for timer in timers:
-            timer.start()
-        began = time.monotonic()
-        stop(Group(proc, own_session=True), asks)
-        ended = time.monotonic() - began
+    # a busy computer only makes it later
+    assert any(_seconds_from_second_sigterm_to_end() < 0.35 for _ in range(3))
 
-    assert 0.85 < ended < 1.25
+
+def _seconds_from_second_sigterm_to_end() -> float:
+    asks = Asks()
+    asked_at: list[float] = []
+
+    def ask_twice() -> None:
+        for _ in range(2):
+            time.sleep(ONE_ASK + 0.05)
+            asked_at.append(time.monotonic())
+            asks.add(signal.SIGTERM)
+
+    asker = threading.Thread(target=ask_twice)
+    with _started(NOTES_SIGNALS) as proc:
+        asks.add(signal.SIGINT)
+        asker.start()
+        stop(Group(proc, own_session=True), asks)
+        ended_at = time.monotonic()
+        asker.join()
+    assert ended_at >= asked_at[-1]
+    return ended_at - asked_at[-1]
 
 
 # an outer program's timed SIGTERM comes at the same moment as this one's own

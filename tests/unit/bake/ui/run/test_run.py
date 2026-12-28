@@ -38,7 +38,12 @@ from bake.ui.run.result import HIDDEN_OUTPUT
 from bake.ui.run.step import step as run_step
 from bake.utils._sigterm import sigterm_interrupts
 from bake.utils.settings import bake_settings
-from tests.utils.interrupt import signal_bake_while_it_runs, sigterm_bake_while_it_runs, wait_until
+from tests.utils.interrupt import (
+    ctrl_c_once,
+    signal_bake_while_it_runs,
+    sigterm_bake_while_it_runs,
+    wait_until,
+)
 from tests.utils.misc import flaky_on_macos_ci
 from tests.utils.relay import run_collapsed
 from tests.utils.terminal import on_a_terminal
@@ -711,22 +716,13 @@ class TestKeyboardInterrupt:
     def test_a_second_ctrl_c_leaves_the_command_its_cleanup(
         self, tmp_path: Path, capture_output: bool
     ) -> None:
-        ready, stopping, cleaned = (tmp_path / name for name in ("ready", "stopping", "cleaned"))
-        script = (
-            f"trap 'touch {stopping}; sleep 1; touch {cleaned}; exit 0' INT TERM; "
-            f"touch {ready}; sleep 20 & wait"
-        )
+        ready, cleaned = tmp_path / "ready", tmp_path / "cleaned"
+        # `:` is part of the shell, so the second stop cannot end it as it could end `touch`
+        script = f"trap 'sleep 1; : > {cleaned}; exit 0' INT TERM; : > {ready}; sleep 20 & wait"
 
-        def interrupt_twice() -> None:
-            for reached in (ready, stopping):
-                if wait_until(reached.exists):
-                    os.kill(os.getpid(), signal.SIGINT)
-
-        interrupter = threading.Thread(target=interrupt_twice, daemon=True)
-        interrupter.start()
+        ctrl_c_once(ready.exists, times=2)
         with pytest.raises(KeyboardInterrupt):
             run(["sh", "-c", script], stream=True, capture_output=capture_output, echo=False)
-        interrupter.join(timeout=20)
 
         assert cleaned.exists()
 
