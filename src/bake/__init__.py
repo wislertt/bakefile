@@ -1,51 +1,54 @@
 from typing import TYPE_CHECKING, Any
 
-from bake import _params as params
-from bake.bakebook.bakebook import Bakebook, BakebookMixin, GroupKwargs
-from bake.bakebook.decorator import command
-from bake.bakebook.utils import parse_bake_log, serialize_bake_log
-from bake.cli.common.context import BakeCommand, Context, context
-from bake.ui import argv_to_multiline_cmd, console, run_script, style
-from bake.ui.logger import (
-    UNPARSABLE_LINE,
-    LogKey,
-    capsys_to_logs,
-    capsys_to_logs_pretty,
-    capture_logs,
-    capture_to_logs,
-    capture_to_logs_pretty,
-    count_message_in_logs,
-    find_log,
-    has_all_messages_in_logs,
-    has_message_in_logs,
-    has_messages_in_logs,
-    log_capture_to_logs,
-    parse_pretty_log,
-    setup_logging,
-    strip_ansi,
-)
-from bake.ui.run import (
-    CliTask,
-    CmdType,
-    ParallelCliTaskRunner,
-    SequentialCliTaskRunner,
-    StrOrNoneCompletedProcess,
-    run,
-    spawn_env,
-)
-from bake.utils.constants import (
-    DEFAULT_BAKE_LOG,
-    DEFAULT_BAKE_LOG_PRETTY,
-    DEFAULT_BAKE_LOG_VERBOSITY,
-)
-from bake.utils.settings import bake_settings
-from bake.utils.unwrap import unwrap
+from bake._lazy_exports import load
 
 if TYPE_CHECKING:
+    from bake import _params as params
+    from bake.bakebook.bakebook import Bakebook, BakebookMixin, GroupKwargs
+    from bake.bakebook.decorator import command
     from bake.bakebook.stepped import SteppedOptions, stepped_command, stepped_options
+    from bake.bakebook.utils import parse_bake_log, serialize_bake_log
+    from bake.cli.common.context import BakeCommand, Context, context
     from bake.steps.init import InitStep
     from bake.steps.steps import Skip, Step, StepOutcome, Steps, StepsError, Warn
-    from bake.ui.logger import GCPJsonSink, GCPLogKey, logger
+    from bake.ui import argv_to_multiline_cmd, console, run_script, style
+    from bake.ui.logger import (
+        UNPARSABLE_LINE,
+        GCPJsonSink,
+        GCPLogKey,
+        LogKey,
+        capsys_to_logs,
+        capsys_to_logs_pretty,
+        capture_logs,
+        capture_to_logs,
+        capture_to_logs_pretty,
+        count_message_in_logs,
+        find_log,
+        has_all_messages_in_logs,
+        has_message_in_logs,
+        has_messages_in_logs,
+        log_capture_to_logs,
+        logger,
+        parse_pretty_log,
+        setup_logging,
+        strip_ansi,
+    )
+    from bake.ui.run import (
+        CliTask,
+        CmdType,
+        ParallelCliTaskRunner,
+        SequentialCliTaskRunner,
+        StrOrNoneCompletedProcess,
+        run,
+        spawn_env,
+    )
+    from bake.utils.constants import (
+        DEFAULT_BAKE_LOG,
+        DEFAULT_BAKE_LOG_PRETTY,
+        DEFAULT_BAKE_LOG_VERBOSITY,
+    )
+    from bake.utils.settings import bake_settings
+    from bake.utils.unwrap import unwrap
 
     __version__: str
 
@@ -109,18 +112,68 @@ __all__ = [
 ]
 
 
-_STEPPED = {  # pre-3.15-lazy
-    **dict.fromkeys(
-        ("SteppedOptions", "stepped_command", "stepped_options"), "bake.bakebook.stepped"
-    ),
-    **dict.fromkeys(
-        ("Skip", "Step", "StepOutcome", "Steps", "StepsError", "Warn"), "bake.steps.steps"
-    ),
-    "InitStep": "bake.steps.init",
+_SUBMODULES = {  # pre-3.15-lazy
+    "bakebook": "bake.bakebook",
+    "cli": "bake.cli",
+    "console": "bake.ui.console",
+    "manage": "bake.manage",
+    "params": "bake._params",
+    "style": "bake.ui.style",
+    "ui": "bake.ui",
+    "utils": "bake.utils",
 }
 
+_EXPORTS_BY_MODULE = {  # pre-3.15-lazy
+    "bake.bakebook.bakebook": ("Bakebook", "BakebookMixin", "GroupKwargs"),
+    "bake.bakebook.decorator": ("command",),
+    "bake.bakebook.stepped": ("SteppedOptions", "stepped_command", "stepped_options"),
+    "bake.bakebook.utils": ("parse_bake_log", "serialize_bake_log"),
+    "bake.cli.common.context": ("BakeCommand", "Context", "context"),
+    "bake.steps.init": ("InitStep",),
+    "bake.steps.steps": ("Skip", "Step", "StepOutcome", "Steps", "StepsError", "Warn"),
+    "bake.ui.logger": (
+        "UNPARSABLE_LINE",
+        "GCPJsonSink",
+        "GCPLogKey",
+        "LogKey",
+        "capsys_to_logs",
+        "capsys_to_logs_pretty",
+        "capture_logs",
+        "capture_to_logs",
+        "capture_to_logs_pretty",
+        "count_message_in_logs",
+        "find_log",
+        "has_all_messages_in_logs",
+        "has_message_in_logs",
+        "has_messages_in_logs",
+        "log_capture_to_logs",
+        "logger",
+        "parse_pretty_log",
+        "setup_logging",
+        "strip_ansi",
+    ),
+    "bake.ui.run": (
+        "CliTask",
+        "CmdType",
+        "ParallelCliTaskRunner",
+        "SequentialCliTaskRunner",
+        "StrOrNoneCompletedProcess",
+        "run",
+        "spawn_env",
+    ),
+    "bake.ui.run.script": ("argv_to_multiline_cmd", "run_script"),
+    "bake.utils.constants": (
+        "DEFAULT_BAKE_LOG",
+        "DEFAULT_BAKE_LOG_PRETTY",
+        "DEFAULT_BAKE_LOG_VERBOSITY",
+    ),
+    "bake.utils.settings": ("bake_settings",),
+    "bake.utils.unwrap": ("unwrap",),
+}
 
-# other names stay eager: the CLI imports nearly all of bake, and some hit cycles when loaded first
+_EXPORTS = {name: module for module, names in _EXPORTS_BY_MODULE.items() for name in names}
+
+
 # pre-3.15-lazy
 def __getattr__(name: str) -> Any:
     if name == "__version__":
@@ -128,17 +181,12 @@ def __getattr__(name: str) -> Any:
 
         globals()["__version__"] = version = _get_version()
         return version
-    # loguru loads on first use, so a run that logs nothing never imports it
-    if name in ("GCPJsonSink", "GCPLogKey", "logger"):
-        from bake.ui import logger as ui_logger
-
-        return getattr(ui_logger, name)
-    # the stepped engine loads only for a bakefile that uses it
-    if name in _STEPPED:
-        from importlib import import_module
-
-        value = getattr(import_module(_STEPPED[name]), name)
-        globals()[name] = value
+    if name in _SUBMODULES:
+        return load(_SUBMODULES[name])
+    if name in _EXPORTS:
+        value = getattr(load(_EXPORTS[name]), name)
+        if name != "bake_settings":  # tests patch it, and a stored mock would stay
+            globals()[name] = value
         return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

@@ -1,12 +1,16 @@
 from importlib.metadata import PackageNotFoundError, version
+from types import ModuleType
 from unittest.mock import patch
 
 import pytest
 
 import bake
+import bake.ui
+import bake.utils
 from bake.bakebook.stepped import SteppedOptions, stepped_command, stepped_options
 from bake.steps.init import InitStep
 from bake.steps.steps import Skip, Step, StepOutcome, Steps, StepsError, Warn
+from tests.utils.lazy_exports import real_import, type_checking_names
 
 STEPPED_EXPORTS = {
     "InitStep": InitStep,
@@ -67,3 +71,28 @@ def test_exports_the_stepped_engine_like_command(name: str) -> None:
     exec(f"from bake import {name}", namespace)
     assert name in bake.__all__
     assert namespace[name] is STEPPED_EXPORTS[name]
+
+
+def test_type_checkers_see_every_public_name() -> None:
+    assert type_checking_names(bake) == set(bake.__all__)
+    assert type_checking_names(bake.ui) == set(bake.ui.__all__)
+
+
+@pytest.mark.parametrize("name", sorted({*bake.__all__} - {"__version__"}))
+def test_lazy_name_is_the_object_its_module_defines(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delitem(vars(bake), name, raising=False)
+
+    assert getattr(bake, name) is real_import(bake, name)
+
+
+@pytest.mark.parametrize("package", [bake, bake.ui, bake.utils])
+def test_unknown_name_raises_attribute_error(package: ModuleType) -> None:
+    with pytest.raises(AttributeError, match="no_such_name"):
+        package.no_such_name  # noqa: B018
+
+
+@pytest.mark.parametrize("package", [bake, bake.ui, bake.utils])
+def test_dir_lists_every_public_name(package: ModuleType) -> None:
+    assert set(dir(package)) >= set(package.__all__)

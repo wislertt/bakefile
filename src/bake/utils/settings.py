@@ -11,24 +11,20 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from _bake_launcher.resolution import global_bake_dir
 from _bake_launcher.settings import DEFAULT_SCRIPT_ENV_WARN_LIMIT
-
-# the launcher cannot import bake, so these strings live in _bake_launcher
-from _bake_launcher.trace import ENV__BAKE_NESTED as ENV__BAKE_NESTED
-from _bake_launcher.trace import ENV__BAKE_REINVOKED as ENV__BAKE_REINVOKED
-from _bake_launcher.trace import ENV__BAKE_STARTUP_TRACE as ENV__BAKE_STARTUP_TRACE
-from _bake_launcher.trace import INTERNAL_ENV_PREFIX as INTERNAL_ENV_PREFIX
 from bake.bakebook.utils import parse_bake_log
 from bake.ui.logger import deferred
+from bake.utils.constants import ENV__BAKE_CONCURRENCY_BUDGET as ENV__BAKE_CONCURRENCY_BUDGET
+from bake.utils.constants import ENV__BAKE_NESTED as ENV__BAKE_NESTED
+from bake.utils.constants import ENV__BAKE_PROJECT_SYNCED as ENV__BAKE_PROJECT_SYNCED
+from bake.utils.constants import ENV__BAKE_REINVOKED as ENV__BAKE_REINVOKED
+from bake.utils.constants import ENV__BAKE_ROW_WIDTH as ENV__BAKE_ROW_WIDTH
+from bake.utils.constants import ENV__BAKE_RUN_SUMMARY_FILE as ENV__BAKE_RUN_SUMMARY_FILE
+from bake.utils.constants import ENV__BAKE_STARTUP_TRACE as ENV__BAKE_STARTUP_TRACE
+from bake.utils.constants import ENV_NO_COLOR as ENV_NO_COLOR
+from bake.utils.constants import INTERNAL_ENV_PREFIX as INTERNAL_ENV_PREFIX
 
 if TYPE_CHECKING:
     from bake.ui.logger.utils import JsonSink, PrettyLogFormatter
-
-ENV_NO_COLOR = "NO_COLOR"
-# Internal variables: one bake process sets them for another (CODING_STANDARDS.md)
-ENV__BAKE_RUN_SUMMARY_FILE = "_BAKE_RUN_SUMMARY_FILE"
-ENV__BAKE_PROJECT_SYNCED = "_BAKE_PROJECT_SYNCED"
-ENV__BAKE_CONCURRENCY_BUDGET = "_BAKE_CONCURRENCY_BUDGET"
-ENV__BAKE_ROW_WIDTH = "_BAKE_ROW_WIDTH"
 
 PlatformType = Literal["macos", "linux", "windows", "other"]
 

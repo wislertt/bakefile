@@ -1,4 +1,4 @@
-import bake.ui.run.main as main
+from bake.ui.run import main
 from bake.ui.run.batch import (
     CliTask,
     CompletedCliTask,
