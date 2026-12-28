@@ -20,6 +20,7 @@ from bake.ui.logger import (
     log_capture_to_logs,
     parse_pretty_log,
     setup_logging,
+    strip_ansi,
 )
 from bake.ui.logger.utils import LogKey
 from tests.unit.bake.ui.logger.utils import has_required_keys
@@ -330,3 +331,19 @@ def test_log_capture_to_logs_skips_invalid_lines() -> None:
 
     log_capture = StringIO('{"level": "INFO"}\nnot json at all\n')
     assert log_capture_to_logs(log_capture) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\x1b[1;31mred\x1b[m",
+        # what `tput sgr0` prints
+        "\x1b[31mred\x1b(B\x1b[m",
+        "\x1b7red\x1b8",
+        "\x1b=red\x1b>",
+        "\x1b]8;;https://example.com\x1b\\red\x1b]8;;\x1b\\",
+        "\x1b]0;title\x07red",
+    ],
+)
+def test_strip_ansi_removes_whole_codes(text: str) -> None:
+    assert strip_ansi(text) == "red"

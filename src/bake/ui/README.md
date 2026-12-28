@@ -88,8 +88,9 @@ Running tests
 
 **Plain (no-color) output:**
 
-- Any console function accepts `no_color=True` to emit zero ANSI codes; `NO_COLOR` does the same for the default consoles
-- On a stderr without colour (a pipe, `NO_COLOR`), the message helpers also drop the ANSI codes inside the message. `echo`, `cmd`, the rules and blocks, and anything on stdout keep the codes of their text
+- Any console function accepts `no_color=True` to emit zero ANSI codes, on stdout and stderr: the codes inside the given text go too
+- `NO_COLOR` drops only the styles that bake and rich add on the default consoles
+- On a stderr without colour (a pipe, `NO_COLOR`), every helper but `echo` also drops the ANSI codes inside its text. Without `no_color=True`, `echo` and anything on stdout keep the codes of their text
 - The marks stay; only the ANSI codes go. A caller's own label gets brackets (`[DEPLOY] msg`)
 - Use for machine-parseable output: `console.echo(value, no_color=True)`
 - Without Unicode (the console's encoding, `supports_unicode()`), the marks fall back to `ASCII_MARKS`

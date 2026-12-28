@@ -59,7 +59,7 @@ More helpers:
 - `console.script_block(title, script)` prints the script raw inside a block, so it copies cleanly; in GitHub Actions it becomes a folded `::group::`. `run_script` uses it.
 - `console.line(text)` and `console.thin_line(text)` draw a `=` and a dim `-` rule. No other helper prints a rule.
 
-Without colour (`no_color=True` or `NO_COLOR`) the marks stay and only the ANSI codes go; your own label is shown in brackets (`[DEPLOY] msg`). On a console without Unicode the marks fall back to ASCII (`+`, `x`, `!`, `*`, `>`).
+Without colour (`no_color=True` or `NO_COLOR`) the marks stay and only the ANSI codes go (`NO_COLOR` keeps the codes already inside the text of `echo` and of anything on stdout); your own label is shown in brackets (`[DEPLOY] msg`). On a console without Unicode the marks fall back to ASCII (`+`, `x`, `!`, `*`, `>`).
 
 Every helper but `text`, `row`, `details` and `total` accepts rich print kwargs (`style`, `emoji`, `markup`, `highlight`, ...) and they apply to the message only - the mark or label is rendered as a `Text` object and is never affected. Chrome styling has its own param names (`label_style` on `prefix`, `arrow_style` on `cmd`) so rich kwargs are never shadowed. So `console.success("tests[unit] passed", markup=False)` keeps the green mark but prints the message literally. Note that with markup on (the default), rich parses the message: `[unit]`-style tags are consumed.
 
