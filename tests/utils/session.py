@@ -19,8 +19,9 @@ LEADER = Path(__file__).with_name("session_leader.py")
 
 def processes(mark: str) -> dict[int, str]:
     # every process whose arguments hold the mark, without the ones that only wait to be reaped
+    # -ww: the readline of a system Python sets COLUMNS, and `ps` cuts its lines there
     listed = subprocess.run(
-        ["ps", "-A", "-o", "pid=,stat=,args="], capture_output=True, text=True, check=True
+        ["ps", "-A", "-ww", "-o", "pid=,stat=,args="], capture_output=True, text=True, check=True
     ).stdout
     rows = (line.split(None, 2) for line in listed.splitlines())
     return {

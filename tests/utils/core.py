@@ -64,6 +64,6 @@ def helper(script: str) -> str:
 
 def running(mark: str) -> list[str]:
     listed = subprocess.run(
-        ["ps", "-Ao", "stat=,args="], capture_output=True, text=True, check=True
+        ["ps", "-Ao", "stat=,args=", "-ww"], capture_output=True, text=True, check=True
     ).stdout
     return [line for line in listed.splitlines() if mark in line and not line.startswith("Z")]

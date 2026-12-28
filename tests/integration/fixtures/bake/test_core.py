@@ -168,7 +168,7 @@ thread.join()
 
 def _in_group(group: int, text: str) -> bool:
     listed = subprocess.run(
-        ["ps", "-Ao", "pgid=,args="], capture_output=True, text=True, check=True
+        ["ps", "-Ao", "pgid=,args=", "-ww"], capture_output=True, text=True, check=True
     ).stdout
     return any(x.split()[0] == str(group) and text in x for x in listed.splitlines())
 
@@ -349,9 +349,9 @@ for _ in range(int(sys.argv[3])):
     except subprocess.TimeoutExpired:
         pass
     signal.setitimer(signal.ITIMER_REAL, 0)
-children = subprocess.run(["ps", "-Ao", "ppid=,args="], capture_output=True, text=True).stdout
+children = subprocess.run(["ps", "-wwAo", "ppid=,args="], capture_output=True, text=True).stdout
 left = [x for x in children.splitlines() if x.split()[0] == str(os.getpid()) and " ps " not in x]
-print(raised > int(sys.argv[3]) / 3, [x for x in left if "ps -Ao" not in x])
+print(raised > int(sys.argv[3]) / 3, [x for x in left if "ps -wwAo" not in x])
 """
 
 
