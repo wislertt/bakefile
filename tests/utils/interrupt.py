@@ -7,6 +7,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from bake.ui.run.stopping import ONE_ASK, recorder
+
 
 def wait_until(is_true: Callable[[], bool], *, timeout: float = 20) -> bool:
     deadline = time.monotonic() + timeout
@@ -20,9 +22,13 @@ def wait_until(is_true: Callable[[], bool], *, timeout: float = 20) -> bool:
 def ctrl_c_once(is_ready: Callable[[], bool], times: int = 1) -> None:
     def press() -> None:
         wait_until(is_ready)
-        for _ in range(times):
+        for left in reversed(range(times)):
+            pressed = time.monotonic()
             signal.raise_signal(signal.SIGINT)
-            time.sleep(0.3)
+            if left:
+                # a busy main thread notes it late, and two notes within ONE_ASK count as one
+                wait_until(lambda since=pressed: bool(recorder.heard_since(since)))
+                time.sleep(ONE_ASK + 0.05)
 
     threading.Thread(target=press, daemon=True).start()
 
