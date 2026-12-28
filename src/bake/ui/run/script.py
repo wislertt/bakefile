@@ -116,7 +116,8 @@ def _interpreter(script: str) -> str | None:
     shebang = script.splitlines()[0][2:].strip()
     if shebang.startswith("/usr/bin/env "):
         shebang = shebang.split()[1]
-        if not os.path.isabs(shebang):
+        # `env` looks on PATH only for a bare name; Windows calls "/no/drive" not absolute
+        if "/" not in shebang and not os.path.isabs(shebang):
             return shutil.which(shebang)
         return shebang if os.path.exists(shebang) else None
     return shebang
