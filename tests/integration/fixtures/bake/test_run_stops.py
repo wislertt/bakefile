@@ -1,5 +1,6 @@
 import os
 import signal
+import subprocess
 import sys
 import time
 from collections.abc import Generator
@@ -14,7 +15,7 @@ if sys.platform == "win32":
 import termios
 
 from tests.utils.interrupt import wait_until
-from tests.utils.ways import ALL, CAPTURE, Call, Program, Way, play, playing, ways
+from tests.utils.ways import ALL, BAKE, CAPTURE, Call, Program, Way, play, playing, ways
 
 IN_A_PROGRAM = ("plain", "captured", "shown", "collapsed", "script")
 STOPPABLE = (*IN_A_PROGRAM, "thread", "step", "parallel")
@@ -409,19 +410,90 @@ def test_a_sigterm_to_the_program_leaves_a_threads_command(tmp_path: Path) -> No
     assert _is_running(pid)
 
 
-def test_a_sigterm_to_bake_leaves_a_threads_command(tmp_path: Path) -> None:
-    calls: dict[str, Call] = {"go on": (f"echo $$ > command; {UNTIL_GO}; touch finished", {})}
-
-    with playing(tmp_path, "thread", calls, in_bake=True) as program:
-        pid = _pid(program, "command")
+def test_a_sigterm_to_bake_stops_a_threads_command(tmp_path: Path) -> None:
+    with playing(tmp_path, "thread", {"stop": (GROUP, {})}, in_bake=True) as program:
+        _pid(program, "command")
         program.process.terminate()
-        time.sleep(0.7)
-        assert _is_running(pid)
-        (tmp_path / "go").touch()
         code = program.process.wait(20)
 
-    assert (tmp_path / "finished").exists()
+    assert _are_gone(program, "helper", "command")
     assert code == 143
+
+
+STOPPED_IN_BAKE = f"""
+import threading, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from bake import Bakebook, command
+
+class Book(Bakebook):
+    @command()
+    def late(self, start: float = 0, end: float = 0) -> None:
+        # once bake has ended, its context and folder are gone
+        stopped, run, here = threading.Event(), self.ctx.run, Path.cwd()
+        def work():
+            stopped.wait()
+            time.sleep(start)
+            run({ONE!r}, cwd=here)
+        thread = threading.Thread(target=work)
+        thread.start()
+        try:
+            Path("ready").touch()
+            # not join(): Python 3.11 takes a thread whose join() was interrupted for ended
+            time.sleep(60)
+        finally:
+            stopped.set()
+            time.sleep(end)
+
+    @command()
+    def late_already(self) -> None:
+        self.late(end=1)
+
+    @command()
+    def cleans_up(self) -> None:
+        try:
+            Path("ready").touch()
+            time.sleep(60)
+        finally:
+            with ThreadPoolExecutor() as pool:
+                pool.submit(self.ctx.run, "touch cleaned").result()
+
+bakebook = Book()
+"""
+
+
+def _stop_bake(here: Path, number: int, *args: str) -> int:
+    (here / "bakefile.py").write_text(STOPPED_IN_BAKE, encoding="utf-8")
+    process = subprocess.Popen([BAKE, "-C", here, *args])
+    try:
+        assert wait_until((here / "ready").exists)
+        process.send_signal(number)
+        # the command itself takes 300 seconds
+        return process.wait(20)
+    finally:
+        process.kill()
+        process.wait()
+
+
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize(
+    "args",
+    [("late", "--start", "1"), ("late-already",), ("--chain", "late-already")],
+    ids=["after the end", "before the end", "in a chain"],
+)
+def test_a_command_that_a_thread_starts_after_the_ctrl_c_is_not_left(
+    args: tuple[str, ...], tmp_path: Path
+) -> None:
+    assert _stop_bake(tmp_path, signal.SIGINT, *args) == 130
+
+    if (tmp_path / "command").exists():
+        assert not _is_running(int((tmp_path / "command").read_text()))
+
+
+def test_a_cleanup_after_a_sigterm_may_run_a_command_in_a_new_thread(tmp_path: Path) -> None:
+    assert _stop_bake(tmp_path, signal.SIGTERM, "cleans-up") == 143
+
+    assert (tmp_path / "cleaned").exists()
 
 
 def test_a_daemon_threads_command_is_stopped_when_the_program_ends(tmp_path: Path) -> None:

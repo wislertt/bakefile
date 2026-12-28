@@ -10,6 +10,7 @@ import typer.rich_utils
 
 from _bake_launcher import script_env_cleanup
 from bake.ui import console, run, run_uv
+from bake.ui.run.stopping import recorder
 from bake.utils.constants import CMD_BAKEFILE, CMD_INIT, DEFAULT_FILE_NAME
 
 # Module-level so a test reloading bake.utils.settings cannot detach it from the object src reads
@@ -183,6 +184,13 @@ def reset_cwd():
     original = Path.cwd()
     yield
     os.chdir(original)
+
+
+@pytest.fixture(autouse=True)
+def let_threads_run() -> Generator[None]:
+    yield
+    # a bake command that a test ended by a Ctrl-C stops the runs of threads for good
+    recorder.go_on()
 
 
 @pytest.fixture(autouse=True, scope="session")

@@ -118,6 +118,8 @@ class _Recorder:
     def __init__(self) -> None:
         self.live: set[Flag] = set()
         self.ending_at: float | None = None
+        # None: the runs of all threads
+        self._ending: set[threading.Thread] | None = None
         self._notes: list[Note] = []
         self._users: set[Asks] = set()
         self.known: WeakSet[Asks] = WeakSet()
@@ -189,8 +191,19 @@ class _Recorder:
         self._users.clear()
         self._notes.clear()
         self.live.clear()
-        self.ending_at = None
+        self.go_on()
         temp_files.forget()
+
+    def go_on(self) -> None:
+        self.ending_at = self._ending = None
+
+    # not a thread that a cleanup starts from here on
+    def end_threads(self) -> None:
+        self._ending = set(threading.enumerate())
+        self.ending_at = time.monotonic()
+
+    def ending_of(self, thread: threading.Thread) -> float | None:
+        return self.ending_at if self._ending is None or thread in self._ending else None
 
     def wait_for_all(self) -> None:
         limit = time.monotonic() + EXIT_LIMIT
@@ -198,6 +211,7 @@ class _Recorder:
             time.sleep(0.01)
 
     def end_all(self) -> None:
+        self._ending = None
         self.ending_at = time.monotonic()
         if all(list(self.live)):
             return
@@ -233,6 +247,7 @@ class Asks:
         shared = shared_asks.get()
         self._parent = shared if shared is not None and shared._is_usable() else None
         self._since = time.monotonic()
+        self._thread = threading.current_thread()
         recorder.known.add(self)
 
     def _is_usable(self) -> bool:
@@ -290,8 +305,9 @@ class Asks:
             self._note_watcher(watcher.poll())
         if self._watched_at is not None:
             notes.append((self._watched_at, signal.SIGINT))
-        if recorder.ending_at is not None and not self._records:
-            notes.append((recorder.ending_at, ENDING))
+        ending_at = recorder.ending_of(self._thread)
+        if ending_at is not None and not self._records:
+            notes.append((ending_at, ENDING))
         return notes
 
     def _note_watcher(self, code: int | None) -> None:

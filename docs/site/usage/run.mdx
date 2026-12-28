@@ -330,7 +330,7 @@ If one of these does not hold, it is a bug. Please [report it](https://github.co
 5. **Nothing of the command is left running when `run()` ends early.** That covers a Ctrl-C, a timeout and any other exception raised while it waits, in a worker thread too.
     - A stopped command gets SIGINT, as from a Ctrl-C, then SIGTERM after 3.5 seconds at most. It is killed after 5 seconds. A second Ctrl-C shortens this.
     - An interactive command gets SIGTERM at once. So does any command when your program ignores SIGINT, as under `nohup`.
-    - In a bake command, a SIGTERM counts as a Ctrl-C, with exit code 143. In your own program, `run()` stops the command first. Then the program ends of the SIGTERM, as before. A program that handles SIGTERM itself keeps its handler.
+    - In a bake command, a SIGTERM counts as a Ctrl-C, with exit code 143. Either one stops the commands of its worker threads too, and one that a thread was about to start. In your own program, `run()` stops the command first. Then the program ends of the SIGTERM, as before. A program that handles SIGTERM itself keeps its handler.
     - With `interactive=True`, a Ctrl-C belongs to the command, and `run()` waits for it to end. A timeout, a SIGTERM or another exception stops only the command itself.
 6. **What you mark as secret is never shown.** With `redact=True`, the command and its output appear nowhere: not on screen, in a log or in an error. Captured output is never logged, marked or not.
 7. **It is a good guest.** It never exits your program, puts signal handlers back, and leaves a signal that your program ignores ignored. It leaves the terminal as it was after a command that was stopped. It works in a thread, and needs no bake command.
@@ -382,10 +382,10 @@ Three exceptions:
 
 - **The command runs in its own session.** A Ctrl-Z, a closed terminal, or a signal sent to your program's group does not reach it. With `interactive=True` it does.
 - **Your own SIGINT handler** is not called during a run. `run()` raises `KeyboardInterrupt` instead. So a program that shuts itself down in such a handler does not reach that code, nor does an asyncio server that waits for `run()` in a thread.
-- **A SIGTERM, or a SIGINT sent to your program alone** (`kill -INT <pid>`), while only a worker thread's command runs. It does not stop that command. A Ctrl-C in the terminal does.
+- **In a program that is not a bake command, a SIGTERM, or a SIGINT sent to the program alone** (`kill -INT <pid>`), while only a worker thread's command runs. It does not stop that command. A Ctrl-C in the terminal does.
 - **Three nested cases can leave a command running.** All need a program that uses `run()`, started by another `run()`:
     - the inner program runs, in a worker thread, a command that ignores SIGINT. A thread cannot catch the SIGTERM that follows, so the inner program can die before it has stopped its command
-    - the stop arrives in the split second in which the inner program starts a worker thread, before its `run()` listens. The command can then start after the stop, and run on until it ends by itself
+    - the stop arrives in the split second in which the inner program starts a worker thread, before its `run()` listens. The command can then start after the stop, and run on until it ends by itself. This needs an inner program that is not a bake command, or a bake command that catches the Ctrl-C and returns as if nothing happened
     - the programs are three deep, the command ignores both SIGINT and SIGTERM, and Ctrl-C is pressed twice
 - **The exact exit code when two signals arrive within milliseconds.**
 
