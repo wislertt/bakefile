@@ -254,12 +254,12 @@ class TestSigterm:
 
 
 # True: it ended by itself. False: it was stopped
-def _run_in_a_thread() -> bool:
+def _run_in_a_thread(*, interactive: bool = False) -> bool:
     ended: list[bool] = []
 
     def work() -> None:
         try:
-            run("exit 0", echo=False)
+            run("exit 0", echo=False, interactive=interactive)
         except KeyboardInterrupt:
             ended.append(False)
         else:
@@ -303,6 +303,15 @@ class TestThreadsAfterTheEnd:
 
         with sigterm_interrupts():
             assert _run_in_a_thread()
+
+    def test_an_interactive_command_outlives_a_ctrl_c_and_not_a_sigterm(self) -> None:
+        with pytest.raises(KeyboardInterrupt), sigterm_interrupts():
+            raise KeyboardInterrupt
+        assert _run_in_a_thread(interactive=True)
+
+        with pytest.raises(SystemExit), sigterm_interrupts():
+            _receive_sigterm()
+        assert not _run_in_a_thread(interactive=True)
 
     def test_a_sigterm_stops_the_threads_there_are_and_not_a_later_one(self) -> None:
         has_ended: list[bool] = []

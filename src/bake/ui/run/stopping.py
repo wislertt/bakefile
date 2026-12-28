@@ -120,6 +120,7 @@ class _Recorder:
         self.ending_at: float | None = None
         # None: the runs of all threads
         self._ending: set[threading.Thread] | None = None
+        self.spares_interactive = False
         self._notes: list[Note] = []
         self._users: set[Asks] = set()
         self.known: WeakSet[Asks] = WeakSet()
@@ -199,6 +200,7 @@ class _Recorder:
 
     # not a thread that a cleanup starts from here on
     def end_threads(self) -> None:
+        self.spares_interactive = False
         self._ending = set(threading.enumerate())
         self.ending_at = time.monotonic()
 
@@ -210,7 +212,8 @@ class _Recorder:
         while time.monotonic() < limit and not all(list(self.live)):
             time.sleep(0.01)
 
-    def end_all(self) -> None:
+    def end_all(self, *, spares_interactive: bool = False) -> None:
+        self.spares_interactive = spares_interactive
         self._ending = None
         self.ending_at = time.monotonic()
         if all(list(self.live)):
@@ -306,7 +309,8 @@ class Asks:
         if self._watched_at is not None:
             notes.append((self._watched_at, signal.SIGINT))
         ending_at = recorder.ending_of(self._thread)
-        if ending_at is not None and not self._records:
+        is_spared = recorder.spares_interactive and not self._sigint_stops
+        if ending_at is not None and not self._records and not is_spared:
             notes.append((ending_at, ENDING))
         return notes
 

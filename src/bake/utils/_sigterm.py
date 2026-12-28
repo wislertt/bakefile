@@ -64,7 +64,9 @@ def _ctrl_c_ends_threads() -> Generator[None]:
         yield
     except BaseException as error:
         if _comes_from_ctrl_c(error):
-            recorder.end_all()
+            handler = current_sigterm_handler()
+            # a Ctrl-C belongs to an interactive command, a SIGTERM does not
+            recorder.end_all(spares_interactive=handler is None or not handler.seen)
         raise
 
 
