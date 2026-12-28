@@ -340,6 +340,8 @@ FAILS = "run('echo the-reason; exit 3', capture_output=True)"
     ("body", "shown"),
     [
         (f"with step('build', collapse=True): fill(); {FAILS}", ["✗ build", "the-reason"]),
+        # the terminal takes the start of the lines, then no more
+        ("with step('build', collapse=True): run('seq 1 9000; exit 3')", ["✗ build", "9000"]),
         ("with step('build'): fill(); raise ValueError", ["✗ build"]),
         ("with waiting('sync'): fill(); raise ValueError", ["✗ sync"]),
         # the step passes while the caller handles an exception
@@ -350,7 +352,7 @@ FAILS = "run('echo the-reason; exit 3', capture_output=True)"
             ["✓ build"],
         ),
     ],
-    ids=["folded-step", "step", "waiting", "passed-in-except"],
+    ids=["folded-step", "folded-step-midway", "step", "waiting", "passed-in-except"],
 )
 def test_how_a_step_ended_shows_once_its_terminal_takes_output_again(
     tmp_path: Path, body: str, shown: list[str]
@@ -396,6 +398,23 @@ def test_a_failed_folded_step_shows_a_long_output_whole_before_the_program_ends(
         assert wait_until(lambda: b"RunError" in terminal.screen, timeout=40)
         assert terminal.program.wait(timeout=10) == 1
         assert terminal.screen.count(b"\n") > 40000
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX terminals")
+def test_a_ctrl_c_while_a_failed_folded_step_prints_ends_the_program_cleanly() -> None:
+    script = (
+        "import os\n"
+        "for name in ('CI', 'GITHUB_ACTIONS', 'NO_COLOR'): os.environ.pop(name, None)\n"
+        "os.environ['TERM'] = 'xterm-256color'\n"
+        "from bake.ui.run import run\nfrom bake.ui.run.step import step\n"
+        "with step('build', collapse=True): run('seq 1 40000; exit 3')\n"
+    )
+
+    with on_a_terminal(script) as terminal:
+        assert wait_until(lambda: terminal.screen.count(b"\n") > 2000, timeout=40)
+        terminal.program.send_signal(signal.SIGINT)
+        assert terminal.program.wait(timeout=5) == -signal.SIGINT
+        assert terminal.screen.count(b"\n") < 40000
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")

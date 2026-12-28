@@ -34,6 +34,7 @@ from bake.ui.run.display import (
     EntryWrote,
 )
 from bake.ui.run.open_step import OpenStep, current_step, open_step
+from bake.ui.run.output import stuck_for
 from bake.ui.run.result import exit_code, typer_exit
 from bake.ui.run.stopping import JOIN_LIMIT
 from bake.utils._sigterm import SIGTERM_EXIT_CODE, current_sigterm_handler
@@ -75,35 +76,44 @@ def _make_live(frame: RenderableType) -> Live:
     )
 
 
-# a thread, since an interrupt inside `Live.stop` would wait there again for the terminal
-def _beside(work: Callable[[], None], limit: float | None) -> None:
-    thread = threading.Thread(target=copy_context().run, args=(work,), name="bake-end", daemon=True)
-    thread.start()
-    thread.join(limit)
+class _Ending(threading.Thread):
+    is_dropped = False
+
+    # a thread, since an interrupt inside `Live.stop` would wait there again for the terminal
+    def __init__(self, work: Callable[[], None]) -> None:
+        context = copy_context()
+        super().__init__(target=context.run, args=(work,), name="bake-end", daemon=True)
+
+    def wait(self, *, leaves_when_stuck: bool) -> None:
+        try:
+            while self.is_alive():
+                self.join(0.05)
+                if leaves_when_stuck and stuck_for() > JOIN_LIMIT:
+                    return
+        except BaseException:
+            # Python crashes at its end when a thread is still printing
+            self.is_dropped = True
+            self.join(0.1)
+            raise
 
 
 # an exception does not wait for a terminal that takes no output: the lines follow once it does
 def print_end(show: Callable[[], None], live: Live | None = None) -> None:
-    if sys.exception() is None or not console.err.is_terminal:
+    def end() -> None:
         if live is not None:
-            _beside(live.stop, None)
+            live.stop()
         show()
+
+    if sys.exception() is not None and console.err.is_terminal:
+        ending = _Ending(end)
+        ending.start()
+        ending.wait(leaves_when_stuck=True)
         return
-
-    if live is None:
-        _beside(show, JOIN_LIMIT)
-        return
-    # the thread shows the lines only when the caller has left: a program that ends cuts it off
-    turn = threading.Lock()
-
-    def stop() -> None:
-        live.stop()
-        if not turn.acquire(blocking=False):
-            show()
-
-    _beside(stop, JOIN_LIMIT)
-    if not turn.acquire(blocking=False):
-        show()
+    if live is not None:
+        stopping = _Ending(live.stop)
+        stopping.start()
+        stopping.wait(leaves_when_stuck=False)
+    show()
 
 
 def fit_result(
