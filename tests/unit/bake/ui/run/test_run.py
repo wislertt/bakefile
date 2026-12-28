@@ -717,8 +717,9 @@ class TestKeyboardInterrupt:
         self, tmp_path: Path, capture_output: bool
     ) -> None:
         ready, cleaned = tmp_path / "ready", tmp_path / "cleaned"
-        # `:` is part of the shell, so the second stop cannot end it as it could end `touch`
-        script = f"trap 'sleep 1; : > {cleaned}; exit 0' INT TERM; : > {ready}; sleep 20 & wait"
+        # a later signal must not restart the clean-up: the kill comes 1 s after press two
+        cleanup = f'trap "" INT TERM; sleep 0.6; : > {cleaned}; exit 0'
+        script = f"trap '{cleanup}' INT TERM; : > {ready}; sleep 20 & wait"
 
         ctrl_c_once(ready.exists, times=2)
         with pytest.raises(KeyboardInterrupt):
