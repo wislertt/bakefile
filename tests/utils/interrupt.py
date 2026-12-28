@@ -13,14 +13,15 @@ import pytest
 
 from bake.ui.run.main import wait_interruptibly
 from bake.ui.run.waiting import call_together
+from bake.utils._sigterm import InterruptOnce
 
 
 def interrupt_once_waiting(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
     is_waiting = threading.Event()
 
-    def wait(result: Callable[[float], object]) -> None:
+    def wait(result: Callable[[float], object], once: InterruptOnce) -> None:
         is_waiting.set()
-        wait_interruptibly(result)
+        wait_interruptibly(result, once)
 
     def interrupt() -> None:
         assert is_waiting.wait(timeout=20)
@@ -51,12 +52,11 @@ class SecondCtrlC:
     def started(self, proc: subprocess.Popen[bytes]) -> None:
         self._started.append(proc)
 
-    def _interrupt(self, _wait: object) -> None:
+    def _interrupt(self, _wait: object, once: InterruptOnce) -> None:
         assert wait_until(lambda: len(self._started) == self._commands)
-        try:
-            signal.raise_signal(signal.SIGINT)
-        finally:
-            sys.setprofile(self._signal_again)
+        signal.raise_signal(signal.SIGINT)
+        sys.setprofile(self._signal_again)
+        once.raise_recorded()
 
     def _signal_again(self, _frame: object, _event: str, _arg: object) -> None:
         self._events_left -= 1

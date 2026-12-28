@@ -40,7 +40,7 @@ from bake.ui.look import MARKS
 from bake.ui.run import main
 from bake.ui.run.main import RunKwargs, RunScriptKwargs, RunUvKwargs
 from bake.ui.run.step import step as run_step
-from bake.utils._sigterm import SigtermInterrupt, sigterm_interrupts
+from bake.utils._sigterm import InterruptOnce, SigtermInterrupt, sigterm_interrupts
 from tests.utils.interrupt import signal_bake_while_it_runs, sigterm_bake_while_it_runs, wait_until
 from tests.utils.misc import flaky_on_macos_ci
 
@@ -113,13 +113,17 @@ class TestWaitNoReap:
     """_wait_no_reap's darwin branches poll process state via sysctl instead
     of reaping; faking _process_is_exiting lets every platform cover them."""
 
-    def test_non_darwin_delegates_to_wait(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_non_darwin_polls_until_the_child_is_reaped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         monkeypatch.setattr(main.sys, "platform", "linux")
+        monkeypatch.setattr(main.time, "sleep", mock.Mock())
         proc = mock.Mock()
+        proc.poll.side_effect = [None, None, 0]
 
-        main._wait_no_reap(proc, timeout=5.0)
+        main._wait_no_reap(proc, timeout=5.0, once=InterruptOnce())
 
-        proc.wait.assert_called_once_with(timeout=5.0)
+        assert proc.poll.call_count == 3
 
     def test_darwin_no_timeout_polls_until_exiting(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(main.sys, "platform", "darwin")
@@ -128,7 +132,7 @@ class TestWaitNoReap:
         monkeypatch.setattr(main.time, "sleep", mock.Mock())
         proc = mock.Mock()
 
-        main._wait_no_reap(proc, timeout=None)
+        main._wait_no_reap(proc, timeout=None, once=InterruptOnce())
 
         proc.wait.assert_not_called()
         assert is_exiting.call_count == 3
@@ -142,7 +146,7 @@ class TestWaitNoReap:
         proc.args = ["sleep"]
 
         with pytest.raises(subprocess.TimeoutExpired):
-            main._wait_no_reap(proc, timeout=0.0)
+            main._wait_no_reap(proc, timeout=0.0, once=InterruptOnce())
 
 
 def test_run_capture_false_returns_none_stdout_stderr() -> None:
@@ -1391,6 +1395,19 @@ class TestTimeout:
         assert isinstance(stderr, str)
         assert "PARTIAL_ERR" in stderr
 
+    def test_timeout_without_streaming_keeps_the_partial_output_and_the_given_timeout(self) -> None:
+        with pytest.raises(subprocess.TimeoutExpired) as exc_info:
+            run(
+                'echo "PARTIAL_START" && sleep 10',
+                timeout=0.5,
+                stream=False,
+                capture_output=True,
+                echo=False,
+            )
+
+        assert exc_info.value.timeout == 0.5
+        assert exc_info.value.stdout == b"PARTIAL_START\n"
+
     def test_timeout_kills_process(self) -> None:
         """Timed out process is killed (not left running)."""
         import time
@@ -2079,7 +2096,7 @@ class TestKeyboardInterrupt:
     def test_ctrl_c_with_stream_false_kills_process_tree(self) -> None:
         """Test that KeyboardInterrupt during run() with stream=False
         waits for proc and re-raises."""
-        mock_proc = mock.Mock(spec=subprocess.Popen)
+        mock_proc = mock.Mock(spec=subprocess.Popen, stdout=mock.Mock())
         mock_proc.communicate.side_effect = KeyboardInterrupt()
         mock_proc.pid = 12345
         mock_proc.wait.return_value = None
@@ -2132,6 +2149,30 @@ class TestKeyboardInterrupt:
 
         assert cleaned.exists()
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    @pytest.mark.usefixtures("default_sigint")
+    def test_ctrl_c_while_a_timed_out_command_is_killed_is_kept(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        kill = main._kill_process_tree
+        ctrl_c = threading.Timer(0.3, lambda: os.kill(os.getpid(), signal.SIGINT))
+
+        def kill_and_interrupt(proc: subprocess.Popen[bytes], once: InterruptOnce) -> None:
+            ctrl_c.start()
+            kill(proc, once)
+
+        monkeypatch.setattr(main, "_kill_process_tree", kill_and_interrupt)
+        ignores_sigterm = ["sh", "-c", "trap '' TERM; sleep 8 & sleep 8"]
+
+        started = time.monotonic()
+
+        with pytest.raises(KeyboardInterrupt):
+            run(ignores_sigterm, timeout=0.3, stream=False, capture_output=True, echo=False)
+
+        ctrl_c.join()
+        # the kill gives a command 5 seconds to end by itself, unless a signal comes
+        assert time.monotonic() - started < 4
+
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 class TestSigterm:
@@ -2158,7 +2199,7 @@ class TestSigterm:
         assert (code, ended) == (143, [True, False])
 
     def test_an_unsplit_command_is_killed_before_the_interrupt_goes_on(self) -> None:
-        mock_proc = mock.Mock(spec=subprocess.Popen, pid=12345, returncode=None)
+        mock_proc = mock.Mock(spec=subprocess.Popen, pid=12345, returncode=None, stdout=mock.Mock())
         mock_proc.communicate.side_effect = SigtermInterrupt()
 
         with (
@@ -2169,61 +2210,6 @@ class TestSigterm:
             run(["echo", "test"], stream=False, capture_output=True, echo=False)
 
         mock_kill.assert_called_once_with(mock_proc)
-
-    @pytest.mark.parametrize(
-        ("target", "start"),
-        [
-            pytest.param(
-                "_register_with_step",
-                lambda cmd: run(cmd, capture_output=True, echo=False),
-                id="split",
-            ),
-            pytest.param(
-                "_register_with_step",
-                lambda cmd: run(cmd, stream=False, capture_output=True, echo=False),
-                id="unsplit",
-            ),
-            pytest.param(
-                "_register_with_step",
-                lambda cmd: main._run_collapsed(cmd, False, None, True, on_line=lambda _: None),
-                id="collapsed",
-            ),
-            pytest.param(
-                "OutputSplitter.attach",
-                lambda cmd: main._setup_pty_stream(cmd, False, None, True),
-                id="pty readers",
-            ),
-            pytest.param(
-                "OutputSplitter.attach",
-                lambda cmd: main._setup_pipe_stream(cmd, False, None, True),
-                id="pipe readers",
-            ),
-        ],
-    )
-    def test_sigterm_right_after_the_spawn_kills_the_command(
-        self,
-        target: str,
-        start: Callable[[list[str]], object],
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        spawned: list[subprocess.Popen[bytes]] = []
-
-        def _receive_sigterm(*args: subprocess.Popen[bytes]) -> None:
-            spawned.append(args[-1])
-            raise SigtermInterrupt
-
-        owner, _, name = target.rpartition(".")
-        monkeypatch.setattr(getattr(main, owner) if owner else main, name, _receive_sigterm)
-
-        with pytest.raises(SigtermInterrupt):
-            start(["sleep", "20"])
-
-        [proc] = spawned
-        try:
-            assert proc.returncode == -signal.SIGTERM
-        finally:
-            proc.kill()
-            proc.wait()
 
     def test_an_interactive_command_that_ignores_sigterm_is_killed(self) -> None:
         mock_proc = mock.Mock(spec=subprocess.Popen, pid=12345, returncode=None)
@@ -2311,12 +2297,12 @@ class TestSecondSignal:
                 id="split",
             ),
             pytest.param(
-                "communicate",
+                "_communicate",
                 lambda cmd: run(cmd, stream=False, capture_output=True, echo=False),
                 id="unsplit",
             ),
             pytest.param(
-                "_wait_proc",
+                "_wait_in_slices",
                 lambda cmd: main._run_collapsed(cmd, False, None, True, on_line=lambda _: None),
                 id="collapsed",
             ),
@@ -2340,15 +2326,20 @@ class TestSecondSignal:
             if events_left == 0:
                 signal.raise_signal(second)
 
-        def receive_first(proc: subprocess.Popen[bytes], *_args: object, **_kwargs: object) -> None:
+        def receive_first(
+            waited: subprocess.Popen[bytes] | types.MethodType, *args: object
+        ) -> None:
+            # `_wait_in_slices` takes the method `proc.wait`, the other waits take `proc`
+            proc = waited.__self__ if isinstance(waited, types.MethodType) else waited
+            assert isinstance(proc, subprocess.Popen)
             spawned.append(proc)
-            try:
-                signal.raise_signal(first)
-            finally:
-                sys.setprofile(signal_again)
+            once = args[-1]
+            assert isinstance(once, InterruptOnce)
+            signal.raise_signal(first)
+            sys.setprofile(signal_again)
+            once.raise_recorded()
 
-        owner = subprocess.Popen if wait == "communicate" else main
-        monkeypatch.setattr(owner, wait, receive_first)
+        monkeypatch.setattr(main, wait, receive_first)
 
         # the kill starts within the first events after the signal
         for events_before_second in range(1, 61):
@@ -2510,7 +2501,7 @@ class TestIgnoredSigint:
         assert returncode == -signal.SIGTERM
 
 
-def _signal_held_then_raise(error: Exception) -> None:
+def _interrupt_then_raise(error: Exception) -> None:
     signal.raise_signal(signal.SIGINT)
     raise error
 
@@ -2532,8 +2523,8 @@ class TestSigintGuard:
         error = FileNotFoundError("no such command")
 
         with pytest.raises(KeyboardInterrupt) as raised, main._sigint_guard():
-            # the guard still holds the signal, as it does until the command has started
-            _signal_held_then_raise(error)
+            # no wait runs before the error, so only the end of the guard can raise the signal
+            _interrupt_then_raise(error)
 
         assert raised.value.__context__ is error
 
@@ -2546,13 +2537,37 @@ class TestSigintGuard:
             pytest.raises(KeyboardInterrupt) as raised,
             main._sigint_guard() as once,
         ):
-            once.release()
-            try:
-                signal.raise_signal(signal.SIGTERM)
-            finally:
-                signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGTERM)
+            signal.raise_signal(signal.SIGINT)
+            once.raise_recorded()
 
         assert isinstance(raised.value, SigtermInterrupt)
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    def test_a_sigterm_after_the_guard_raises_at_once(self) -> None:
+        went_on: list[bool] = []
+
+        with pytest.raises(SystemExit), sigterm_interrupts():
+            with main._sigint_guard():
+                pass
+            signal.raise_signal(signal.SIGTERM)
+            went_on.append(True)
+
+        assert went_on == []
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    def test_a_sigterm_after_an_inner_guard_is_recorded_by_the_outer_one(self) -> None:
+        went_on: list[bool] = []
+
+        with pytest.raises(SystemExit), sigterm_interrupts(), main._sigint_guard() as outer:
+            with main._sigint_guard():
+                pass
+            signal.raise_signal(signal.SIGTERM)
+            went_on.append(True)
+            with pytest.raises(SigtermInterrupt):
+                outer.raise_recorded()
+
+        assert went_on == [True]
 
     def test_sigint_guard_restores_old_handler(self) -> None:
         old_handler = mock.Mock()
@@ -2787,6 +2802,20 @@ class TestInput:
     SECRET = "SECRETVALUE-do-not-log-123"
     READ_STDIN = (sys.executable, "-c", "import sys; print(ascii(sys.stdin.buffer.read()))")
 
+    def test_input_reaches_whole_a_command_that_reads_it_late(self) -> None:
+        read_late = "import sys, time; time.sleep(0.5); print(len(sys.stdin.read()))"
+
+        result = run(
+            [sys.executable, "-c", read_late],
+            input="x" * 1_000_000,
+            stream=False,
+            capture_output=True,
+            echo=False,
+        )
+
+        assert result.stdout is not None
+        assert result.stdout.strip() == "1000000"
+
     @pytest.mark.parametrize(
         ("value", "received"),
         [
@@ -2803,6 +2832,57 @@ class TestInput:
         )
         assert result.stdout is not None
         assert result.stdout.strip() == received
+
+    # the command ends at once, and its helper reads the input later
+    LEAVE_A_READER = (
+        "import subprocess, sys; print('left', flush=True); "
+        "subprocess.Popen([sys.executable, '-c', {helper!r}], "
+        "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)"
+    )
+
+    def test_input_reaches_whole_a_helper_that_reads_it_after_the_command(
+        self, tmp_path: Path
+    ) -> None:
+        received = tmp_path / "received"
+        helper = (
+            "import pathlib, sys, time; time.sleep(0.5); size = len(sys.stdin.read()); "
+            f"new = pathlib.Path({str(received)!r} + '.new'); new.write_text(str(size)); "
+            f"new.replace({str(received)!r})"
+        )
+        command = [sys.executable, "-c", self.LEAVE_A_READER.format(helper=helper)]
+        # in a process of its own: bake must not exit before the input is written
+        script = (
+            "from bake.ui import run\n"
+            f"run({command!r}, input='x' * 1_000_000, stream=False, capture_output=True)\n"
+        )
+
+        subprocess.run([sys.executable, "-c", script], check=True, timeout=60)
+
+        assert wait_until(received.exists)
+        assert received.read_text() == "1000000"
+
+    def test_a_timeout_while_a_helper_has_yet_to_read_the_input(self, tmp_path: Path) -> None:
+        stop = tmp_path / "stop"
+        helper = (
+            "import os, time\n"
+            "for _ in range(600):\n"
+            f"    if os.path.exists({str(stop)!r}): break\n"
+            "    time.sleep(0.05)"
+        )
+        command = [sys.executable, "-c", self.LEAVE_A_READER.format(helper=helper)]
+
+        try:
+            with pytest.raises(subprocess.TimeoutExpired) as raised:
+                # long enough for a slow Windows runner to start the command and its helper
+                main._run_without_split(
+                    command, False, None, capture_output=True, input="x" * 1_000_000, timeout=5
+                )
+        finally:
+            stop.touch()
+
+        assert raised.value.timeout == 5
+        assert raised.value.stdout is not None
+        assert raised.value.stdout.strip() == b"left"
 
     def test_a_large_value_for_a_command_that_never_reads_it(self) -> None:
         result = main.run(
@@ -3317,22 +3397,39 @@ class TestCollapseThroughWrappers:
 
 
 class TestWaitInSlices:
-    def test_wait_proc_returns_when_the_process_exits(self) -> None:
+    def test_it_returns_when_the_process_exits(self) -> None:
         proc = subprocess.Popen(["sleep", "0.3"])
 
-        main._wait_proc(proc, None)
+        main._wait_in_slices(proc.wait, None, InterruptOnce())
 
         assert proc.returncode == 0
 
-    def test_wait_proc_raises_with_the_given_timeout(self) -> None:
+    def test_it_raises_with_the_given_timeout(self) -> None:
         proc = subprocess.Popen(["sleep", "5"])
         try:
             with pytest.raises(subprocess.TimeoutExpired) as exc_info:
-                main._wait_proc(proc, 0.25)
+                main._wait_in_slices(proc.wait, 0.25, InterruptOnce())
             assert exc_info.value.timeout == 0.25
         finally:
             proc.kill()
             proc.wait()
+
+    @pytest.mark.parametrize(("capture_output", "seconds"), [(False, 0.005), (True, 0.1)])
+    def test_only_a_command_with_no_pipe_to_read_gets_the_short_slices(
+        self, capture_output: bool, seconds: float, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        communicate = subprocess.Popen.communicate
+        slices: list[float] = []
+
+        def record(proc: subprocess.Popen[bytes], *, timeout: float) -> object:
+            slices.append(timeout)
+            return communicate(proc, timeout=timeout)
+
+        monkeypatch.setattr(subprocess.Popen, "communicate", record)
+
+        run(["true"], stream=not capture_output, capture_output=capture_output, echo=False)
+
+        assert set(slices) == {seconds}
 
     def test_join_waits_in_slices_until_the_thread_ends(
         self, monkeypatch: pytest.MonkeyPatch
@@ -3351,7 +3448,7 @@ class TestWaitInSlices:
 
         monkeypatch.setattr(thread, "join", join_then_release)
 
-        main._join(thread)
+        main._join(thread, InterruptOnce())
 
         assert slices[0] == main._WAIT_SLICE
         assert not thread.is_alive()
@@ -3364,7 +3461,7 @@ class TestWaitInSlices:
             if len(slices) < 3:
                 raise TimeoutError
 
-        main.wait_interruptibly(_wait)
+        main.wait_interruptibly(_wait, InterruptOnce())
 
         assert slices == [main._WAIT_SLICE] * 3
 

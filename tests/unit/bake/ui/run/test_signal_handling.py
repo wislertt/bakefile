@@ -21,6 +21,7 @@ SETS_HANDLERS = {
 # function that starts threads without the guard -> why it may
 UNGUARDED = {
     "bake/ui/run/batch.py::_start_workers": "its one caller holds the guard",
+    "bake/ui/run/main.py::_communicate": "its one caller, _run_without_split, holds the guard",
     "bake/ui/run/main.py::_kill_all": "its threads kill commands, they run none",
     "bake/ui/run/splitter.py::OutputSplitter.attach": "its threads only read output",
     "bake/ui/run/waiting.py::_Workers.start": "its one caller, call_together, holds the guard",

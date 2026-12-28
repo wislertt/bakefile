@@ -10,6 +10,8 @@ import time
 from collections.abc import Callable
 from typing import Any, TextIO
 
+from bake.utils._sigterm import InterruptOnce
+
 # No PTY locks needed - each thread reads from its own PTY fd independently
 # Locks were causing race conditions where threads waited while their process exited
 
@@ -317,7 +319,7 @@ class OutputSplitter:
             if not should_continue:
                 return
 
-    def rescue_pending(self, master_fds, threads) -> None:
+    def rescue_pending(self, master_fds, threads, once: InterruptOnce) -> None:
         """Recover pending master data immediately after the child exits.
 
         macOS discards unread PTY master data when the session leader is
@@ -332,19 +334,28 @@ class OutputSplitter:
         # preceded its head). _fd_lock serializes read+handle per fd.
         for pty_fd, (_, output_list, name) in zip(master_fds, threads, strict=True):
             target = sys.stdout if name == "stdout" else sys.stderr
-            while True:
-                # select inside the lock: with it held, a ready fd is
-                # guaranteed to still have the selected chunk on read
-                with self._fd_lock(pty_fd):
-                    select_works, ready = self._try_select_read(pty_fd, 0.02)
-                    if not select_works or not ready:
-                        break
-                    try:
-                        data = os.read(pty_fd, _READ_CHUNK)
-                    except OSError:
-                        break
-                    if not self._handle_data(data, target, output_list):
-                        break
+            may_have_more = True
+            while may_have_more:
+                once.raise_recorded()
+                may_have_more = self._rescue_chunk(pty_fd, target, output_list)
+
+    def _rescue_chunk(self, pty_fd: int, target, output_list) -> bool:
+        lock = self._fd_lock(pty_fd)
+        if lock.locked():
+            # a reader stalled on the terminal must not block the caller's check for a signal
+            time.sleep(0.005)
+            return True
+        with lock:
+            # select inside the lock: with it held, a ready fd is
+            # guaranteed to still have the selected chunk on read
+            select_works, ready = self._try_select_read(pty_fd, 0.02)
+            if not select_works or not ready:
+                return False
+            try:
+                data = os.read(pty_fd, _READ_CHUNK)
+            except OSError:
+                return False
+            return self._handle_data(data, target, output_list)
 
     def attach(self, proc: subprocess.Popen):
         threads = []

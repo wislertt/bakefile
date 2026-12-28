@@ -17,29 +17,15 @@ class SigtermInterrupt(KeyboardInterrupt):  # NOSONAR
 
 class InterruptOnce:
     def __init__(self) -> None:
-        self._held = True
         self._recorded: type[KeyboardInterrupt] | None = None
 
     def interrupt(self, kind: type[KeyboardInterrupt]) -> None:
-        # a signal handler calls this: no lock and no wait
-        if self._held:
-            self._recorded = self._recorded or kind
-            return
-        self._held = True
-        raise kind  # NOSONAR raising an exception class is valid
-
-    def hold(self) -> None:
-        self._held = True
+        # raising here, at any point of the code, could be dropped by Python or leave a lock held
+        self._recorded = self._recorded or kind
 
     def raise_recorded(self) -> None:
         if self._recorded is not None:
-            raise self._recorded
-
-    def release(self) -> None:
-        # no call between the check and the release: a signal there would go unnoticed
-        if self._recorded is not None:
-            raise self._recorded
-        self._held = False
+            raise self._recorded  # NOSONAR raising an exception class is valid
 
 
 class _SigtermHandler:
@@ -63,9 +49,6 @@ class _SigtermHandler:
                 self.once.interrupt(SigtermInterrupt)
                 return
             raise SigtermInterrupt
-
-    def is_about_to_raise(self, frame: types.FrameType | None) -> bool:
-        return not self.seen and frame is not None and frame.f_code is type(self).__call__.__code__
 
 
 def current_sigterm_handler() -> _SigtermHandler | None:

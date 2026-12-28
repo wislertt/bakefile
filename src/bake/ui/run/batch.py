@@ -46,6 +46,7 @@ from bake.ui.run.main import (
 )
 from bake.ui.run.step import ROW_INDENT, StepWindow, Window, current_step, step_depth, widen_step
 from bake.ui.run.step_batch import StepBatch
+from bake.utils._sigterm import InterruptOnce
 from bake.utils.settings import bake_settings
 
 
@@ -255,9 +256,8 @@ class CliTaskRunner:
             try:
                 with self._live(state_lock):
                     try:
-                        once.release()
                         futures = [executor.submit(_run, *item) for item in enumerate(self.tasks)]
-                        _wait_for_all(futures, is_interrupted)
+                        _wait_for_all(futures, is_interrupted, once)
                     except KeyboardInterrupt:
                         # silence the workers before the live area is erased
                         stop.set()
@@ -354,13 +354,10 @@ class ParallelCliTaskRunner(CliTaskRunner):
                 try:
                     with batch:
                         try:
-                            once.release()
                             _start_workers(self._worker_count(), work, self.tasks, futures)
                             for future in futures:
-                                wait_interruptibly(future.result)
+                                wait_interruptibly(future.result, once)
                         except BaseException:
-                            # a signal must not cut short the kill as the batch ends
-                            once.hold()
                             stop.set()
                             raise
                 except BaseException:
@@ -486,7 +483,9 @@ def _register_or_kill(proc: subprocess.Popen[bytes], outer: Window, *, ended: bo
         outer.process_started(proc)
 
 
-def _wait_for_all(futures: list[Future[None]], is_interrupted: Callable[[], bool]) -> None:
+def _wait_for_all(
+    futures: list[Future[None]], is_interrupted: Callable[[], bool], once: InterruptOnce
+) -> None:
     def check_interrupt() -> None:
         if is_interrupted():
             raise KeyboardInterrupt
@@ -496,7 +495,7 @@ def _wait_for_all(futures: list[Future[None]], is_interrupted: Callable[[], bool
         future.result(timeout)
 
     for future in futures:
-        wait_interruptibly(partial(wait_for, future))
+        wait_interruptibly(partial(wait_for, future), once)
     # the last entry may end because the outer step was interrupted
     check_interrupt()
 
