@@ -1,4 +1,5 @@
 import os
+import signal
 import sys
 
 import typer
@@ -41,6 +42,11 @@ class RunSummaryBakebook(Bakebook):
     def interrupt(self) -> None:
         self.ctx.summary.info("interrupt entry")
         raise KeyboardInterrupt
+
+    @command()
+    def terminate(self) -> None:
+        self.ctx.summary.info("terminate entry")
+        signal.raise_signal(signal.SIGTERM)
 
     @command()
     def crash(self) -> None:

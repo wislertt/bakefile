@@ -1,5 +1,9 @@
 import json
+import os
 import shutil
+import subprocess
+import sys
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -107,6 +111,29 @@ def test_ctrl_c_still_prints_the_summary(project: Path, run_cli: RunCli) -> None
 
     assert captured.exit_code == 130
     assert captured.err.endswith(f"\n{MARKS.start} interrupt entry\n")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX pipes")
+@pytest.mark.parametrize(("command", "code"), [("interrupt", 130), ("terminate", 143)])
+def test_a_stopped_bake_does_not_wait_for_a_pipe_that_nobody_reads(
+    command: str, code: int, project: Path
+) -> None:
+    reader, writer = os.pipe()
+    os.set_blocking(writer, False)
+    with suppress(BlockingIOError):
+        while True:
+            os.write(writer, b"x")
+    os.set_blocking(writer, True)
+    bake = [sys.executable, "-c", "from bake.cli.bake.main import main; main()"]
+    with subprocess.Popen(
+        [*bake, command], cwd=project, stdout=subprocess.DEVNULL, stderr=writer
+    ) as program:
+        os.close(writer)
+        try:
+            assert program.wait(timeout=30) == code
+        finally:
+            program.kill()
+            os.close(reader)
 
 
 def test_the_summary_comes_after_the_traceback_of_an_unhandled_exception(

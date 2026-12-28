@@ -39,4 +39,3 @@ Preconditions:
 
 - A run can leave a background deletion of `.bake-orphaned-*` folders in uv's cache. `bake -vv` prints `Removing N orphaned script environment(s) in the background`. A folder still there after a later run is a defect.
 - `bake --help` prints the `Using:` path of the `bakefile.py` it loaded; a path outside the clone means the wrong file.
-- Under `NO_COLOR=1` the help text shows raw rich markup (`[cyan]bake[/cyan]`), released 0.0.130 included: a known product gap, not a failure of this run.

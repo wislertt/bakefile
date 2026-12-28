@@ -1,4 +1,5 @@
 import itertools
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -43,6 +44,17 @@ class TestMain:
         assert "--dry-run" in captured_out and "-n" in captured_out
         assert "--help" in captured_out
         # bakefile CLI does NOT have --chain option (only bake CLI does)
+
+    @pytest.mark.parametrize("command", ["sync", "lock", "add", "pip", "run"])
+    def test_help_without_colour_has_no_markup_tags(
+        self, command: str, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(sys.modules["bake.cli.bakefile.main"], "rich_markup_mode", None)
+
+        captured = run_cli(command=CMD_BAKEFILE, dir_path=None, args=[command, "--help"])
+
+        assert "This runs `" in captured.out
+        assert "[bold]" not in captured.out
 
     def test_main_help_contains_agent_docs_pointers(self, run_cli: RunCli) -> None:
         captured = run_cli(command=CMD_BAKEFILE, dir_path=None, args=["--help"], columns=200)

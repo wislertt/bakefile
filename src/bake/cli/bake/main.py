@@ -44,9 +44,10 @@ from bake.manage.script_envs import (
     warn_if_many_script_envs,
 )
 from bake.ui import console, style
+from bake.ui.run.step import print_unless_stuck
 from bake.ui.summary import RunSummary
 from bake.utils import BakebookError
-from bake.utils._sigterm import sigterm_interrupts
+from bake.utils._sigterm import comes_from_interrupt, sigterm_interrupts
 from bake.utils.constants import (
     DEFAULT_BAKE_LOG,
     DEFAULT_BAKE_LOG_PRETTY,
@@ -125,7 +126,10 @@ def _hand_over_or_print(summary: RunSummary) -> None:
         with contextlib.suppress(OSError):
             summary.write(Path(summary_file))
             return
-    summary.print()
+    if comes_from_interrupt(sys.exception()):
+        print_unless_stuck(summary.print)
+    else:
+        summary.print()
 
 
 @sigterm_interrupts()
@@ -143,10 +147,10 @@ def main(handover: "Handover | None" = None):
 
     help_text = f"Run tasks from bakefile.py. Use {style.code('bakefile')} to manage it."
     if bakefile_obj.bakebook is not None and bakefile_obj.bakefile_path is not None:
-        using = f"Using: {escape(str(bakefile_obj.bakefile_path))}"
+        using = f"Using: {bakefile_obj.bakefile_path}"
         if bakefile_obj.resolution is not None and bakefile_obj.resolution.is_global:
             using += " (global)"
-        help_text += "\n\n" + style.dim(using)
+        help_text += "\n\n" + (style.dim(escape(using)) if rich_markup_mode else using)
 
     bake_app = typer.Typer(
         cls=DebugCommandGroup,

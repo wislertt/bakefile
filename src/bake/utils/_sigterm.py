@@ -48,7 +48,7 @@ if sys.platform != "win32":
     os.register_at_fork(after_in_child=_restore_in_forked_child)
 
 
-def _comes_from_ctrl_c(error: BaseException | None) -> bool:
+def comes_from_interrupt(error: BaseException | None) -> bool:
     # Typer turns it into a SystemExit
     while error is not None and not isinstance(error, KeyboardInterrupt):
         error = error.__context__
@@ -63,7 +63,7 @@ def _ctrl_c_ends_threads() -> Generator[None]:
     try:
         yield
     except BaseException as error:
-        if _comes_from_ctrl_c(error):
+        if comes_from_interrupt(error):
             handler = current_sigterm_handler()
             # a Ctrl-C belongs to an interactive command, a SIGTERM does not
             recorder.end_all(spares_interactive=handler is None or not handler.seen)

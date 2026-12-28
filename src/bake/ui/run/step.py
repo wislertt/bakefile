@@ -60,6 +60,7 @@ __all__ = [
     "fit_result",
     "interrupted_exit_code",
     "mark_step",
+    "print_unless_stuck",
     "step",
     "step_depth",
     "widen_step",
@@ -98,6 +99,13 @@ class _Ending(threading.Thread):
             raise
 
 
+# for what a stopped program still has to say: a reader that reads gets all of it
+def print_unless_stuck(show: Callable[[], None]) -> None:
+    ending = _Ending(show)
+    ending.start()
+    ending.wait(leaves_when_stuck=True)
+
+
 # an exception does not wait for a terminal that takes no output: the lines follow once it does
 def print_end(show: Callable[[], None], live: Live | None = None) -> None:
     def end() -> None:
@@ -108,9 +116,7 @@ def print_end(show: Callable[[], None], live: Live | None = None) -> None:
     error = sys.exception()
     # `less` reads a pipe only when you scroll: an error waits for it, a stop does not
     if isinstance(error, KeyboardInterrupt) or (error is not None and console.err.is_terminal):
-        ending = _Ending(end)
-        ending.start()
-        ending.wait(leaves_when_stuck=True)
+        print_unless_stuck(end)
         return
     if live is not None:
         stopping = _Ending(live.stop)
