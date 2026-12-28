@@ -130,6 +130,11 @@ class BuiltBakefile:
     def version(self) -> str:
         return wheel_version(self.wheel)
 
+    @property
+    def python(self) -> Path:
+        # the interpreter of the tool's own environment, where `import bake` is the built wheel
+        return _bin_dir(self.bin_dir.parent / "tools" / "bakefile") / "python"
+
     def command(self, name: str) -> Path:
         suffix = ".exe" if sys.platform == "win32" else ""
         return self.bin_dir / f"{name}{suffix}"

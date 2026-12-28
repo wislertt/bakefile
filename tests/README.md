@@ -26,6 +26,7 @@ tests/
 │   ├── bakelib/      # bakelib commands that change their own environment
 │   ├── examples/     # setup-dev, update and check-setup-dev on @examples/
 │   ├── registry/     # Uploads to real registries with a rejected token
+│   ├── run/          # Commands that a task runs, and stops at random moments
 │   └── startup/
 ├── _docs/            # Guides this README points to
 ├── utils/            # Shared test utilities
@@ -70,12 +71,13 @@ If a re-invoked script environment runs old code, uv reused a stale build of the
 
 ### End-to-end tests (`tests/e2e/`)
 
-Four areas, all against the wheel the release would publish: the `built_bakefile` fixture builds it from the checkout as it is once per run (version `0.0.0+checkout`, shared by every xdist worker) and installs its `bake`, `bakefile` and `bf` with `uv tool install`, outside the checkout.
+Five areas, all against the wheel the release would publish: the `built_bakefile` fixture builds it from the checkout as it is once per run (version `0.0.0+checkout`, shared by every xdist worker) and installs its `bake`, `bakefile` and `bf` with `uv tool install`, outside the checkout.
 
 - **`tests/e2e/startup/`** - The startup matrix, below
 - **`tests/e2e/bakelib/`** - bakelib commands that need a real environment, below
 - **`tests/e2e/examples/`** - `bake setup-dev`, `update` and `check-setup-dev` on a copy of `examples/python-package/` whose `bakefile[lib]` is the built wheel. `test_python_package.py` changes the machine's mise tools for real and runs no brew step. `test_clean_machine.py` starts from a bare Debian container (`clean_machine.Dockerfile`) with git, mise, what mise's installer needs and `libatomic1`: `mise trust` and `mise install` install the wheel's `bake` from the repo's own `.mise.toml`, which lists bakefile and `uv`, as the [installation page](/docs/site/getting-started/installation.mdx) tells a contributor. Then it runs plain `setup-dev`, `setup-dev -f`, plain `setup-dev` again through `mise exec` without the shims, `check-setup-dev`, and plain `update`, which upgrades the container's tools and runs no brew step. It turns mise's lockfiles off, since PyPI has no version of the built wheel to lock. Where Docker cannot run Linux containers, it fails on Linux CI and skips elsewhere, as on the macOS and Windows runners
 - **`tests/e2e/registry/`** - `bake deploy` to test-pypi and crates.io with a rejected token, in a new project named `bake-auth-probe-<random>`. The registry refuses the upload, so nothing is published, but the package still leaves the machine: keep the git identity, absolute paths and compiled Python out of it. Each test builds the package first and stops before the upload when a file in it holds the sandbox path, the folder of the bakefile wheel, the home folder, or the git name or email (`refuse_leaks` in `tests/utils/package_leaks.py`). The tests assert the registry's own auth error and bake's "Authentication failed", which shows the token reached the tool. Without a token, bake stops before the upload with "No token", so a dropped token fails them. The test-pypi test skips when the server answers with an empty 406, which says nothing about the token. They need the network and `cargo` (the crates test skips without it), and run with `bake test-e2e` on every OS, since bake runs the tools through a PTY on POSIX and without one on Windows
+- **`tests/e2e/run/`** - Commands that a real task runs, on a terminal and through pipes, below. POSIX only
 
 #### Startup matrix
 
@@ -94,6 +96,23 @@ The harness is `tests/utils/startup_e2e.py`, wired in by `tests/e2e/conftest.py`
 The matrix, one module per area: `test_inline.py` and `test_project_states.py` (fresh, healthy, gutted, missing a dependency, stale lock), `test_bakefile_selection.py` (`-C`, `--chdir=`, `-C=`, `--file-name`, `-g`, the global fallback), `test_no_bakefile.py`, `test_exit_codes.py` (a failing task, Ctrl+C), `test_output.py` (a crashing task's rich traceback, log output silent and with `-vv`), `test_nested.py` (a nested `bake` from a task) and `test_version_pairs.py`.
 
 `tests/e2e/bakelib/` uses the same harness for bakelib commands that need a real environment: `test_clean.py` runs `bake clean` and `bake clean --all` in a Project-level `.venv`, which they remove while bake runs from it.
+
+#### Commands of a task
+
+`tests/e2e/run/` checks what needs the built wheel, a real terminal or a real signal. Each option of `run()` has its test in the integration suite.
+
+- `test_run.py` runs one task that uses every way of running, then stops a `bake` by Ctrl-C, by SIGTERM and by a timeout.
+- `test_run_stress.py` stops calls of `run()` at random moments, in each way of running, and looks for a process left, a wrong result or exit code, lost output, a hang, and a terminal or signal handler not put back. Each round is a program on a terminal of its own (`tests/utils/run_stress/`: `plan.py` draws it from its seed, `round.py` plays it, `judge.py` says what is right).
+
+A failure starts with the seed of its round, for example `445531:step:sigterm:1`. The seed fixes what the round does, not how the machine schedules it, so repeat the round:
+
+```bash
+RUN_STRESS_SEED=445531:step:sigterm:1 RUN_STRESS_ROUNDS=20 uv run pytest tests/e2e/run/test_run_stress.py
+# a long run: 30 rounds for each way and stop, from a seed of its own
+RUN_STRESS_ROUNDS=30 uv run pytest tests/e2e/run/test_run_stress.py -n 2
+```
+
+A failed round is a fault in `run()` or in `judge.py`, so find out which: a retry or an `xfail` hides it. Of the two nested cases that the [run() page](/docs/site/usage/run.mdx) refuses, `plan.py` draws the worker thread only with the one stop that always ends clean (`_nest`), and `judge.py` excuses one process left three programs deep (`may_leave_one`). Nothing else is excused.
 
 ```bash
 bake test-e2e
@@ -137,6 +156,7 @@ The modules of `tests/utils/` whose use the name does not show:
 - `uv.py` - `synced` and `failed`: the result of a `uv sync` that names a script environment's Python, and of a uv command that fails, for a mocked `run_uv`
 - `startup_trace.py` - `run_traced`, `TracedRun` and `installed_command`: run an installed command with the startup trace on and read the trace
 - `startup_e2e.py` - The end-to-end startup harness: `sandbox`, `own_sandbox`, `run_cell`, `interrupt_cell`, the builders and environment-state helpers, `ubuntu_only`, the built wheel (`built_bakefile`, `build_bakefile`), the version pair helpers (`release_versions`, `last_release_wheel`, `wheel_version`, `build_release_wrappers`) and the wall time summary
+- `session.py` - `Session`: a program on a terminal of its own, started as a shell starts it, with its output, exit code and terminal settings. `processes` and `left_running` find what it left
 - `shipped_workflows.py` - `shipped_workflows`: every workflow snapshot and this repo's own workflows, parsed, for tests that check a rule across all of them. `top_level_split` and `unwrap` take an `if:` condition apart
 - `stepped.py` - What the stepped command tests share: the test Spaces (`SteppedSpace` with echo-only lint, setup-dev and update steps, `MarkerSpace` with `MarkerFirst`, `MarkerAfterStack` and the `BOTH_ORDERS` parametrisation for both base orders, `ManagedSpace` and `ManagedPythonSpace` (managed content on), `PlatformSpace`, `ConfiguredDvcSpace`), the readers of what a run printed (`commands_ran`, `step_rows`, `padded_step_rows`, `plain_text`), and `failing`, `invoke`, `standalone_bakefile` and `NoLive`
 
