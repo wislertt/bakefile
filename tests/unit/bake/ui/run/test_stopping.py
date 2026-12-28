@@ -276,6 +276,18 @@ def test_the_number_of_a_group_that_is_gone_gets_no_signal(
     group.send(signal.SIGKILL)
 
 
+def test_a_group_that_ends_a_little_later_is_waited_for() -> None:
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(0.2)"], start_new_session=True
+    )
+    group = Group(proc, own_session=True)
+    assert not group.is_gone()
+
+    group.wait_until_gone(10)
+
+    assert group.is_gone()
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="taskkill is of Windows")
 def test_a_command_ends_even_where_taskkill_does_not_start(
     monkeypatch: pytest.MonkeyPatch,
