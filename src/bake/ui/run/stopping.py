@@ -222,7 +222,7 @@ shared_asks: ContextVar["Asks | None"] = ContextVar("shared_asks", default=None)
 class Asks:
     def __init__(self, *, sigint_stops: bool = True) -> None:
         self._sigint_stops = sigint_stops
-        self._started_at = math.inf
+        self._given_from = math.inf
         self.cause: BaseException | None = None
         self._own: list[Note] = []
         self._pid = os.getpid()
@@ -260,11 +260,20 @@ class Asks:
     def records_signals(self) -> bool:
         return self._records if self._parent is None else self._parent.records_signals
 
-    def note_start(self) -> None:
-        if not self._sigint_stops:
-            # only the main thread notes a signal: let it note one from before the start first
-            time.sleep(NOTE_DELAY)
-        self._started_at = time.monotonic()
+    # from here on, a Ctrl-C belongs to an interactive command
+    def give_ctrl_c(self) -> None:
+        self._given_from = time.monotonic()
+
+    # one that came while the command started may have missed it: a second does less harm than none
+    def repeat_ctrl_c(self, pid: int) -> None:
+        # only the main thread notes a signal, and it may be a little late
+        for delay in 0, NOTE_DELAY:
+            time.sleep(delay)
+            if any(n == signal.SIGINT and at > self._given_from for at, n in self._notes()):
+                # a command of another user, such as sudo, takes no signal from here
+                with suppress(OSError):
+                    os.kill(pid, signal.SIGINT)
+                break
 
     def add(self, number: int = NO_SIGNAL) -> None:
         self._own.append((time.monotonic(), number))
@@ -293,7 +302,7 @@ class Asks:
         asks: list[tuple[float, set[int]]] = []
         for at, number in sorted(self._notes()):
             # one from before the start never reached the command
-            if number == signal.SIGINT and not self._sigint_stops and at > self._started_at:
+            if number == signal.SIGINT and not self._sigint_stops and at > self._given_from:
                 continue
             if not asks or at - asks[-1][0] >= ONE_ASK:
                 asks.append((at, set()))

@@ -167,6 +167,9 @@ class _Life:
         if self._needs_pipes():
             stdout = subprocess.PIPE
             stderr = subprocess.STDOUT if command.merged else subprocess.PIPE
+        repeats_ctrl_c = not command.own_session and sys.platform != "win32"
+        if repeats_ctrl_c:
+            self._asks.give_ctrl_c()
         proc = subprocess.Popen(
             command.argv,
             bufsize=0,
@@ -178,7 +181,10 @@ class _Life:
             start_new_session=command.own_session,
             creationflags=_creation_flags(own_session=command.own_session),
         )
-        self._asks.note_start()
+        if repeats_ctrl_c:
+            self._asks.repeat_ctrl_c(proc.pid)
+        else:
+            self._asks.give_ctrl_c()
         self._group = Group(proc, own_session=command.own_session)
         self._tell("started", proc.pid)
         for fd, file in (1, proc.stdout), (2, proc.stderr):
