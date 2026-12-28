@@ -53,7 +53,6 @@ class Round:
             env=_environment(sandbox),
             cwd=folder,
             pipes=plan.pipes,
-            reads=not plan.unread,
         )
 
     def play(self) -> list[str]:
@@ -72,18 +71,24 @@ class Round:
     def _has(self, name: str) -> bool:
         return (self.folder / name).exists()
 
+    def _all_have(self, sign: str) -> bool:
+        return all(self._has(f"{name}.{sign}") for name in self.plan.names)
+
     def _is_back(self) -> bool:
         return self._has("report.json") or self.session.ended()
 
     def _stop(self) -> float:
         plan, session = self.plan, self.session
+        if plan.unread:
+            # the line with the command can fill a terminal by itself: the command would never start
+            session.until(lambda: self._all_have("started") or self._is_back(), timeout=30)
+            session.reads = False
         if plan.timeout is not None:
             session.until(self._is_back, timeout=plan.timeout)
             return 0
         if plan.moment != "start":
             sign = "wrote" if plan.moment == "mid" and not plan.only_floods else "started"
-            signs = [f"{name}.{sign}" for name in plan.names]
-            session.until(lambda: all(map(self._has, signs)) or self._is_back(), timeout=30)
+            session.until(lambda: self._all_have(sign) or self._is_back(), timeout=30)
         session.until(self._is_back, timeout=plan.delay)
         stopped_at = time.monotonic()
         if plan.cause.endswith("ctrl-c"):
