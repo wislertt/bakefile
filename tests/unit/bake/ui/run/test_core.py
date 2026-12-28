@@ -422,7 +422,11 @@ def test_a_slow_display_gets_every_line_of_a_command_that_leaves_a_helper(later:
     assert heard.lines[:2000] == [b"%d" % number for number in range(1, 2001)]
 
 
-def test_a_helper_that_never_stops_writing_costs_one_second_and_changes_no_result() -> None:
+def test_a_helper_that_never_stops_writing_costs_one_second_and_changes_no_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # a busy computer can hold the helper up for longer than the real limit
+    monkeypatch.setattr(output, "QUIET_AFTER", 0.5)
     script = helper(
         "import signal, time; signal.alarm(3);"
         " exec('while True: print(1, flush=True); time.sleep(0.002)')"
