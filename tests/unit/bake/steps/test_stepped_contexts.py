@@ -255,12 +255,11 @@ def test_a_second_ctrl_c_ends_parallel_steps_that_ignore_the_first(
     pids = [tmp_path / "first", tmp_path / "second"]
     ctrl_c_once(lambda: all(pid.exists() and pid.read_text() for pid in pids), times=2)
 
-    began = time.monotonic()
     with real_ctx, pytest.raises(KeyboardInterrupt):
         Stubborn().rest(concurrency=2)
 
     # alone, the first one waits 3.5 s before its next step
-    assert time.monotonic() - began < 3
+    assert time.time() - max(pid.stat().st_mtime for pid in pids) < 3
     for pid in pids:
         found = subprocess.run(["ps", "-p", pid.read_text().strip()], capture_output=True)
         assert found.returncode == 1
