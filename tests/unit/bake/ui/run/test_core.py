@@ -287,7 +287,8 @@ def test_a_capture_without_a_thread_for_its_output_is_stopped(
     monkeypatch.setattr(output.Reader, "start", refuse)
     heard = Heard()
     with pytest.raises(RuntimeError, match="new thread"):
-        execute(sh("sleep 60", keep=Keep.ALL), heard)
+        # no shell: the one of Ubuntu 26.04 loses a SIGINT that comes as it starts
+        execute(Command(["sleep", "60"], "sleep", keep=Keep.ALL), heard)
 
     assert heard.end is not None
     assert heard.end.code == -signal.SIGINT

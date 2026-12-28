@@ -192,16 +192,18 @@ def test_a_hidden_failure_shows_the_last_50_lines(way: str, name: str, played: P
 
 
 def test_a_plain_run_uses_the_programs_terminal_and_draws_nothing(tmp_path: Path) -> None:
-    program = play(tmp_path, "plain", {"asks": ("sleep 0.5; tty <&1", {})}, terminal=True)
+    # `echo` ends the line: the `tty` of Ubuntu 26.04 does not
+    cmd = 'exec 3>&1; sleep 0.5; echo "$(tty <&3)"'
+    program = play(tmp_path, "plain", {"asks": (cmd, {})}, terminal=True)
 
     # nothing hides the cursor, goes up or rewrites a line
     raw = bytes(program.screen).split(b"<asks>")[1].split(b"</asks>")[0].replace(b"\r\n", b"\n")
     assert b"\r" not in raw
     assert b"\x1b[?25l" not in raw
     assert program.seen("asks") == [
-        f"{START} sleep 0.5; tty <&1",
+        f"{START} {cmd}",
         program.terminal,
-        "✓ sleep 0.5; tty <&1  T",
+        f"✓ {cmd}  T",
     ]
 
 
