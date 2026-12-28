@@ -93,10 +93,11 @@ def _captures(r: random.Random, way: str) -> bool:
 def _seconds(r: random.Random, way: str, cause: str, kind: str, moment: str) -> float:
     if moment == "end":
         return r.uniform(0.1, 0.3)
-    # run() waits for these: the terminal is the command's, or its thread began after the Ctrl-C
-    waits = (way == "interactive" and kind in ("no-sigint", "no-signal")) or (
-        way == "thread" and moment == "start"
-    )
+    # run() waits for these: the terminal is the command's, and Python drops a Ctrl-C at times while
+    # it starts; or the thread began after the Ctrl-C
+    waits = (
+        way == "interactive" and (moment == "start" or kind in ("no-sigint", "no-signal"))
+    ) or (way == "thread" and moment == "start")
     return 1.5 if waits and cause.endswith("ctrl-c") else 30
 
 
@@ -135,6 +136,8 @@ def make(seed: str) -> Plan:
     kind = "endless" if unread else _kind(r, moment)
     if way == "thread" and moment == "start" and kind in ("helper", "endless"):
         kind = "sleep"
+    if way == "interactive" and moment == "start" and kind == "endless":
+        kind = "flood"
     if way == "step" and kind == "endless":
         # a step prints all it kept once run() is back, which takes a minute after an endless one
         kind = "flood"
