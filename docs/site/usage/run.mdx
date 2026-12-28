@@ -51,6 +51,14 @@ plan = run("terraform plan", capture_output=True, stream=True).stdout
 
 A capture uses plain pipes and never asks for colour, so a tool may drop its colours or its progress bar.
 
+Some tools, such as `gh`, colour even a captured output when `FORCE_COLOR` is set around your program. Pass `PLAIN_OUTPUT_ENV` to get plain text from them:
+
+```python
+from bake import PLAIN_OUTPUT_ENV, run
+
+view = run("gh pr view", capture_output=True, env=PLAIN_OUTPUT_ENV).stdout
+```
+
 ### Pass a value
 
 Put a value that comes from outside in a list, never in an f-string. A list also keeps `my file.txt` in one piece.

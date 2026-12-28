@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from bake import PLAIN_OUTPUT_ENV
 from bakelib.refreshable_cache import FnoxCache, SecretError
 from bakelib.refreshable_cache.fnox import (
     STORE_ON_STDIN,
@@ -20,7 +21,6 @@ from bakelib.refreshable_cache.fnox import (
     run_fnox,
 )
 from bakelib.spaces.misc.fnox import FnoxSpace
-from bakelib.utils.plain_output import PLAIN_OUTPUT_ENV
 from tests.utils.fake_fnox import FAKE_RECIPIENT, write_empty_store
 
 

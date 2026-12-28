@@ -12,6 +12,7 @@ if TYPE_CHECKING:
         spawn_env,
     )
     from bake.ui.run.main import (
+        PLAIN_OUTPUT_ENV,
         CmdType,
         StrOrNoneCompletedProcess,
         SubprocessEnv,
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
 load("bake.ui.run.apart")
 
 __all__ = [
+    "PLAIN_OUTPUT_ENV",
     "CapturedProcess",
     "CliTask",
     "CmdType",
@@ -52,6 +54,7 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "spawn_env",
     ),
     "bake.ui.run.main": (
+        "PLAIN_OUTPUT_ENV",
         "CmdType",
         "StrOrNoneCompletedProcess",
         "SubprocessEnv",

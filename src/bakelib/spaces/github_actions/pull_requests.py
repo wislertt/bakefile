@@ -5,10 +5,9 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-from bake import Context
+from bake import PLAIN_OUTPUT_ENV, Context
 from bakelib.spaces.base.ci_context import PullRequestLookupError
 from bakelib.utils.data_branch import remote_location, run_git
-from bakelib.utils.plain_output import PLAIN_OUTPUT_ENV
 
 GITHUB_PULL_REQUEST_REF = "refs/pull/{number}/head"
 # gh's exit code when it holds no credentials for the host

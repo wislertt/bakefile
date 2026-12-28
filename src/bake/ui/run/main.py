@@ -36,6 +36,13 @@ if TYPE_CHECKING:
 # CompletedProcess is invariant in T, so this is a str|None union, not [str | None].
 StrOrNoneCompletedProcess = subprocess.CompletedProcess[str] | subprocess.CompletedProcess[None]
 
+# for a tool whose captured output is parsed: `gh` colours even a pipe when these are inherited
+PLAIN_OUTPUT_ENV: SubprocessEnv = {
+    "NO_COLOR": "1",
+    "FORCE_COLOR": None,
+    "CLICOLOR_FORCE": None,
+}
+
 logger = logging.getLogger(__name__)
 
 

@@ -20,7 +20,7 @@ from typing import Any, ClassVar, Literal
 from rich.text import Text
 
 from bake.steps import machine_lock
-from bake.ui.run import SubprocessEnv, run
+from bake.ui.run import PLAIN_OUTPUT_ENV, SubprocessEnv, run
 from bakelib.refreshable_cache.cache import (
     CachedT,
     CacheEntry,
@@ -34,7 +34,6 @@ from bakelib.refreshable_cache.utils import (
     SecretError,
     exported_value,
 )
-from bakelib.utils.plain_output import PLAIN_OUTPUT_ENV
 
 logger = logging.getLogger(__name__)
 

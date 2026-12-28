@@ -34,6 +34,7 @@ if TYPE_CHECKING:
         strip_ansi,
     )
     from bake.ui.run import (
+        PLAIN_OUTPUT_ENV,
         CliTask,
         CmdType,
         ParallelCliTaskRunner,
@@ -57,6 +58,7 @@ __all__ = [
     "DEFAULT_BAKE_LOG",
     "DEFAULT_BAKE_LOG_PRETTY",
     "DEFAULT_BAKE_LOG_VERBOSITY",
+    "PLAIN_OUTPUT_ENV",
     "UNPARSABLE_LINE",
     "BakeCommand",
     "Bakebook",
@@ -155,6 +157,7 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "strip_ansi",
     ),
     "bake.ui.run": (
+        "PLAIN_OUTPUT_ENV",
         "CliTask",
         "CmdType",
         "ParallelCliTaskRunner",

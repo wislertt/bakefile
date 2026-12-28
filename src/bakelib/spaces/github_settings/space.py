@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
-from bake import Skip, Warn
+from bake import PLAIN_OUTPUT_ENV, Skip, Warn
 from bake.utils.settings import bake_settings
 from bakelib.managed_content import (
     ManagedContent,
@@ -17,7 +17,6 @@ from bakelib.managed_content import (
 )
 from bakelib.spaces.base import SetupDevStep, SetupDevSteps
 from bakelib.utils import Fetch
-from bakelib.utils.plain_output import PLAIN_OUTPUT_ENV
 
 from ._declarations import (
     GitHubLabel,

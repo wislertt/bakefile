@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from bake import PLAIN_OUTPUT_ENV
 from bakelib.refreshable_cache import FnoxCache, SecretError
 from bakelib.refreshable_cache.fnox import (
     FNOX_DOES_NOT_RUN,
@@ -17,7 +18,6 @@ from bakelib.refreshable_cache.fnox import (
     _age_pubkey,
     fetch_from_fnox,
 )
-from bakelib.utils.plain_output import PLAIN_OUTPUT_ENV
 from tests.utils.fake_fnox import (
     ERROR_FORMS,
     FAKE_RECIPIENT,

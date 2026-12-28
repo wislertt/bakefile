@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from bake import PLAIN_OUTPUT_ENV
 from bake.ui.logger import strip_ansi
 from bakelib.refreshable_cache import FetchDeclinedError, FnoxFetchFn, SecretError
 from bakelib.refreshable_cache.fnox import (
@@ -21,7 +22,6 @@ from bakelib.refreshable_cache.fnox import (
 )
 from bakelib.refreshable_cache.registry import RefreshableCacheRegistry
 from bakelib.refreshable_cache.utils import UserInputFetchFn, can_prompt
-from bakelib.utils.plain_output import PLAIN_OUTPUT_ENV
 
 
 def _real_bin(name: str) -> str | None:

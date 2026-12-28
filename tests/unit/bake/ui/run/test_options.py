@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 import typer
 
-from bake import Context
+from bake import PLAIN_OUTPUT_ENV, Context
 from bake.ui import run, run_script, run_uv
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
@@ -19,7 +19,6 @@ from bake.ui.run import main
 from bake.ui.run.options import Options, RunKwargs, RunUvKwargs
 from bake.ui.run.result import HIDDEN_OUTPUT
 from bake.utils.settings import bake_settings
-from bakelib.utils.plain_output import PLAIN_OUTPUT_ENV
 from tests.utils.errors import all_an_error_holds
 
 SECRET = "SECRETVALUE-do-not-show-123"

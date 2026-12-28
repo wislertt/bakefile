@@ -314,7 +314,7 @@ The console module applies the gate at console construction:
 Child processes: `run()` adds `FORCE_COLOR` and `CLICOLOR_FORCE` only for
 live output on a terminal or in GitHub Actions, never for a capture or a
 file. It adds nothing else but the internal `_BAKE_NESTED`. A command whose
-output bake parses gets `PLAIN_OUTPUT_ENV` (`bakelib/utils/plain_output.py`)
+output bake parses gets `PLAIN_OUTPUT_ENV` (`bake/ui/run/main.py`)
 when an inherited force variable would colour it. See
 `_prepare_subprocess_env` in `bake/ui/run/main.py`.
 
