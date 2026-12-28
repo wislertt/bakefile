@@ -39,11 +39,14 @@ run("echo a; exit 3", check=False, stream=False)
 """
 
 
-def _played(how: str, env: dict[str, str], on_terminal: bool, told: str) -> bytes:
+def _variables() -> dict[str, str]:
     dropped = ("CI", "GITHUB_ACTIONS", "NO_COLOR", "FORCE_COLOR", "COLUMNS", "LINES")
-    kept = {name: value for name, value in os.environ.items() if name not in dropped}
+    return {name: value for name, value in os.environ.items() if name not in dropped}
+
+
+def _played(how: str, env: dict[str, str], on_terminal: bool, told: str) -> bytes:
     command = [sys.executable, "-c", PRINTS, how, told]
-    variables = {**kept, "TERM": "xterm-256color", **env}
+    variables = {**_variables(), "TERM": "xterm-256color", **env}
     if not on_terminal:
         ended = subprocess.run(command, env=variables, capture_output=True, check=True, timeout=30)
         return ended.stderr
@@ -115,7 +118,8 @@ sys.stderr = {stderr}
 run("true", echo_cmd="name", stream=False)
 print("ran")
 """
-    ended = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    command = [sys.executable, "-c", script]
+    ended = subprocess.run(command, env=_variables(), capture_output=True, text=True)
 
     said = "logged name\n" * 2 if stderr == "Log()" else ""
     assert (ended.returncode, ended.stdout, ended.stderr) == (0, f"{said}ran\n", "")

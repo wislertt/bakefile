@@ -649,16 +649,17 @@ while not Path({str(up)!r}).exists():
     assert running(mark) == []
 
 
-def test_a_capture_is_whole_in_a_program_whose_stdout_is_closed(tmp_path: Path) -> None:
+def test_a_capture_is_whole_in_a_program_that_closed_its_output(tmp_path: Path) -> None:
     kept = tmp_path / "kept"
     script = f"""
 import os
 from pathlib import Path
 from bake import run
 os.close(1)
-result = run("echo a", capture_output=True, stream=True)
-Path({str(kept)!r}).write_text(result.stdout)
+os.close(2)
+result = run("echo a; echo b >&2", capture_output=True, stream=True, echo=False)
+Path({str(kept)!r}).write_text(result.stdout + result.stderr)
 """
     subprocess.run([sys.executable, "-c", script], check=False, timeout=20)
 
-    assert kept.read_text() == "a\n"
+    assert kept.read_text() == "a\nb\n"
