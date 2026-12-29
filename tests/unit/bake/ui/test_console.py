@@ -852,7 +852,7 @@ sys.stdout, sys.stderr = Stream(tty), Stream(tty)
 from bake.ui import console
 seen = [console.out.is_interactive, console.err.is_interactive]
 sys.stdout, sys.stderr = Stream(not tty), Stream(not tty)
-print(*seen, console.out.is_interactive, console.err.is_interactive, file=real)
+print(*seen, console.out.is_interactive, console.err.is_interactive, file=real, flush=True)
 """
 
 
