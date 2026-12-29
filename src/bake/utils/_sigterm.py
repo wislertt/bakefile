@@ -74,9 +74,10 @@ def _ctrl_c_ends_threads(older: set[threading.Thread]) -> Generator[None]:
             handler = current_sigterm_handler()
             # a Ctrl-C belongs to an interactive command, a SIGTERM does not
             spares_interactive = not has_seen_sigterm()
-            recorder.end_command(older, spares_interactive=spares_interactive)
+            heard_sigterm = recorder.end_command(older, spares_interactive=spares_interactive)
             if handler is not None:
-                handler.has_waited = not spares_interactive
+                handler.seen = handler.seen or heard_sigterm
+                handler.has_waited = handler.seen
         raise
 
 

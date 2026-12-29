@@ -233,29 +233,35 @@ class _Recorder:
             time.sleep(0.01)
 
     # the program that called the command may go on: only what the command left stays ended
-    def end_command(self, older: set[threading.Thread], *, spares_interactive: bool) -> None:
-        self.end_all(spares_interactive=spares_interactive)
+    def end_command(self, older: set[threading.Thread], *, spares_interactive: bool) -> bool:
+        heard_sigterm = self.end_all(spares_interactive=spares_interactive)
         left = set(threading.enumerate()) - older
         if not left and all(list(self.live)):
             self.go_on()
-            return
-        self._ended = time.monotonic(), left
+        else:
+            self._ended = time.monotonic(), left
+        return heard_sigterm
 
     def end_runs(self) -> None:
         self._ending = self._ended = None
         self.ending_at = time.monotonic()
 
-    def end_all(self, *, spares_interactive: bool = False) -> None:
+    # whether a SIGTERM came during the wait: its own handler never saw it
+    def end_all(self, *, spares_interactive: bool = False) -> bool:
         self.spares_interactive = spares_interactive
         self.end_runs()
         if all(list(self.live)):
-            return
+            return False
         asks = Asks()
         asks.open()
         try:
             self.wait_for_all()
         finally:
             asks.close()
+        heard_sigterm = asks.heard(signal.SIGTERM)
+        if heard_sigterm:
+            self.spares_interactive = False
+        return heard_sigterm
 
 
 def _is_shutting_down() -> bool:
