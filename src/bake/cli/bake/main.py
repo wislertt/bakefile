@@ -47,7 +47,7 @@ from bake.ui import console, style
 from bake.ui.run.step import print_unless_stuck
 from bake.ui.summary import RunSummary
 from bake.utils import BakebookError
-from bake.utils._sigterm import comes_from_interrupt, current_sigterm_handler, sigterm_interrupts
+from bake.utils._sigterm import comes_from_interrupt, has_seen_sigterm, sigterm_interrupts
 from bake.utils.constants import (
     DEFAULT_BAKE_LOG,
     DEFAULT_BAKE_LOG_PRETTY,
@@ -133,10 +133,7 @@ def _hand_over_or_print(summary: RunSummary) -> None:
         with contextlib.suppress(OSError):
             summary.write(Path(summary_file))
             return
-    handler = current_sigterm_handler()
-    # a command can catch the SIGTERM and end normally
-    has_sigterm = handler is not None and handler.seen
-    if has_sigterm or comes_from_interrupt(sys.exception()):
+    if has_seen_sigterm() or comes_from_interrupt(sys.exception()):
         print_unless_stuck(summary.print)
     else:
         summary.print()
