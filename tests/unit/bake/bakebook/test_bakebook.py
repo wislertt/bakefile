@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pytest
 import typer
+from pydantic import ValidationError
 from pydantic_settings import SettingsConfigDict
 
 from bake import Bakebook, Context, command, parse_bake_log, serialize_bake_log
@@ -573,6 +574,27 @@ class TestBakeLogValidation:
     def test_invalid_bake_log_raises(self, bake_log: str, match: str) -> None:
         with pytest.raises(Exception, match=match):
             Bakebook(bake_log=bake_log)
+
+
+class TestInvalidSetting:
+    def test_the_error_names_each_variable_and_shows_no_value(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class MyBakebook(Bakebook):
+            model_config = SettingsConfigDict(env_prefix="MY_")
+            port: int = 1
+            token: int = 1
+            given: int = 1
+            required: str
+
+        monkeypatch.setenv("MY_PORT", "fake-port")
+        monkeypatch.setenv("MY_TOKEN", "fake-token")
+
+        with pytest.raises(ValidationError) as caught:
+            MyBakebook(given="fake-given")
+
+        assert caught.value.__notes__ == ["Environment variable: MY_PORT, MY_TOKEN"]
+        assert "fake-" not in str(caught.value)
 
 
 class TestBakeLogSubclassDefaults:

@@ -84,7 +84,7 @@ Preconditions:
     try 1 bake secret get TYPED_KEY
     for mode in "" MEMORY; do
         for args in list "get API_KEY" "del --all" refresh; do
-            BAKE_SECRET_CACHE_MODE=$mode WANT="bake_secret_cache_mode" try 1 sh -c "bake secret $args"
+            BAKE_SECRET_CACHE_MODE=$mode WANT="Environment variable: BAKE_SECRET_CACHE_MODE" try 1 sh -c "bake secret $args"
         done
     done
     unset BAKE_SECRET_CACHE_MODE

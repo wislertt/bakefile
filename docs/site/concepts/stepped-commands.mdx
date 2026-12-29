@@ -255,7 +255,7 @@ Every verb fails on the wrong name, suggests the closest one and lists the names
 
 - Prefer `replace(name, run=...)` to restating a step: it keeps the tier, the phase, the machine lock and the interactive flag without your knowing them.
 - A builder builds a new collection on every call, so changing what `super()` returned is safe.
-- Annotate the builder with `LintSteps`, `SetupDevSteps` or `UpdateSteps`, and a type checker flags a wrong shape before anything runs. A builder that returns a plain dict still runs, since the command only reads the result, but a child that calls `.add(...)` on that dict fails with `AttributeError`.
+- Annotate the builder with `LintSteps`, `SetupDevSteps` or `UpdateSteps`, and a type checker flags a wrong shape before anything runs. A builder that returns a plain dict stops the command with one line that says to return `Steps`, but a child that calls `.add(...)` on that dict fails with `AttributeError`.
 - A step renamed or removed upstream stops the command with one of the errors above in every repo whose builder names it, until that builder is fixed.
 
 ### Removing, renaming or reordering tiers and phases

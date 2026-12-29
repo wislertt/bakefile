@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Literal, Self, Unpack
 
 from bake import Step, SteppedOptions, Steps, command, console, stepped_command
+from bake.steps.steps import StepsError
 from bakelib._params import (
     BdVersionOption,
     BuildVersionOption,
@@ -43,6 +44,14 @@ def _deploy_steps() -> Steps[Step]:
     return _DeploySteps(phases=DEPLOY_PHASES)
 
 
+# where bake edits a builder's steps, before the stepped command checks what it returned
+def require_steps(steps: object, command: DeployCommand) -> None:
+    if not isinstance(steps, Steps):
+        raise StepsError(
+            f"The builder of {command!r} returned {type(steps).__name__}: it must return Steps."
+        )
+
+
 def deploy_unit(service_name: str | None, *, has_env: bool, folder: str = "") -> str:
     if service_name:
         return service_name
@@ -79,6 +88,7 @@ class _DeployUnitSpace(BaseSpace):
         return self._or_no_checks(Steps())
 
     def _or_no_checks(self, steps: Steps[Step]) -> Steps[Step]:
+        require_steps(steps, "check-deploy")
         # a step, not a print in the body: the body also runs at --plan and inside a join
         if steps:
             return steps

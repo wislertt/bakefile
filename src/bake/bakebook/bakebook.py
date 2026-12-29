@@ -2,7 +2,7 @@ import functools
 import logging
 import types
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import cached_property
@@ -10,7 +10,7 @@ from inspect import get_annotations, getattr_static
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar
 
 import typer
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, field_validator
 from pydantic.fields import FieldInfo
 from pydantic.warnings import PydanticDeprecationWarning
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -439,7 +439,11 @@ def _fix_model_config_mro(cls: type[BaseModel]) -> None:
 
 class Bakebook(BaseSettings):
     model_config: ClassVar[SettingsConfigDict] = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        # a field may hold a secret, and a model validator's error prints every field
+        hide_input_in_errors=True,
     )
 
     bake_log: str = (
@@ -511,9 +515,35 @@ class Bakebook(BaseSettings):
         return ctx
 
     def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
+        try:
+            super().__init__(**kwargs)
+        except ValidationError as exc:
+            if variables := self._invalid_variables(exc, given=kwargs):
+                exc.add_note(f"Environment variable: {', '.join(variables)}")
+            raise
         self._register_marked_methods()
         self._run_init_steps()
+
+    @classmethod
+    def _invalid_variables(cls, exc: ValidationError, given: Collection[str]) -> list[str]:
+        prefix = cls.model_config.get("env_prefix", "")
+        names = dict.fromkeys(
+            error["loc"][0]
+            for error in exc.errors()
+            # a missing field may be one no variable can set, as an EnvBakebook's env
+            if error["loc"] and error["type"] != "missing"
+        )
+        variables = [
+            f"{prefix}{name}"
+            for name in names
+            # an error on an aliased field already names its variable
+            if name not in given
+            and (field := cls.model_fields.get(str(name))) is not None
+            and field.validation_alias is None
+        ]
+        if cls.model_config.get("case_sensitive"):
+            return variables
+        return [variable.upper() for variable in variables]
 
     def _get_command_kwargs(self, method: CommandFunction) -> CommandKwargs | None:
         """Get command kwargs from a method, static method, or class method."""
