@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from bake.ui.look import MARKS
 from bake.utils.constants import DEFAULT_FILE_NAME
 
 if sys.platform == "win32":
@@ -29,7 +30,7 @@ def _bake_on_a_full_pipe(
             os.write(writer, b"x")
     os.set_blocking(writer, True)
     with subprocess.Popen(
-        [*BAKE, command], cwd=here, stdout=subprocess.DEVNULL, stderr=writer
+        [*BAKE, *command.split()], cwd=here, stdout=subprocess.PIPE, stderr=writer
     ) as program:
         os.close(writer)
         try:
@@ -40,7 +41,13 @@ def _bake_on_a_full_pipe(
 
 
 @pytest.mark.parametrize(
-    ("command", "code"), [("interrupt", 130), ("terminate", 143), ("terminate-caught", 143)]
+    ("command", "code"),
+    [
+        ("interrupt", 130),
+        ("terminate", 143),
+        ("terminate-caught", 143),
+        ("terminate-caught-crash", 143),
+    ],
 )
 def test_a_stopped_bake_does_not_wait_for_a_pipe_that_nobody_reads(
     command: str, code: int, tmp_path: Path
@@ -50,21 +57,44 @@ def test_a_stopped_bake_does_not_wait_for_a_pipe_that_nobody_reads(
 
 
 # `less` reads on only when you scroll
-def test_a_bake_that_was_not_stopped_waits_for_a_pipe_whose_reader_pauses(tmp_path: Path) -> None:
-    with _bake_on_a_full_pipe("inner", tmp_path) as (program, reader):
+@pytest.mark.parametrize(
+    ("command", "code", "end"),
+    [
+        ("inner", 0, f"\n{MARKS.ok} inner entry\n"),
+        ("crash", 1, f"RuntimeError: crash boom\n\n{MARKS.start} crash entry\n"),
+    ],
+)
+def test_a_bake_that_was_not_stopped_waits_for_a_pipe_whose_reader_pauses(
+    command: str, code: int, end: str, tmp_path: Path
+) -> None:
+    with _bake_on_a_full_pipe(command, tmp_path) as (program, reader):
+        assert program.stdout is not None
+        assert program.stdout.readline().decode() == f"{command} body\n"
         with pytest.raises(subprocess.TimeoutExpired):
-            program.wait(timeout=5)
+            program.wait(timeout=4)
         with open(reader, "rb", closefd=False) as pipe:
-            assert pipe.read().decode().endswith("inner entry\n")
-        assert program.wait(timeout=30) == 0
+            assert pipe.read().decode().endswith(end)
+        assert program.wait(timeout=30) == code
 
 
-def test_a_bake_that_caught_a_sigterm_prints_its_summary_to_a_reader(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("command", "end"),
+    [
+        ("terminate-caught", f"\n{MARKS.start} caught entry\n"),
+        (
+            "terminate-caught-crash",
+            f"RuntimeError: crash boom\n\n{MARKS.start} caught entry\n",
+        ),
+    ],
+)
+def test_a_bake_that_caught_a_sigterm_prints_the_rest_to_a_reader(
+    command: str, end: str, tmp_path: Path
+) -> None:
     shutil.copy(BAKEFILE, tmp_path / DEFAULT_FILE_NAME)
 
     result = subprocess.run(
-        [*BAKE, "terminate-caught"], cwd=tmp_path, capture_output=True, timeout=60, check=False
+        [*BAKE, *command.split()], cwd=tmp_path, capture_output=True, timeout=60, check=False
     )
 
     assert result.returncode == 143
-    assert result.stderr.decode().endswith("caught entry\n")
+    assert result.stderr.decode().endswith(end)

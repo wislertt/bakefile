@@ -33,6 +33,7 @@ class RunSummaryBakebook(Bakebook):
     @command()
     def inner(self) -> None:
         self.ctx.summary.success("inner entry")
+        console.echo("inner body")
 
     @command()
     def fail(self) -> None:
@@ -56,8 +57,14 @@ class RunSummaryBakebook(Bakebook):
             signal.raise_signal(signal.SIGTERM)
 
     @command()
+    def terminate_caught_crash(self) -> None:
+        self.terminate_caught()
+        raise RuntimeError("crash boom")
+
+    @command()
     def crash(self) -> None:
         self.ctx.summary.info("crash entry")
+        console.echo("crash body")
         raise RuntimeError("crash boom")
 
     @command()

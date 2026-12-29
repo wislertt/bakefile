@@ -4,6 +4,7 @@ import os
 import sys
 from collections.abc import Callable
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -44,6 +45,7 @@ from bake.manage.script_envs import (
     warn_if_many_script_envs,
 )
 from bake.ui import console, style
+from bake.ui.run.output import unlocked
 from bake.ui.run.step import print_unless_stuck
 from bake.ui.summary import RunSummary
 from bake.utils import BakebookError
@@ -126,6 +128,19 @@ def _check_script_envs(obj: BakefileObject) -> None:
     warn_if_many_script_envs(obj.file_name)
 
 
+def _print(show: Callable[[], None]) -> None:
+    if has_seen_sigterm() or comes_from_interrupt(sys.exception()):
+        print_unless_stuck(show)
+    else:
+        show()
+
+
+def _print_traceback(error: Exception) -> None:
+    # Typer's hook writes to the stream itself, where a full pipe is not noticed
+    with console.guarded_stderr(), contextlib.redirect_stderr(unlocked(sys.stderr)):
+        sys.excepthook(type(error), error, error.__traceback__)
+
+
 def _hand_over_or_print(summary: RunSummary) -> None:
     summary_file = os.environ.get(ENV__BAKE_RUN_SUMMARY_FILE)
     if summary_file:
@@ -133,10 +148,7 @@ def _hand_over_or_print(summary: RunSummary) -> None:
         with contextlib.suppress(OSError):
             summary.write(Path(summary_file))
             return
-    if has_seen_sigterm() or comes_from_interrupt(sys.exception()):
-        print_unless_stuck(summary.print)
-    else:
-        summary.print()
+    _print(summary.print)
 
 
 @sigterm_interrupts()
@@ -190,8 +202,7 @@ def main(handover: "Handover | None" = None):
         )
     except Exception as e:
         # printed here, not by the interpreter at exit, so the run summary comes after the traceback
-        with console.guarded_stderr():
-            sys.excepthook(type(e), e, e.__traceback__)
+        _print(partial(_print_traceback, e))
         raise SystemExit(1) from None
     finally:
         _hand_over_or_print(bakefile_obj.summary)
