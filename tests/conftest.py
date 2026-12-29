@@ -52,8 +52,10 @@ def pytest_configure(config: pytest.Config) -> None:
     _repo_uv_lock_at_start = REPO_UV_LOCK.read_bytes() if REPO_UV_LOCK.exists() else None
     # before any fixture, so wider-scoped builds skip a dependency mid-release too
     # a whole hour, not a moving "1 hour", which would pass between two files of one release
-    cutoff = (datetime.now(UTC) - timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
-    os.environ["UV_EXCLUDE_NEWER"] = cutoff.isoformat()
+    # an xdist worker inherits it, so all workers of a run share one cutoff
+    if not hasattr(config, "workerinput"):
+        cutoff = (datetime.now(UTC) - timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
+        os.environ["UV_EXCLUDE_NEWER"] = cutoff.isoformat()
     # the cutoff is per file, so an sdist can pass while its wheel does not; never build zerv
     os.environ["UV_NO_BUILD_PACKAGE"] = "zerv-version"
     encoding_check = pytest.MonkeyPatch()
