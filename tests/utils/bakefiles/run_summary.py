@@ -11,6 +11,14 @@ from bake.ui.summary import StepsResult
 from bake.utils.settings import INTERNAL_ENV_PREFIX
 
 
+def fill(pipe: int) -> None:
+    os.set_blocking(pipe, False)
+    with contextlib.suppress(BlockingIOError):
+        while True:
+            os.write(pipe, b"x")
+    os.set_blocking(pipe, True)
+
+
 class RunSummaryBakebook(Bakebook):
     @command()
     def notes(self) -> None:
@@ -53,6 +61,8 @@ class RunSummaryBakebook(Bakebook):
     @command()
     def terminate_caught(self) -> None:
         self.ctx.summary.info("caught entry")
+        if "FILLS_STDERR" in os.environ:
+            fill(sys.stderr.fileno())
         with contextlib.suppress(KeyboardInterrupt):
             signal.raise_signal(signal.SIGTERM)
 

@@ -98,6 +98,13 @@ def set_argv(argv: list[str]):
         sys.argv = original
 
 
+def _print(show: Callable[[], None]) -> None:
+    if has_seen_sigterm() or comes_from_interrupt(sys.exception()):
+        print_unless_stuck(show)
+    else:
+        show()
+
+
 def _run_chain_commands(
     remaining_args: list[str], prog_name: str, bake_app: typer.Typer, bakefile_path: Path | None
 ) -> None:
@@ -111,7 +118,7 @@ def _run_chain_commands(
             raise SystemExit(1)
         try:
             with set_argv([prog_name, cmd]):
-                console.cmd(" ".join(sys.argv))
+                _print(partial(console.cmd, " ".join(sys.argv)))
                 call_app_with_chdir(app=bake_app, bakefile_path=bakefile_path, prog_name=prog_name)
         except SystemExit as e:
             if e.code is not None and e.code != 0:
@@ -126,13 +133,6 @@ def _check_script_envs(obj: BakefileObject) -> None:
             return
     remove_orphaned_script_envs()
     warn_if_many_script_envs(obj.file_name)
-
-
-def _print(show: Callable[[], None]) -> None:
-    if has_seen_sigterm() or comes_from_interrupt(sys.exception()):
-        print_unless_stuck(show)
-    else:
-        show()
 
 
 def _print_traceback(error: Exception) -> None:

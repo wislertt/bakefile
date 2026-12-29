@@ -3,13 +3,14 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Generator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
 from bake.ui.look import MARKS
 from bake.utils.constants import DEFAULT_FILE_NAME
+from tests.utils.bakefiles.run_summary import fill
 
 if sys.platform == "win32":
     pytest.skip("POSIX pipes", allow_module_level=True)
@@ -20,17 +21,15 @@ BAKE = [sys.executable, "-c", "from bake.cli.bake.main import main; main()"]
 
 @contextmanager
 def _bake_on_a_full_pipe(
-    command: str, here: Path
+    command: str, here: Path, *, is_filled_by_command: bool = False
 ) -> Generator[tuple[subprocess.Popen[bytes], int]]:
     shutil.copy(BAKEFILE, here / DEFAULT_FILE_NAME)
     reader, writer = os.pipe()
-    os.set_blocking(writer, False)
-    with suppress(BlockingIOError):
-        while True:
-            os.write(writer, b"x")
-    os.set_blocking(writer, True)
+    env = os.environ | {"FILLS_STDERR": "1"} if is_filled_by_command else None
+    if not is_filled_by_command:
+        fill(writer)
     with subprocess.Popen(
-        [*BAKE, *command.split()], cwd=here, stdout=subprocess.PIPE, stderr=writer
+        [*BAKE, *command.split()], cwd=here, env=env, stdout=subprocess.PIPE, stderr=writer
     ) as program:
         os.close(writer)
         try:
@@ -54,6 +53,16 @@ def test_a_stopped_bake_does_not_wait_for_a_pipe_that_nobody_reads(
 ) -> None:
     with _bake_on_a_full_pipe(command, tmp_path) as (program, _):
         assert program.wait(timeout=30) == code
+
+
+def test_a_chain_goes_on_past_a_pipe_that_nobody_reads_after_a_caught_sigterm(
+    tmp_path: Path,
+) -> None:
+    command = "-c terminate-caught inner"
+    with _bake_on_a_full_pipe(command, tmp_path, is_filled_by_command=True) as (program, _):
+        assert program.wait(timeout=30) == 143
+        assert program.stdout is not None
+        assert program.stdout.read().decode() == "inner body\n"
 
 
 # `less` reads on only when you scroll
@@ -84,6 +93,10 @@ def test_a_bake_that_was_not_stopped_waits_for_a_pipe_whose_reader_pauses(
         (
             "terminate-caught-crash",
             f"RuntimeError: crash boom\n\n{MARKS.start} caught entry\n",
+        ),
+        (
+            "-c terminate-caught inner",
+            f"{MARKS.cmd} bake inner\n\n{MARKS.start} caught entry\n{MARKS.ok} inner entry\n",
         ),
     ],
 )
