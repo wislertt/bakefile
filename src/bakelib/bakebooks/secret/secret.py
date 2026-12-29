@@ -334,7 +334,7 @@ def _mask(value: str | None) -> None:
 
 
 def _blank_to_empty(value: str | None) -> str | None:
-    return "" if value is not None and not value.strip() else value
+    return "" if isinstance(value, str) and not value.strip() else value
 
 
 class _SetCommand(BakeCommand):

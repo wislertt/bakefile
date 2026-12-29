@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import re
 import subprocess
@@ -240,6 +241,15 @@ def test_a_refresh_that_fetches_only_whitespace_keeps_the_saved_value(fnox: Fake
     assert result.exit_code == 1
     assert "nothing was fetched" in strip_ansi(result.stderr)
     assert book.vault().get("API_KEY") == VALUE
+
+
+def test_refresh_saves_a_fetched_value_that_is_not_text() -> None:
+    book = _book(CallableFetchFn("API_KEY", fetch=lambda: json.loads("5")))
+
+    result = _refresh(book, "API_KEY")
+
+    assert result.exit_code == 0, result.stderr
+    assert book.vault().get("API_KEY") == 5
 
 
 def test_in_github_actions_an_annotation_replaces_the_row_of_a_kept_key(
