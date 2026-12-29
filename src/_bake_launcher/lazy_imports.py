@@ -1,4 +1,6 @@
 # Stdlib only and self-contained: the re-invocation runs this file's source with -c.
+# not signal: its own imports would still be open to a lost Ctrl-C
+import _signal  # ty: ignore[import-not-found]
 import os
 import sys
 
@@ -86,6 +88,34 @@ def enable() -> None:
             sys.set_lazy_imports("all")
 
 
+class SystemCtrlC:
+    # Python can drop a KeyboardInterrupt inside its import code, but not the end of the process
+    def __enter__(self) -> None:
+        self._was_python = sys.platform != "win32" and (
+            _signal.getsignal(_signal.SIGINT) is _signal.default_int_handler
+        )
+        if self._was_python:
+            self._set(_signal.SIG_DFL)
+
+    def __exit__(self, *_error: object) -> None:
+        if self._was_python:
+            self._set(_signal.default_int_handler)
+
+    def _set(self, handler: object) -> None:
+        try:
+            _signal.signal(_signal.SIGINT, handler)
+        except ValueError:
+            # only the main thread may set it
+            self._was_python = False
+
+
+def import_cli(cli_module: str) -> None:
+    with SystemCtrlC():
+        __import__(cli_module, fromlist=["main"])
+        # the first name that main uses, still lazy on 3.15
+        getattr(sys.modules.get(f"{cli_module}.main"), "load_bakefile_object", None)
+
+
 def defuse_commands(text: str) -> str:
     import re
 
@@ -126,9 +156,10 @@ def is_interrupt(error: BaseException) -> bool:
 
 def main(argv: list[str]) -> None:
     try:
+        enable()
+        import_cli(argv[1])
         import runpy
 
-        enable()
         runpy.run_module(argv.pop(1), run_name="__main__", alter_sys=True)
     except KeyboardInterrupt:
         raise SystemExit(130) from None

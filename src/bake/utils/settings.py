@@ -45,7 +45,11 @@ _VERBOSITY_TO_LOG_LEVEL: dict[int, int] = {
     2: logging.INFO,
     3: logging.DEBUG,
 }
-_LOG_LEVELS_TO_VERBOSITY: dict[int, int] = {v: k for k, v in _VERBOSITY_TO_LOG_LEVEL.items()}
+
+
+def _verbosity_showing(level: int) -> int:
+    shown_at = (v for v, floor in sorted(_VERBOSITY_TO_LOG_LEVEL.items()) if floor <= level)
+    return next(shown_at, max(_VERBOSITY_TO_LOG_LEVEL))
 
 
 class BakeSettings(BaseSettings):

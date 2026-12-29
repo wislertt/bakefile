@@ -3,7 +3,9 @@ from typing import Annotated
 
 import typer
 
+from _bake_launcher.settings import InvalidSettingsError
 from bake._typer_compat import BadParameter
+from bake.bakebook.utils import parse_bake_log
 from bake.cli.utils.version import make_version_callback
 
 
@@ -22,6 +24,20 @@ def verbosity_callback(
     """Validate verbosity level (max 3)."""
     if value is not None and (value < 0 or value > 3):
         raise BadParameter("Maximum verbosity is -vvv")
+    return value
+
+
+def validate_bake_log(value: str | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        parse_bake_log(value)
+    except ValueError:
+        raise InvalidSettingsError(
+            "Invalid --bake-log or environment variable BAKE_LOG: "
+            "Input should be a default level, then any module=level pairs, "
+            "such as 'warning,bake=debug'"
+        ) from None
     return value
 
 
@@ -94,6 +110,7 @@ BakeLogOption = Annotated[
         "--bake-log",
         envvar="BAKE_LOG",
         help="Log level configuration (e.g., 'warning,bake=debug,bakelib=debug')",
+        callback=validate_bake_log,
     ),
 ]
 BakeLogPrettyOption = Annotated[

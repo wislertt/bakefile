@@ -1,5 +1,6 @@
 import json
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -93,6 +94,23 @@ def test_a_failing_chain_prints_the_summary_of_the_commands_that_ran(
 
     assert captured.exit_code == 3
     assert captured.err.endswith(f"\n\n{MARKS.ok} inner entry\n{MARKS.fail} fail entry\n")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_a_chain_ends_after_a_command_that_caught_a_sigterm(project: Path, run_cli: RunCli) -> None:
+    captured = run_cli(command=CMD_BAKE, dir_path=project, args=["-c", "terminate-caught", "inner"])
+
+    assert captured.exit_code == 143
+    assert "inner body" not in captured.out
+
+
+def test_a_chain_goes_on_after_a_command_that_caught_a_ctrl_c(
+    project: Path, run_cli: RunCli
+) -> None:
+    captured = run_cli(command=CMD_BAKE, dir_path=project, args=["-c", "interrupt-caught", "inner"])
+
+    assert captured.exit_code == 0
+    assert "inner body" in captured.out
 
 
 def test_an_error_entry_does_not_change_the_exit_code(project: Path, run_cli: RunCli) -> None:

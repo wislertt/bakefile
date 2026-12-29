@@ -1,26 +1,34 @@
-import os
-import sys
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
-from dataclasses import dataclass
-from pathlib import Path
-from typing import TypeVar
+from _bake_launcher import lazy_imports
 
-from _bake_launcher import lazy_imports, script_env_cleanup, trace
-from _bake_launcher.handover import Handover
-from _bake_launcher.options import BakeOptions, expand_args, parse_bake_options, parse_bakefile_args
-from _bake_launcher.output import print_using
-from _bake_launcher.reinvoke import reinvoke
-from _bake_launcher.resolution import BakefileResolution, resolve_bakefile_path
-from _bake_launcher.script_envs import count_script_envs, script_env_cache_dir, uv_cache_dir
-from _bake_launcher.settings import (
-    InvalidSettingsError,
-    LauncherSettings,
-    UnsupportedSettingsError,
-    read_settings,
-)
-from _bake_launcher.target_python import CliModule, TargetPythonLookup, resolve_target_python
-from _bake_launcher.uv import uv_runner
+with lazy_imports.SystemCtrlC():
+    import os
+    import sys
+    from collections.abc import Callable, Generator
+    from contextlib import contextmanager
+    from dataclasses import dataclass
+    from pathlib import Path
+    from typing import TypeVar
+
+    from _bake_launcher import script_env_cleanup, trace
+    from _bake_launcher.handover import Handover
+    from _bake_launcher.options import (
+        BakeOptions,
+        expand_args,
+        parse_bake_options,
+        parse_bakefile_args,
+    )
+    from _bake_launcher.output import print_using
+    from _bake_launcher.reinvoke import reinvoke
+    from _bake_launcher.resolution import BakefileResolution, resolve_bakefile_path
+    from _bake_launcher.script_envs import count_script_envs, script_env_cache_dir, uv_cache_dir
+    from _bake_launcher.settings import (
+        InvalidSettingsError,
+        LauncherSettings,
+        UnsupportedSettingsError,
+        read_settings,
+    )
+    from _bake_launcher.target_python import CliModule, TargetPythonLookup, resolve_target_python
+    from _bake_launcher.uv import uv_runner
 
 BAKE_CLI_MODULE: CliModule = "bake.cli.bake"
 BAKEFILE_CLI_MODULE: CliModule = "bake.cli.bakefile"
@@ -78,6 +86,7 @@ def bakefile() -> None:
 def _run_bake(handover: Handover | None) -> None:
     with _without_traceback():
         lazy_imports.enable()
+        lazy_imports.import_cli(BAKE_CLI_MODULE)
         from bake.cli.bake.main import main
 
         main(handover=handover)
@@ -86,6 +95,7 @@ def _run_bake(handover: Handover | None) -> None:
 def _run_bakefile(handover: Handover | None) -> None:
     with _without_traceback():
         lazy_imports.enable()
+        lazy_imports.import_cli(BAKEFILE_CLI_MODULE)
         from bake.cli.bakefile.main import main
 
         main(handover=handover)

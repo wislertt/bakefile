@@ -236,15 +236,19 @@ class StartupSandbox:
         base = {
             k: v for k, v in os.environ.items() if not k.startswith("_BAKE_") and k != "VIRTUAL_ENV"
         }
-        return subprocess.run(
-            argv,
-            cwd=cwd,
-            env={**base, **self.env, **(env or {})},
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-        )
+        try:
+            return subprocess.run(
+                argv,
+                cwd=cwd,
+                env={**base, **self.env, **(env or {})},
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
+        except subprocess.CalledProcessError as error:
+            error.add_note(f"stderr:\n{error.stderr}")
+            raise
 
 
 def build_project_level(

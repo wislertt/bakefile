@@ -39,6 +39,11 @@ def current_sigterm_handler() -> _SigtermHandler | None:
     return handler if isinstance(handler, _SigtermHandler) else None
 
 
+def has_seen_sigterm() -> bool:
+    handler = current_sigterm_handler()
+    return handler is not None and handler.seen
+
+
 def _restore_in_forked_child() -> None:
     handler = current_sigterm_handler()
     if handler is not None:
@@ -68,7 +73,7 @@ def _ctrl_c_ends_threads(older: set[threading.Thread]) -> Generator[None]:
         if comes_from_interrupt(error):
             handler = current_sigterm_handler()
             # a Ctrl-C belongs to an interactive command, a SIGTERM does not
-            spares_interactive = handler is None or not handler.seen
+            spares_interactive = not has_seen_sigterm()
             recorder.end_command(older, spares_interactive=spares_interactive)
             if handler is not None:
                 handler.has_waited = not spares_interactive

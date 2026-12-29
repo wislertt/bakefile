@@ -1,3 +1,4 @@
+import contextlib
 import os
 import signal
 import sys
@@ -8,6 +9,14 @@ from bake import Bakebook, command
 from bake.ui import console
 from bake.ui.summary import StepsResult
 from bake.utils.settings import INTERNAL_ENV_PREFIX
+
+
+def fill(pipe: int) -> None:
+    os.set_blocking(pipe, False)
+    with contextlib.suppress(BlockingIOError):
+        while True:
+            os.write(pipe, b"x")
+    os.set_blocking(pipe, True)
 
 
 class RunSummaryBakebook(Bakebook):
@@ -32,6 +41,7 @@ class RunSummaryBakebook(Bakebook):
     @command()
     def inner(self) -> None:
         self.ctx.summary.success("inner entry")
+        console.echo("inner body")
 
     @command()
     def fail(self) -> None:
@@ -44,13 +54,37 @@ class RunSummaryBakebook(Bakebook):
         raise KeyboardInterrupt
 
     @command()
+    def interrupt_caught(self) -> None:
+        with contextlib.suppress(KeyboardInterrupt):
+            self.interrupt()
+
+    @command()
     def terminate(self) -> None:
         self.ctx.summary.info("terminate entry")
         signal.raise_signal(signal.SIGTERM)
 
     @command()
+    def terminate_caught(self) -> None:
+        self.ctx.summary.info("caught entry")
+        if "FILLS_STDERR" in os.environ:
+            fill(sys.stderr.fileno())
+        with contextlib.suppress(KeyboardInterrupt):
+            signal.raise_signal(signal.SIGTERM)
+
+    @command()
+    def terminate_caught_in_step(self) -> None:
+        with self.ctx.step("a step"):
+            self.terminate_caught()
+
+    @command()
+    def terminate_caught_crash(self) -> None:
+        self.terminate_caught()
+        raise RuntimeError("crash boom")
+
+    @command()
     def crash(self) -> None:
         self.ctx.summary.info("crash entry")
+        console.echo("crash body")
         raise RuntimeError("crash boom")
 
     @command()

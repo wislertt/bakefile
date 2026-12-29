@@ -9,7 +9,7 @@
 - `task-orphaned-env` removes, in the background, the script environments whose folder no longer exists, on any `bake` or `bakefile` run but a dry run.
 - `task-sync-restart` syncs a project environment that misses a package the `bakefile.py` imports, once, then restarts `bake` and runs the task. An import the sync cannot fix fails with exit code `1`.
 - `task-selection` picks the file with `-C`, `--chdir`, `--file-name` and `-g` (the Global `bakefile.py`).
-- `task-exit-codes` passes a failing task's code through. On Ctrl+C `bake` waits for the task to clean up and exits `130`; on SIGTERM it stops the task's command and exits `143`. An interrupted step's row shows that same code. Started with SIGINT ignored (`nohup`), `bake` and the command keep ignoring it.
+- `task-exit-codes` passes a failing task's code through. On Ctrl+C `bake` waits for the task to clean up and exits `130`; on SIGTERM it stops the task's command and exits `143`. A SIGTERM also ends a chain (`bake -c`), even when the task caught it. An interrupted step's row shows that same code. Started with SIGINT ignored (`nohup`), `bake` and the command keep ignoring it.
 - `task-nested` runs a `bake` started from a task.
 - `task-version-pair` runs a release's `bake` against this build's environment and the other way round.
 - `version` prints `bake <version> from <path>` for the build that runs the task.

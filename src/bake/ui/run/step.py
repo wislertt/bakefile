@@ -38,7 +38,7 @@ from bake.ui.run.open_step import OpenStep, current_step, open_step
 from bake.ui.run.output import stuck_for
 from bake.ui.run.result import exit_code, typer_exit
 from bake.ui.run.stopping import JOIN_LIMIT
-from bake.utils._sigterm import SIGTERM_EXIT_CODE, current_sigterm_handler
+from bake.utils._sigterm import SIGTERM_EXIT_CODE, has_seen_sigterm
 from bake.utils.environment import environment
 
 COLLAPSE_LINES = 8
@@ -115,7 +115,8 @@ def print_end(show: Callable[[], None], live: Live | None = None) -> None:
 
     error = sys.exception()
     # `less` reads a pipe only when you scroll: an error waits for it, a stop does not
-    if isinstance(error, KeyboardInterrupt) or (error is not None and console.err.is_terminal):
+    is_stopped = has_seen_sigterm() or isinstance(error, KeyboardInterrupt)
+    if is_stopped or (error is not None and console.err.is_terminal):
         print_unless_stuck(end)
         return
     if live is not None:
@@ -338,8 +339,7 @@ def widen_step(name_width: int) -> None:
 
 def interrupted_exit_code() -> int:
     # not read from the exception: after a Ctrl-C, or in a worker, it does not name the SIGTERM
-    handler = current_sigterm_handler()
-    return SIGTERM_EXIT_CODE if handler is not None and handler.seen else INTERRUPTED_EXIT_CODE
+    return SIGTERM_EXIT_CODE if has_seen_sigterm() else INTERRUPTED_EXIT_CODE
 
 
 def exit_code_of(exc: BaseException) -> int:

@@ -261,6 +261,11 @@ def test_ctrl_c_exits_with_the_code_of_the_child(child_code: int, exit_code: int
 
 
 @pytest.mark.usefixtures("default_sigint")
+def test_a_child_that_only_its_own_sigint_ended_exits_130() -> None:
+    assert _reinvoke_exit_code(FakeChild(-signal.SIGINT)) == 130
+
+
+@pytest.mark.usefixtures("default_sigint")
 @pytest.mark.parametrize("child_code", [-15, 143, 0])
 def test_ctrl_c_before_the_child_started_stops_it_and_exits_130(child_code: int) -> None:
     child = FakeChild(child_code)

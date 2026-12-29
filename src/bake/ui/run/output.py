@@ -75,7 +75,7 @@ class _Unlocked:
 
 def unlocked(stream: TextIO) -> TextIO:
     is_own = stream is sys.__stdout__ or stream is sys.__stderr__
-    if sys.platform == "win32" or not is_own:
+    if sys.platform == "win32" or stream is None or not is_own:
         return stream
     return cast("TextIO", _Unlocked(stream))
 
