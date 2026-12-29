@@ -2,37 +2,6 @@
 
 This directory contains the test suite for the bakefile project.
 
-## Directory Structure
-
-```
-tests/
-├── unit/              # Fast unit tests, mostly mocked
-│   ├── _bake_launcher/  # Launcher tests (mocked, no subprocess)
-│   ├── bake/         # Bake-specific tests
-│   │   ├── bakebook/
-│   │   ├── cli/
-│   │   ├── manage/
-│   │   ├── steps/
-│   │   └── ui/
-│   └── bakelib/      # Bakelib tests
-│       ├── bakebooks/
-│       ├── managed_content/
-│       ├── spaces/
-│       └── utils/
-├── integration/      # One feature through real processes, seconds per test
-│   ├── fixtures/     # Tests using temp fixture folders
-│   └── startup/      # Startup trace and import budget tests (installed wrappers, fresh interpreters)
-├── e2e/              # Whole workflows in environments built from scratch
-│   ├── bakelib/      # bakelib commands that change their own environment
-│   ├── examples/     # setup-dev, update and check-setup-dev on @examples/
-│   ├── registry/     # Uploads to real registries with a rejected token
-│   ├── run/          # Commands that a task runs, and stops at random moments
-│   └── startup/
-├── _docs/            # Guides this README points to
-├── utils/            # Shared test utilities
-└── conftest.py       # Shared fixtures
-```
-
 ## Test Types
 
 ### Which suite a test belongs in

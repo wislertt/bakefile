@@ -8,4 +8,4 @@ Secrets resolve from a remote vault (1Password, AWS Secrets Manager, Bitwarden a
 - **The refreshable cache writing into a committed file.** Rejected: a cache churns git on every refresh, and a shared committed cache lets stale values mask newer source values.
 - **One central cache file under `~/.cache`.** Rejected: the first repo's age `key_file` won and later repos' were silently ignored.
 - **Naming the cache's provider `age`.** Rejected: fnox replaces a same-named provider as a whole, so it would clobber a project's committed `age` provider. It is `bake-cache-age`.
-- **Bootstrap secrets in a separate store.** Rejected: `secret get/set/del/refresh/list` behaved differently for two kinds of secret. A bootstrap secret is a tracked secret like any other.
+- **Seed secrets in a separate store.** Rejected: `secret get/set/del/refresh/list` behaved differently for two kinds of secret. A seed secret is a tracked secret like any other.

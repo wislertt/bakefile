@@ -88,7 +88,7 @@ PROVIDER_AUTH_FAILED = "fnox::provider::auth_failed"
 PROVIDER_CLI_FAILED = "fnox::provider::cli_failed"
 PROVIDER_CLI_NOT_FOUND = "fnox::provider::cli_not_found"
 PROVIDER_SECRET_NOT_FOUND = "fnox::provider::secret_not_found"
-# the codes fnox 1.54.0 has: text shaped like any other code may come from a config
+# the codes fnox 1.56.0 has: text shaped like any other code may come from a config
 FNOX_ERROR_CODES = frozenset(
     {
         "fnox::command::execution_failed",
