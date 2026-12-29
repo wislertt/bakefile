@@ -38,7 +38,7 @@ Run multiple commands sequentially:
 bake -c lint test build
 ```
 
-If any command fails, the chain stops.
+If any command fails, the chain stops. It also stops after a SIGTERM, even one that the command caught.
 
 ## Options
 
