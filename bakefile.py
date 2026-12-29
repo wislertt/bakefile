@@ -54,6 +54,16 @@ from scripts.bakefile.locked_pins import guard_locked_pins, update_locked_pins
 
 logger = logging.getLogger(__name__)
 
+ISSUE_TRACKER_INTRO = """\
+# Issue tracker: agent-home, with older work in `.tracker/`
+
+New specs and tickets go in agent-home, the maintainer's private repo, at `memory/2-mid/01-action-support/repos/bakefile/<job>/`. Read that repo's `docs/agents/issue-tracker.md` before writing one, and follow it instead of the conventions below.
+
+A spec or ticket already in `.tracker/` stays there until it is finished, and the conventions below are for it. Debriefs, retro state and watches stay in `.tracker/`; a debrief for a spec in agent-home is named as for a task with no spec folder.
+
+A contributor needs no ticket.
+"""  # noqa: E501
+
 
 def hello_args(
     name: Annotated[str, typer.Option(help="Name each example greets")] = "world",
@@ -125,6 +135,24 @@ class MyBakebook(
     def _get_glossary_topics(self) -> list[GlossaryTopic]:
         # bakefile is the product here, so its own words are shared domain terms
         return [BAKEFILE_TOPIC.with_terms(FACTORY, FACTORY_SLOT, *FACTORY_TERMS)]
+
+    def _get_issue_tracker_intro(self) -> str:
+        return ISSUE_TRACKER_INTRO
+
+    def _get_agents_skills(self) -> dict[str, str]:
+        line = (
+            "- **Issue tracker**: new specs and tickets go in agent-home, the maintainer's private "
+            "repo; work already in `.tracker/` stays there until finished. "
+            "Read `docs/agents/issue-tracker.md` before reading or writing a spec or ticket."
+        )
+        return {**super()._get_agents_skills(), "issue-tracker": line}
+
+    def _get_contributing_tickets(self) -> str | None:
+        return (
+            "A contribution needs no ticket. The maintainer's specs and tickets are in a private "
+            "repo, and older ones in `.tracker/` until they are finished. "
+            "Read `docs/agents/issue-tracker.md` before reading or writing one."
+        )
 
     def _get_pre_pr_commands(self) -> dict[str, str]:
         line = "- Integration tests (before you open a pull request): `bake test-integration`."
