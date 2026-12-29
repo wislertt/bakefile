@@ -17,8 +17,6 @@ from bake.utils._sigterm import SIGTERM_EXIT_CODE, sigterm_interrupts
 from tests.utils.errors import all_an_error_holds
 from tests.utils.relay import run_collapsed
 
-pytestmark = pytest.mark.slow
-
 SLEEP = ["sleep", "8"]
 ECHO = [sys.executable, "-c", "print(1)"]
 TASKS = [CliTask("a", SLEEP), CliTask("b", SLEEP)]
@@ -77,6 +75,7 @@ def signal_soon() -> Generator[Callable[[signal.Signals], None]]:
 @pytest.mark.usefixtures("default_sigint")
 class TestASignalDuringARun:
     @pytest.mark.parametrize("wait", WAITS)
+    @pytest.mark.slow
     def test_ctrl_c_ends_the_wait(
         self,
         wait: Callable[[], object],
@@ -91,6 +90,7 @@ class TestASignalDuringARun:
 
         assert time.monotonic() - started < 4
 
+    @pytest.mark.slow
     def test_sigterm_ends_the_wait_for_an_interactive_command(
         self, signal_soon: Callable[[signal.Signals], None]
     ) -> None:
@@ -115,6 +115,7 @@ class TestASignalDuringARun:
         ],
         ids=["quiet", "shown", "live", "redacted-quiet", "redacted-live"],
     )
+    @pytest.mark.slow
     def test_no_error_in_the_chain_names_the_command(
         self,
         look: dict[str, Any],
@@ -148,6 +149,7 @@ class TestASignalDuringARun:
 
     @pytest.mark.usefixtures("quick_stops")
     @pytest.mark.parametrize("stream", [False, True], ids=["quiet", "shown"])
+    @pytest.mark.slow
     def test_ctrl_c_ends_a_capture_whose_helper_holds_the_output(
         self,
         stream: bool,
@@ -176,6 +178,7 @@ class TestASignalDuringARun:
         pytest.param(lambda: ParallelCliTaskRunner([CliTask("a", ECHO)]).run(), id="batch"),
     ],
 )
+@pytest.mark.slow
 def test_no_ctrl_c_is_lost_in_the_clean_up_after_a_run(call: Callable[[], object]) -> None:
     lost_in: list[str] = []
 

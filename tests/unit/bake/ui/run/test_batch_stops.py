@@ -16,8 +16,6 @@ from bake.ui.run.step_batch import StepBatch
 from bake.ui.run.waiting import Call, call_together
 from tests.utils.interrupt import ctrl_c_once, wait_until
 
-pytestmark = pytest.mark.slow
-
 RUNNERS = pytest.mark.parametrize(
     ("runner_cls", "options"),
     [
@@ -65,6 +63,7 @@ def test_ctrl_c_ends_the_running_entries_starts_no_other_and_prints_nothing(
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 @pytest.mark.usefixtures("default_sigint")
 @RUNNERS
+@pytest.mark.slow
 def test_a_second_ctrl_c_ends_an_entry_that_ignores_the_first(
     runner_cls: type[CliTaskRunner], options: dict[str, Any], tmp_path: Path
 ) -> None:
@@ -183,6 +182,7 @@ if sys.platform != "win32":
     # an entry that fails there holds the lock its row prints under
     @ENDS
     @pytest.mark.parametrize("neighbour", ["sleep 60", FAILS_ONCE_STUCK])
+    @pytest.mark.slow
     def test_a_parallel_batch_ends_while_the_terminal_takes_no_output(
         tmp_path: Path, number: str, error: str, neighbour: str
     ) -> None:
@@ -192,6 +192,7 @@ if sys.platform != "win32":
 
     @ENDS
     @pytest.mark.parametrize("area", ["step('s', collapse=True)", "waiting('s')"])
+    @pytest.mark.slow
     def test_a_step_ends_while_the_terminal_takes_no_output(
         tmp_path: Path, number: str, error: str, area: str
     ) -> None:
@@ -208,6 +209,7 @@ if sys.platform != "win32":
         ids=["timeout", "error"],
     )
     @pytest.mark.parametrize("area", ["step('s', collapse=True)", "waiting('s')"])
+    @pytest.mark.slow
     def test_an_exception_does_not_wait_for_a_terminal_that_takes_no_output(
         tmp_path: Path, area: str, raises: str, error: str
     ) -> None:

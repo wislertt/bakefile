@@ -330,7 +330,6 @@ def test_only_ctrl_c_at_the_prompt_is_called_an_interrupt(
     [(_press_ctrl_c, 130), (lambda _fd: b"\x04", 1), (_lose_the_terminal, 1)],
     ids=["ctrl-c", "ctrl-d", "terminal-gone"],
 )
-@pytest.mark.slow
 def test_a_stopped_set_keeps_the_old_value_and_only_ctrl_c_exits_130(
     terminal: Terminal,
     monkeypatch: pytest.MonkeyPatch,

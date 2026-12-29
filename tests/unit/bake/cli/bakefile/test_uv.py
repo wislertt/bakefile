@@ -16,7 +16,7 @@ class TestBakefilePip:
             command=CMD_BAKEFILE, dir_path=project_folder, args=["pip", "list", "--format=json"]
         )
 
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.err
         # Check that python version is shown
         assert any(
             line.startswith(f"{MARKS.start} Using Python 3.") for line in result.err.splitlines()
@@ -58,7 +58,7 @@ class TestBakefileAdd:
             command=CMD_BAKEFILE, dir_path=project_folder, args=["add", "typing-extensions"]
         )
 
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.err
         assert "Resolved" in result.err
         assert "packages" in result.err
 
@@ -90,7 +90,7 @@ class TestBakefileLock:
         setup_logging(level_per_module={"": logging.DEBUG}, is_pretty_log=False)
         result = run_cli(command=CMD_BAKEFILE, dir_path=project_folder, args=["lock", "--upgrade"])
 
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.err
         # Check that lock was created
         assert "Resolved" in result.err or "Locked" in result.err
 
@@ -124,7 +124,7 @@ class TestBakefileSync:
             command=CMD_BAKEFILE, dir_path=project_folder, args=["sync", "--upgrade", "--reinstall"]
         )
 
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.err
         # Check that sync was successful
         assert "Resolved" in result.err
         assert "packages" in result.err
