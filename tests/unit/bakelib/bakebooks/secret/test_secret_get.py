@@ -11,7 +11,6 @@ from bakelib.bakebooks.secret.secret import SecretUtils
 from bakelib.refreshable_cache import FetchFn, NullFetchFn
 from bakelib.spaces.misc.fnox import FnoxSpace
 from tests.utils.cli import flat
-from tests.utils.fake_fnox import FakeFnox
 
 KEY = "DEMO_TOKEN"
 
@@ -109,12 +108,11 @@ def test_other_commands_mask_what_they_read_or_fetch_on_stderr(
 
 @pytest.mark.usefixtures("scratch_machine")
 def test_a_stored_seed_is_masked_when_bake_reads_it(
-    github_actions: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    github_actions: bool, capsys: pytest.CaptureFixture[str]
 ) -> None:
     class Seeded(FnoxSpace):
         fnox_seed_secrets: ClassVar[Mapping[str, str]] = {"FNOX_DEMO_SEED": "demo seed"}
 
-    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", FakeFnox())
     Seeded()._file_cache("FNOX_DEMO_SEED").set("fake-seed")
     capsys.readouterr()
 
