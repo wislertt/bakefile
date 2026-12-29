@@ -1,7 +1,8 @@
 import errno
 import re
 import shutil
-from collections.abc import Mapping
+import sys
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
@@ -172,6 +173,34 @@ def test_get_without_fnox_still_names_the_store_file(
 
     assert code == 1
     assert str(tmp_path / "fnox.local.toml") in "".join(stderr.replace("│", "").split())
+
+
+@pytest.fixture
+def locked_folder(tmp_path: Path) -> Iterator[Path]:
+    folder = tmp_path / "locked"
+    folder.mkdir()
+    shutil.copy(tmp_path / "fnox.local.toml", folder)
+    folder.chmod(0o500)
+    yield folder
+    folder.chmod(0o700)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="chmod does not lock a folder there")
+@pytest.mark.parametrize("args", COMMANDS[1:], ids=" ".join)
+@pytest.mark.parametrize("store", ["fnox.local.toml", "new/fnox.local.toml"])
+def test_dry_run_in_a_folder_bake_cannot_write_ends_as_the_real_run_does(
+    monkeypatch: pytest.MonkeyPatch, locked_folder: Path, store: str, args: tuple[str, ...]
+) -> None:
+    monkeypatch.setenv("BAKE_FNOX_CACHE_FILE", str(locked_folder / store))
+
+    dry = _run(FnoxBook(), *args, dry_run=True)
+    real = _run(FnoxBook(), *args, dry_run=False)
+
+    # a delete with no store file has nothing to write
+    assert dry[0] == real[0] == int(store == "fnox.local.toml" or args[0] != "del"), dry
+    if dry[0]:
+        assert "would" not in "".join(dry[1:]).lower()
+        assert str(locked_folder) in "".join(dry[2].replace("│", "").split())
 
 
 @pytest.fixture

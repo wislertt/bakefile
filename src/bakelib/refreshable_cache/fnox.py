@@ -615,10 +615,17 @@ class FnoxCache(RefreshableCache[CachedT]):
             return
         self._text_to_write()
         self._refuse_links_out(self._cache_file())
+        self._refuse_locked_folder(self._cache_file().parent)
         try:
             check_fnox_runs()
         except SecretError as e:
             raise self._store_error("write", e.message) from e
+
+    def _refuse_locked_folder(self, folder: Path) -> None:
+        # a save makes the missing folders
+        existing = next(f for f in (folder, *folder.parents) if f.exists())
+        if not os.access(existing, os.W_OK | os.X_OK):
+            raise self._store_error("write", f"bake cannot write in the folder {existing}")
 
     @contextmanager
     def _copy_to_swap_in(self, text: str) -> Generator[Path]:
