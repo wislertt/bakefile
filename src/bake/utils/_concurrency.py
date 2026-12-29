@@ -28,7 +28,7 @@ def _usable_cpus() -> int:
 # a container such as `docker run --cpus=2` still counts every CPU of its host
 def _cpu_quota() -> float:
     try:
-        quota, period = CPU_QUOTA_FILE.read_text().split()
+        quota, period = CPU_QUOTA_FILE.read_text(encoding="utf-8").split()
         return int(quota) / int(period)
     except (OSError, ValueError, ZeroDivisionError):
         # no such file outside Linux, and "max" means no limit
