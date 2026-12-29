@@ -148,6 +148,12 @@ class _Highlighter(ReprHighlighter):
 
 # a code whose `[` and what follows read as a markup tag, as in `\x1b[m]`
 _CODE_LIKE_A_TAG = re.compile(r"\x1b(?=\[[a-z#/@][^\[]*?\])")
+_BEL_CODE = re.compile(r"\x1b\][^\x07\x1b]*\x07")
+
+
+# a Text drops the BEL that ends a link or title code; a code stays, or `[<link>ok]` reads as a tag
+def _without_bel_codes(text: str) -> str:
+    return _BEL_CODE.sub("\x1b[0m", text)
 
 
 class Console(RichConsole):
@@ -224,6 +230,9 @@ class Console(RichConsole):
 
 
 class _PlainConsole(Console):
+    def render_str(self, text: str, **kwargs: Any) -> Text:
+        return super().render_str(_without_bel_codes(text), **kwargs)
+
     def render(
         self, renderable: RenderableType, options: ConsoleOptions | None = None
     ) -> Iterable[Segment]:
@@ -333,13 +342,13 @@ def _print_message(
     target.print(defuse_commands(_coloured_or_plain(target, said)), **kwargs)
 
 
+# rich drops its own styles there, not the codes inside a text; stdout is data, kept as given
+def _drops_codes(console: Console) -> bool:
+    return isinstance(console, _PlainConsole) or (console.stderr and console.color_system is None)
+
+
 def _coloured_or_plain(console: Console, said: Text) -> Text:
-    # rich drops its own styles there, not the codes inside a text; stdout is data, kept as given
-    if not isinstance(console, _PlainConsole) and (
-        not console.stderr or console.color_system is not None
-    ):
-        return said
-    return _without_codes(said)
+    return _without_codes(said) if _drops_codes(console) else said
 
 
 def _without_codes(said: Text) -> Text:
@@ -348,7 +357,7 @@ def _without_codes(said: Text) -> Text:
 
 def _rendered(console: Console, message: str, kwargs: PrintKwargs) -> Text:
     return console.render_str(
-        message,
+        _without_bel_codes(message) if _drops_codes(console) else message,
         emoji=kwargs.get("emoji"),
         markup=kwargs.get("markup"),
         highlight=kwargs.get("highlight"),

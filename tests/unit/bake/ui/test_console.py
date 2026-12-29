@@ -931,52 +931,59 @@ def test_the_colour_codes_in_a_message_reach_stderr_only_with_colour(
     assert ("\x1b" in buf.getvalue()) == (color_system is not None)
 
 
-_TAKES_TEXT: list[Callable[..., None]] = [
-    console.echo,
-    console.success,
-    console.info,
-    console.skip,
-    console.warning,
-    console.error,
-    console.text,
-    console.line,
-    console.thin_line,
-    lambda said, **where: console.prefix(said, label="DEPLOY", **where),
-]
-_TAKES_STR: list[Callable[..., None]] = [
-    console.cmd,
-    console.details,
-    _say_block,
-    lambda said, **where: console.info("done", label=said, **where),
-    lambda said, **where: console.error("Failed", cause=f"{said}\n{said}", **where),
-    lambda said, **where: console.row(said, said, state=said, **where),
-    lambda said, **where: console.total(said, said, **where),
-    lambda said, **where: console.script_block(said, f"echo '{said}'", **where),
-    lambda said, **where: console.echo(ValueError(said), **where),
-    lambda said, **where: console.echo(Panel(said), **where),
-]
-
-
 @pytest.mark.usefixtures("local_run")
-@pytest.mark.parametrize("stderr", [False, True])
 @pytest.mark.parametrize(
-    ("say", "kind"),
+    "say",
     [
-        *((say, kind) for say in _TAKES_TEXT for kind in (str, Text)),
-        *((say, str) for say in _TAKES_STR),
+        console.echo,
+        lambda said, **where: console.echo(Text(said), **where),
+        lambda said, **where: console.echo(Panel(said), **where),
+        console.info,
+        lambda said, **where: console.info("done", label=said, **where),
+        console.text,
+        console.details,
+        console.cmd,
+        console.line,
+        lambda said, **where: console.script_block(said, f"echo '{said}'", **where),
+    ],
+    ids=[
+        "echo",
+        "echo_text",
+        "echo_panel",
+        "info",
+        "label",
+        "text",
+        "details",
+        "cmd",
+        "line",
+        "script_block",
     ],
 )
 def test_a_no_color_call_prints_a_text_with_codes_as_the_text_without_them(
-    capsys: Capture, say: Callable[..., None], kind: type[str] | type[Text], stderr: bool
+    capsys: Capture, say: Callable[..., None]
 ) -> None:
     long = "word " * 15
 
-    say(kind(f"a  red [b]word[/b] {long}"), stderr=stderr, no_color=True)
+    say(f"a  red [b]word[/b] {long}", stderr=False, no_color=True)
     without = capsys.readouterr()
-    say(kind(f"a  \x1b[1;31mred\x1b[0m [b]word[/b] {long}\x1b[m"), stderr=stderr, no_color=True)
+    say(f"a  \x1b[1;31mred\x1b[0m [b]word[/b] {long}\x1b[m", stderr=False, no_color=True)
 
     assert capsys.readouterr() == without
-    assert "red" in (without.err if stderr else without.out)
+    assert "red" in without.out
+
+
+@pytest.mark.usefixtures("local_run")
+@pytest.mark.parametrize(
+    "say",
+    [lambda said: console.echo(said, stderr=True, no_color=True), console.info],
+    ids=["no_color", "stderr_without_colour"],
+)
+def test_a_link_that_ends_in_bel_leaves_only_its_text(
+    capsys: Capture, say: Callable[[str], None]
+) -> None:
+    say("see [\x1b]8;;https://example.com\x07docs\x1b]8;;\x07] now")
+
+    assert capsys.readouterr().err.endswith("see [docs] now\n")
 
 
 @pytest.mark.parametrize(

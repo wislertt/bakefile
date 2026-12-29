@@ -39,8 +39,7 @@ def chdir(path: Path) -> Generator[None]:
         try:
             os.chdir(previous)
         except FileNotFoundError:
-            # not raised: the task's own exit code or error is on its way out
-            # VERBATIM: markup and emoji load modules that a deleted environment no longer has
+            # a raise would hide the task's own error; markup would load modules now deleted
             console.warning(
                 f"{previous} was deleted while the task ran", soft_wrap=True, **console.VERBATIM
             )
