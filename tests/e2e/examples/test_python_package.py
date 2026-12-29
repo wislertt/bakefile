@@ -67,8 +67,9 @@ def test_python_package(python_package_copy: Path, built_bakefile: BuiltBakefile
     )
     stderr = strip_ansi(result.stderr).strip()
     assert result.returncode == 0
-    # setup-dev keeps the venv bake runs from, so uv sync may only check it
-    assert re.search(r"(Installed|Checked) \d+ packages", stderr)
+    # setup-dev keeps the venv bake runs from, so uv sync may only check it, or reinstall the
+    # project once the release-age line changed its pyproject.toml
+    assert re.search(r"(Installed|Checked) \d+ packages?\b", stderr)
     assert "brew-update" not in stderr
 
     # wide, so rich never wraps the path
