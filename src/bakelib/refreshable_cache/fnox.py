@@ -615,17 +615,33 @@ class FnoxCache(RefreshableCache[CachedT]):
             return
         self._text_to_write()
         self._refuse_links_out(self._cache_file())
-        self._refuse_locked_folder(self._cache_file().parent)
         try:
             check_fnox_runs()
         except SecretError as e:
             raise self._store_error("write", e.message) from e
 
+    def check_can_write(self, action: StoreAction) -> None:
+        store = self._cache_file()
+        if action == "delete" and not (self._has_cache_file() and store.stat().st_size):
+            return
+        try:
+            self._refuse_locked_folder(store.parent)
+            self._refuse_locked_gitignore(store.with_name(".gitignore"))
+            self._refuse_locked_folder(store.resolve().parent)
+        except OSError as e:
+            raise self._store_error("write", str(e)) from e
+
     def _refuse_locked_folder(self, folder: Path) -> None:
-        # a save makes the missing folders
-        existing = next(f for f in (folder, *folder.parents) if f.exists())
-        if not os.access(existing, os.W_OK | os.X_OK):
-            raise self._store_error("write", f"bake cannot write in the folder {existing}")
+        nearest_existing = next(f for f in (folder, *folder.parents) if f.exists())
+        if not os.access(nearest_existing, os.W_OK | os.X_OK):
+            raise self._store_error("write", f"bake cannot write in the folder {nearest_existing}")
+
+    def _refuse_locked_gitignore(self, gitignore: Path) -> None:
+        if not gitignore.exists() or _lists_the_store(gitignore.read_bytes()):
+            return
+        if not os.access(gitignore, os.W_OK):
+            cause = f"bake cannot add `{FNOX_GITIGNORE_LINE}` to {gitignore}"
+            raise self._store_error("write", cause)
 
     @contextmanager
     def _copy_to_swap_in(self, text: str) -> Generator[Path]:
@@ -960,16 +976,19 @@ def _delete_copy(copy: Path) -> None:
         copy.unlink(missing_ok=True)
 
 
+def _lists_the_store(gitignore: bytes) -> bool:
+    # bytes, since git takes a file in any encoding
+    return FNOX_GITIGNORE_LINE.encode() in [line.strip() for line in gitignore.splitlines()]
+
+
 def _ensure_gitignored(cache_file: Path) -> Path:
     gitignore = cache_file.parent / ".gitignore"
-    rule = FNOX_GITIGNORE_LINE.encode()
-    # bytes, since git takes a file in any encoding
     content = gitignore.read_bytes() if gitignore.exists() else b""
-    if rule in [line.strip() for line in content.splitlines()]:
+    if _lists_the_store(content):
         return gitignore
     with gitignore.open("ab") as file:
         separator = b"" if not content or content.endswith(b"\n") else b"\n"
-        file.write(separator + rule + b"\n")
+        file.write(separator + FNOX_GITIGNORE_LINE.encode() + b"\n")
     return gitignore
 
 

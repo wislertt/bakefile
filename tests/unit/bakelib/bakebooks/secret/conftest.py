@@ -3,7 +3,6 @@ import pytest
 from tests.utils.fake_fnox import FakeFnox
 
 
-# autouse, so that no secret test runs the real fnox
 @pytest.fixture(autouse=True)
 def fnox(monkeypatch: pytest.MonkeyPatch) -> FakeFnox:
     fake = FakeFnox()
