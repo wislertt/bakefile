@@ -287,6 +287,19 @@ def test_a_stopped_bake_command_that_left_no_thread_cuts_nothing_at_exit(
         assert older.submit(run, command, echo=False).result(20).returncode == 0
 
 
+def test_a_new_thread_starts_no_command_at_exit_once_a_stopped_bake_command_left_a_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(recorder, "_shutdown_at", None)
+    with ThreadPoolExecutor(1) as left, ThreadPoolExecutor(1) as newer:
+        with pytest.raises(KeyboardInterrupt), sigterm_interrupts():
+            left.submit(int).result()
+            raise KeyboardInterrupt
+        monkeypatch.setattr(stopping, "_is_shutting_down", lambda: True)
+        with pytest.raises(KeyboardInterrupt):
+            newer.submit(run, [sys.executable, "-c", ""], echo=False).result(20)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="bake sets no SIGTERM handler on Windows")
 def test_a_sigterm_stops_a_thread_after_an_inner_bake_command_left_another() -> None:
     command = [sys.executable, "-c", "import time; time.sleep(20)"]

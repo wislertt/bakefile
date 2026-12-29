@@ -308,10 +308,11 @@ class TestThreadsAfterTheEnd:
 
     def test_the_next_bake_command_of_the_process_runs_its_threads_commands(self) -> None:
         with pytest.raises(KeyboardInterrupt), sigterm_interrupts():
+            run_left = _command_of_a_thread()
             raise KeyboardInterrupt
 
         with sigterm_interrupts():
-            assert _command_of_a_thread()()
+            assert run_left()
 
     def test_an_interactive_command_outlives_a_ctrl_c_and_not_a_sigterm(self) -> None:
         with pytest.raises(KeyboardInterrupt), sigterm_interrupts():
