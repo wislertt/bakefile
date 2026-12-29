@@ -157,7 +157,7 @@ def _print_thread_error(
         sys.stderr = unlocked(sys.stderr)
         try:
             hook(args)
-        except SystemExit:
+        except SystemExit:  # NOSONAR a thread ends quietly on it
             pass
         except BaseException as error:  # NOSONAR
             # as Python does; an error raised here would call this hook again, without end
