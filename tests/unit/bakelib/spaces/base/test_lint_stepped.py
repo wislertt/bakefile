@@ -2,6 +2,7 @@ import io
 import signal
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -381,6 +382,43 @@ def test_ctrl_c_at_a_prompt_inside_a_step_fails_the_step_without_a_traceback(
     err = strip_ansi(capsys.readouterr().err)
     assert f"{MARKS.fail} format-a  exit 1" in err
     assert "Traceback" not in err
+
+
+def _abort_from_an_error() -> None:
+    raise typer.Abort() from ValueError("fake-reason")
+
+
+@pytest.mark.parametrize(
+    ("ask", "stdin", "reason"),
+    [
+        (lambda: typer.prompt("Name"), "", "Abort"),
+        (lambda: typer.confirm("Sure?", abort=True), "n\n", "Abort"),
+        (_abort_from_an_error, "", "ValueError: fake-reason"),
+    ],
+    ids=["closed-stdin", "declined", "from-an-error"],
+)
+def test_an_abort_that_is_not_ctrl_c_shows_its_reason(
+    real_ctx: Context,
+    capsys: pytest.CaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    ask: Callable[[], object],
+    stdin: str,
+    reason: str,
+) -> None:
+    class Asking(SteppedSpace):
+        def _get_lint_steps(self, **options: object) -> LintSteps:
+            steps = super()._get_lint_steps(**options)
+            return steps.replace("format-a", run=ask, interactive=True)
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+    with real_ctx, pytest.raises(typer.Exit) as exc_info:
+        Asking().lint()
+
+    assert exc_info.value.exit_code == 1
+    err = strip_ansi(capsys.readouterr().err)
+    assert f"{MARKS.fail} format-a  exit 1" in err
+    assert "Traceback" in err
+    assert reason in err
 
 
 def test_lint_opens_a_group_per_step_in_github_actions(
