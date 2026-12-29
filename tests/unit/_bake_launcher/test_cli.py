@@ -427,6 +427,39 @@ def test_an_invalid_setting_prints_one_line_and_exits_1(
     assert capsys.readouterr().err == "CI: bad\n"
 
 
+@pytest.mark.parametrize("name", ["bake", "bakefile"])
+@pytest.mark.parametrize(
+    ("bake_log", "args"),
+    [
+        pytest.param("hunter2", [], id="unknown level"),
+        pytest.param("hunter2", ["-v"], id="with -v"),
+        pytest.param(None, ["--bake-log", "hunter2"], id="option"),
+    ],
+)
+def test_an_invalid_bake_log_prints_one_line_without_its_value_and_exits_1(
+    name: str,
+    bake_log: str | None,
+    args: list[str],
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _ = project
+    if bake_log is not None:
+        monkeypatch.setenv("BAKE_LOG", bake_log)
+    monkeypatch.setattr(sys, "argv", [name, *args, "--help"])
+
+    with pytest.raises(SystemExit) as raised:
+        getattr(cli, f"_run_{name}")(None)
+
+    assert raised.value.code == 1
+    assert capsys.readouterr().err == (
+        "Invalid --bake-log or environment variable BAKE_LOG: "
+        "Input should be a default level, then any module=level pairs, "
+        "such as 'warning,bake=debug'\n"
+    )
+
+
 @pytest.fixture
 def orphaned_env(project: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     environments = project.parent / "uv-cache" / "environments-v2"

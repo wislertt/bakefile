@@ -104,8 +104,10 @@ def run_cli(
         returncode = signals.wait(child)
     if signals.terminated:
         raise SystemExit(143)
+    if returncode in _ENDED_BY_CTRL_C:
+        raise SystemExit(130)
     if signals.interrupted:
-        raise SystemExit(130 if returncode in _ENDED_BY_CTRL_C else _user_exit_code(returncode))
+        raise SystemExit(_user_exit_code(returncode))
     return returncode
 
 

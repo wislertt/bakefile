@@ -565,9 +565,9 @@ class TestBakeLogValidation:
         "bake_log, match",
         [
             ("", "non-empty string"),
-            ("warn", "Invalid BAKE_LOG level 'warn'"),
+            ("warn", "Invalid BAKE_LOG level in entry 1"),
             ("=debug", "empty module name"),
-            ("myapp=bad", "Invalid BAKE_LOG level 'bad'"),
+            ("myapp=bad", "Invalid BAKE_LOG level in entry 1"),
             ("myapp=debug", "default logging level"),
         ],
     )

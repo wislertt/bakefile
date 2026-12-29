@@ -36,7 +36,7 @@ from bake.utils.constants import (
     get_default_bake_log,
 )
 from bake.utils.exceptions import BakebookError, BakefileNotFoundError, ProjectSyncedError
-from bake.utils.settings import _LOG_LEVELS_TO_VERBOSITY, bake_settings
+from bake.utils.settings import _verbosity_showing, bake_settings
 
 from .exception_handler import typer_exception_handler
 from .params import (
@@ -309,9 +309,7 @@ def _get_bakefile_object(
     if bake_log_verbosity is not None:
         effective_bake_log_verbosity = bake_log_verbosity
     elif bake_log is not None:
-        effective_bake_log_verbosity = _LOG_LEVELS_TO_VERBOSITY[
-            int(min(parse_bake_log(bake_log).values()))
-        ]
+        effective_bake_log_verbosity = _verbosity_showing(min(parse_bake_log(bake_log).values()))
     else:
         effective_bake_log_verbosity = DEFAULT_BAKE_LOG_VERBOSITY
 
