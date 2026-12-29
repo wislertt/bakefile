@@ -14,6 +14,7 @@ from bake import CmdType, StepFunction, StrOrNoneCompletedProcess, console
 from bake.manage.tool_pins import tool_run_args
 from bake.ui.logger import strip_ansi
 from bake.ui.run.uv import run_uv
+from bake.utils._concurrency import considerate_concurrency
 from bake.utils.exceptions import BakebookError
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base import (
@@ -346,7 +347,9 @@ class PythonSpace(BaseSpace):
 
         # Runtime detect, not an import: consuming projects may not install pytest-xdist
         if parallel and importlib.util.find_spec("xdist") is not None:
-            cmd += " -n auto" if bake_settings.ci else " -n auto --maxprocesses 2"
+            cmd += " -n auto"
+            if not bake_settings.ci:
+                cmd += f" --maxprocesses {considerate_concurrency()}"
 
         if verbose:
             cmd += " -s -v"

@@ -310,12 +310,12 @@ class TestPythonSpace:
     @pytest.mark.parametrize(
         ("ci", "platform", "prefix", "workers"),
         [
-            (False, "darwin", "nice -n 19 uv run pytest", "-n auto --maxprocesses 2"),
-            (False, "win32", "uv run pytest", "-n auto --maxprocesses 2"),
+            (False, "darwin", "nice -n 19 uv run pytest", "-n auto --maxprocesses 3"),
+            (False, "win32", "uv run pytest", "-n auto --maxprocesses 3"),
             (True, "linux", "uv run pytest", "-n auto"),
         ],
     )
-    def test_test_runs_nice_with_two_workers_only_off_ci(
+    def test_test_runs_nice_with_limited_workers_only_off_ci(
         self,
         ci: bool,
         platform: str,
@@ -331,6 +331,7 @@ class TestPythonSpace:
             mock_ctx,
             patch("importlib.util.find_spec", return_value=object()),
             patch.object(sys, "platform", platform),
+            patch("bakelib.spaces.python.space.considerate_concurrency", return_value=3),
         ):
             python_space._test(tests_paths="tests/", parallel=True, coverage_report=False)
         command = next(
