@@ -2,8 +2,7 @@ import contextlib
 import logging
 import os
 import sys
-import threading
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -47,15 +46,10 @@ from bake.manage.script_envs import (
 )
 from bake.ui import console, style
 from bake.ui.run.output import unlocked
-from bake.ui.run.step import print_thread_error, print_unless_stuck
+from bake.ui.run.step import print_unless_stuck
 from bake.ui.summary import RunSummary
 from bake.utils import BakebookError
-from bake.utils._sigterm import (
-    comes_from_interrupt,
-    has_seen_sigterm,
-    is_being_stopped,
-    sigterm_interrupts,
-)
+from bake.utils._sigterm import comes_from_interrupt, has_seen_sigterm, sigterm_interrupts
 from bake.utils.constants import (
     DEFAULT_BAKE_LOG,
     DEFAULT_BAKE_LOG_PRETTY,
@@ -149,42 +143,6 @@ def _print_traceback(error: Exception) -> None:
         sys.excepthook(type(error), error, error.__traceback__)
 
 
-def _print_thread_error(
-    hook: Callable[[threading.ExceptHookArgs], object], args: threading.ExceptHookArgs
-) -> None:
-    def show() -> None:
-        # never put back: another stopped thread may be about to print
-        sys.stderr = unlocked(sys.stderr)
-        try:
-            hook(args)
-        except SystemExit:  # NOSONAR a thread ends quietly on it
-            pass
-        except BaseException as error:  # NOSONAR
-            # as Python does; an error raised here would call this hook again, without end
-            with contextlib.suppress(BaseException):
-                sys.stderr.write("Exception in threading.excepthook:\n")
-                sys.excepthook(type(error), error, error.__traceback__)
-
-    if has_seen_sigterm() or comes_from_interrupt(args.exc_value):
-        print_thread_error(show, is_being_stopped)
-    else:
-        hook(args)
-
-
-@contextmanager
-def _thread_errors_leave_when_stuck(older: set[threading.Thread]) -> Generator[None]:
-    before = threading.excepthook
-    hook = partial(_print_thread_error, before)
-    threading.excepthook = hook
-    try:
-        yield
-    finally:
-        # a thread still alive may yet print its error, and a hook set meanwhile may call this one
-        still_alive = set(threading.enumerate()) - older
-        if threading.excepthook is hook and not still_alive:
-            threading.excepthook = before
-
-
 def _hand_over_or_print(summary: RunSummary) -> None:
     summary_file = os.environ.get(ENV__BAKE_RUN_SUMMARY_FILE)
     if summary_file:
@@ -197,7 +155,6 @@ def _hand_over_or_print(summary: RunSummary) -> None:
 
 @sigterm_interrupts()
 def main(handover: "Handover | None" = None):
-    older = set(threading.enumerate())
     bakefile_obj = load_bakefile_object(handover, rich_markup_mode)
     _check_script_envs(bakefile_obj)
 
@@ -234,18 +191,17 @@ def main(handover: "Handover | None" = None):
 
     trace.command_start()
     try:
-        with _thread_errors_leave_when_stuck(older):
-            if bakefile_obj.is_chain_commands and bakefile_obj.remaining_args:
-                _run_chain_commands(
-                    remaining_args=bakefile_obj.remaining_args,
-                    prog_name=prog_name,
-                    bake_app=bake_app,
-                    bakefile_path=bakefile_obj.bakefile_path,
-                )
-                raise SystemExit(0)
-            call_app_with_chdir(
-                app=bake_app, bakefile_path=bakefile_obj.bakefile_path, prog_name=prog_name
+        if bakefile_obj.is_chain_commands and bakefile_obj.remaining_args:
+            _run_chain_commands(
+                remaining_args=bakefile_obj.remaining_args,
+                prog_name=prog_name,
+                bake_app=bake_app,
+                bakefile_path=bakefile_obj.bakefile_path,
             )
+            raise SystemExit(0)
+        call_app_with_chdir(
+            app=bake_app, bakefile_path=bakefile_obj.bakefile_path, prog_name=prog_name
+        )
     except Exception as e:
         # printed here, not by the interpreter at exit, so the run summary comes after the traceback
         _print(partial(_print_traceback, e))

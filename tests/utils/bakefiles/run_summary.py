@@ -2,8 +2,6 @@ import contextlib
 import os
 import signal
 import sys
-import threading
-from functools import partial
 
 import typer
 
@@ -64,23 +62,6 @@ class RunSummaryBakebook(Bakebook):
     def terminate(self) -> None:
         self.ctx.summary.info("terminate entry")
         signal.raise_signal(signal.SIGTERM)
-
-    @command()
-    def stop_in_thread(self, name: str) -> None:
-        # sent by the command itself, so the thread is in run()
-        command = f"kill -{name} $PPID; exec sleep 60"
-        thread = threading.Thread(target=partial(self.ctx.run, command, echo=False))
-        thread.start()
-        thread.join()
-
-    @command()
-    def leave_in_thread(self) -> None:
-        console.echo("leave-in-thread body")
-        # as `fzf` ends when you leave it with Esc
-        run = partial(self.ctx.run, "exit 130", interactive=True, echo=False)
-        thread = threading.Thread(target=run)
-        thread.start()
-        thread.join()
 
     @command()
     def terminate_caught(self) -> None:

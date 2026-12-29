@@ -19,33 +19,6 @@ if sys.platform == "win32":
 
 BAKEFILE = Path(__file__).parents[3] / "utils" / "bakefiles" / "run_summary.py"
 BAKE = [sys.executable, "-c", "from bake.cli.bake.main import main; main()"]
-# the limit keeps a hook that calls itself again from starting thousands of threads
-COUNTS_THREAD_ERRORS = """
-import atexit, threading
-from bake.cli.bake.main import main
-print_error, calls = threading.excepthook, []
-def count(args):
-    calls.append(args)
-    if len(calls) < 5:
-        print_error(args)
-threading.excepthook = count
-atexit.register(lambda: print("calls", len(calls)))
-main()
-"""
-PRINTS_LATE_BESIDE_A_STUCK_STDOUT = """
-import sys, threading, time
-from bake.cli.bake.main import main
-from bake.ui.run.output import unlocked
-print_error = threading.excepthook
-def print_late(args):
-    time.sleep(0.3)
-    print_error(args)
-threading.excepthook = print_late
-threading.Thread(target=lambda: unlocked(sys.stdout).write("x"), daemon=True).start()
-# longer than a stopped bake waits for a stuck stream
-time.sleep(1.1)
-main()
-"""
 
 
 @pytest.fixture(autouse=True)
@@ -83,8 +56,6 @@ def _bake_on_a_full_pipe(
         ("terminate", 143),
         ("terminate-caught", 143),
         ("terminate-caught-crash", 143),
-        ("stop-in-thread INT", 130),
-        ("stop-in-thread TERM", 143),
     ],
 )
 def test_a_stopped_bake_does_not_wait_for_a_pipe_that_nobody_reads(
@@ -92,44 +63,6 @@ def test_a_stopped_bake_does_not_wait_for_a_pipe_that_nobody_reads(
 ) -> None:
     with _bake_on_a_full_pipe(command, tmp_path) as (program, _):
         assert program.wait(timeout=30) == code
-
-
-def test_a_thread_error_that_nobody_can_read_is_tried_once(tmp_path: Path) -> None:
-    shutil.copy(BAKEFILE, tmp_path / DEFAULT_FILE_NAME)
-    reader, writer = os.pipe()
-    os.close(reader)
-    try:
-        result = subprocess.run(
-            [sys.executable, "-c", COUNTS_THREAD_ERRORS, "stop-in-thread", "TERM"],
-            cwd=tmp_path,
-            stdout=subprocess.PIPE,
-            stderr=writer,
-            timeout=30,
-        )
-    finally:
-        os.close(writer)
-
-    assert result.stdout.split()[-2:] == [b"calls", b"1"]
-
-
-def test_a_stuck_stdout_costs_no_thread_error_on_stderr(tmp_path: Path) -> None:
-    shutil.copy(BAKEFILE, tmp_path / DEFAULT_FILE_NAME)
-    reader, writer = os.pipe()
-    fill(writer)
-    try:
-        result = subprocess.run(
-            [sys.executable, "-c", PRINTS_LATE_BESIDE_A_STUCK_STDOUT, "stop-in-thread", "TERM"],
-            cwd=tmp_path,
-            stdout=writer,
-            stderr=subprocess.PIPE,
-            timeout=30,
-        )
-    finally:
-        os.close(writer)
-        os.close(reader)
-
-    assert result.returncode == 143
-    assert result.stderr.endswith(b"\nKeyboardInterrupt\n")
 
 
 def test_a_step_that_caught_a_sigterm_ends_past_a_pipe_that_nobody_reads(tmp_path: Path) -> None:
@@ -144,7 +77,6 @@ def test_a_step_that_caught_a_sigterm_ends_past_a_pipe_that_nobody_reads(tmp_pat
     [
         ("inner", 0, f"\n{MARKS.ok} inner entry\n"),
         ("crash", 1, f"RuntimeError: crash boom\n\n{MARKS.start} crash entry\n"),
-        ("leave-in-thread", 0, "\nKeyboardInterrupt\n"),
     ],
 )
 def test_a_bake_that_was_not_stopped_waits_for_a_pipe_whose_reader_pauses(
@@ -154,7 +86,7 @@ def test_a_bake_that_was_not_stopped_waits_for_a_pipe_whose_reader_pauses(
         assert program.stdout is not None
         assert program.stdout.readline().decode() == f"{command} body\n"
         with pytest.raises(subprocess.TimeoutExpired):
-            program.wait(timeout=2)
+            program.wait(timeout=4)
         with open(reader, "rb", closefd=False) as pipe:
             assert pipe.read().decode().endswith(end)
         assert program.wait(timeout=30) == code

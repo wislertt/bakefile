@@ -48,11 +48,6 @@ def has_seen_sigterm() -> bool:
     return handler is not None and handler.seen
 
 
-# a KeyboardInterrupt alone is no stop: run() also raises it for an interactive `exit 130`
-def is_being_stopped() -> bool:
-    return has_seen_sigterm() or recorder.ending_at is not None
-
-
 def _restore_in_forked_child() -> None:
     handler = current_sigterm_handler()
     if handler is not None:
