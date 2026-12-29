@@ -34,6 +34,7 @@ def test_lint_only_bakefile(empty_project_folder: Path, run_cli: RunCli) -> None
     assert TY_CHECK in result.err
 
 
+@pytest.mark.slow
 def test_lint_no_ruff_format(empty_project_folder: Path, run_cli: RunCli) -> None:
     result = run_cli(
         command=CMD_BAKEFILE,
@@ -46,6 +47,7 @@ def test_lint_no_ruff_format(empty_project_folder: Path, run_cli: RunCli) -> Non
     assert TY_CHECK in result.err
 
 
+@pytest.mark.slow
 def test_lint_no_ruff_check(empty_project_folder: Path, run_cli: RunCli) -> None:
     result = run_cli(
         command=CMD_BAKEFILE,
@@ -58,6 +60,7 @@ def test_lint_no_ruff_check(empty_project_folder: Path, run_cli: RunCli) -> None
     assert TY_CHECK in result.err
 
 
+@pytest.mark.slow
 def test_lint_no_ty(empty_project_folder: Path, run_cli: RunCli) -> None:
     result = run_cli(
         command=CMD_BAKEFILE, dir_path=empty_project_folder, args=["--dry-run", CMD_LINT, "--no-ty"]
@@ -121,6 +124,7 @@ def test_lint_runs_every_linter_and_exits_with_the_code_of_the_one_that_failed(
 
 
 @pytest.mark.parametrize("only_bakefile", [False, True])
+@pytest.mark.slow
 def test_lint_ty_resolves_sibling_package(
     empty_project_folder: Path, run_cli: RunCli, only_bakefile: bool
 ) -> None:

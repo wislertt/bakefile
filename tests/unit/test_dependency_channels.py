@@ -8,6 +8,8 @@ import pytest
 
 from tests.utils.names import canonical_name
 
+pytestmark = pytest.mark.slow
+
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 BAKE_PACKAGES = ("bake", "_bake_launcher")

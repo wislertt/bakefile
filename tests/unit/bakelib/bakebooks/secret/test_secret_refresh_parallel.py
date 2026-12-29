@@ -340,7 +340,10 @@ def test_ctrl_c_on_a_parallel_step_ends_the_running_save_and_starts_no_other(
     def interrupt_the_batch() -> None:
         assert reached.wait(timeout=20)
         signal.raise_signal(signal.SIGINT)
-        time.sleep(0.2)
+        # the main thread notes the signal, late on a busy computer
+        limit = time.monotonic() + 10
+        while not batch.interrupted and time.monotonic() < limit:
+            time.sleep(0.01)
         interrupted.set()
 
     batch = StepBatch(["secrets"])
@@ -520,6 +523,7 @@ def test_on_a_terminal_each_running_fetch_has_a_live_row_and_then_a_result(app: 
 @needs_posix
 @pytest.mark.usefixtures("default_sigint")
 @pytest.mark.parametrize("slow_config_files", [False, True])
+@pytest.mark.slow
 def test_ctrl_c_on_a_terminal_ends_every_child_and_saves_nothing(
     app: _App, slow_config_files: bool
 ) -> None:

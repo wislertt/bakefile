@@ -10,10 +10,11 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from bake import CmdType, StrOrNoneCompletedProcess, console
+from bake import CmdType, StepFunction, StrOrNoneCompletedProcess, console
 from bake.manage.tool_pins import tool_run_args
 from bake.ui.logger import strip_ansi
 from bake.ui.run.uv import run_uv
+from bake.utils._concurrency import considerate_concurrency
 from bake.utils.exceptions import BakebookError
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base import (
@@ -346,7 +347,9 @@ class PythonSpace(BaseSpace):
 
         # Runtime detect, not an import: consuming projects may not install pytest-xdist
         if parallel and importlib.util.find_spec("xdist") is not None:
-            cmd += " -n auto" if bake_settings.ci else " -n auto --maxprocesses 2"
+            cmd += " -n auto"
+            if not bake_settings.ci:
+                cmd += f" --maxprocesses {considerate_concurrency()}"
 
         if verbose:
             cmd += " -s -v"
@@ -385,6 +388,20 @@ class PythonSpace(BaseSpace):
                 }
             )
         )
+
+    def _get_quick_tests(self, **options: Any) -> dict[str, StepFunction]:
+        quick_tests = super()._get_quick_tests(**options)
+        step = self._get_test_steps(**options).get("pytest-unit")
+        if step is None or "unit" not in step.tiers:
+            return quick_tests
+        run = step.run
+        # a bakebook may give the step a function that takes no pytest options
+        if not isinstance(run, partial) or run.func != self._test:
+            return quick_tests
+        own = run.keywords.get("markers")
+        markers = f"({own}) and not slow" if own else "not slow"
+        quick = partial(run, markers=markers, coverage_report=False)
+        return {**quick_tests, "pytest-unit": quick}
 
     def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:
         return TestStep(

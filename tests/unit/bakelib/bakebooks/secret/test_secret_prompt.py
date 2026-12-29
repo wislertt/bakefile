@@ -158,6 +158,7 @@ def test_set_refuses_a_multi_line_paste_and_leaves_the_shell_none_of_it(
     assert bakebook.get_secret(KEY) == "kept-old"
 
 
+@pytest.mark.slow
 def test_set_reads_a_bracketed_paste_that_arrives_in_slow_pieces(terminal: Terminal) -> None:
     bakebook = _Typed()
     terminal.answer("fake-one\r", "fake-two\r", "fake-three", brackets=True, pause=0.5)
@@ -448,6 +449,7 @@ sys.exit(os.waitstatus_to_exitcode(status))
 
 
 @pytest.mark.parametrize("name", ["VSUSP", "VDSUSP"])
+@pytest.mark.slow
 def test_a_suspend_key_neither_stops_bake_nor_joins_the_value(
     terminal: Terminal, name: str
 ) -> None:

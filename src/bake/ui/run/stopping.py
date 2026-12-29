@@ -16,7 +16,10 @@ from weakref import ref
 
 SLICE = 0.1
 JOIN_LIMIT = 1.0
-NOTE_DELAY = 0.005
+# only the main thread notes a signal: by its second look it has noted all from before the first
+NOTE_LOOKS = 2
+# a main thread that waits elsewhere never looks
+NOTE_LIMIT = 5.0
 # with an alarm each millisecond on a busy computer, two were too few
 LEVELS = 8
 # a group kill and a launcher that forwards the signal deliver two for one wish
@@ -39,6 +42,7 @@ NO_SIGNAL = 0
 ENDING = -1
 
 Note = tuple[float, int]
+HeardSigterm = bool
 
 
 # a KeyboardInterrupt so that every Ctrl-C cleanup also runs on SIGTERM
@@ -131,6 +135,7 @@ class _Recorder:
         self._before: dict[int, Any] = {}
         self._opened_at = 0.0
         self._pid = os.getpid()
+        self.starts: set[Asks] = set()
 
     def know(self, user: "Asks") -> None:
         for known in list(self.known):  # NOSONAR
@@ -172,6 +177,11 @@ class _Recorder:
     def is_open(self) -> bool:
         return bool(self._users)
 
+    def look(self) -> None:
+        if threading.current_thread() is threading.main_thread():
+            for start in list(self.starts):  # NOSONAR
+                start.note_look()
+
     def _put_back(self) -> None:
         for number, old in list(self._before.items()):  # NOSONAR
             if signal.getsignal(number) == self._note:
@@ -201,6 +211,7 @@ class _Recorder:
         self._pid = os.getpid()
         self._users.clear()
         self._notes.clear()
+        self.starts.clear()
         self.live.clear()
         self.go_on()
         temp_files.forget()
@@ -233,29 +244,36 @@ class _Recorder:
             time.sleep(0.01)
 
     # the program that called the command may go on: only what the command left stays ended
-    def end_command(self, older: set[threading.Thread], *, spares_interactive: bool) -> None:
-        self.end_all(spares_interactive=spares_interactive)
+    def end_command(
+        self, older: set[threading.Thread], *, spares_interactive: bool
+    ) -> HeardSigterm:
+        heard_sigterm = self.end_all(spares_interactive=spares_interactive)
         left = set(threading.enumerate()) - older
         if not left and all(list(self.live)):
             self.go_on()
-            return
-        self._ended = time.monotonic(), left
+        else:
+            self._ended = time.monotonic(), left
+        return heard_sigterm
 
     def end_runs(self) -> None:
         self._ending = self._ended = None
         self.ending_at = time.monotonic()
 
-    def end_all(self, *, spares_interactive: bool = False) -> None:
+    def end_all(self, *, spares_interactive: bool = False) -> HeardSigterm:
         self.spares_interactive = spares_interactive
         self.end_runs()
         if all(list(self.live)):
-            return
+            return False
         asks = Asks()
-        asks.open()
         try:
+            asks.open()
             self.wait_for_all()
         finally:
             asks.close()
+        heard_sigterm = asks.heard(signal.SIGTERM)
+        if heard_sigterm:
+            self.spares_interactive = False
+        return heard_sigterm
 
 
 def _is_shutting_down() -> bool:
@@ -278,6 +296,8 @@ class Asks:
     def __init__(self, *, sigint_stops: bool = True) -> None:
         self._sigint_stops = sigint_stops
         self._given_from = math.inf
+        self._repeat_until: float | None = None
+        self._looks_left = NOTE_LOOKS
         self.cause: BaseException | None = None
         self._own: list[Note] = []
         self._pid = os.getpid()
@@ -304,6 +324,7 @@ class Asks:
 
     def close(self) -> None:
         recorder.close(self)
+        recorder.starts.discard(self)
         self._is_open = False
         watcher = self._watcher
         if watcher is not None and watcher.stdin is not None:
@@ -322,14 +343,25 @@ class Asks:
 
     # one that came while the command started may have missed it: a second does less harm than none
     def repeat_ctrl_c(self, pid: int) -> None:
-        # only the main thread notes a signal, and it may be a little late
-        for delay in 0, NOTE_DELAY:
-            time.sleep(delay)
-            if any(n == signal.SIGINT and at > self._given_from for at, n in self._notes()):
-                # a command of another user, such as sudo, takes no signal from here
-                with suppress(OSError):
-                    os.kill(pid, signal.SIGINT)
-                break
+        if self._repeat_until is None:
+            # in a worker thread a watcher sees it at once, and the main thread may never look
+            limit = NOTE_LIMIT if self.records_signals else 2 * SLICE
+            self._repeat_until = time.monotonic() + limit
+            recorder.starts.add(self)
+        if any(
+            n == signal.SIGINT and self._given_from < at < self._repeat_until
+            for at, n in self._notes()
+        ):
+            self._repeat_until = -math.inf
+            # a command of another user, such as sudo, takes no signal from here
+            with suppress(OSError):
+                os.kill(pid, signal.SIGINT)
+
+    def note_look(self) -> None:
+        self._looks_left -= 1
+        if self._looks_left == 0:
+            self._repeat_until = min(self._repeat_until or math.inf, time.monotonic())
+            recorder.starts.discard(self)
 
     def add(self, number: int = NO_SIGNAL) -> None:
         self._own.append((time.monotonic(), number))
@@ -436,6 +468,7 @@ def attend(
             if done.wait(SLICE):
                 starter.join()
                 break
+            recorder.look()
         asks.close()
         return asks.error()
 

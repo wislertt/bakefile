@@ -3486,7 +3486,10 @@ class TestSharedWorkflows:
     ) -> None:
         text = _sync(PythonOnFlow, tmp_path)[TEST_WORKFLOW]
 
-        assert "              run: bake test\n\n            - name: upload-coverage-" in text
+        assert (
+            "              run: bake test --tier unit\n\n            - name: upload-coverage-"
+            in text
+        )
         assert (
             "                      -Dsonar.projectKey="
             "${{ steps.sonarqube-auth.outputs.project-key }}\n"

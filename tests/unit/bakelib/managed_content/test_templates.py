@@ -389,11 +389,13 @@ def test_template_block_names_match_their_snapshot(case: TemplateCase, tmp_path:
 
 
 @pytest.mark.parametrize("case", CASES, ids=str)
+@pytest.mark.slow
 def test_template_renders_clean_and_stable(case: TemplateCase, tmp_path: Path) -> None:
     SUITE.assert_clean_and_stable(case, tmp_path)
 
 
 @pytest.mark.parametrize("case", CASES, ids=str)
+@pytest.mark.slow
 def test_template_renders_no_editable_comment(case: TemplateCase, tmp_path: Path) -> None:
     SUITE.assert_no_editable_comment(case, tmp_path)
 
@@ -416,6 +418,7 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
 
 
 @pytest.mark.parametrize("case", WORKFLOW_CASES, ids=str)
+@pytest.mark.slow
 def test_workflow_template_passes_arbitre_pedantic(case: TemplateCase, tmp_path: Path) -> None:
     SUITE.assert_passes_arbitre(case, tmp_path)
 

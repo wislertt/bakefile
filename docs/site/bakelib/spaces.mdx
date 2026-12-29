@@ -32,6 +32,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `GitHubSettingsSpace` - manages `.github/settings.yml`, which the Settings GitHub App applies to the repo: the GitHub labels, repository settings and rulesets your Spaces declare, plus your own, with `delete_branch_on_merge: true` by default ([GitHub settings](/bakelib/managed-content#github-settings)); a files-only Space, so it needs managed content on; root bakebook only
 - `ZervFlowGitHubSettingsSpace` - `GitHubSettingsSpace` plus the squash-merge set of repository settings the zerv flow's versioning relies on: squash merge only, with the pull request title as the commit title, and its body as the commit message when the bakebook also lists `RootDeployEventsSpace` ([GitHub settings](/bakelib/managed-content#github-settings)); a files-only Space, so it needs managed content on; root bakebook only
 - `DvcSpace` - DVC data commands, lint and setup; declares the `dvc-push` git hook at pre-push, which keeps `bake dvc gc --cloud` safe, so a bakebook that lists it also lists `PreCommitSpace` and sets `bake_manage_content = True`; root bakebook only
+- `QuickTestSpace` - makes plain `bake test` run a quick part of the unit tests; combine it with a language Space ([Quick tests](#quick-tests))
 - `MintlifySpace` - Mintlify docs commands: `docs` and `docs-check`, which `bake lint --slow` runs ([MintlifySpace](#mintlifyspace))
 - `BaseDeployableSpace`, `BaseVersionedDeployableSpace` - `build`, `deploy`, `bd` and `check-deploy` as stepped commands, without or with one version ([Deployables](#deployables))
 - `SubmodulesSpace` - sync git submodules; works in a non-root bakebook too
@@ -676,7 +677,7 @@ A `TestStep` without `tier=` is a `unit` step, so `bake test --tier integration`
 - Test stops at the first failed step, so a test step never runs after the build it needs failed; `--no-fail-fast` keeps going.
 - Each pytest step writes its own coverage report to `htmlcov/`, `coverage.xml` and the terminal. Under `-s`, `-a` or `test-all`, the last suite's report replaces the earlier ones, so the files cover that suite only.
 - With no selected step, `bake test` prints `Nothing to run: no step of test is selected.` and exits 0: a project with no tests, or `--tier integration` with no `tests/integration/`.
-- A pytest step runs what `PythonSpace._test()` builds: coverage on `src`, plus `-x`, markers or xdist (`parallel=True`, only when pytest-xdist is installed) when asked for. Off CI (`CI` unset) pytest runs under `nice -n 19` (not on Windows) and xdist uses at most 2 workers, so the machine stays usable; in CI xdist uses `-n auto`. `_pytest_step(tests_paths, tier=..., **test_options)` builds each step, so a project changes every suite's pytest options in one override:
+- A pytest step runs what `PythonSpace._test()` builds: coverage on `src`, plus `-x`, markers or xdist (`parallel=True`, only when pytest-xdist is installed) when asked for. Off CI (`CI` unset) pytest runs under `nice -n 19` (not on Windows) and xdist uses as many workers as CPUs were free in the minute before the tests start, up to half of the CPUs that bake may use, so the machine stays usable. A busy machine still gets 2 (1 where bake may use one CPU only), and so does Windows, which has no load average. Under `bake foreach`, the project's share of the CPUs counts instead of all of them. In CI xdist uses `-n auto`. `_pytest_step(tests_paths, tier=..., **test_options)` builds each step, so a project changes every suite's pytest options in one override:
 
 ```python
 from typing import Any
@@ -701,6 +702,53 @@ class MySpace(PythonSpace):
 ```
 
 Override `_get_test_steps()`, not `test()` itself.
+
+### Quick tests
+
+When the full unit run is slow, add `QuickTestSpace`. It puts a `quick` tier before `unit`, makes it the default and adds it to every unit step:
+
+```python
+from bakelib import PythonSpace, QuickTestSpace
+
+
+class MySpace(PythonSpace, QuickTestSpace): ...
+```
+
+| Command                 | With `QuickTestSpace`  | Without it         |
+| ----------------------- | ---------------------- | ------------------ |
+| `bake test`             | quick                  | unit               |
+| `bake test --tier unit` | all unit               | all unit           |
+| `bake test -s`          | all unit               | unit + integration |
+| `bake test -ss`         | all unit + integration | everything         |
+| `bake test -a`          | everything             | everything         |
+
+- For pytest, quick is the same unit folder without the tests marked `slow`, and without coverage: `pytest tests/unit/ -m "not slow"`. Mark a slow test with `@pytest.mark.slow`, and register the mark in the pytest settings: `markers = ["slow: left out of the quick run"]`.
+- The quick tests never run beside the full ones: when `unit` is selected too, only the full version runs.
+- A unit step with no quick version runs as it is in a quick run.
+- `bake test --plan` does not show which version runs. `bake -n test` does: it prints each command.
+- The zerv flow's CI runs `bake test --tier unit`, so it runs all unit tests.
+
+`_get_quick_tests(**options)` maps a step's name to its quick version, a function with no arguments. Override it for tests that are not pytest. A name that is no unit step is an error:
+
+```python
+from bake import StepFunction
+from bakelib import BunSpace, QuickTestSpace
+
+
+class MySpace(BunSpace, QuickTestSpace):
+    def _get_quick_tests(self, **options: object) -> dict[str, StepFunction]:
+        quick_tests = super()._get_quick_tests(**options)
+        return {**quick_tests, "test-script": lambda: self._run_script("test:quick")}
+```
+
+The quick pytest run is your own `pytest-unit` step, with the marker changed and coverage off. It keeps the folders and options you set in `_pytest_step()` or in a step you put in its place. There is no quick version when you remove the step, move it out of the `unit` tier or give it a function that does not run `PythonSpace._test()`.
+
+- Set a marker with `markers=` and coverage with `coverage_report=`, not inside `extra_args`: `extra_args` comes last on the command line, so a `-m` or `--cov` there still applies in a quick run.
+- If pytest's `addopts` has a `-m`, pass the same marker in `_pytest_step()`, such as `markers="not real"`. pytest uses only the last `-m`, so without it `-m "not slow"` replaces yours, and quick can run tests that the full run leaves out, such as ones that reach a real service. With it, quick runs `-m "(not real) and not slow"`.
+- A `run_by_tier={"unit": ...}` of your own runs only with `--tier unit`: plain `bake test` selects `quick`, and `-s` selects both tiers.
+- `_get_quick_tests()` calls `_get_test_steps()`, so do not call it from there.
+
+### Test shortcuts
 
 Three shortcuts run `test` with a tier picked for you. Each takes only `--plan` and `--durations`, and its plan, rows and tally say `test`; for `--include`, `--exclude`, `-v` or any other flag, use `bake test`.
 

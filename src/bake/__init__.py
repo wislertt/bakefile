@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from bake.bakebook.utils import parse_bake_log, serialize_bake_log
     from bake.cli.common.context import BakeCommand, Context, context
     from bake.steps.init import InitStep
-    from bake.steps.steps import Skip, Step, StepOutcome, Steps, StepsError, Warn
+    from bake.steps.steps import Skip, Step, StepFunction, StepOutcome, Steps, StepsError, Warn
     from bake.ui import argv_to_multiline_cmd, console, run_script, style
     from bake.ui.logger import (
         UNPARSABLE_LINE,
@@ -76,6 +76,7 @@ __all__ = [
     "SequentialCliTaskRunner",
     "Skip",
     "Step",
+    "StepFunction",
     "StepOutcome",
     "SteppedOptions",
     "Steps",
@@ -134,7 +135,15 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
     "bake.bakebook.utils": ("parse_bake_log", "serialize_bake_log"),
     "bake.cli.common.context": ("BakeCommand", "Context", "context"),
     "bake.steps.init": ("InitStep",),
-    "bake.steps.steps": ("Skip", "Step", "StepOutcome", "Steps", "StepsError", "Warn"),
+    "bake.steps.steps": (
+        "Skip",
+        "Step",
+        "StepFunction",
+        "StepOutcome",
+        "Steps",
+        "StepsError",
+        "Warn",
+    ),
     "bake.ui.logger": (
         "UNPARSABLE_LINE",
         "GCPJsonSink",

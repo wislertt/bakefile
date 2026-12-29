@@ -41,7 +41,7 @@ Pick the suite by what the test runs for real, not by the area it covers:
 
 | Suite                | Runs for real                                                                                                                                                                                                                                                           | Time per test       | Where it runs                                  |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------------- |
-| `tests/unit/`        | The code under test in the test process, with subprocesses mocked by default. A test may start a local tool (uv, mise, `bakefile`) on its own temp folder when that is only its setup or one step of the code it covers. No network beyond loopback                     | Well under a second | `bake test`, every PR, full matrix             |
+| `tests/unit/`        | The code under test in the test process, with subprocesses mocked by default. A test may start a local tool (uv, mise, `bakefile`) on its own temp folder when that is only its setup or one step of the code it covers. No network beyond loopback                     | Well under a second | `bake test --tier unit`, every PR, full matrix |
 | `tests/integration/` | Real `bake`, `bakefile` or Python processes, and local tools (uv, git) on a temp fixture or the repo's own environment                                                                                                                                                  | Under 10 seconds    | `bake test-integration`, every PR, full matrix |
 | `tests/e2e/`         | A whole user workflow, or an environment built from an empty uv cache: an example project through `setup-dev` and `update` (mise tools, uv Python installs), a bare container set up with only git and mise, the built wheel's wrappers, a release downloaded from PyPI | Minutes are fine    | `bake test-e2e`, every PR, full matrix         |
 
@@ -49,7 +49,7 @@ Pick the suite by what the test runs for real, not by the area it covers:
 - The `no_network` fixture refuses network access in the unit test process only. It cannot see a command the test starts, so a real `uv add` or `uv lock` there can still reach PyPI. Mock that command or move the test to integration, unless the coverage rule above keeps the test in unit.
 - A test that needs more than about 10 seconds, or that changes machine-wide tools (brew, mise, rustup), belongs in e2e. Split it if only part of it is slow.
 - A test that talks to a service we do not run (a package registry's upload endpoint) is e2e, and its assertions must show the service refused the request, so a test can never change anything there.
-- All three suites run under pytest-xdist (`-n auto`, at most 4 workers outside CI), so each test works in its own `tmp_path` or sandbox and never in shared state.
+- All three suites run under pytest-xdist (`-n auto`, outside CI as many workers as CPUs are free, up to half of them), so each test works in its own `tmp_path` or sandbox and never in shared state.
 - Moving a test to another suite never drops an assertion: the suites differ in what they run, not in how much they check.
 
 ### Integration Tests (`tests/integration/`)
@@ -114,6 +114,14 @@ RUN_STRESS_ROUNDS=30 uv run pytest tests/e2e/run/test_run_stress.py -n 2
 
 A failed round is a fault in `run()` or in `judge.py`, so find out which: a retry or an `xfail` hides it. Of the four nested cases that the [run() page](/docs/site/usage/run.mdx) refuses, `plan.py` draws the worker thread only in a bake command, with the one stop that always ends clean (`_nest`), and `judge.py` excuses the commands left three programs deep (`excused_commands`). It also leaves out the worker thread in an interactive bake command on a screen that takes no output, which can hang. Nothing else is excused.
 
+These rare failures are known. Report one that looks different, or one whose cause is unknown when you see it again:
+
+- **Exit code -6, on Linux.** Python itself aborts when it exits while a thread still prints a traceback. It came in 1 of 300 runs, and no command was left. Look at it again when it appears outside the stress test, or when a command is left.
+- **`release unlocked lock`, from Rich.** The cause is unknown. It came in 1 of 640 runs, and in none of about 500 on macOS.
+- **A nested bake that hangs on Python 3.11 after a Ctrl-C while it starts.** The cause is unknown. It came once: the bake hung for over 6 minutes, until a SIGTERM, and had started no command.
+
+A test that starts bake with `python -c "from bake.cli.bake.main import main; main()"` skips the launcher. When such a bake is blocked while it writes its summary to a full pipe, a Ctrl-C does not end it. The real `bake` ends with 130, so test that case with the real one.
+
 ```bash
 bake test-e2e
 uv run pytest tests/e2e/startup/test_project_level.py -v
@@ -127,6 +135,8 @@ Each module's uv cache starts empty, and each run builds the wheel afresh, so it
 ## Running Tests
 
 Read `CONTRIBUTING.md` before running tests.
+
+Plain `bake test` leaves out the unit tests marked `@pytest.mark.slow` and measures no coverage. `bake test --tier unit` runs them all, as CI does.
 
 ## Topic guides
 
@@ -199,5 +209,5 @@ The fixtures are in the `conftest.py` files and the `tests/utils/` modules they 
 
 ## Coverage Goals
 
-- Unit tests cover every line of `src/`. Only they run under coverage, and `bake test` writes the report to `htmlcov/` and `coverage.xml`, the file Codecov and Sonar read.
+- Unit tests cover every line of `src/`. Only they run under coverage, and `bake test --tier unit` writes the report to `htmlcov/` and `coverage.xml`, the file Codecov and Sonar read.
 - Integration and e2e tests cover critical user workflows, without coverage.

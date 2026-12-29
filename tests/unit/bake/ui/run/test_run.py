@@ -635,6 +635,7 @@ class TestTimeout:
         assert isinstance(stdout, str)
         assert "PARTIAL_START" in stdout
 
+    @pytest.mark.slow
     def test_timeout_expired_carries_partial_stderr(self) -> None:
         """TimeoutExpired from the split path includes partial stderr captured before the kill."""
         with pytest.raises(subprocess.TimeoutExpired) as exc_info:
@@ -712,6 +713,7 @@ class TestKeyboardInterrupt:
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
     @pytest.mark.usefixtures("default_sigint")
     @pytest.mark.parametrize("capture_output", [False, True])
+    @pytest.mark.slow
     def test_a_second_ctrl_c_leaves_the_command_its_cleanup(
         self, tmp_path: Path, capture_output: bool, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -729,6 +731,7 @@ class TestKeyboardInterrupt:
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
     @pytest.mark.usefixtures("default_sigint")
+    @pytest.mark.slow
     def test_ctrl_c_while_a_timed_out_command_is_killed_is_kept(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -770,12 +773,14 @@ class TestSigterm:
 
         assert (code, ended) == (143, [True, True])
 
+    @pytest.mark.slow
     def test_sigterm_ends_an_interactive_command_alone(self, tmp_path: Path) -> None:
         code, ended = sigterm_bake_while_it_runs("run(COMMAND, interactive=True)", tmp_path)
 
         # the helper shares bake's process group, so only the command is signalled
         assert (code, ended) == (143, [True, False])
 
+    @pytest.mark.slow
     def test_an_interactive_command_that_ignores_sigterm_is_killed(self, tmp_path: Path) -> None:
         body = """run(["sh", "-c", "trap '' TERM; " + COMMAND[2]], interactive=True)"""
 
@@ -824,6 +829,7 @@ class TestSecondSignal:
             pytest.param(signal.SIGTERM, signal.SIGINT, SystemExit, id="term int"),
         ],
     )
+    @pytest.mark.slow
     def test_a_second_signal_while_a_stubborn_command_is_stopped_cannot_skip_the_kill(
         self,
         first: signal.Signals,
@@ -1122,6 +1128,7 @@ class TestInput:
         assert wait_until(received.exists)
         assert received.read_text() == "1000000"
 
+    @pytest.mark.slow
     def test_a_timeout_while_a_helper_has_yet_to_read_the_input(self, tmp_path: Path) -> None:
         stop = tmp_path / "stop"
         helper = (

@@ -5,7 +5,7 @@ import time
 import traceback
 from collections.abc import Callable, Collection, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from functools import partial
 from itertools import groupby
@@ -165,6 +165,13 @@ def _selected_tiers(steps: Steps[StepT], selection: StepSelectionKwargs) -> tupl
     return steps.tiers[: max(0, min(top, len(steps.tiers) - 1)) + 1]
 
 
+def _for_tiers(step: StepT, tiers: Collection[str] | None) -> StepT:
+    matched = [tier for tier in step.tiers if tier in (tiers or ())]
+    if len(matched) != 1 or matched[0] not in step.run_by_tier:
+        return step
+    return replace(step, run=step.run_by_tier[matched[0]])
+
+
 def _plan_by_phase(
     steps: Steps[StepT],
     *,
@@ -193,7 +200,7 @@ def _plan_by_phase(
             planned.append(
                 PlannedStep(
                     name,
-                    step,
+                    _for_tiers(step, tiers),
                     kept and not _matches(name, exclude),
                     batch=index,
                     waits_for=steps.waits_for(name),

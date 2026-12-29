@@ -77,6 +77,7 @@ SHOWN_BY_BAKE = {
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX terminals")
 @pytest.mark.parametrize("no_color", ["", "1"])
 @pytest.mark.parametrize("shown_by", SHOWN_BY_BAKE)
+@pytest.mark.slow
 def test_colour_is_forced_only_where_the_output_goes_to_a_terminal(
     shown_by: str, no_color: str
 ) -> None:
@@ -248,6 +249,7 @@ def test_a_command_that_is_stopped_leaves_the_terminal_as_it_was(tmp_path: Path)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX terminals")
+@pytest.mark.slow
 def test_commands_that_overlap_leave_the_terminal_as_it_was_before_the_first(
     tmp_path: Path,
 ) -> None:
@@ -296,6 +298,7 @@ def test_a_program_in_the_background_leaves_the_terminal_alone_and_goes_on() -> 
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX terminals")
+@pytest.mark.slow
 def test_a_fold_times_out_while_the_terminal_takes_no_output(tmp_path: Path) -> None:
     caught = tmp_path / "caught"
     script = (
@@ -322,6 +325,7 @@ def test_a_fold_times_out_while_the_terminal_takes_no_output(tmp_path: Path) -> 
     ],
     ids=["fold", "batch"],
 )
+@pytest.mark.slow
 def test_a_program_ends_by_itself_after_a_stop_while_its_terminal_takes_no_output(
     call: str,
 ) -> None:
@@ -344,6 +348,7 @@ def test_a_program_ends_by_itself_after_a_stop_while_its_terminal_takes_no_outpu
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX terminals")
 @pytest.mark.parametrize("ending", ["SIGINT", "SIGTERM", "timeout"])
+@pytest.mark.slow
 def test_a_step_ends_while_the_terminal_takes_no_output(tmp_path: Path, ending: str) -> None:
     caught = tmp_path / "caught"
     script = (
@@ -395,6 +400,7 @@ def _in_a_step_on_a_full_pipe(body: str) -> str:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 @pytest.mark.parametrize(("number", "code"), [("SIGINT", 130), ("SIGTERM", 143)])
+@pytest.mark.slow
 def test_a_stopped_step_does_not_wait_for_a_pipe_that_nobody_reads(number: str, code: int) -> None:
     body = f"os.kill(os.getpid(), signal.{number}); time.sleep(20)"
     with subprocess.Popen(
@@ -410,6 +416,7 @@ def test_a_stopped_step_does_not_wait_for_a_pipe_that_nobody_reads(number: str, 
 
 # `less` reads on only when you scroll
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX pipes")
+@pytest.mark.slow
 def test_a_failed_step_waits_for_a_pipe_whose_reader_pauses() -> None:
     with subprocess.Popen(
         [sys.executable, "-c", _in_a_step_on_a_full_pipe("raise ValueError")],
@@ -445,6 +452,7 @@ FAILS = "run('echo the-reason; exit 3', capture_output=True)"
     ],
     ids=["folded-step", "folded-step-midway", "step", "waiting", "passed-in-except"],
 )
+@pytest.mark.slow
 def test_how_a_step_ended_shows_once_its_terminal_takes_output_again(
     tmp_path: Path, body: str, shown: list[str]
 ) -> None:
@@ -475,6 +483,7 @@ def test_how_a_step_ended_shows_once_its_terminal_takes_output_again(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX terminals")
+@pytest.mark.slow
 def test_a_failed_folded_step_shows_a_long_output_whole_before_the_program_ends() -> None:
     script = (
         "import os\n"
@@ -509,37 +518,34 @@ def test_a_ctrl_c_while_a_failed_folded_step_prints_ends_the_program_cleanly() -
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
-def test_a_ctrl_c_python_hands_over_after_the_start_still_reaches_the_command() -> None:
-    script = (
-        "import os, signal, subprocess, sys, threading\n"
-        "from bake.ui.run.stopping import Asks\n"
-        "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
-        "sys.setswitchinterval(5)\n"
-        "asks = Asks(sigint_stops=False)\n"
-        "asks.open()\n"
-        "command = subprocess.Popen(['sleep', '30'])\n"
-        "def start():\n"
-        "    asks.give_ctrl_c()\n"
-        "    os.kill(os.getpid(), signal.SIGINT)\n"
-        "    asks.repeat_ctrl_c(command.pid)\n"
-        "thread = threading.Thread(target=start)\n"
-        "thread.start()\n"
-        "thread.join()\n"
-        "sys.exit(7 if command.wait(9) == -signal.SIGINT and asks.count() == 0 else 1)\n"
-    )
-
-    result = subprocess.run([sys.executable, "-c", script], check=False)
-
-    assert result.returncode == 7
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 def test_a_ctrl_c_just_before_an_interactive_command_starts_is_not_lost() -> None:
     script = (
         "import os, signal, sys\nfrom bake.ui import run\n"
         "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
         "def interrupt(event, args):\n"
         "    if event == 'subprocess.Popen': os.kill(os.getpid(), signal.SIGINT)\n"
+        "sys.addaudithook(interrupt)\n"
+        "try: run(['sleep', '30'], interactive=True)\n"
+        "except KeyboardInterrupt: sys.exit(7)\n"
+    )
+
+    result = subprocess.run([sys.executable, "-c", script], check=False, timeout=20)
+
+    assert result.returncode == 7
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_a_ctrl_c_python_notes_late_still_reaches_an_interactive_command() -> None:
+    # another thread takes the signal, so the main thread notes it when its long wait slice ends
+    script = (
+        "import os, signal, sys\nfrom bake.ui import run\nfrom bake.ui.run import stopping\n"
+        "stopping.SLICE = 0.6\n"
+        "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+        "signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGINT])\n"
+        "def interrupt(event, args):\n"
+        "    if event == 'subprocess.Popen':\n"
+        "        signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGINT])\n"
+        "        os.kill(os.getpid(), signal.SIGINT)\n"
         "sys.addaudithook(interrupt)\n"
         "try: run(['sleep', '30'], interactive=True)\n"
         "except KeyboardInterrupt: sys.exit(7)\n"
@@ -575,6 +581,35 @@ def test_a_ctrl_c_while_an_interactive_command_starts_is_left_to_the_command(
 
     assert result.returncode == 7
     assert (tmp_path / "finished").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_an_interactive_command_in_a_worker_thread_gets_one_ctrl_c_once(tmp_path: Path) -> None:
+    # the terminal gives it to the whole process group
+    script = (
+        "import os, signal, threading, time\nfrom bake.ui import run\n"
+        "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+        "command = \"trap 'echo heard >> heard' INT; sleep 0.5; touch ready; \"\n"
+        "command += 'while [ ! -e heard ]; do sleep 0.05; done; sleep 0.5; touch finished'\n"
+        "worker = threading.Thread(target=run, args=(command,), kwargs={'interactive': True})\n"
+        # Python 3.12 and older end without the worker, and bake then ends the command
+        "worker.start()\ntry: worker.join()\n"
+        "except KeyboardInterrupt:\n"
+        "    limit = time.monotonic() + 10\n"
+        "    while not os.path.exists('finished') and time.monotonic() < limit: time.sleep(0.01)\n"
+    )
+
+    with subprocess.Popen(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    ) as program:
+        assert wait_until((tmp_path / "ready").exists, timeout=20)
+        os.killpg(program.pid, signal.SIGINT)
+        program.wait(timeout=20)
+
+    assert (tmp_path / "heard").read_text().splitlines() == ["heard"]
 
 
 def test_a_plain_command_writes_to_the_programs_own_terminal(

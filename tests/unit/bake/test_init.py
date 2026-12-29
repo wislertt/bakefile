@@ -12,7 +12,7 @@ import bake.utils
 from bake._lazy_exports import load
 from bake.bakebook.stepped import SteppedOptions, stepped_command, stepped_options
 from bake.steps.init import InitStep
-from bake.steps.steps import Skip, Step, StepOutcome, Steps, StepsError, Warn
+from bake.steps.steps import Skip, Step, StepFunction, StepOutcome, Steps, StepsError, Warn
 from tests.utils.lazy_exports import real_import, type_checking_names
 
 # the attribute `bake.ui.run` is the function
@@ -22,6 +22,7 @@ STEPPED_EXPORTS = {
     "InitStep": InitStep,
     "Skip": Skip,
     "Step": Step,
+    "StepFunction": StepFunction,
     "StepOutcome": StepOutcome,
     "SteppedOptions": SteppedOptions,
     "Steps": Steps,

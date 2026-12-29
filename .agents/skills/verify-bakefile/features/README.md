@@ -66,6 +66,7 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 |                                         | `lint-release-age`   | drive                                                                    |
 | [Test](./test.md)                       | `test-example`       | e2e (`examples/test_python_package.py`, by `check-setup-dev`)            |
 |                                         | `test-downstream`    | drive                                                                    |
+|                                         | `test-quick`         | drive                                                                    |
 | [Managed content](./managed-content.md) | `mc-check`           | drive                                                                    |
 |                                         | `mc-refresh`         | drive                                                                    |
 | [Clean](./clean.md)                     | `clean`, `clean-all` | e2e (`bakelib/test_clean.py`)                                            |

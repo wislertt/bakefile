@@ -354,6 +354,7 @@ app(["secret", "refresh", "API_KEY"], obj=context().obj)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="PTY only on Unix")
+@pytest.mark.slow
 def test_the_spinner_never_draws_over_a_keyrings_question(tmp_path: Path) -> None:
     import pty
 

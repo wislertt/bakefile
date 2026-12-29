@@ -119,6 +119,7 @@ pydantic = ["pydantic", "pydantic_core"]
 addopts = "--import-mode=importlib -p tests.plain_output"
 pythonpath = ["."]
 faulthandler_timeout = 120
+markers = ["slow: left out of the quick run"]
 
 [tool.ruff]
 line-length = 100

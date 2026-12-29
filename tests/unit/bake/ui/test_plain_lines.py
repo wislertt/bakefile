@@ -72,13 +72,13 @@ def _played(how: str, env: dict[str, str], on_terminal: bool, told: str) -> byte
     "env",
     [
         {},
-        {"NO_COLOR": "1"},
-        {"FORCE_COLOR": "1"},
-        {"TERM": "dumb"},
-        {"GITHUB_ACTIONS": "true"},
-        {"COLUMNS": "40"},
-        {"TTY_COMPATIBLE": "1"},
-        {"TTY_INTERACTIVE": "0"},
+        pytest.param({"NO_COLOR": "1"}, marks=pytest.mark.slow),
+        pytest.param({"FORCE_COLOR": "1"}, marks=pytest.mark.slow),
+        pytest.param({"TERM": "dumb"}, marks=pytest.mark.slow),
+        pytest.param({"GITHUB_ACTIONS": "true"}, marks=pytest.mark.slow),
+        pytest.param({"COLUMNS": "40"}, marks=pytest.mark.slow),
+        pytest.param({"TTY_COMPATIBLE": "1"}, marks=pytest.mark.slow),
+        pytest.param({"TTY_INTERACTIVE": "0"}, marks=pytest.mark.slow),
     ],
     ids=lambda env: " ".join(env) or "nothing",
 )
@@ -123,3 +123,23 @@ print("ran")
 
     said = "logged name\n" * 2 if stderr == "Log()" else ""
     assert (ended.returncode, ended.stdout, ended.stderr) == (0, f"{said}ran\n", "")
+
+
+@pytest.mark.parametrize("stderr", ["None", "closed"])
+def test_nothing_redraws_where_stderr_is_gone_with_or_without_rich(stderr: str) -> None:
+    script = f"""
+import io, sys
+from bake.ui.plain_lines import is_interactive
+
+closed = io.StringIO()
+closed.close()
+sys.stderr = {stderr}
+light = is_interactive(), "rich" in sys.modules
+from bake.ui import console
+print(*light, console.err.is_interactive)
+"""
+    command = [sys.executable, "-c", script]
+    env = {**_variables(), "TERM": "xterm-256color", "TTY_INTERACTIVE": "1"}
+    ended = subprocess.run(command, env=env, capture_output=True, text=True, check=True)
+
+    assert ended.stdout == "False False False\n"

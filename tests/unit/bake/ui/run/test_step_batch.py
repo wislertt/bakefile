@@ -314,6 +314,7 @@ class TestStepBatch:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.slow
 def test_sigterm_kills_the_commands_of_a_step_batch(tmp_path: Path) -> None:
     body = (
         "from bake.ui.run.step_batch import StepBatch\n"

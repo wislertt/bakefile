@@ -231,6 +231,7 @@ class TestBakefileCli:
         assert captured.exit_code == 0, captured.err
         assert (tree / "project" / "a" / "b" / "bakefile.py").is_file()
 
+    @pytest.mark.slow
     def test_run_script_path_is_relative_to_invocation_dir(
         self, empty_project_folder: Path, run_cli: RunCli
     ) -> None:

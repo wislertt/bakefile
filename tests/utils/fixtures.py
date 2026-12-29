@@ -228,10 +228,9 @@ def isolate_github_actions(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(bake_settings, setting, False)
     # typer forces a terminal for its help in GitHub Actions, read once at import
     monkeypatch.setattr(typer.rich_utils, "FORCE_TERMINAL", None)
-    # console.out and console.err were built at import with a forced terminal and its colours
+    # console.out and console.err were built at import with a forced terminal
     for stream in (console.out, console.err):
         monkeypatch.setattr(stream, "_force_terminal", None)
-        monkeypatch.setattr(stream, "_color_system", stream._detect_color_system())
 
 
 @pytest.fixture(autouse=True)

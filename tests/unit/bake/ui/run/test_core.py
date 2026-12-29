@@ -345,6 +345,7 @@ def test_a_start_error_under_another_name_holds_no_command(
 
 
 @pytest.mark.parametrize("wants_lines", [False, True])
+@pytest.mark.slow
 def test_a_capture_waits_for_a_helper_that_holds_the_output(wants_lines: bool) -> None:
     script = helper("import time; time.sleep(1.3); print('late')")
     end = execute(sh(script, keep=Keep.ALL), Heard(wants_lines=wants_lines))
@@ -414,6 +415,7 @@ class Slow(Heard):
 
 
 @pytest.mark.parametrize("later", ["time.sleep(9)", "os.write(1, b'late' * 9); time.sleep(9)"])
+@pytest.mark.slow
 def test_a_slow_display_gets_every_line_of_a_command_that_leaves_a_helper(later: str) -> None:
     script = helper(f"import signal, time; signal.alarm(8); time.sleep(1); {later}")
     heard = Slow(wants_lines=True)
@@ -422,6 +424,7 @@ def test_a_slow_display_gets_every_line_of_a_command_that_leaves_a_helper(later:
     assert heard.lines[:2000] == [b"%d" % number for number in range(1, 2001)]
 
 
+@pytest.mark.slow
 def test_a_helper_that_never_stops_writing_costs_one_second_and_changes_no_result(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -448,6 +451,7 @@ def test_a_helper_that_never_stops_writing_costs_one_second_and_changes_no_resul
     assert any(seconds() < 1.8 for _ in range(3))
 
 
+@pytest.mark.slow
 def test_a_group_seen_gone_is_never_signalled_again(monkeypatch: pytest.MonkeyPatch) -> None:
     sent = []
     kill = os.killpg
@@ -466,6 +470,7 @@ def test_a_group_seen_gone_is_never_signalled_again(monkeypatch: pytest.MonkeyPa
     assert sent.count("gone") == 1
 
 
+@pytest.mark.slow
 def test_a_helper_of_the_group_that_holds_a_capture_is_stopped_by_the_timeout() -> None:
     heard = Heard()
     with pytest.raises(subprocess.TimeoutExpired) as raised:
@@ -572,10 +577,12 @@ def test_an_interactive_command_outlives_a_ctrl_c_and_then_raises(tmp_path: Path
     class Interrupts(Heard):
         def started(self, pid: int) -> None:
             super().started(pid)
+            # one that comes sooner is repeated to the command
+            wait_until(lambda: not stopping.recorder.starts)
             os.kill(os.getpid(), signal.SIGINT)
 
     heard = Interrupts()
-    text = f"sleep 0.4; touch {tmp_path}/ran"
+    text = f"sleep 1; touch {tmp_path}/ran"
     with pytest.raises(KeyboardInterrupt):
         execute(Command(["/bin/sh", "-c", text], text, own_session=False), heard)
 
@@ -584,6 +591,7 @@ def test_an_interactive_command_outlives_a_ctrl_c_and_then_raises(tmp_path: Path
     assert heard.end.code == 0
 
 
+@pytest.mark.slow
 def test_a_display_that_blocks_is_left_a_second_after_a_timeout() -> None:
     released = threading.Event()
 
@@ -623,6 +631,7 @@ def test_a_command_stuck_behind_its_display_is_killed_at_the_last_limit(
         released.set()
 
 
+@pytest.mark.slow
 def test_off_the_main_thread_the_sigterm_comes_before_an_outer_programs_own(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

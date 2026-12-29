@@ -104,6 +104,7 @@ class _Life:
         self._display = display
         self._display_error: BaseException | None = None
         self._asks = asks
+        self._repeats_ctrl_c = not command.own_session and sys.platform != "win32"
         self._group: Group | None = None
         self._readers: list[Reader] = []
         self._feeder: threading.Thread | None = None
@@ -171,8 +172,7 @@ class _Life:
         if self._needs_pipes():
             stdout = subprocess.PIPE
             stderr = subprocess.STDOUT if command.merged else subprocess.PIPE
-        repeats_ctrl_c = not command.own_session and sys.platform != "win32"
-        if repeats_ctrl_c:
+        if self._repeats_ctrl_c:
             self._asks.give_ctrl_c()
         proc = subprocess.Popen(
             command.argv,
@@ -185,7 +185,7 @@ class _Life:
             start_new_session=command.own_session,
             creationflags=_creation_flags(own_session=command.own_session),
         )
-        if repeats_ctrl_c:
+        if self._repeats_ctrl_c:
             self._asks.repeat_ctrl_c(proc.pid)
         else:
             self._asks.give_ctrl_c()
@@ -214,6 +214,8 @@ class _Life:
             with suppress(subprocess.TimeoutExpired):
                 proc.wait(SLICE)
                 break
+            if self._repeats_ctrl_c:
+                self._asks.repeat_ctrl_c(proc.pid)
             if self._must_stop():
                 return False
         ended_at = time.monotonic()

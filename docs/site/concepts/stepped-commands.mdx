@@ -24,22 +24,24 @@ LintStep(
     nested_rows=(),  # rows it prints under its own
     help=None,  # one line --plan shows
     companion=False,  # selected whenever a step it waits for is
+    run_by_tier={},  # another function for a run of one tier
 )
 ```
 
-| Field          | Default                                    | Meaning                                                                                                                                                                  |
-| -------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `run`          | required                                   | What the step does. It reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`, and may return [what it reports](#what-a-step-reports) |
-| `tier`         | `slow` in lint, `project` in the other two | One name or several: whether the step runs. The flags of a run select tiers, and the step runs when any of its tiers is selected ([Tiers](#tiers))                       |
-| `at`           | required when the command has phases       | The phase the step runs in                                                                                                                                               |
-| `after`        | `()`                                       | One name or several: steps the step waits for ([Placing a step](#placing-a-step))                                                                                        |
-| `parallel`     | `False`                                    | Whether the step may run at the same time as the parallel steps next to it                                                                                               |
-| `machine_lock` | `None`                                     | A name the step holds while it runs, in every bake process of the user ([machine locks](/bakelib/spaces#machine-locks-and-interactive-steps))                            |
-| `interactive`  | `False`                                    | The step may prompt, so it stays an open block and cannot be `parallel`                                                                                                  |
-| `fold`         | `True`                                     | `False` keeps the step's output on a pass, as an open block or, beside parallel steps, under its row. Unlike `interactive`, it may be `parallel`                         |
-| `nested_rows`  | `()`                                       | The names of the rows the step prints under its own, such as a `foreach`'s. Every row of the run is padded to fit them, so the times line up from the first row          |
-| `help`         | `None`                                     | One plain line saying what the step is for ([Help texts](#help-texts))                                                                                                   |
-| `companion`    | `False`                                    | Select the step whenever a step it waits for is selected, whatever the tiers and `--include` pick ([Selecting steps](#selecting-steps))                                  |
+| Field          | Default                                    | Meaning                                                                                                                                                                   |
+| -------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run`          | required                                   | What the step does. It reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`, and may return [what it reports](#what-a-step-reports)  |
+| `tier`         | `slow` in lint, `project` in the other two | One name or several: whether the step runs. The flags of a run select tiers, and the step runs when any of its tiers is selected ([Tiers](#tiers))                        |
+| `at`           | required when the command has phases       | The phase the step runs in                                                                                                                                                |
+| `after`        | `()`                                       | One name or several: steps the step waits for ([Placing a step](#placing-a-step))                                                                                         |
+| `parallel`     | `False`                                    | Whether the step may run at the same time as the parallel steps next to it                                                                                                |
+| `machine_lock` | `None`                                     | A name the step holds while it runs, in every bake process of the user ([machine locks](/bakelib/spaces#machine-locks-and-interactive-steps))                             |
+| `interactive`  | `False`                                    | The step may prompt, so it stays an open block and cannot be `parallel`                                                                                                   |
+| `fold`         | `True`                                     | `False` keeps the step's output on a pass, as an open block or, beside parallel steps, under its row. Unlike `interactive`, it may be `parallel`                          |
+| `nested_rows`  | `()`                                       | The names of the rows the step prints under its own, such as a `foreach`'s. Every row of the run is padded to fit them, so the times line up from the first row           |
+| `help`         | `None`                                     | One plain line saying what the step is for ([Help texts](#help-texts))                                                                                                    |
+| `companion`    | `False`                                    | Select the step whenever a step it waits for is selected, whatever the tiers and `--include` pick ([Selecting steps](#selecting-steps))                                   |
+| `run_by_tier`  | `{}`                                       | A tier's name to the function that runs in place of `run` when that tier is the only one of the step's tiers selected ([Two versions of a step](#two-versions-of-a-step)) |
 
 Steps do not pass values to each other ([Conventions](#conventions)). [Step size and names](/bakelib/spaces#step-size-and-names) says how large a step should be and what to call it.
 
@@ -141,6 +143,10 @@ TIERS  ● fast  ● medium  ○ slow
 - A tier the parent adds in a later release stays, since the child names only its own.
 - A step's `tier` is a plain string or a tuple of them, so a step on a tier you added type checks. The collection checks the name when the step is added, so add the tier first.
 - `set_default_tier("medium")` makes a plain run select it too ([Changing the steps](#changing-the-steps)).
+
+### Two versions of a step
+
+`run_by_tier` gives a step a second function for one of its tiers. With `tier=("quick", "unit")` and `run_by_tier={"quick": quick}`, a run that selects `quick` and not `unit` calls `quick`, and any other run of the step calls `run`. So one run never does both, and `--no-tiers --include <step>` calls `run`. `--plan` does not show which function runs; a dry run (`bake -n <command>`) prints its commands. A tier in `run_by_tier` that is not one of the step's own is an error. bakelib's [quick tests](/bakelib/spaces#quick-tests) use it.
 
 ### Phases
 

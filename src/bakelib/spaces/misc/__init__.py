@@ -2,6 +2,7 @@ from bakelib.spaces.base.deployable import BaseDeployableSpace, BaseVersionedDep
 
 from .fnox import FnoxSpace
 from .mintlify import MintlifySpace
+from .quick_test import QuickTestSpace
 from .renovate import RenovateSpace
 from .submodules import SubmodulesSpace
 from .trivy import TrivySpace
@@ -11,6 +12,7 @@ __all__ = [
     "BaseVersionedDeployableSpace",
     "FnoxSpace",
     "MintlifySpace",
+    "QuickTestSpace",
     "RenovateSpace",
     "SubmodulesSpace",
     "TrivySpace",

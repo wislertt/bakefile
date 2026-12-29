@@ -27,6 +27,12 @@ class SuitesBakebook(Bakebook):
         )
 
 
+def test_a_step_with_a_function_for_a_tier_can_be_hashed() -> None:
+    step = Step(print, tier="unit", run_by_tier={"unit": print})
+
+    assert {step: "found"}[step] == "found"
+
+
 @pytest.mark.parametrize(
     ("args", "expected"),
     [
