@@ -19,6 +19,11 @@ BAKEFILE = Path(__file__).parents[3] / "utils" / "bakefiles" / "run_summary.py"
 BAKE = [sys.executable, "-c", "from bake.cli.bake.main import main; main()"]
 
 
+@pytest.fixture(autouse=True)
+def no_forced_traceback_colour(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PY_COLORS", raising=False)
+
+
 @contextmanager
 def _bake_on_a_full_pipe(
     command: str, here: Path, *, is_filled_by_command: bool = False
