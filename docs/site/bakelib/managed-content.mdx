@@ -198,6 +198,8 @@ cargo-audit:
     steps:
         - name: checkout
           uses: actions/checkout@<sha> # <version>
+          with:
+              persist-credentials: false
 
         - name: setup-mise
           uses: jdx/mise-action@<sha> # <version>
@@ -698,6 +700,8 @@ Lines another tool appends to a managed `.gitignore` later land in its trailing 
 A file bake wrote that no Space produces any more is deleted with its lock entry, as long as it still matches the hash in `bake.lock`. If you changed it since bake last wrote or locked it, sync keeps it as it is with a one-line note and drops its lock entry, so it becomes a hand file; `--force` does not change this, and `--dry-run` lists only the files it would delete. A file you later recreate at that path is not in the lock, so bake leaves it alone.
 
 ## Upgrade note
+
+**Checkouts say whether they keep the token.** The next sync sets `persist-credentials` on every checkout in the managed workflows. `lint`, `test`, `build` and `security` drop the token (`false`), so a step you added there that pushes to origin, or in a private repo reads from it, must be given a token of its own. The deploy jobs, `deploy-report` and `regressed-in` keep it (`true`). arbitre 3.2.0 reports a checkout without the setting, so set it on the checkouts in your own jobs too.
 
 **Every merge gets its cd checks.** The next sync adds `queue: max` to cd's `concurrency:` and runs `zerv-versioning` only for a released commit ([Every merge runs cd](#the-zerv-flow)). Releases come later when merges land close together, since each run waits for the ones before it. On a merge with nothing to release, a generated deploy job no longer runs; a deploy job you wrote by hand needs `needs: zerv-versioning` to get the same. A repo that edited its `workflow_keys` block keeps its own keys, so add `queue: max` under cd's `concurrency:` there by hand. `queue: max` needs `cancel-in-progress: false`.
 
