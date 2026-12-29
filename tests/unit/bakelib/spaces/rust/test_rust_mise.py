@@ -351,6 +351,19 @@ def test_update_locks_a_subfolder_pin_again_after_the_migrations(
     assert ran == [Run("migrations"), Run("mise install rust", "rust")]
 
 
+def test_update_locks_a_subfolder_pin_again_after_the_release_age_line(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mise = _use(monkeypatch, FakeMise(pin_folder="rust"))
+    mise.setting_on = True
+
+    with context(chdir=repo, dry_run=True):
+        SubfolderSpace().post_update(no_tiers=True, include=["release-age"])
+
+    assert Run("mise lock") in mise.runs
+    assert mise.runs[-1] == Run("mise install rust", "rust")
+
+
 def test_update_installs_no_rust_that_the_project_folder_does_not_list(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

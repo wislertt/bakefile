@@ -31,7 +31,7 @@ from bakelib.spaces.base import (
     UpdateSteps,
 )
 from bakelib.spaces.base.steps import OWN_REPO, CiWorkflow
-from bakelib.utils._release_age import ReleaseAgeFile, TomlReleaseAge, in_days
+from bakelib.utils._release_age import ReleaseAgeFile, UvReleaseAge, in_days
 from bakelib.utils.project_dir import in_project_dir, project_cwd
 
 if TYPE_CHECKING:
@@ -412,13 +412,14 @@ class PythonSpace(BaseSpace):
         has_uv_toml = uv_toml.exists()
         return [
             *super()._get_release_age_files(days),
-            TomlReleaseAge(
+            UvReleaseAge(
                 uv_toml if has_uv_toml else Path(in_project_dir(root, PYPROJECT_TOML)),
                 in_days(days),
                 relock=lambda: self.ctx.run("uv lock", cwd=project_cwd(root)),
                 locks=lambda: [Path(in_project_dir(root, UV_LOCK))],
                 table=() if has_uv_toml else ("tool", "uv"),
                 name="exclude-newer",
+                days=days,
             ),
         ]
 

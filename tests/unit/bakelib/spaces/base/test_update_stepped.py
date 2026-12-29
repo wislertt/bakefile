@@ -950,7 +950,7 @@ def test_update_locks_managed_content_before_any_upgrade_and_refreshes_it_in_pos
 
     names = [row["STEP"] for row in plan_table(capsys.readouterr().out)]
     assert names[0] == "managed-content-lock"
-    assert names[-2:] == ["apply-migrations", "managed-content-refresh"]
+    assert names[-3:] == ["apply-migrations", "managed-content-refresh", "release-age"]
 
     with mock_ctx:
         ManagedPythonSpace().post_update()
@@ -1079,6 +1079,7 @@ BASE_STEPS = {
     "uv-python-upgrade": ("tools", "tools", *PARALLEL),
     "uv-tool-upgrade": ("tools", "tools", *PARALLEL),
     "apply-migrations": ("project", "post", *MISE),
+    "release-age": ("project", "post", *MISE),
 }
 MANAGED_STEPS = {
     **BASE_STEPS,
@@ -1187,6 +1188,7 @@ UPDATE_PLAN = [
     "submodules-update",
     "apply-migrations",
     "managed-content-refresh",
+    "release-age",
     "actions-up",
 ]
 

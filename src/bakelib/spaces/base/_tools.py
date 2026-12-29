@@ -245,38 +245,48 @@ class _ToolsSpace(_LintSpace):
                     locks=lambda: [bakefile.with_name(f"{bakefile.name}.lock")],
                     table=("tool", "uv"),
                     name="exclude-newer",
+                    days=days,
                 )
             )
         return files
 
     def _write_release_age(self) -> None:
-        for file in self._release_age_files():
+        # mise last: its shims refuse uv, npm and bun once the config has [settings] and no trust
+        for file in sorted(self._release_age_files(), key=lambda file: file.path == mise_config()):
             if not isinstance(file, WritableReleaseAgeFile):
                 continue
-            line = f"{file.key} = {file.wanted!r}"
-            path = file.path.as_posix()
             value = file.value()
-            if value == file.wanted:
-                continue
-            if value is not None:
+            if value is None:
+                self._add_release_age_line(file)
+            elif value != file.wanted and self._sets_release_age():
                 console.warning(
-                    f"Kept {file.key} = {value!r} in {path}: release_age_days = "
+                    f"Kept {file.key} = {value!r} in {file.path.as_posix()}: release_age_days = "
                     f"{self.release_age_days} needs {file.wanted!r}",
                     markup=False,
                 )
-                continue
-            if self.ctx.dry_run:
-                console.info(f"Would add {line} to {path}", **console.VERBATIM)
-                file.relock()
-                continue
-            file.add_line_and_relock()
-            console.success(f"Added {line} to {path}", markup=False)
-            if file.path == mise_config() and needs_trust_only_for_bake_settings(file.path):
-                console.text(
-                    f"Run `mise trust` to use mise by hand here: it asks for trust now that "
-                    f"{path} has [settings]",
-                    stderr=False,
-                )
+
+    def _add_release_age_line(self, file: WritableReleaseAgeFile) -> None:
+        line = f"{file.key} = {file.wanted!r}"
+        path = file.path.as_posix()
+        if (too_new := file.waits_for()) is not None:
+            self.ctx.summary.warning(
+                f"{line} is not in {path} yet: {too_new}. The next `bake update` or "
+                "`bake setup-dev` adds it once the release is old enough",
+                markup=False,
+            )
+            return
+        if self.ctx.dry_run:
+            console.info(f"Would add {line} to {path}", **console.VERBATIM)
+            file.relock()
+            return
+        file.add_line_and_relock()
+        console.success(f"Added {line} to {path}", markup=False)
+        if file.path == mise_config() and needs_trust_only_for_bake_settings(file.path):
+            console.text(
+                f"Run `mise trust` to use mise by hand here: it asks for trust now that "
+                f"{path} has [settings]",
+                stderr=False,
+            )
 
     def _get_install_commands(self) -> list[str]:
         return []
@@ -327,6 +337,18 @@ class _ToolsSpace(_LintSpace):
             "brew-cleanup": step(lambda: self.ctx.run("brew cleanup")),
         }
 
+    def _release_age_step(self, step: Callable[..., StepT]) -> dict[str, StepT]:
+        if self.release_age_days is None:
+            return {}
+        return {
+            "release-age": step(
+                self._write_release_age,
+                # `mise lock` writes mise's cache and state, which every project shares
+                machine_lock=MISE_MACHINE_LOCK,
+                help="Add the release_age_days delay to each tool's config file",
+            )
+        }
+
     def _get_setup_dev_steps(self) -> SetupDevSteps:
         platform = partial(
             SetupDevStep, tier=PLATFORM_TIER, at=PLATFORM_PHASE, machine_lock=BREW_MACHINE_LOCK
@@ -357,19 +379,7 @@ class _ToolsSpace(_LintSpace):
                     at="project",
                     help="Remove gitignored files but the default excludes",
                 ),
-                **(
-                    {
-                        "release-age": SetupDevStep(
-                            self._write_release_age,
-                            at="project",
-                            # `mise lock` writes mise's cache and state, which every project shares
-                            machine_lock=MISE_MACHINE_LOCK,
-                            help="Add the release_age_days delay to each tool's config file",
-                        )
-                    }
-                    if self.release_age_days is not None
-                    else {}
-                ),
+                **self._release_age_step(partial(SetupDevStep, at="project")),
                 **(
                     {"pep723-bakefile-sync": project(self._sync_bakefile_level)}
                     if self.ctx.obj.is_standalone_bakefile
@@ -432,6 +442,7 @@ class _ToolsSpace(_LintSpace):
                     machine_lock=MISE_MACHINE_LOCK,
                     help=APPLY_MIGRATIONS_HELP,
                 ),
+                **self._release_age_step(partial(UpdateStep, at=UPDATE_POST_PHASE)),
             },
             phases=UPDATE_PHASES,
             tiers=UPDATE_TIERS,

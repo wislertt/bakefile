@@ -272,7 +272,7 @@ class TestSeedSecretStepInSetupDev:
         assert _seed_secret_row(capsys.readouterr().err) == row
         [entry] = real_ctx.summary.entries
         assert entry.severity == "success"
-        assert plain_text(entry).startswith("setup-dev  1 passed, 9 not run  ")
+        assert plain_text(entry).startswith("setup-dev  1 passed, 10 not run  ")
 
     def test_bws_access_token_makes_fnox_bws_access_token_ready(
         self,

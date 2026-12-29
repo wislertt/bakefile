@@ -16,7 +16,7 @@ OXFMT_SUFFIXES = ("js", "jsx", "ts", "tsx", "css", "json", "json5", "yaml", "yml
 
 
 class _LintSpace(_MigrationsSpace):
-    release_age_days: ClassVar[int | None] = None
+    release_age_days: ClassVar[int | None] = 1
 
     def _get_release_age_files(self, days: int) -> list[ReleaseAgeFile]:
         _ = days
@@ -26,11 +26,20 @@ class _LintSpace(_MigrationsSpace):
         days = self.release_age_days
         return [] if days is None else self._get_release_age_files(days)
 
+    def _sets_release_age(self) -> bool:
+        # the default alone never argues with a value the repo already has
+        return any(
+            "release_age_days" in vars(cls) for cls in type(self).__mro__ if cls is not _LintSpace
+        )
+
     def _check_release_age(self) -> None:
+        strict = self._sets_release_age()
         wrong = [
             (file, value)
             for file in self._release_age_files()
             if (value := file.value()) != file.wanted
+            and (strict or (value is None and file.added_by_setup_dev))
+            and not (value is None and file.waits_for())
         ]
         for file, value in wrong:
             found = "is missing" if value is None else f"is {value!r}"

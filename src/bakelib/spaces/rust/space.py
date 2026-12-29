@@ -333,6 +333,10 @@ class RustSpace(BaseSpace):
         self._apply_pending_migrations()
         self._lock_subfolder_pin()
 
+    def _write_release_age(self) -> None:
+        super()._write_release_age()
+        self._lock_subfolder_pin()
+
     def _lock_subfolder_pin(self) -> None:
         cwd = project_cwd(self.rust_project_dir)
         # mise run at the root drops a subfolder's rust from mise.lock

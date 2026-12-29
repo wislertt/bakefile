@@ -769,6 +769,7 @@ BASE_STEPS = {
     "mise": ("platform", "platform", *BREW),
     "mise-tools": ("tools", "tools", *MISE),
     "clean": ("project", "project", *ALONE),
+    "release-age": ("project", "project", *MISE),
     "install-dependencies": ("project", "project", *PARALLEL),
 }
 MANAGED_STEPS = {**BASE_STEPS, "managed-content-sync": ("project", "pre", *ALONE)}
@@ -832,6 +833,7 @@ SETUP_DEV_PLAN = [
     "┌ uv-python-install tools - - yes",
     "└ submodules-sync tools - - yes Check out the git submodules at their pinned commits",
     "project clean project - - yes Remove gitignored files but the default excludes",
+    "release-age project - mise yes Add the release_age_days delay to each tool's config file",
     "┌ install-dependencies project - - yes Install the project's dependencies",
     "└ pre-commit-install project - - yes",
     "fnox-age-key project - fnox yes Create the age key fnox decrypts with",

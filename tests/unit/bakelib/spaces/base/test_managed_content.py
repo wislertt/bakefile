@@ -2675,7 +2675,8 @@ class TestRenovateConfig:
             ManagedRenovateSpace().managed_content_sync()
             written = renovate.read_text()
             edited = written.replace(
-                'renovate-schema.json",\n', 'renovate-schema.json",\n    automerge: true,\n'
+                'minimumReleaseAge: "1 day",\n',
+                'minimumReleaseAge: "1 day",\n    automerge: true,\n',
             ).replace('"config:recommended"]', '"config:recommended", ":semanticCommits"]')
             renovate.write_text(edited)
             ManagedRenovateSpace().managed_content_sync()
@@ -2683,7 +2684,8 @@ class TestRenovateConfig:
         assert written == (
             f"// {HEADER}\n{{\n"
             '    extends: ["config:recommended"],\n'
-            '    $schema: "https://docs.renovatebot.com/renovate-schema.json",\n}\n'
+            '    $schema: "https://docs.renovatebot.com/renovate-schema.json",\n'
+            '    minimumReleaseAge: "1 day",\n}\n'
         )
         assert renovate.read_text() == edited
         assert _lock_entry(project, ".github/renovate.json5")["editable"] == {
@@ -3153,6 +3155,7 @@ class TestWorkflows:
         self, ctx: Context, project: Path, space: type[BaseSpace], path: str, command: str
     ) -> None:
         workflow = project / path
+        (project / "pyproject.toml").write_text('[tool.uv]\nexclude-newer = "1 day"\n')
         with ctx:
             space().managed_content_sync()
             bumped = PINNED_SHA.sub("@" + "a" * 40, workflow.read_text())
