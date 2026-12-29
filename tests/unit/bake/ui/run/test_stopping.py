@@ -361,37 +361,6 @@ def test_a_sigterm_as_the_wait_takes_the_signals_leaves_your_ctrl_c_handler(
     assert signal.getsignal(signal.SIGINT) == before
 
 
-@pytest.mark.parametrize(
-    ("daemon", "sigint_stops", "waits"),
-    [(False, False, True), (True, False, False), (False, True, False)],
-)
-def test_the_end_of_the_program_waits_only_for_an_interactive_command_of_an_ordinary_thread(
-    daemon: bool, sigint_stops: bool, waits: bool
-) -> None:
-    is_open, may_close = threading.Event(), threading.Event()
-
-    def hold() -> None:
-        asks = Asks(sigint_stops=sigint_stops)
-        asks.open()
-        is_open.set()
-        may_close.wait(20)
-        asks.close()
-
-    holder = threading.Thread(target=hold, daemon=daemon)
-    ending = threading.Thread(target=recorder.wait_for_interactive)
-    holder.start()
-    assert is_open.wait(20)
-    ending.start()
-    ending.join(0.1 if waits else 20)
-    try:
-        assert ending.is_alive() == waits
-    finally:
-        may_close.set()
-        holder.join()
-        ending.join(20)
-    assert not ending.is_alive()
-
-
 def test_a_flag_wakes_its_waiter() -> None:
     flag = Flag()
     assert not flag.wait(0)

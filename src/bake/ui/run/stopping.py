@@ -243,16 +243,6 @@ class _Recorder:
         while time.monotonic() < limit and not all(list(self.live)):
             time.sleep(0.01)
 
-    # Python 3.12 and older end without a thread whose `join` a Ctrl-C cut short
-    def wait_for_interactive(self) -> None:
-        while any((user := known()) and user.keeps_program() for known in list(self.known)):
-            try:
-                time.sleep(0.01)
-            except SigtermInterrupt:
-                return
-            except KeyboardInterrupt:  # NOSONAR
-                pass  # each Ctrl-C belongs to the command
-
     # the program that called the command may go on: only what the command left stays ended
     def end_command(
         self, older: set[threading.Thread], *, spares_interactive: bool
@@ -342,11 +332,6 @@ class Asks:
             self._note_watcher(watcher.wait())
             watcher.stdin.close()
             self._watcher = None
-
-    # Python itself waits for no daemon thread
-    def keeps_program(self) -> bool:
-        is_running = self._is_open and self._pid == os.getpid()
-        return is_running and not self._sigint_stops and not self._thread.daemon
 
     @property
     def records_signals(self) -> bool:
@@ -454,10 +439,9 @@ def _start_watcher() -> "subprocess.Popen[bytes] | None":
 
 
 recorder = _Recorder()
-# the last one registered runs first: a daemon thread may never come to its own cleanup
+# after `end_all`: a daemon thread may never come to its own cleanup
 atexit.register(temp_files.delete_all)
 atexit.register(recorder.end_all)
-atexit.register(recorder.wait_for_interactive)
 if sys.platform != "win32":
     # without the hook, a child busy in C code would not end until that code returns
     os.register_at_fork(after_in_child=recorder.forget_parent)

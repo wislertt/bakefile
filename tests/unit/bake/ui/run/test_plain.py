@@ -584,39 +584,6 @@ def test_a_ctrl_c_while_an_interactive_command_starts_is_left_to_the_command(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
-@pytest.mark.parametrize(("second", "finishes"), [(signal.SIGINT, True), (signal.SIGTERM, False)])
-def test_after_a_ctrl_c_a_second_one_leaves_the_interactive_command_of_a_worker_thread_running(
-    tmp_path: Path, second: signal.Signals, finishes: bool
-) -> None:
-    script = (
-        "import signal, threading\nfrom bake.ui import run\n"
-        "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
-        "command = \"trap 'touch heard' INT; touch ready; \"\n"
-        "command += 'while [ ! -e go ]; do sleep 0.05; done; touch finished'\n"
-        "worker = threading.Thread(target=run, args=(command,), kwargs={'interactive': True})\n"
-        "worker.start()\nworker.join()\n"
-    )
-
-    with subprocess.Popen(
-        [sys.executable, "-c", script],
-        cwd=tmp_path,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    ) as program:
-        assert wait_until((tmp_path / "ready").exists, timeout=20)
-        os.killpg(program.pid, signal.SIGINT)
-        assert wait_until((tmp_path / "heard").exists, timeout=20)
-        time.sleep(0.5)
-        assert program.poll() is None
-        os.killpg(program.pid, second)
-        time.sleep(0.5)
-        (tmp_path / "go").touch()
-        program.wait(timeout=20)
-
-    assert (tmp_path / "finished").exists() == finishes
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 def test_an_interactive_command_in_a_worker_thread_gets_one_ctrl_c_once(tmp_path: Path) -> None:
     # the terminal gives it to the whole process group
     script = (
