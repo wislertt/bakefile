@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+import tomllib
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -1061,7 +1062,8 @@ def test_a_store_the_last_release_wrote_still_works(fnox_project: FnoxProject) -
         *("--provider", "bake-cache-age"),
     )
     assert written.returncode == 0, written.stderr
-    assert "env =" not in store.read_text(encoding="utf-8")
+    released = tomllib.loads(store.read_text(encoding="utf-8"))["secrets"][f"bakebook__{KEY}"]
+    assert "env" not in released
 
     result = fnox_project.get_secret()
     assert (result.stdout.strip(), result.stderr) == ("fake-released", "")
