@@ -56,6 +56,13 @@ Areas:
 - `bake clean`: lists the ignored files for real, then prints each path it would remove.
 - `DvcSpace`: its gc fetches for real and passes `--dry` to `dvc gc`.
 
+### A person skips the release wait, never bake
+
+`bake` applies the release wait and gives no way to skip it: no option, no built-in exemption, and no command that does it for one version. A skip is decided case by case, for one package at one time, so the person runs the tool itself, such as `uv` or `mise` ("Taking one update early" in `docs/site/bakelib/spaces.mdx`). Areas:
+
+- `bake update`, for every tool it updates.
+- Any command that moves a repo to a named release, of bakefile itself too.
+
 ### Wrapped tools
 
 Do not reinvent what a wrapped tool already does: use the tool's own command by default, such as `uv sync --frozen` rather than bake tracking a lock hash (wislertt/bakefile#222). A copy of the tool's state drifts from the tool.
