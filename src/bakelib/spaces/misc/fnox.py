@@ -224,7 +224,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
             value = self._report(
                 fetch_from_fnox(key, self._read_seeds(), saves=self._saves_secrets())
             )
-            if not value.strip():
+            if not value:
                 raise SecretError(f"Secret '{key}' not found: fnox returned an empty value.")
             return value
         except SecretError as e:

@@ -140,7 +140,7 @@ def test_resolve_secret_goes_past_the_cache(fnox: FakeFnox) -> None:
 
 
 @pytest.mark.usefixtures("no_prompt")
-@pytest.mark.parametrize("answer", ["", "\n", " \t\n"], ids=["nothing", "newline", "blank"])
+@pytest.mark.parametrize("answer", ["", "\n"], ids=["nothing", "newline"])
 def test_resolve_secret_refuses_an_empty_value_as_get_does(fnox: FakeFnox, answer: str) -> None:
     _store(SEED, "fake-seed")
     fnox.remote["API_KEY"] = answer

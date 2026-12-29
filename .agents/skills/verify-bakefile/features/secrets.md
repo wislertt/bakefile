@@ -58,13 +58,6 @@ Preconditions:
     printf %s "$NEW_TOKEN" >"$RUN/secrets/stand-in/API_KEY"
     try 0 bake secret refresh
     same refreshed "$(bake secret get API_KEY)" "$NEW_TOKEN"
-    printf ' \n' >"$RUN/secrets/stand-in/API_KEY" # a blank fetch counts as empty
-    WANT="nothing was fetched" try 1 bake secret refresh API_KEY
-    same blank-keeps-old "$(bake secret get API_KEY)" "$NEW_TOKEN"
-    try 0 bake secret del API_KEY
-    WANT="its fetch returned an empty value" try 1 bake secret get API_KEY
-    printf %s "$NEW_TOKEN" >"$RUN/secrets/stand-in/API_KEY"
-    try 0 bake secret refresh API_KEY
     try 1 bake secret refresh TYPED_KEY
     bake -vvv secret get API_KEY 2>"$RUN/secrets/tmp/debug-keyring.log" >"$RUN/secrets/stand-in/out"
     try 0 bake secret list

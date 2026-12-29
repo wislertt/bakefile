@@ -1,5 +1,4 @@
 import io
-import json
 import os
 import re
 import subprocess
@@ -229,27 +228,6 @@ def test_only_a_value_that_is_there_counts_as_kept(monkeypatch: pytest.MonkeyPat
         "",
         f"{MARKS.skip} refresh  1 kept, 2 not refreshed  TIME",
     ]
-
-
-def test_a_refresh_that_fetches_only_whitespace_keeps_the_saved_value(fnox: FakeFnox) -> None:
-    fnox.remote["API_KEY"] = " \n"
-    book = _book(FnoxFetchFn("API_KEY"))
-    book.vault().set("API_KEY", VALUE)
-
-    result = _refresh(book, "API_KEY")
-
-    assert result.exit_code == 1
-    assert "nothing was fetched" in strip_ansi(result.stderr)
-    assert book.vault().get("API_KEY") == VALUE
-
-
-def test_refresh_saves_a_fetched_value_that_is_not_text() -> None:
-    book = _book(CallableFetchFn("API_KEY", fetch=lambda: json.loads("5")))
-
-    result = _refresh(book, "API_KEY")
-
-    assert result.exit_code == 0, result.stderr
-    assert book.vault().get("API_KEY") == 5
 
 
 def test_in_github_actions_an_annotation_replaces_the_row_of_a_kept_key(

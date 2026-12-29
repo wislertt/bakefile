@@ -79,8 +79,6 @@ class RefreshableCacheRegistry(Generic[T]):
         self._caches: dict[str, RefreshableCache[T]] = {}
         #: Called with each value read or fetched, by the caches inserted after it is set.
         self.on_value: Callable[[T], None] | None = None
-        #: Changes each fetched value before it is saved, in the caches inserted after it is set.
-        self.clean_fetched: Callable[[T], T] | None = None
 
     # ── Handle (cache repo) ──
 
@@ -103,7 +101,6 @@ class RefreshableCacheRegistry(Generic[T]):
             key=key, fetch_fn=fetch_fn, ttl=ttl, stop=stop, wait=wait, cached_type=cached_type
         )
         cache.on_value = self.on_value
-        cache.clean_fetched = self.clean_fetched
         self._caches[key] = cache
         return cache
 
