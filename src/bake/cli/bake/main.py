@@ -2,10 +2,12 @@ import contextlib
 import logging
 import os
 import sys
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
+from types import TracebackType
 from typing import TYPE_CHECKING
 
 import typer
@@ -143,6 +145,34 @@ def _print_traceback(error: Exception) -> None:
         sys.excepthook(type(error), error, error.__traceback__)
 
 
+def _is_raised_by_bake(traceback: TracebackType | None) -> bool:
+    module = ""
+    while traceback is not None:
+        module = traceback.tb_frame.f_globals.get("__name__", "")
+        traceback = traceback.tb_next
+    return module.startswith("bake.")
+
+
+# Python prints a thread's error with no time limit, and a full pipe would keep a stopped bake
+@contextmanager
+def _stopped_threads_end_quietly(older: set[threading.Thread]) -> Generator[None]:
+    before = threading.excepthook
+
+    def hook(args: threading.ExceptHookArgs) -> None:
+        is_interrupt = issubclass(args.exc_type, KeyboardInterrupt)
+        if not (is_interrupt and _is_raised_by_bake(args.exc_traceback)):
+            before(args)
+
+    threading.excepthook = hook
+    try:
+        yield
+    finally:
+        # a thread that is left may still end on the stop, while Python waits for it at exit
+        is_any_left = bool(set(threading.enumerate()) - older)
+        if threading.excepthook is hook and not is_any_left:
+            threading.excepthook = before
+
+
 def _hand_over_or_print(summary: RunSummary) -> None:
     summary_file = os.environ.get(ENV__BAKE_RUN_SUMMARY_FILE)
     if summary_file:
@@ -155,6 +185,7 @@ def _hand_over_or_print(summary: RunSummary) -> None:
 
 @sigterm_interrupts()
 def main(handover: "Handover | None" = None):
+    older = set(threading.enumerate())
     bakefile_obj = load_bakefile_object(handover, rich_markup_mode)
     _check_script_envs(bakefile_obj)
 
@@ -191,17 +222,18 @@ def main(handover: "Handover | None" = None):
 
     trace.command_start()
     try:
-        if bakefile_obj.is_chain_commands and bakefile_obj.remaining_args:
-            _run_chain_commands(
-                remaining_args=bakefile_obj.remaining_args,
-                prog_name=prog_name,
-                bake_app=bake_app,
-                bakefile_path=bakefile_obj.bakefile_path,
+        with _stopped_threads_end_quietly(older):
+            if bakefile_obj.is_chain_commands and bakefile_obj.remaining_args:
+                _run_chain_commands(
+                    remaining_args=bakefile_obj.remaining_args,
+                    prog_name=prog_name,
+                    bake_app=bake_app,
+                    bakefile_path=bakefile_obj.bakefile_path,
+                )
+                raise SystemExit(0)
+            call_app_with_chdir(
+                app=bake_app, bakefile_path=bakefile_obj.bakefile_path, prog_name=prog_name
             )
-            raise SystemExit(0)
-        call_app_with_chdir(
-            app=bake_app, bakefile_path=bakefile_obj.bakefile_path, prog_name=prog_name
-        )
     except Exception as e:
         # printed here, not by the interpreter at exit, so the run summary comes after the traceback
         _print(partial(_print_traceback, e))

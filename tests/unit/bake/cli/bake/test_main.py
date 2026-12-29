@@ -1,5 +1,6 @@
 import itertools
 import sys
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -10,6 +11,37 @@ from bake.cli.bake.main import bake_app_callback_with_obj
 from bake.cli.common.obj import BakefileObject
 from bake.utils.constants import CMD_BAKE, DEFAULT_BAKEBOOK_NAME, DEFAULT_FILE_NAME
 from tests.conftest import RunCli
+
+FAILS_IN_A_THREAD = """
+import sys, threading, time
+from pathlib import Path
+from bake import Bakebook, command, run
+
+class Book(Bakebook):
+    def stop(self):
+        # run() raises KeyboardInterrupt for this code, as for a Ctrl-C
+        run([sys.executable, "-c", "raise SystemExit(130)"], interactive=True, echo=False)
+
+    def interrupt(self):
+        raise KeyboardInterrupt("my own")
+
+    def crash(self):
+        raise RuntimeError("crash boom")
+
+    def crash_late(self):
+        while not Path("bake-is-over").exists():
+            time.sleep(0.01)
+        self.crash()
+
+    @command()
+    def fail(self, name: str):
+        thread = threading.Thread(target=getattr(self, name), name="fails")
+        thread.start()
+        if name != "crash_late":
+            thread.join()
+
+bakebook = Book()
+"""
 
 
 class TestMain:
@@ -164,6 +196,61 @@ class TestMain:
         assert "Hello world!" in captured.out
         # foo should not run after nonexistent fails
         assert "Doing foo with" not in captured.out
+
+    @pytest.mark.parametrize(
+        ("name", "shown"),
+        [
+            ("stop", []),
+            ("interrupt", ["KeyboardInterrupt: my own"]),
+            ("crash", ["RuntimeError: crash boom"]),
+        ],
+    )
+    def test_only_a_thread_that_run_stopped_ends_quietly(
+        self,
+        name: str,
+        shown: list[str],
+        tmp_path: Path,
+        run_cli: RunCli,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        errors = []
+
+        def hook(args: threading.ExceptHookArgs) -> None:
+            errors.append(f"{args.exc_type.__name__}: {args.exc_value}")
+
+        monkeypatch.setattr(threading, "excepthook", hook)
+        (tmp_path / DEFAULT_FILE_NAME).write_text(FAILS_IN_A_THREAD, encoding="utf-8")
+
+        captured = run_cli(command=CMD_BAKE, dir_path=tmp_path, args=["fail", name])
+
+        assert captured.exit_code == 0
+        assert errors == shown
+        assert threading.excepthook is hook
+
+    def test_the_quiet_hook_stays_for_a_thread_that_is_left(
+        self, tmp_path: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        errors = []
+
+        def hook(args: threading.ExceptHookArgs) -> None:
+            errors.append(str(args.exc_value))
+
+        monkeypatch.setattr(threading, "excepthook", hook)
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / DEFAULT_FILE_NAME).write_text(FAILS_IN_A_THREAD, encoding="utf-8")
+
+        try:
+            captured = run_cli(command=CMD_BAKE, dir_path=tmp_path, args=["fail", "crash_late"])
+            hook_after_bake = threading.excepthook
+        finally:
+            (tmp_path / "bake-is-over").touch()
+            for thread in threading.enumerate():
+                if thread.name == "fails":
+                    thread.join(30)
+
+        assert captured.exit_code == 0
+        assert hook_after_bake is not hook
+        assert errors == ["crash boom"]
 
 
 class TestBakeAppCallbackWithObj:

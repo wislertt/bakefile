@@ -56,6 +56,8 @@ def _bake_on_a_full_pipe(
         ("terminate", 143),
         ("terminate-caught", 143),
         ("terminate-caught-crash", 143),
+        ("stop-in-thread INT", 130),
+        ("stop-in-thread TERM", 143),
     ],
 )
 def test_a_stopped_bake_does_not_wait_for_a_pipe_that_nobody_reads(
