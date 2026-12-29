@@ -1221,6 +1221,24 @@ def test_built_in_update_steps_run_in_the_audited_order(
     assert [row["STEP"] for row in plan_table(capsys.readouterr().out)] == expected
 
 
+@pytest.mark.parametrize("removed", ["managed-content-refresh", "actions-up"])
+def test_a_child_may_remove_a_step_that_runs_before_release_age(
+    mock_ctx: Context, capsys: pytest.CaptureFixture, removed: str
+) -> None:
+    class Child(GitHubActionsSpace):
+        bake_manage_content = True
+
+        def _get_update_steps(self, **options: object) -> UpdateSteps:
+            return super()._get_update_steps(**options).remove(removed)
+
+    with mock_ctx:
+        Child().update(plan=True)
+
+    names = [row["STEP"] for row in plan_table(capsys.readouterr().out)]
+    [kept] = {"managed-content-refresh", "actions-up"} - {removed}
+    assert names[-2:] == [kept, "release-age"]
+
+
 def test_update_stops_when_mise_upgrade_fails(real_ctx: Context) -> None:
     with (
         real_ctx,

@@ -194,7 +194,7 @@ class UvReleaseAge(TomlReleaseAge):
                     f"bakefile {package['version']} is younger than {self.wanted}. The next "
                     "`bake update` or `bake setup-dev` adds it once the release is old enough"
                 )
-        return self._untimed_reason(untimed) if untimed else None
+        return self._untimed_reason(list(dict.fromkeys(untimed))) if untimed else None
 
     def _untimed_reason(self, names: list[str]) -> str:
         # uv refuses every version without a publish time once the line is there

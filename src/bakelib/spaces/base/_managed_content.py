@@ -194,17 +194,13 @@ class _ManagedContentSpace(_ToolsSpace):
             at="post",
             help="Fetch new templates and rewrite the managed files",
         )
-        steps = (
+        return (
             super()
             ._get_update_steps(**options)
             .add(
                 self._if_managed({"managed-content-lock": lock, "managed-content-refresh": refresh})
             )
         )
-        if "managed-content-refresh" in steps and "release-age" in steps:
-            # a failed re-lock then leaves no file on the outgoing templates
-            steps.extend("release-age", after="managed-content-refresh")
-        return steps
 
     def _check_managed_content_drift(self) -> None:
         content = self._managed_content(Fetch.NEVER)

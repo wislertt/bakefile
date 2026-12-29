@@ -618,7 +618,8 @@ def test_the_uv_line_alone_waits_for_a_package_without_a_publish_time(
         return [entry.message for entry in ctx.obj.summary.entries if entry.steps is None]
 
     old = uv_lock(datetime.now(UTC) - timedelta(days=9)) + NOT_FROM_AN_INDEX
-    lock.write_text(old + NO_PUBLISH_TIME)
+    # uv locks a package once per version when its markers split
+    lock.write_text(old + NO_PUBLISH_TIME + NO_PUBLISH_TIME.replace("1.0", "2.0"))
     [warning] = warnings("post_update")
     assert "exclude-newer-package = { privpkg = false }" in warning
     assert path.read_text() == before

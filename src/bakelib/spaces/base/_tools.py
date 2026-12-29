@@ -616,9 +616,23 @@ class _ToolsSpace(_LintSpace):
     def _plan_update(self, flags: _UpdateFlags) -> SteppedPlan:
         return plan_stepped_or_exit(
             "update",
-            self._get_update_steps,
+            self._get_ordered_update_steps,
             **flags.selection,
         )
+
+    def _get_ordered_update_steps(self) -> UpdateSteps:
+        steps = self._get_update_steps()
+        if "release-age" in steps:
+            # mise's shims refuse actions-up once the config has [settings] and no trust, and
+            # a failed re-lock leaves no managed file on the outgoing templates
+            first = [
+                name
+                for name in ("managed-content-refresh", "actions-up")
+                if name in steps and steps[name].at == steps["release-age"].at
+            ]
+            # added once every space had its say, so a child can still remove either step
+            steps.extend("release-age", after=first)
+        return steps
 
     def _start_post_update(self, result: StepsResult, flags: _UpdateFlags, width: RowWidth) -> None:
         # one log for both processes: the new one is told to colour only where this one does
