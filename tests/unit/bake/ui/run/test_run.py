@@ -32,14 +32,16 @@ from bake.ui.logger import (
 )
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
-from bake.ui.run import RunError, core, main, stopping, window
+from bake.ui.run import RunError, core, main, output, stopping, window
 from bake.ui.run.core import Command, Display, End
 from bake.ui.run.result import HIDDEN_OUTPUT
 from bake.ui.run.step import step as run_step
 from bake.utils._sigterm import sigterm_interrupts
 from bake.utils.settings import bake_settings
+from tests.unit.bake.ui.run.time_out import time_out_once
 from tests.utils.interrupt import (
     ctrl_c_once,
+    has_ended,
     signal_bake_while_it_runs,
     sigterm_bake_while_it_runs,
     wait_until,
@@ -605,27 +607,34 @@ class TestTimeout:
         assert "no timeout" in result.stdout
 
     def test_timeout_stream_shows_output_before_timeout(
-        self, capfd: pytest.CaptureFixture[str]
+        self, tmp_path: Path, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """When streaming with timeout and capture_output=True, output is shown before timeout."""
         _ = capfd.readouterr()
 
         # Command that outputs before sleeping
-        cmd = 'echo "before timeout" && sleep 10'
+        said = tmp_path / "said"
+        cmd = f'echo "before timeout" && touch {said} && sleep 60'
+        timeout = time_out_once(said.exists, monkeypatch)
 
         with pytest.raises(subprocess.TimeoutExpired):
-            run(cmd, timeout=1.5, stream=True, capture_output=True, echo=False)
+            run(cmd, timeout=timeout, stream=True, capture_output=True, echo=False)
 
         capture = capfd.readouterr()
         # Output should have been streamed before timeout
         assert "before timeout" in capture.out
 
-    def test_timeout_expired_carries_partial_stdout(self) -> None:
+    def test_timeout_expired_carries_partial_stdout(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """TimeoutExpired from the split path includes partial stdout captured before the kill."""
+        said = tmp_path / "said"
+        timeout = time_out_once(said.exists, monkeypatch)
+
         with pytest.raises(subprocess.TimeoutExpired) as exc_info:
             run(
-                'echo "PARTIAL_START" && sleep 10',
-                timeout=1.5,
+                f'echo "PARTIAL_START" && touch {said} && sleep 60',
+                timeout=timeout,
                 stream=True,
                 capture_output=True,
                 echo=False,
@@ -651,17 +660,22 @@ class TestTimeout:
         assert isinstance(stderr, str)
         assert "PARTIAL_ERR" in stderr
 
-    def test_timeout_without_streaming_keeps_the_partial_output_and_the_given_timeout(self) -> None:
+    def test_timeout_without_streaming_keeps_the_partial_output_and_the_given_timeout(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        said = tmp_path / "said"
+        timeout = time_out_once(said.exists, monkeypatch)
+
         with pytest.raises(subprocess.TimeoutExpired) as exc_info:
             run(
-                'echo "PARTIAL_START" && sleep 10',
-                timeout=1.5,
+                f'echo "PARTIAL_START" && touch {said} && sleep 60',
+                timeout=timeout,
                 stream=False,
                 capture_output=True,
                 echo=False,
             )
 
-        assert exc_info.value.timeout == 1.5
+        assert exc_info.value.timeout == timeout
         assert exc_info.value.stdout == "PARTIAL_START\n"
 
     def test_timeout_kills_process(self) -> None:
@@ -681,11 +695,14 @@ class TestTimeout:
 
 
 class TestDrainAfterExit:
-    def test_grandchild_output_after_exit_is_captured(self) -> None:
+    def test_grandchild_output_after_exit_is_captured(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(output, "SETTLE_LIMIT", 0.1)
         script = (
             "import subprocess, sys\n"
             "subprocess.Popen([sys.executable, '-c', "
-            "\"import time; time.sleep(1.5); print('LATE FROM GRANDCHILD', flush=True)\"])\n"
+            "\"import time; time.sleep(0.3); print('LATE FROM GRANDCHILD', flush=True)\"])\n"
             "print('main done', flush=True)\n"
         )
 
@@ -702,7 +719,11 @@ class TestKeyboardInterrupt:
     @pytest.mark.usefixtures("default_sigint")
     @pytest.mark.parametrize(
         "options",
-        ["stream=True", "capture_output=True", "stream=True, capture_output=True"],
+        [
+            pytest.param("stream=True", marks=pytest.mark.slow),
+            pytest.param("capture_output=True", marks=pytest.mark.slow),
+            "stream=True, capture_output=True",
+        ],
     )
     def test_ctrl_c_kills_the_command_and_its_helpers(self, tmp_path: Path, options: str) -> None:
         code, ended = signal_bake_while_it_runs(signal.SIGINT, f"run(COMMAND, {options})", tmp_path)
@@ -759,13 +780,37 @@ class TestKeyboardInterrupt:
 class TestSigterm:
     @pytest.mark.parametrize(
         "options",
-        ["capture_output=True", "echo=False", "stream=False, capture_output=True"],
+        [
+            "capture_output=True",
+            pytest.param("echo=False", marks=pytest.mark.slow),
+            pytest.param("stream=False, capture_output=True", marks=pytest.mark.slow),
+        ],
     )
     def test_sigterm_kills_the_command_and_its_helpers(self, tmp_path: Path, options: str) -> None:
         code, ended = sigterm_bake_while_it_runs(f"run(COMMAND, {options})", tmp_path)
 
         assert (code, ended) == (143, [True, True])
 
+    @pytest.mark.usefixtures("quick_stops")
+    def test_sigterm_ends_the_helper_of_a_collapsed_command(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(stopping, "TERM_AT", 0.1)
+        monkeypatch.setattr(stopping, "KILL_AT", 10)
+        pids = tmp_path / "pids"
+        script = f"sleep 20 & echo $$ $! > {pids}; kill -TERM $PPID; wait"
+        started = time.monotonic()
+
+        with pytest.raises(SystemExit) as raised, sigterm_interrupts():
+            run_collapsed(["sh", "-c", script])
+
+        assert raised.value.code == 143
+        # only SIGTERM can end them this early
+        assert time.monotonic() - started < 5
+        for pid in pids.read_text().split():
+            assert wait_until(lambda pid=int(pid): has_ended(pid), timeout=2)
+
+    @pytest.mark.slow
     def test_sigterm_during_a_collapsed_command_kills_it_and_its_helpers(
         self, tmp_path: Path
     ) -> None:
@@ -863,9 +908,11 @@ class TestSecondSignal:
                 lambda cmd: run(cmd, stream=True, capture_output=True, echo=False),
                 id="shown-capture",
             ),
-            pytest.param(lambda cmd: run(cmd, echo=False), id="pipe"),
+            pytest.param(lambda cmd: run(cmd, echo=False), id="pipe", marks=pytest.mark.slow),
             pytest.param(
-                lambda cmd: run(cmd, stream=False, capture_output=True, echo=False), id="unsplit"
+                lambda cmd: run(cmd, stream=False, capture_output=True, echo=False),
+                id="unsplit",
+                marks=pytest.mark.slow,
             ),
             pytest.param(run_collapsed, id="collapsed"),
         ],
@@ -902,11 +949,15 @@ class TestSecondSignal:
     "start",
     [
         pytest.param(
-            lambda cmd: run(cmd, stream=True, capture_output=True, echo=False), id="shown-capture"
+            lambda cmd: run(cmd, stream=True, capture_output=True, echo=False),
+            id="shown-capture",
+            marks=pytest.mark.slow,
         ),
         pytest.param(lambda cmd: run(cmd, echo=False), id="pipe"),
         pytest.param(
-            lambda cmd: run(cmd, stream=False, capture_output=True, echo=False), id="unsplit"
+            lambda cmd: run(cmd, stream=False, capture_output=True, echo=False),
+            id="unsplit",
+            marks=pytest.mark.slow,
         ),
         pytest.param(run_collapsed, id="collapsed"),
         pytest.param(lambda cmd: run(cmd, interactive=True, echo=False), id="interactive"),
@@ -1070,7 +1121,7 @@ class TestInput:
     READ_STDIN = (sys.executable, "-c", "import sys; print(ascii(sys.stdin.buffer.read()))")
 
     def test_input_reaches_whole_a_command_that_reads_it_late(self) -> None:
-        read_late = "import sys, time; time.sleep(0.5); print(len(sys.stdin.read()))"
+        read_late = "import sys, time; time.sleep(0.3); print(len(sys.stdin.read()))"
 
         result = run(
             [sys.executable, "-c", read_late],
@@ -1112,7 +1163,7 @@ class TestInput:
     ) -> None:
         received = tmp_path / "received"
         helper = (
-            "import pathlib, sys, time; time.sleep(0.5); size = len(sys.stdin.read()); "
+            "import pathlib, sys, time; time.sleep(0.2); size = len(sys.stdin.read()); "
             f"new = pathlib.Path({str(received)!r} + '.new'); new.write_text(str(size)); "
             f"new.replace({str(received)!r})"
         )
@@ -1635,15 +1686,17 @@ class TestRunCollapse:
 
     @pytest.mark.usefixtures("live")
     def test_a_timeout_shows_the_result_line_and_the_output(
-        self, capfd: pytest.CaptureFixture[str]
+        self, tmp_path: Path, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        cmd = "echo boom; touch said; exec sleep 60"
+        timeout = time_out_once((tmp_path / "said").exists, monkeypatch)
         _ = capfd.readouterr()
 
         with pytest.raises(subprocess.TimeoutExpired):
-            run("echo boom; exec sleep 5", collapse=True, timeout=1.5)
+            run(cmd, collapse=True, timeout=timeout, cwd=tmp_path)
 
         err = self._err(capfd)
-        assert re.fullmatch(rf"{MARKS.fail} echo boom; exec sleep 5  timed out  \d+\.\ds", err[0])
+        assert re.fullmatch(rf"{MARKS.fail} {cmd}  timed out  \d+\.\ds", err[0])
         assert err[1:] == [f"  {MARKS.gutter} boom"]
 
     @pytest.mark.usefixtures("live", "default_sigint")

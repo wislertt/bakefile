@@ -40,6 +40,7 @@ from tests.unit.bakelib.spaces.base import managed_fixtures
 from tests.utils.cli import exit_code
 from tests.utils.misc import write_pyproject
 from tests.utils.post_update import PostUpdateProcess
+from tests.utils.quick_cases import mark_slow_except
 from tests.utils.runs import passing_tools
 
 HEADER = "managed by bakefile; run `bake mc view <path>` to see what you may edit"
@@ -3149,8 +3150,21 @@ class TestWorkflows:
 
         assert not (project / ".github").exists()
 
-    @pytest.mark.parametrize(("space", "path"), PINNED_WORKFLOWS)
-    @pytest.mark.parametrize("command", ["managed_content_sync", "lint"])
+    @pytest.mark.parametrize(
+        ("command", "space", "path"),
+        mark_slow_except(
+            {f"managed_content_sync-{workflow.id}" for workflow in PINNED_WORKFLOWS}
+            | {"lint-lint"},
+            (
+                (
+                    f"{command}-{workflow.id}",
+                    pytest.param(command, *workflow.values, id=f"{command}-{workflow.id}"),
+                )
+                for workflow in PINNED_WORKFLOWS
+                for command in ("managed_content_sync", "lint")
+            ),
+        ),
+    )
     def test_pin_bump_in_steps_survives(
         self, ctx: Context, project: Path, space: type[BaseSpace], path: str, command: str
     ) -> None:

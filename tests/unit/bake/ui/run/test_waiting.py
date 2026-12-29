@@ -258,8 +258,15 @@ def test_ctrl_c_ends_the_running_child_and_one_that_starts_after_it(terminal: io
 
 # under coverage a new Python can miss the first signal, a Ctrl-C
 @pytest.mark.usefixtures("default_sigint", "quick_stops")
-@pytest.mark.parametrize("live", [True, False])
-@pytest.mark.parametrize("depth", [1, 3])
+@pytest.mark.parametrize(
+    ("live", "depth"),
+    [
+        (True, 1),
+        (False, 3),
+        pytest.param(False, 1, marks=pytest.mark.slow),
+        pytest.param(True, 3, marks=pytest.mark.slow),
+    ],
+)
 def test_ctrl_c_ends_the_children_of_a_group_inside_nested_parallel_steps(
     monkeypatch: pytest.MonkeyPatch, live: bool, depth: int
 ) -> None:
@@ -403,6 +410,22 @@ def test_off_a_terminal_every_start_row_prints_before_the_first_call_ends(log: i
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.usefixtures("default_sigint")
+def test_sigterm_ends_calls_made_together_and_their_command(tmp_path: Path) -> None:
+    pid = tmp_path / "pid"
+    command = ["sh", "-c", f"echo $$ > {pid}; kill -TERM $PPID; exec sleep 20"]
+    fetch = partial(run, command, stream=False, capture_output=True, check=False)
+
+    with pytest.raises(SystemExit) as raised, sigterm_interrupts():
+        call_together([Call("one", "fetch", fetch)], max_workers=1)
+
+    assert raised.value.code == SIGTERM_EXIT_CODE
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid.read_text()), 0)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.slow
 def test_sigterm_kills_the_commands_of_calls_made_together(tmp_path: Path) -> None:
     body = (
         "from bake.ui.run.waiting import Call, call_together\n"

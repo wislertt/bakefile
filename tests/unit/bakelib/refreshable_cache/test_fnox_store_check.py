@@ -9,6 +9,7 @@ import pytest
 
 from bakelib.refreshable_cache import FnoxCache, SecretError
 from tests.utils.fake_fnox import FAKE_RECIPIENT, FakeFnox, empty_store, write_empty_store
+from tests.utils.quick_cases import mark_slow_except
 
 SAVED = '{"value":"fake-saved","timestamp":1.0}'
 VALUE = base64.b64encode(SAVED.encode()).decode()
@@ -83,8 +84,17 @@ FOREIGN: dict[str, Callable[[str], str]] = {
 }
 
 
-@every_use
-@pytest.mark.parametrize("plant", FOREIGN.values(), ids=FOREIGN)
+@pytest.mark.parametrize(
+    ("plant", "use"),
+    mark_slow_except(
+        {(planted, "get") for planted in FOREIGN} | {("a-command", used) for used in USES},
+        (
+            ((planted, used), pytest.param(plant, use, id=f"{planted}-{used}"))
+            for used, use in USES.items()
+            for planted, plant in FOREIGN.items()
+        ),
+    ),
+)
 def test_a_store_bake_did_not_write_never_reaches_fnox(
     fnox: FakeFnox, store: Path, plant: Callable[[str], str], use: Callable[[], object]
 ) -> None:
@@ -161,8 +171,19 @@ def _git(folder: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True)
 
 
-@every_use
-@pytest.mark.parametrize("name", ["fnox.local.toml", "FNOX.local.toml"])
+@pytest.mark.parametrize(
+    ("name", "use"),
+    [
+        pytest.param(
+            name,
+            use,
+            id=f"{name}-{used}",
+            marks=() if used == "get" or name == "fnox.local.toml" else pytest.mark.slow,
+        )
+        for used, use in USES.items()
+        for name in ("fnox.local.toml", "FNOX.local.toml")
+    ],
+)
 def test_a_store_git_tracks_never_reaches_fnox(
     fnox: FakeFnox, store: Path, use: Callable[[], object], name: str
 ) -> None:

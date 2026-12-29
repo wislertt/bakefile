@@ -38,7 +38,7 @@ def ctrl_c_once(is_ready: Callable[[], bool], times: int = 1) -> None:
     threading.Thread(target=press, daemon=True).start()
 
 
-def _has_ended(pid: int) -> bool:
+def has_ended(pid: int) -> bool:
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -77,8 +77,8 @@ def signal_bake_while_it_runs(
         proc.kill()
         proc.wait()
     started = [int(pid) for pid in pids.read_text().split()]
-    ended = [wait_until(lambda pid=pid: _has_ended(pid), timeout=2) for pid in started]
-    for pid, has_ended in zip(started, ended, strict=True):
-        if not has_ended:
+    ended = [wait_until(lambda pid=pid: has_ended(pid), timeout=2) for pid in started]
+    for pid, is_gone in zip(started, ended, strict=True):
+        if not is_gone:
             os.kill(pid, signal.SIGKILL)
     return code, ended

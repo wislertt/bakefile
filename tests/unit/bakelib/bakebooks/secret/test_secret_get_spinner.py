@@ -1,3 +1,4 @@
+import io
 import os
 import re
 import signal
@@ -8,12 +9,14 @@ from pathlib import Path
 
 import pytest
 
+from bake.cli.common.context import context
 from bake.ui import console
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import FetchFn, FnoxFetchFn, KeyringCache
 from tests.utils.cli import read_terminal, record_terminal
+from tests.utils.interrupt import wait_until
 
 VALUE = "fake-value-7f3a"
 AFTER_GET = "after-get"
@@ -181,6 +184,7 @@ def test_a_captured_get_spins_on_the_terminal_and_captures_only_the_value(
 
 
 @needs_pty
+@pytest.mark.slow
 def test_the_spinner_clears_before_the_value_prints_on_the_same_terminal(app: _App) -> None:
     shown = app.on_terminal("fetched", captured=False)
 
@@ -243,6 +247,37 @@ def test_a_python_fetch_after_a_get_in_the_same_process_has_no_spinner(app: _App
     assert (shown.exit_code, shown.stdout) == (0, f"{VALUE}\n".encode())
     assert "fnox get API_KEY" in during_get
     assert after_get == ""
+
+
+def test_the_spinner_of_a_get_clears_before_the_value_prints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Book(SecretUtils):
+        def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
+            return (FnoxFetchFn("API_KEY"),)
+
+    def spins() -> bool:
+        shown = strip_ansi(screen.getvalue().decode())
+        return any(f"{mark} API_KEY  $ fnox get API_KEY" in shown for mark in SPINNER)
+
+    def fetch(*_: object, **_kwargs: object) -> str:
+        assert wait_until(spins)
+        return VALUE
+
+    screen = io.BytesIO()
+    stream = io.TextIOWrapper(screen, encoding="utf-8", newline="", write_through=True)
+    _, terminal = record_terminal(coloured=True)
+    terminal.file, terminal.is_interactive, terminal.width = stream, True, 80
+    monkeypatch.setattr(console, "err", terminal)
+    monkeypatch.setattr(sys, "stdout", stream)
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.fetch_from_fnox", fetch)
+
+    with pytest.raises(SystemExit) as stopped:
+        Book()._app(["secret", "get", "API_KEY"], obj=context().obj)
+
+    assert stopped.value.code == 0
+    left = strip_ansi(screen.getvalue().decode().rpartition(ERASE_LINE)[2])
+    assert left.lstrip("\r") == f"{VALUE}\n"
 
 
 def test_a_python_caller_gets_no_spinner(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -34,7 +34,9 @@ def _runs_in(tmp_path: Path, cwd: Path | str | None) -> bool:
 
 @pytest.fixture(autouse=True)
 def no_real_platform_tools(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, allowed_machine_commands: tuple[str, ...]
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    allowed_machine_commands: tuple[str, ...],
 ) -> Generator[list[str]]:
     # a test with a context that is not dry must never upgrade this machine's tools or this repo
     reached: list[str] = []
@@ -49,7 +51,8 @@ def no_real_platform_tools(
     def is_allowed(text: str, cwd: Path | str | None) -> bool:
         words = text.split()
         named = any(words[: len(cmd.split())] == cmd.split() for cmd in allowed_machine_commands)
-        return named and _runs_in(tmp_path, cwd)
+        # asked for only here: most tests need no tmp_path
+        return named and _runs_in(request.getfixturevalue("tmp_path"), cwd)
 
     def guard(name: str) -> None:
         real = getattr(tools_module, name)

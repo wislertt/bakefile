@@ -16,6 +16,28 @@ from tests.unit.bake.ui.logger.utils import (
     has_required_keys,
     is_log_present_as_expected,
 )
+from tests.utils.quick_cases import mark_slow_except
+
+# the lowest handler level is 1 in logging, 0 in Loguru
+LEVELS = [
+    100,
+    logging.CRITICAL,
+    logging.ERROR,
+    logging.WARNING,
+    logging.INFO,
+    logging.DEBUG,
+    1,
+    0,
+]
+QUICK_LEVELS = {
+    (100, 100),
+    (100, logging.DEBUG),
+    (logging.ERROR, logging.INFO),
+    (logging.WARNING, logging.DEBUG),
+    (logging.INFO, logging.WARNING),
+    (1, 1),
+    (0, 0),
+}
 
 
 def inner_test_setup_logging(
@@ -124,31 +146,8 @@ def inner_test_setup_logging(
 
 @pytest.mark.parametrize(
     "handler_root_level, handler_module_b_level",
-    list(
-        product(
-            # The minimum valid logger level for a standard logging handler is 1,
-            # whereas for a Loguru handler, it is 0.
-            [
-                100,
-                logging.CRITICAL,
-                logging.ERROR,
-                logging.WARNING,
-                logging.INFO,
-                logging.DEBUG,
-                1,
-                0,
-            ],
-            [
-                100,
-                logging.CRITICAL,
-                logging.ERROR,
-                logging.WARNING,
-                logging.INFO,
-                logging.DEBUG,
-                1,
-                0,
-            ],
-        )
+    mark_slow_except(
+        QUICK_LEVELS, ((levels, pytest.param(*levels)) for levels in product(LEVELS, repeat=2))
     ),
 )
 @pytest.mark.parametrize(
@@ -196,7 +195,11 @@ def test_setup_logging(
 
 @pytest.mark.parametrize(
     "handler_root_level, handler_module_b_level",
-    [(logging.INFO, logging.INFO), (logging.DEBUG, logging.INFO), (logging.INFO, logging.WARNING)],
+    [
+        pytest.param(logging.INFO, logging.INFO, marks=pytest.mark.slow),
+        pytest.param(logging.DEBUG, logging.INFO, marks=pytest.mark.slow),
+        (logging.INFO, logging.WARNING),
+    ],
 )
 @pytest.mark.parametrize(
     "module_a_dynamic_logger, module_a_logger_lib, module_b_logger_func, module_b_logger_lib",
@@ -214,11 +217,20 @@ def test_setup_logging(
 @pytest.mark.parametrize(
     "extra",
     [
-        {"some_extra": "value1", "another_key": "another_value"},
+        pytest.param(
+            {"some_extra": "value1", "another_key": "another_value"},
+            marks=pytest.mark.slow,
+        ),
         {"some_extra": "value2", "nested_key": {"sub_key": "sub_value"}},
-        {"key1": "value1", "key2": "value2", "key3": "value3"},
+        pytest.param(
+            {"key1": "value1", "key2": "value2", "key3": "value3"},
+            marks=pytest.mark.slow,
+        ),
         {"empty_key": None, "another_key": "value"},
-        {"nested_dict": {"sub_key1": "sub_value1", "sub_key2": "sub_value2"}},
+        pytest.param(
+            {"nested_dict": {"sub_key1": "sub_value1", "sub_key2": "sub_value2"}},
+            marks=pytest.mark.slow,
+        ),
         {"key_with_list": ["item1", "item2", "item3"], "simple_key": "simple_value"},
         {},
         None,
@@ -251,7 +263,11 @@ def test_setup_logging_extra(
 
 @pytest.mark.parametrize(
     "handler_root_level, handler_module_b_level",
-    [(logging.INFO, logging.INFO), (logging.DEBUG, logging.INFO), (logging.INFO, logging.WARNING)],
+    [
+        pytest.param(logging.INFO, logging.INFO, marks=pytest.mark.slow),
+        pytest.param(logging.DEBUG, logging.INFO, marks=pytest.mark.slow),
+        (logging.INFO, logging.WARNING),
+    ],
 )
 @pytest.mark.parametrize(
     "module_a_dynamic_logger, module_a_logger_lib, module_b_logger_func, module_b_logger_lib",
@@ -265,8 +281,8 @@ def test_setup_logging_extra(
 @pytest.mark.parametrize(
     "context_vars",
     [
-        {"tracking_id": "dummy"},
-        {"tracking_id": "12345", "user_id": "user_1"},
+        pytest.param({"tracking_id": "dummy"}, marks=pytest.mark.slow),
+        pytest.param({"tracking_id": "12345", "user_id": "user_1"}, marks=pytest.mark.slow),
         {"tracking_id": None, "user_id": "user_2"},
         {"session_id": "session_123", "tracking_id": "dummy", "user_id": "user_3"},
         {},

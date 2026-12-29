@@ -53,7 +53,6 @@ WAITS = [
     pytest.param(_call_together, id="call-together"),
     pytest.param(lambda: Sleeping().rest(concurrency=2), id="parallel-steps"),
 ]
-every_look = pytest.mark.parametrize("look", [{"capture_output": True}, {}], ids=["quiet", "live"])
 every_signal = pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
 
 
@@ -129,8 +128,17 @@ class TestASignalDuringARun:
 
         assert "sleep" not in all_an_error_holds(raised.value)
 
-    @every_signal
-    @every_look
+    @pytest.mark.parametrize(
+        ("look", "signum"),
+        [
+            pytest.param({"capture_output": True}, signal.SIGINT, id="quiet-SIGINT"),
+            pytest.param({}, signal.SIGTERM, id="live-SIGTERM"),
+            pytest.param(
+                {"capture_output": True}, signal.SIGTERM, id="quiet-SIGTERM", marks=pytest.mark.slow
+            ),
+            pytest.param({}, signal.SIGINT, id="live-SIGINT", marks=pytest.mark.slow),
+        ],
+    )
     def test_a_redacted_command_stays_hidden_when_the_signal_comes_after_its_timeout(
         self, look: dict[str, Any], signum: signal.Signals, monkeypatch: pytest.MonkeyPatch
     ) -> None:

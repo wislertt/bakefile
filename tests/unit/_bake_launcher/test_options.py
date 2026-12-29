@@ -258,9 +258,40 @@ def _bakefile_typer_parse(args: list[str]) -> BakefileArgs | None:
     return BakefileArgs(options=options, reinvokes=_bake_reinvokes(args, group))
 
 
-@pytest.mark.parametrize("args", BAKEFILE_CASES, ids=lambda args: " ".join(args) or "(none)")
+# each differs from a quick case only in its command or its option
+SLOW_BAKEFILE_CASES = [
+    ["init", "--inline"],
+    ["lint"],
+    ["env", "a", "b"],
+    ["env", "a", "b", "--", "echo", "hi"],
+    ["env", "--"],
+    ["-v", "env", "greeting"],
+    ["-n", "env", "greeting"],
+    ["--log-pretty", "env", "greeting"],
+    ["--chain", "env", "greeting"],
+    ["export"],
+    ["export", "--format", "json"],
+    ["export", "-fjson"],
+    ["export", "--format", "JSON"],
+    ["export", "--unknown"],
+    ["envy", "greeting"],
+]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(args, marks=pytest.mark.slow if args in SLOW_BAKEFILE_CASES else ())
+        for args in BAKEFILE_CASES
+    ],
+    ids=lambda args: " ".join(args) or "(none)",
+)
 def test_launcher_parser_matches_bakefiles_typer_parse(args: list[str]) -> None:
     assert parse_bakefile_args(args) == _bakefile_typer_parse(args)
+
+
+def test_every_slow_bakefile_case_is_a_case() -> None:
+    assert [args for args in SLOW_BAKEFILE_CASES if args not in BAKEFILE_CASES] == []
 
 
 EXPAND_CASES = [

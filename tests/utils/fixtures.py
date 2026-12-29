@@ -1,8 +1,9 @@
+import itertools
 import os
 import shutil
 import signal
 import textwrap
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from pathlib import Path
 
 import pytest
@@ -96,15 +97,25 @@ def uv_project_folder_with_deps(
     return uv_project_folder_without_dep
 
 
-@pytest.fixture(autouse=True)
-def remove_test_script_envs(request: pytest.FixtureRequest):
+@pytest.fixture
+def tmp_path(tmp_path: Path) -> Generator[Path]:
     # uv names script envs by script path, so each fresh tmp_path leaks one that is never reused
-    if "tmp_path" not in request.fixturenames:
-        yield
-        return
-    tmp_path: Path = request.getfixturevalue("tmp_path")
-    yield
+    yield tmp_path
     remove_script_envs_under(tmp_path)
+
+
+@pytest.fixture(scope="session")
+def new_folder(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], Path]:
+    # tmp_path_factory.mktemp lists every earlier folder on each call
+    base = tmp_path_factory.mktemp("folders")
+    numbers = itertools.count()
+
+    def make(name: str) -> Path:
+        folder = base / f"{name}{next(numbers)}"
+        folder.mkdir(mode=0o700)
+        return folder
+
+    return make
 
 
 @pytest.fixture(scope="session")
@@ -207,9 +218,9 @@ def no_stray_parent_bakefile(tmp_path_factory: pytest.TempPathFactory) -> None:
 
 @pytest.fixture(autouse=True, scope="function")
 def isolate_global_config_dir(
-    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+    monkeypatch: pytest.MonkeyPatch, new_folder: Callable[[str], Path]
 ) -> Path:
-    config_dir = tmp_path_factory.mktemp("global-config")
+    config_dir = new_folder("global-config")
     monkeypatch.setenv("BAKE_CONFIG_DIR", str(config_dir))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(config_dir))
     monkeypatch.setattr(bake_settings, "bake_config_dir", config_dir)

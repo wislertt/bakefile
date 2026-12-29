@@ -321,9 +321,24 @@ def test_the_environment_wins_over_a_dotenv_file(
 
 
 @pytest.mark.usefixtures("untouched_keyring")
-@pytest.mark.parametrize("source", ["environment", "dotenv"])
-@pytest.mark.parametrize("value", ["", " ", "MEMORY", "memroy"])
-@pytest.mark.parametrize("args", COMMANDS, ids=" ".join)
+@pytest.mark.parametrize(
+    ("args", "value", "source"),
+    [
+        pytest.param(
+            args,
+            value,
+            source,
+            id=f"{' '.join(args)}-{value}-{source}",
+            # quick: every command for one value, and every value and source for one command
+            marks=()
+            if args == ["get", KEY] or (value, source) == ("memroy", "environment")
+            else pytest.mark.slow,
+        )
+        for source in ("environment", "dotenv")
+        for value in ("", " ", "MEMORY", "memroy")
+        for args in COMMANDS
+    ],
+)
 def test_an_invalid_mode_fails_every_command_and_never_falls_back_to_the_store(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

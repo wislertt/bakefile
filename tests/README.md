@@ -2,37 +2,6 @@
 
 This directory contains the test suite for the bakefile project.
 
-## Directory Structure
-
-```
-tests/
-├── unit/              # Fast unit tests, mostly mocked
-│   ├── _bake_launcher/  # Launcher tests (mocked, no subprocess)
-│   ├── bake/         # Bake-specific tests
-│   │   ├── bakebook/
-│   │   ├── cli/
-│   │   ├── manage/
-│   │   ├── steps/
-│   │   └── ui/
-│   └── bakelib/      # Bakelib tests
-│       ├── bakebooks/
-│       ├── managed_content/
-│       ├── spaces/
-│       └── utils/
-├── integration/      # One feature through real processes, seconds per test
-│   ├── fixtures/     # Tests using temp fixture folders
-│   └── startup/      # Startup trace and import budget tests (installed wrappers, fresh interpreters)
-├── e2e/              # Whole workflows in environments built from scratch
-│   ├── bakelib/      # bakelib commands that change their own environment
-│   ├── examples/     # setup-dev, update and check-setup-dev on @examples/
-│   ├── registry/     # Uploads to real registries with a rejected token
-│   ├── run/          # Commands that a task runs, and stops at random moments
-│   └── startup/
-├── _docs/            # Guides this README points to
-├── utils/            # Shared test utilities
-└── conftest.py       # Shared fixtures
-```
-
 ## Test Types
 
 ### Which suite a test belongs in
@@ -136,7 +105,9 @@ Each module's uv cache starts empty, and each run builds the wheel afresh, so it
 
 Read `CONTRIBUTING.md` before running tests.
 
-Plain `bake test` leaves out the unit tests marked `@pytest.mark.slow` and measures no coverage. `bake test --tier unit` runs them all, as CI does.
+Plain `bake test` leaves out the unit tests marked `@pytest.mark.slow` and measures no coverage. After each pytest step, it warns about each test function whose cases together take over 0.5 seconds. Make such a test faster or mark it slow. `bake test --tier unit` runs them all, as CI does.
+
+Marking single cases slow means rewriting a `parametrize` list, which can drop a case, and the tests still pass. Compare the test ids of `uv run pytest <path> --collect-only -q` from before and after the change.
 
 ## Topic guides
 
@@ -156,6 +127,7 @@ The modules of `tests/utils/` whose use the name does not show:
 - `interrupt.py` - `SecondCtrlC`: sends a second Ctrl-C at a chosen point after the first, so a test of a signal race needs no timing. `STOP_QUICKLY`: the first lines of a test's own script, which shorten the seconds `run()` waits before each further signal, as the `quick_stops` fixture does in the test process
 - `misc.py` - the `mock_ctx` fixture (a dry-run context), the `flaky_on_macos_ci` and `flaky_on_windows_ci` marks, and `xfail_on_local_failure`
 - `names.py` - `canonical_name`: a distribution name normalised as PEP 503 says
+- `quick_cases.py` - `mark_slow_except`: mark every case slow but the ones named quick. It fails when a quick name matches no case
 - `runs.py` - `Run` and `record_runs`: patch `Context.run` to record each command with its `cwd`, which a dry run does not print; the `runs` fixture in `tests/unit/bakelib/spaces/conftest.py` wraps it for the Project folder tests
 - `real_home.py` - The guards that keep a test off the real fnox, age and keychain files, which the unit and integration `conftest.py` load: `isolate_home`, `no_fnox_in_the_checkout`, `isolate_keyring_backend`
 - `package_leaks.py` - `refuse_leaks`: fail the test when a file in a built package holds one of the `private_values` (sandbox path, wheel folder, home folder, git name, git email). The message names the file and the kind, never the value. A git name or email that is not set is not searched for
@@ -179,6 +151,7 @@ The fixtures are in the `conftest.py` files and the `tests/utils/` modules they 
 - `isolate_home` (autouse, unit and integration `conftest.py`) - A new empty `HOME` per test, with the `FNOX_*` and `BWS_*` variables unset. The uv, mise, Rust and Cargo folders stay the real ones. A test that sets a key or cache path itself still points it at `tmp_path`
 - `no_fnox_in_the_checkout` (autouse, unit and integration `conftest.py`) - Refuse bake's fnox runner in this checkout. It does not see a command the test starts
 - `scratch_machine` (`tests/unit/bakelib/conftest.py`) - A bootstrapped `fnox.local.toml` in `tmp_path`
+- `new_folder` (`tests/utils/fixtures.py`) - Make a new empty folder with a given name. An autouse fixture uses it in place of `tmp_path_factory.mktemp`, which lists every earlier folder on each call, and asks for `tmp_path` only when it needs one
 - `pin_platform` (autouse, `tests/unit/conftest.py`) - Set `bake_settings.platform` to `"macos"`. A test of another platform patches `bake_settings.platform` itself
 - `quick_stops` (`tests/unit/bake/ui/run/conftest.py`) - Shorten the seconds `run()` waits before each further signal to a command it stops. Use it in a test that waits for the SIGTERM or the SIGKILL, unless the test checks the real seconds
 - `real_ctx`, `log_console`, `terminal` (`tests/unit/conftest.py`), `platform_space` (`tests/unit/bakelib/spaces/base/conftest.py`) - For the stepped command tests: a context that is not dry, a console that is neither interactive nor in GitHub Actions (the log shape, which `real_ctx` and `terminal` build on), an interactive terminal captured in a buffer with no live redraw, and a fresh `PlatformSpace`
@@ -198,6 +171,7 @@ The fixtures are in the `conftest.py` files and the `tests/utils/` modules they 
 2. **Mock subprocess calls** - In unit tests, use `unittest.mock.patch` or fixture-based mocks. A fake of a wrapped tool returns what the real tool prints and raises (coloured or empty output, the exception the wrapper raises, the escaping its shell keeps), and one integration test runs the real tool on the same case
 3. **Use descriptive test names** - `test_<what>_<expected_outcome>` format
 4. **Build expected paths from `Path`** - `f"Kept {Path('.github/a.yml')}"`, not a `/` literal: Windows prints `\`, and only CI runs Windows
+5. **Let a program that waits for a signal sleep in short slices** - `while True: time.sleep(0.1)`, not `time.sleep(60)`: Python can miss a signal that comes just before the sleep until that sleep ends
 
 ### Test Organization
 

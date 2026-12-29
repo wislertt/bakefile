@@ -1,3 +1,4 @@
+import os
 import shutil
 from pathlib import Path
 
@@ -15,8 +16,13 @@ def _uv_environments_dir() -> Path | None:
 
 
 def _standalone_bakefiles(root: Path) -> list[Path]:
-    candidates = [root / DEFAULT_FILE_NAME, *root.glob(f"*/{DEFAULT_FILE_NAME}")]
-    return [p for p in candidates if p.is_file() and _PEP723_MARKER in p.read_bytes()]
+    # os.listdir, not Path.glob: it runs after every test with a tmp_path, and glob costs about 1 ms
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return []
+    candidates = [root / DEFAULT_FILE_NAME, *(root / name / DEFAULT_FILE_NAME for name in names)]
+    return [p for p in candidates if os.path.isfile(p) and _PEP723_MARKER in p.read_bytes()]
 
 
 def remove_script_env(bakefile_path: Path, environments_dir: Path) -> None:

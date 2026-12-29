@@ -110,7 +110,7 @@ def test_a_waiter_names_the_holder_and_repeats_with_the_elapsed_time(
     holder: subprocess.Popen[str], tmp_path: Path
 ) -> None:
     said: list[str] = []
-    thread, got = _wait_in_thread("brew", said, repeat_seconds=0.2)
+    thread, got = _wait_in_thread("brew", said, repeat_seconds=0.05)
     _until(lambda: len(said) >= 2)
     assert not got
 

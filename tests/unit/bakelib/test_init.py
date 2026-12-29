@@ -6,6 +6,7 @@ import pytest
 
 import bakelib
 from tests.utils.lazy_exports import real_import, type_checking_names
+from tests.utils.quick_cases import mark_slow_except
 
 EXPORTS = {
     "DIST_DOWNLOAD_DIRS",
@@ -123,6 +124,19 @@ MOVED_TO_BAKE = [
 
 
 LAZY_EXPORTS = sorted(EXPORTS - {"__version__"})
+# a few kinds of object; the test of `import *` checks every name quickly
+QUICK_EXPORTS = {
+    "BaseEnv",
+    "BaseSpace",
+    "LINT_PHASES",
+    "ManagedFile",
+    "PROJECT_PHASE",
+    "PythonSpace",
+    "SecretUtils",
+    "TestTier",
+    "get_bakebook",
+    "params",
+}
 
 
 @pytest.fixture
@@ -198,7 +212,10 @@ def test_lazy_table_type_checking_imports_and_all_name_the_same_set() -> None:
 
 
 @pytest.mark.usefixtures("uncached")
-@pytest.mark.parametrize("name", LAZY_EXPORTS)
+@pytest.mark.parametrize(
+    "name",
+    mark_slow_except(QUICK_EXPORTS, ((name, pytest.param(name)) for name in LAZY_EXPORTS)),
+)
 def test_attribute_and_from_import_give_the_object_its_module_defines(name: str) -> None:
     from_import: dict[str, object] = {}
     exec(f"from bakelib import {name}", from_import)

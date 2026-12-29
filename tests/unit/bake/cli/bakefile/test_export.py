@@ -49,6 +49,35 @@ from tests.utils.bakefiles.complex_vars import (
     ComplexVarsBakebook,
 )
 from tests.utils.misc import flaky_on_macos_ci
+from tests.utils.quick_cases import mark_slow_except
+
+QUICK_SHELL_VALUES = {
+    repr(value)
+    for value in (
+        "simple",
+        "with spaces",
+        "",
+        42,
+        1.23e-10,
+        True,
+        None,
+        "don't",
+        "PATH=$HOME",
+        "café naïve",
+        "multi-lines\nstring",
+        ['say "hello"', "don't"],
+        {"a": {"b": {"c": "deep"}}},
+        "backtick `",
+        float("inf"),
+        "carriage\return",
+        "  both  ",
+        "123",
+    )
+}
+# one of each type: the shell characters are covered without a model
+QUICK_MODEL_VALUES = {
+    repr(value) for value in ("simple", 42, 1.23e-10, True, None, ["a", "b"], {"key": "value"})
+}
 
 
 class TestExportCli:
@@ -137,13 +166,14 @@ class TestExportCli:
 
         # Parse each export statement and set environment variables
         # This simulates: eval "$(bakefile export)" which sets the vars in the shell
-        for statement in export_statements:
-            env_line = statement.replace("export ", "", 1)
-            parts = env_line.split("=", 1)
-            assert len(parts) == 2
-            key: str = parts[0]
-            value: str = parts[1]
-            parsed_value = get_str_from_inline_env(inline_env=value)
+        pairs = [
+            statement.replace("export ", "", 1).split("=", 1) for statement in export_statements
+        ]
+        assert all(len(pair) == 2 for pair in pairs)
+        # a NUL ends each value: some values hold newlines
+        prints = [f'VALUE={value} sh -c \'printf "%s\\0" "$VALUE"\'' for _, value in pairs]
+        parsed = run("\n".join(prints), capture_output=True).stdout.split("\0")[:-1]
+        for (key, _), parsed_value in zip(pairs, parsed, strict=True):
             monkeypatch.setenv(key, parsed_value)
 
         # Verify alt_bakebook picks up exported values instead of using its defaults
@@ -172,20 +202,13 @@ class TestExportCli:
 
         assert result.exit_code == 0
 
-        fields = ComplexVarsBakebook().model_dump(mode="json").keys()
-
-        results: list[str] = []
-
-        for field in fields:
-            upper_field = field.upper()
-            cmd = f'eval "$(cat {tmp_sh_path})"; echo "{upper_field}=${{{upper_field}}}"'
-            # Byte-exact capture so values with control characters round-trip
-            completed = run(
-                cmd,
-                capture_output=True,
-            )
-            assert completed.returncode == 0
-            results.append(completed.stdout.strip())
+        names = [name.upper() for name in ComplexVarsBakebook().model_dump(mode="json")]
+        # a NUL ends each value: some values hold newlines
+        prints = "; ".join(f"echo \"{name}=${{{name}}}\"; printf '\\0'" for name in names)
+        # Byte-exact capture so values with control characters round-trip
+        completed = run(f'eval "$(cat {tmp_sh_path})"; {prints}', capture_output=True)
+        assert completed.returncode == 0
+        results = [value.strip() for value in completed.stdout.split("\0")[:-1]]
 
         expected = [
             "BAKE_LOG=warning,bake=debug,bakelib=debug,bakefile=debug",
@@ -511,10 +534,13 @@ class TestFormatShellValueUnit:
     @pytest.mark.parametrize(
         "value,expected,reverse_func",
         # Extract (value, expected, reverse_func) from common cases, skipping type
-        [
-            (case.value, case.expected, case.reverse_func)
-            for case in COMMON_FORMAT_SHELL_VALUE_CASES
-        ],
+        mark_slow_except(
+            QUICK_SHELL_VALUES,
+            (
+                (repr(case.value), pytest.param(case.value, case.expected, case.reverse_func))
+                for case in COMMON_FORMAT_SHELL_VALUE_CASES
+            ),
+        ),
     )
     def test_format_shell_value(
         self, value: Any, expected: str, reverse_func: ReverseFuncType
@@ -529,10 +555,16 @@ class TestFormatShellValueUnit:
         "value,value_type,expected,reverse_func",
         # Common cases + SecretStr specific case
         [
-            (case.value, case.value_type, case.expected, case.reverse_func)
-            for case in COMMON_FORMAT_SHELL_VALUE_CASES
-        ]
-        + [
+            *mark_slow_except(
+                QUICK_MODEL_VALUES,
+                (
+                    (
+                        repr(case.value),
+                        pytest.param(case.value, case.value_type, case.expected, case.reverse_func),
+                    )
+                    for case in COMMON_FORMAT_SHELL_VALUE_CASES
+                ),
+            ),
             # Pydantic-specific types that need model_dump(mode="json") conversion
             # Secret types - masked, no round-trip possible
             (SecretStr("my_secret"), SecretStr, f"'{MASKED_SECRET_STRING}'", None),
@@ -540,11 +572,12 @@ class TestFormatShellValueUnit:
             # HttpUrl - becomes plain string
             (HttpUrl("https://example.com/path"), HttpUrl, "https://example.com/path", HttpUrl),
             # PastDate - becomes ISO date string
-            (
+            pytest.param(
                 datetime.date(2020, 1, 1),
                 PastDate,
                 "2020-01-01",
                 lambda x: datetime.datetime.strptime(x, "%Y-%m-%d").date(),
+                marks=pytest.mark.slow,
             ),
             # datetime - becomes ISO datetime string (Z for UTC)
             (
@@ -602,7 +635,7 @@ class TestFormatShellValueUnit:
                 BaseModelParser(Address),
             ),
             # Nested BaseModel - Person with Address
-            (
+            pytest.param(
                 Person(
                     name="John Doe",
                     age=30,
@@ -612,6 +645,7 @@ class TestFormatShellValueUnit:
                 '\'{"name":"John Doe","age":30,"address":{"street":"456 Oak Ave",'
                 '"city":"Shelbyville","zipcode":"67890"}}\'',
                 BaseModelParser(Person),
+                marks=pytest.mark.slow,
             ),
             # BaseModel with list of BaseModel - Company with list of Person
             (

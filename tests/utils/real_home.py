@@ -2,7 +2,7 @@
 
 import os
 import subprocess
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,11 @@ _TOOL_FOLDERS = {
     "MISE_STATE_DIR": ".local/state/mise",  # which configs are trusted
     "RUSTUP_HOME": ".rustup",
     "CARGO_HOME": ".cargo",
+}
+_REAL_TOOL_FOLDERS = {
+    name: str(REAL_HOME / folder)
+    for name, folder in _TOOL_FOLDERS.items()
+    if (REAL_HOME / folder).is_dir()
 }
 
 
@@ -55,8 +60,8 @@ def isolate_keyring_backend() -> Generator[None]:
 
 
 @pytest.fixture(autouse=True)
-def isolate_home(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    home = tmp_path_factory.mktemp("home")
+def isolate_home(monkeypatch: pytest.MonkeyPatch, new_folder: Callable[[str], Path]) -> Path:
+    home = new_folder("home")
     key_file = home / ".config" / "fnox" / "age.txt"
     # both modules read the real home at import
     for module in ("bakelib.refreshable_cache.fnox", "bakelib.spaces.misc.fnox"):
@@ -64,9 +69,9 @@ def isolate_home(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempP
     for name in list(os.environ):
         if name.startswith(SECRET_ENV_PREFIXES) or name in FNOX_OUTPUT_ENVS:
             monkeypatch.delenv(name)
-    for name, folder in _TOOL_FOLDERS.items():
-        if name not in os.environ and (REAL_HOME / folder).is_dir():
-            monkeypatch.setenv(name, str(REAL_HOME / folder))
+    for name, folder in _REAL_TOOL_FOLDERS.items():
+        if name not in os.environ:
+            monkeypatch.setenv(name, folder)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     # the checkout a test runs in may hold a real fnox.local.toml

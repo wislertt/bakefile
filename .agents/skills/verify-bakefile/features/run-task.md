@@ -33,7 +33,7 @@ Preconditions:
 - **Restart after a sync.** In a fresh shell run `. "$RUN/env.sh" && mkdir "$RUN/restart" && cd "$RUN/restart" && uv init --bare --name restart && uv add "bakefile @ $(cat "$RUN/wheel.txt")" iniconfig`. Write a `bakefile.py` there that has `import iniconfig` on its own line, `bakebook = Bakebook()` and a `hello` command that prints `hello`.
     - Missing package: run `uv pip uninstall iniconfig`, then `bake hello > "$RUN/evidence/run-task-restart.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/run-task-restart.log"`. The log holds one finished `uv sync --frozen --inexact --all-groups --all-extras`, one `hello` and `exit=0`.
     - Import the sync cannot fix: change `import iniconfig` to `import missing_package` and run `bake hello`. Exit code `1`, one `uv sync` and one `Failed to load bakebook after dependency sync`. Change the import back.
-    - Downgrade: run `uv remove --no-sync bakefile && uv add --no-sync "bakefile==0.0.90" && uv pip uninstall iniconfig`, then `bake hello`. It prints `hello` once with exit code `0` and no traceback, and `uv pip list` shows `bakefile` `0.0.90`.
+    - Downgrade: run `uv remove --no-sync bakefile && uv add --no-sync "bakefile==0.0.90" && uv pip uninstall iniconfig`, then `bake hello`. It prints `hello` once with exit code `0` and no traceback, and `uv pip list` shows `bakefile` `0.0.90`. Start it with the installed `bake` that `env.sh` puts on `PATH`, never `uv run bake`: the `bake` of the project's own `.venv` hides the fault.
 
 ## Gotchas
 

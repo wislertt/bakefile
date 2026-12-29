@@ -10,6 +10,7 @@ import pytest
 
 from _bake_launcher import script_env_cleanup, script_env_deletion
 from _bake_launcher.script_env_deletion import delete_orphaned_envs, lock_folder
+from tests.utils.interrupt import wait_until
 
 remove_orphaned_script_envs = script_env_cleanup.remove_orphaned_script_envs
 
@@ -110,8 +111,10 @@ def test_a_second_deletion_waits_for_the_running_one(bucket: Path) -> None:
     argv = [sys.executable, "-I", "-S", script_env_deletion.__file__, str(bucket)]
     with subprocess.Popen(argv) as second:
         try:
+            # it opens uv's lock file just before it waits for the folder
+            assert wait_until((bucket.parent / ".lock").exists)
             with pytest.raises(subprocess.TimeoutExpired):
-                second.wait(timeout=1)
+                second.wait(timeout=0.3)
             assert orphaned.exists()
         finally:
             running.close()

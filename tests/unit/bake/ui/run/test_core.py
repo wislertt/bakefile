@@ -18,6 +18,7 @@ from bake.ui.run import core, output, stopping, workers
 from bake.ui.run.core import Command, execute
 from bake.ui.run.output import Keep
 from bake.ui.run.stopping import shared_asks
+from tests.unit.bake.ui.run.time_out import time_out_once
 from tests.utils.core import Heard, helper, running, sh
 from tests.utils.interrupt import wait_until
 
@@ -192,12 +193,16 @@ def test_the_thread_that_starts_the_runner_has_ended_too(monkeypatch: pytest.Mon
     assert ended == ["bake-run"]
 
 
-def test_a_timeout_stops_the_command_and_holds_what_a_capture_kept() -> None:
-    heard = Heard()
+def test_a_timeout_stops_the_command_and_holds_what_a_capture_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    heard, said = Heard(), tmp_path / "said"
+    text = f"echo a; touch {said}; sleep 60"
+    timeout = time_out_once(said.exists, monkeypatch)
     with pytest.raises(subprocess.TimeoutExpired) as raised:
-        execute(sh("echo a; sleep 60", keep=Keep.ALL, timeout=1.5), heard)
+        execute(sh(text, keep=Keep.ALL, timeout=timeout), heard)
 
-    assert (raised.value.cmd, raised.value.output) == ("echo a; sleep 60", b"a\n")
+    assert (raised.value.cmd, raised.value.output) == (text, b"a\n")
     assert heard.end is not None
     assert heard.end.code == -signal.SIGINT
     assert isinstance(heard.end.error, subprocess.TimeoutExpired)
@@ -580,9 +585,11 @@ def test_an_interactive_command_outlives_a_ctrl_c_and_then_raises(tmp_path: Path
             # one that comes sooner is repeated to the command
             wait_until(lambda: not stopping.recorder.starts)
             os.kill(os.getpid(), signal.SIGINT)
+            time.sleep(0.2)
+            go.touch()
 
-    heard = Interrupts()
-    text = f"sleep 1; touch {tmp_path}/ran"
+    heard, go = Interrupts(), tmp_path / "go"
+    text = f"until [ -e {go} ]; do sleep 0.05; done; touch {tmp_path}/ran"
     with pytest.raises(KeyboardInterrupt):
         execute(Command(["/bin/sh", "-c", text], text, own_session=False), heard)
 
@@ -612,7 +619,7 @@ def test_a_display_that_blocks_is_left_a_second_after_a_timeout() -> None:
 def test_a_command_stuck_behind_its_display_is_killed_at_the_last_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(core, "LEAVE_AFTER", 0.3)
+    monkeypatch.setattr(core, "LEAVE_AFTER", 0.2)
     released = threading.Event()
     mark = f"stuck{os.getpid()}x"
 

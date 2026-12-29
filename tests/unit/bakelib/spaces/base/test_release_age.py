@@ -303,19 +303,27 @@ def fail_after_writing(lock: str, refusal: str = "") -> Callable[..., object]:
     return run
 
 
-@pytest.mark.parametrize("existed", [True, False], ids=["files-existed", "files-created"])
 @pytest.mark.parametrize(
-    ("name", "lock"),
+    ("name", "lock", "existed"),
     [
-        ("uv", "uv.lock"),
-        ("npm", "package-lock.json"),
-        ("npm", "npm-shrinkwrap.json"),
-        ("bun", "bun.lock"),
-        ("bun", "bun.lockb"),
-        ("cargo", "Cargo.lock"),
-        ("mise", "mise.lock"),
-        ("mise", "mise.local.lock"),
-        ("mise", ".mise/locks/npm-x/1.0.0/package.json"),
+        ("uv", "uv.lock", True),
+        ("npm", "package-lock.json", True),
+        ("npm", "npm-shrinkwrap.json", True),
+        ("bun", "bun.lock", True),
+        ("bun", "bun.lockb", True),
+        ("cargo", "Cargo.lock", True),
+        ("mise", "mise.lock", True),
+        ("mise", "mise.local.lock", True),
+        ("mise", ".mise/locks/npm-x/1.0.0/package.json", True),
+        ("uv", "uv.lock", False),
+        ("npm", "package-lock.json", False),
+        pytest.param("npm", "npm-shrinkwrap.json", False, marks=pytest.mark.slow),
+        pytest.param("bun", "bun.lock", False, marks=pytest.mark.slow),
+        pytest.param("bun", "bun.lockb", False, marks=pytest.mark.slow),
+        pytest.param("cargo", "Cargo.lock", False, marks=pytest.mark.slow),
+        pytest.param("mise", "mise.lock", False, marks=pytest.mark.slow),
+        pytest.param("mise", "mise.local.lock", False, marks=pytest.mark.slow),
+        pytest.param("mise", ".mise/locks/npm-x/1.0.0/package.json", False, marks=pytest.mark.slow),
     ],
 )
 def test_a_failed_relock_puts_the_file_and_its_lock_back_so_the_next_run_locks_again(

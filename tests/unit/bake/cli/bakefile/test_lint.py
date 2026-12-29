@@ -8,25 +8,36 @@ from bake.manage.tool_pins import TOOL_PINS
 from bake.ui.look import MARKS
 from bake.utils.constants import CMD_BAKEFILE, CMD_LINT, DEFAULT_FILE_NAME
 from tests.conftest import RunCli
+from tests.utils.found_python import FOUND_PYTHON, finds_python_of
 
 RUFF_FORMAT = f"ruff@{TOOL_PINS['ruff']} format"
 RUFF_CHECK = f"ruff@{TOOL_PINS['ruff']} check"
 TY_CHECK = f"ty@{TOOL_PINS['ty']} check"
 
 
-def test_lint_default_runs_all_linters(empty_project_folder: Path, run_cli: RunCli) -> None:
+@pytest.fixture
+def folder_with_python(
+    empty_project_folder_no_inline: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    finds = finds_python_of(empty_project_folder_no_inline / DEFAULT_FILE_NAME)
+    monkeypatch.setattr("bake.cli.bakefile.lint.find_python_path", finds)
+    return empty_project_folder_no_inline
+
+
+def test_lint_default_runs_all_linters(folder_with_python: Path, run_cli: RunCli) -> None:
     result = run_cli(
-        command=CMD_BAKEFILE, dir_path=empty_project_folder, args=["--dry-run", CMD_LINT]
+        command=CMD_BAKEFILE, dir_path=folder_with_python, args=["--dry-run", CMD_LINT]
     )
     assert result.exit_code == 0
     assert RUFF_FORMAT in result.err
     assert RUFF_CHECK in result.err
     assert TY_CHECK in result.err
+    assert f"--python {FOUND_PYTHON} " in result.err.replace("'", "")
 
 
-def test_lint_only_bakefile(empty_project_folder: Path, run_cli: RunCli) -> None:
+def test_lint_only_bakefile(folder_with_python: Path, run_cli: RunCli) -> None:
     result = run_cli(
-        command=CMD_BAKEFILE, dir_path=empty_project_folder, args=["--dry-run", CMD_LINT, "-b"]
+        command=CMD_BAKEFILE, dir_path=folder_with_python, args=["--dry-run", CMD_LINT, "-b"]
     )
     assert result.exit_code == 0
     assert RUFF_FORMAT in result.err
@@ -71,10 +82,10 @@ def test_lint_no_ty(empty_project_folder: Path, run_cli: RunCli) -> None:
     assert TY_CHECK not in result.err
 
 
-def test_lint_combined_flags(empty_project_folder: Path, run_cli: RunCli) -> None:
+def test_lint_combined_flags(folder_with_python: Path, run_cli: RunCli) -> None:
     result = run_cli(
         command=CMD_BAKEFILE,
-        dir_path=empty_project_folder,
+        dir_path=folder_with_python,
         args=["--dry-run", CMD_LINT, "-b", "--no-ty"],
     )
     assert result.exit_code == 0
@@ -83,10 +94,10 @@ def test_lint_combined_flags(empty_project_folder: Path, run_cli: RunCli) -> Non
     assert TY_CHECK not in result.err
 
 
-def test_lint_all_linters_disabled(empty_project_folder: Path, run_cli: RunCli) -> None:
+def test_lint_all_linters_disabled(folder_with_python: Path, run_cli: RunCli) -> None:
     result = run_cli(
         command=CMD_BAKEFILE,
-        dir_path=empty_project_folder,
+        dir_path=folder_with_python,
         args=["--dry-run", CMD_LINT, "--no-ruff-format", "--no-ruff-check", "--no-ty"],
     )
 
@@ -103,13 +114,13 @@ def test_lint_no_bakefile(tmp_path: Path, run_cli: RunCli) -> None:
 
 @pytest.mark.parametrize("linter", ["run_ruff_format", "run_ruff_check", "run_ty_check"])
 def test_lint_runs_every_linter_and_exits_with_the_code_of_the_one_that_failed(
-    linter: str, empty_project_folder: Path, run_cli: RunCli
+    linter: str, folder_with_python: Path, run_cli: RunCli
 ) -> None:
     failed = subprocess.CompletedProcess(args="", returncode=3, stdout="", stderr="")
 
     with patch(f"bake.cli.bakefile.lint.{linter}", return_value=failed):
         result = run_cli(
-            command=CMD_BAKEFILE, dir_path=empty_project_folder, args=["--dry-run", CMD_LINT]
+            command=CMD_BAKEFILE, dir_path=folder_with_python, args=["--dry-run", CMD_LINT]
         )
 
     assert result.exit_code == 3
@@ -160,30 +171,28 @@ def _append(folder: Path, text: str) -> Path:
     ],
 )
 def test_lint_fails_when_ruff_fixes_the_file_and_the_next_run_passes(
-    text: str, fixed: str, empty_project_folder: Path, run_cli: RunCli
+    text: str, fixed: str, folder_with_python: Path, run_cli: RunCli
 ) -> None:
-    bakefile_path = _append(empty_project_folder, text)
-    # the PEP 723 dependency line holds this checkout's absolute path, as long as it is
-    args = [*FORMATTERS_ONLY, "--line-length", "1000"]
+    bakefile_path = _append(folder_with_python, text)
 
-    first = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=args)
+    first = run_cli(command=CMD_BAKEFILE, dir_path=folder_with_python, args=FORMATTERS_ONLY)
 
     assert first.exit_code == 1, first.err
     assert "run `bakefile lint` again" in first.err
     assert bakefile_path.read_text(encoding="utf-8").endswith(fixed)
 
-    second = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=args)
+    second = run_cli(command=CMD_BAKEFILE, dir_path=folder_with_python, args=FORMATTERS_ONLY)
 
     assert second.exit_code == 0, second.err
 
 
 def test_lint_keeps_failing_on_what_ruff_cannot_fix(
-    empty_project_folder: Path, run_cli: RunCli
+    folder_with_python: Path, run_cli: RunCli
 ) -> None:
-    _append(empty_project_folder, "\nX = undefined_name\n")
+    _append(folder_with_python, "\nX = undefined_name\n")
 
     for _ in range(2):
-        result = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=FORMATTERS_ONLY)
+        result = run_cli(command=CMD_BAKEFILE, dir_path=folder_with_python, args=FORMATTERS_ONLY)
 
         assert result.exit_code == 1
         assert "Linting failed" in result.err

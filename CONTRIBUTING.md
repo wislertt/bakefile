@@ -30,7 +30,7 @@
 
 ## Tickets
 
-A contribution needs no ticket. The maintainer's specs and tickets are in a private repo, and older ones in `.tracker/` until they are finished. Read `docs/agents/issue-tracker.md` before reading or writing one.
+A contribution needs no ticket. The maintainer's specs and tickets are in a private repo. Read `docs/agents/issue-tracker.md` before reading or writing one.
 
 ## More to read
 
@@ -38,10 +38,10 @@ A contribution needs no ticket. The maintainer's specs and tickets are in a priv
 - `bake lint --all-tiers` (`-a`) adds the locked-pins guard. `bake test-e2e` runs the end-to-end tests; [tests/README.md](./tests/README.md) says which suite a test belongs in. Targeted runs: `uv run pytest <path>::<test> -v`.
 - A tool the repo needs goes in `.mise.toml` when mise can install it. List one it cannot install here, with what needs it: Docker, for the clean-machine test of `bake test-e2e`; a C compiler, for `complexipy` on Linux on Arm.
 - Before writing tests, read [tests/README.md](./tests/README.md).
-- Unit tests cover every line, and only their coverage is uploaded, so a `codecov/patch` failure means a missing unit test.
+- Unit tests cover every line, and only their coverage is uploaded, so a `codecov/patch` failure means a missing unit test. While Windows `test` jobs still run, a line that only Windows covers shows as missing too. To see a change's coverage before CI does, run `bake test --tier unit` and open `htmlcov/`: plain `bake test` measures none.
 - After changing a managed template, run `bake update-expected`. It rewrites the `.expected` snapshots and runs `bake mc sync`, in place of `BAKE_UPDATE_EXPECTED=1` by hand.
 - To show what a change does to a command's output (`--help`, `--plan`, `-n`), run `bake cli-diff <ref> -- <args>`.
-- `bake lint` fails when it had to fix a file. Run it again until it passes.
+- `bake lint` fails when it had to fix a file. Commit the fixed file with your change, `bake.lock` included after an edit to a managed file, and run it again until it passes.
 - To run CI's full OS matrix on a pushed branch before its pull request, run `gh workflow run ci.yml --ref <branch>`. It tags and uploads nothing.
 - Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.
 - How a beta or a release candidate is published (maintainers): [docs/reference/releasing.md](./docs/reference/releasing.md).

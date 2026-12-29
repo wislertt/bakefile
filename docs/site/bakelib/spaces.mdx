@@ -723,12 +723,40 @@ class MySpace(PythonSpace, QuickTestSpace): ...
 | `bake test -a`          | everything             | everything         |
 
 - For pytest, quick is the same unit folder without the tests marked `slow`, and without coverage: `pytest tests/unit/ -m "not slow"`. Mark a slow test with `@pytest.mark.slow`, and register the mark in the pytest settings: `markers = ["slow: left out of the quick run"]`.
+- After each pytest step of a quick run, bake warns about each test function over `quick_test_limit`, 0.5 seconds by default ([Time limit](#time-limit-of-a-quick-test)).
 - The quick tests never run beside the full ones: when `unit` is selected too, only the full version runs.
 - A unit step with no quick version runs as it is in a quick run.
 - `bake test --plan` does not show which version runs. `bake -n test` does: it prints each command.
 - The zerv flow's CI runs `bake test --tier unit`, so it runs all unit tests.
 
-`_get_quick_tests(**options)` maps a step's name to its quick version, a function with no arguments. Override it for tests that are not pytest. A name that is no unit step is an error:
+#### Time limit of a quick test
+
+After each pytest step of a quick run, bake names the test functions whose cases together take over 0.5 seconds, setup and teardown included. It names the 20 slowest, slowest first, and counts the rest:
+
+```
+! pytest-unit has 2 tests over the quick limit of 0.5s. Make them faster or mark them slow:
+  2.31s  12 cases  tests/unit/test_report.py::test_render
+  0.74s  1 case    tests/unit/test_api.py::TestClient::test_retry
+```
+
+It is only a warning, because a busy computer makes tests look slow. The exit code stays the same. With pytest-xdist it adds up the cases that ran in different workers. Set another limit in seconds, or `None` to turn it off:
+
+```python
+class MySpace(PythonSpace, QuickTestSpace):
+    quick_test_limit: float | None = 1
+```
+
+The limit covers every step made with `_pytest_step()`, whatever its name, and its quick version when that also runs `PythonSpace._test()`. A step with no quick version is timed as it is, tests marked `slow` included. bake cannot see into any other function, such as a lambda or a command of your own, so those steps get no warning.
+
+The times come from pytest's own JUnit report, which bake writes to a temporary folder with `--junitxml`, one for each step. pytest still prints its "generated xml file" line for it.
+
+- pytest writes one such report per run. A `--junitxml` in the `extra_args` of a pytest step wins, and then bake gives no warning for that step. One in the pytest settings (`addopts`) is not written in a quick run.
+- A step with `-p no:junitxml` in its `extra_args`, or in `addopts`, gets no warning.
+- Time inside pytest's `subtests` counts twice, because the report adds each subtest to the test that holds it.
+
+#### Your own quick version
+
+`_get_quick_tests(**options)` maps a step's name to its quick version, a function with no arguments. Override this method for tests that are not pytest. A name that is no unit step is an error:
 
 ```python
 from bake import StepFunction

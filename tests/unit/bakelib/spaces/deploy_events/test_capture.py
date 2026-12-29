@@ -271,17 +271,22 @@ VERSIONED_ARGS = ["--version", "1.2.3"]
 
 
 @pytest.mark.parametrize(
-    ("space", "args"),
+    ("command", "space", "args"),
     [
-        (CheckedFirst, []),
-        (CheckedLast, []),
-        (VersionedFirst, VERSIONED_ARGS),
-        (VersionedLast, VERSIONED_ARGS),
-        (LibFirst, LIB_ARGS),
-        (LibLast, LIB_ARGS),
+        ("deploy", CheckedFirst, []),
+        ("check-deploy", CheckedLast, []),
+        ("check-deploy", VersionedFirst, VERSIONED_ARGS),
+        ("deploy", VersionedLast, VERSIONED_ARGS),
+        ("deploy", LibFirst, LIB_ARGS),
+        ("check-deploy", LibLast, LIB_ARGS),
+        pytest.param("check-deploy", CheckedFirst, [], marks=pytest.mark.slow),
+        pytest.param("deploy", CheckedLast, [], marks=pytest.mark.slow),
+        pytest.param("deploy", VersionedFirst, VERSIONED_ARGS, marks=pytest.mark.slow),
+        pytest.param("check-deploy", VersionedLast, VERSIONED_ARGS, marks=pytest.mark.slow),
+        pytest.param("check-deploy", LibFirst, LIB_ARGS, marks=pytest.mark.slow),
+        pytest.param("deploy", LibLast, LIB_ARGS, marks=pytest.mark.slow),
     ],
 )
-@pytest.mark.parametrize("command", ["deploy", "check-deploy"])
 def test_the_opt_in_adds_the_record_step_in_any_base_order(
     real_ctx: Context, space: type[BaseSpace], args: list[str], command: str
 ) -> None:

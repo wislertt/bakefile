@@ -281,7 +281,7 @@ class TestStepBatch:
         assert len(raised) == 1
 
     @pytest.mark.usefixtures("err")
-    @pytest.mark.parametrize("levels", [1, 2, 3])
+    @pytest.mark.parametrize("levels", [1, pytest.param(2, marks=pytest.mark.slow), 3])
     def test_ctrl_c_ends_a_command_in_nested_parallel_steps(
         self, tmp_path: Path, levels: int
     ) -> None:

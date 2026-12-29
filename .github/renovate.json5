@@ -3,6 +3,15 @@
     extends: ["config:recommended"],
     $schema: "https://docs.renovatebot.com/renovate-schema.json",
     minimumReleaseAge: "1 day",
+    packageRules: [
+        {
+            // bake generates these workflows, and `bake update` moves their pins
+            matchManagers: ["github-actions"],
+            matchDepTypes: ["action", "workflow"],
+            matchFileNames: [".github/workflows/**", "!.github/workflows/demo.yml"],
+            enabled: false,
+        },
+    ],
     customManagers: [
         {
             customType: "regex",

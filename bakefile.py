@@ -56,11 +56,11 @@ from scripts.bakefile.locked_pins import guard_locked_pins, update_locked_pins
 logger = logging.getLogger(__name__)
 
 ISSUE_TRACKER_INTRO = """\
-# Issue tracker: agent-home, with older work in `.tracker/`
+# Issue tracker: agent-home
 
 New specs and tickets go in agent-home, the maintainer's private repo, at `memory/2-mid/01-action-support/repos/bakefile/<job>/`. Read that repo's `docs/agents/issue-tracker.md` before writing one, and follow it instead of the conventions below.
 
-A spec or ticket already in `.tracker/` stays there until it is finished, and the conventions below are for it. Debriefs, retro state and watches stay in `.tracker/`; a debrief for a spec in agent-home is named as for a task with no spec folder.
+`.tracker/` holds only debriefs, retro state and watches. A debrief for a spec in agent-home is named as for a task with no spec folder.
 
 A contributor needs no ticket.
 """  # noqa: E501
@@ -148,7 +148,7 @@ class MyBakebook(
     def _get_agents_skills(self) -> dict[str, str]:
         line = (
             "- **Issue tracker**: new specs and tickets go in agent-home, the maintainer's private "
-            "repo; work already in `.tracker/` stays there until finished. "
+            "repo. "
             "Read `docs/agents/issue-tracker.md` before reading or writing a spec or ticket."
         )
         return {**super()._get_agents_skills(), "issue-tracker": line}
@@ -156,7 +156,7 @@ class MyBakebook(
     def _get_contributing_tickets(self) -> str | None:
         return (
             "A contribution needs no ticket. The maintainer's specs and tickets are in a private "
-            "repo, and older ones in `.tracker/` until they are finished. "
+            "repo. "
             "Read `docs/agents/issue-tracker.md` before reading or writing one."
         )
 

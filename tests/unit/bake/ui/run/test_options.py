@@ -19,6 +19,7 @@ from bake.ui.run import main
 from bake.ui.run.options import Options, RunKwargs, RunUvKwargs
 from bake.ui.run.result import HIDDEN_OUTPUT
 from bake.utils.settings import bake_settings
+from tests.unit.bake.ui.run.time_out import time_out_once
 from tests.utils.errors import all_an_error_holds
 
 SECRET = "SECRETVALUE-do-not-show-123"
@@ -221,9 +222,19 @@ class TestRedact:
         assert SECRET not in printed.out + printed.err
         assert (HIDDEN_OUTPUT in printed.err) is check
 
-    def test_a_timeout_does_not_hold_the_output(self) -> None:
+    def test_a_timeout_does_not_hold_the_output(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        said = tmp_path / "said"
+        timeout = time_out_once(said.exists, monkeypatch)
+
         with pytest.raises(subprocess.TimeoutExpired) as raised:
-            run(f"echo {SECRET}; sleep 9", redact=True, capture_output=True, timeout=1)
+            run(
+                f"echo {SECRET}; touch {said}; sleep 60",
+                redact=True,
+                capture_output=True,
+                timeout=timeout,
+            )
 
         assert SECRET not in all_an_error_holds(raised.value)
 
