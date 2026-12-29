@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -37,9 +38,12 @@ def _bake_on_a_full_pipe(
         [*BAKE, *command.split()], cwd=here, env=env, stdout=subprocess.PIPE, stderr=writer
     ) as program:
         os.close(writer)
+        time_limit = threading.Timer(60, program.kill)
+        time_limit.start()
         try:
             yield program, reader
         finally:
+            time_limit.cancel()
             program.kill()
             os.close(reader)
 
