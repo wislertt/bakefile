@@ -33,7 +33,6 @@ def validate_bake_log(value: str | None) -> str | None:
     try:
         parse_bake_log(value)
     except ValueError:
-        # from None: the error may end up in a public CI log, and the parser's shows the value
         raise InvalidSettingsError(
             "Invalid --bake-log or environment variable BAKE_LOG: "
             "Input should be a default level, then any module=level pairs, "

@@ -23,7 +23,7 @@ class TestParseBakeLog:
             parse_bake_log("")
 
     def test_warn_rejected(self) -> None:
-        with pytest.raises(ValueError, match="Invalid BAKE_LOG level 'warn'"):
+        with pytest.raises(ValueError, match="Invalid BAKE_LOG level in entry 1"):
             parse_bake_log("warn")
 
     def test_all_level_names(self) -> None:
@@ -55,13 +55,15 @@ class TestParseBakeLog:
         for level_name, expected_no in expected.items():
             assert parse_bake_log(level_name)[""] == expected_no
 
-    def test_invalid_level_name_raises_error(self) -> None:
-        with pytest.raises(ValueError, match="Invalid BAKE_LOG level 'invalid'"):
-            parse_bake_log("invalid")
-
-    def test_invalid_level_in_module_raises_error(self) -> None:
-        with pytest.raises(ValueError, match="Invalid BAKE_LOG level 'bad'"):
-            parse_bake_log("myapp=bad")
+    @pytest.mark.parametrize(
+        ("bake_log", "entry"), [("hunter2", 1), ("info,hunter2=bad", 2), ("info,hunter2", 2)]
+    )
+    def test_an_invalid_level_names_its_entry_but_not_its_text(
+        self, bake_log: str, entry: int
+    ) -> None:
+        with pytest.raises(ValueError, match=f"level in entry {entry}") as raised:
+            parse_bake_log(bake_log)
+        assert "hunter2" not in str(raised.value)
 
     def test_empty_module_name_raises_error(self) -> None:
         with pytest.raises(ValueError, match="empty module name"):

@@ -22,7 +22,7 @@ _LOG_LEVEL_NUMBER_TO_NAME_MAP: dict[int, str] = {
 }
 
 
-def _parse_level(level_name: str, part: str) -> int:
+def _parse_level(level_name: str, entry: int) -> int:
     level_lower = level_name.lower()
     if level_lower not in _LOG_LEVEL_NAME_TO_NUMBER_MAP:
         sorted_levels = sorted(
@@ -30,8 +30,7 @@ def _parse_level(level_name: str, part: str) -> int:
             key=lambda k: _LOG_LEVEL_NAME_TO_NUMBER_MAP[k],
         )
         raise ValueError(
-            f"Invalid BAKE_LOG level '{level_name}' in '{part}'. "
-            f"Valid levels: {', '.join(sorted_levels)}"
+            f"Invalid BAKE_LOG level in entry {entry}. Valid levels: {', '.join(sorted_levels)}"
         )
     return _LOG_LEVEL_NAME_TO_NUMBER_MAP[level_lower]
 
@@ -42,7 +41,8 @@ def parse_bake_log(bake_log: str) -> dict[str, int]:
 
     level_per_module: dict[str, int] = {}
 
-    for part in bake_log.split(","):
+    # errors name an entry by its place, not its text: they may end up in a public CI log
+    for entry, part in enumerate(bake_log.split(","), start=1):
         part = part.strip()
         if not part:
             continue
@@ -51,10 +51,10 @@ def parse_bake_log(bake_log: str) -> dict[str, int]:
             module, level_name = part.split("=", 1)
             module = module.strip()
             if not module:
-                raise ValueError(f"Invalid BAKE_LOG format: empty module name in '{part}'")
-            level_per_module[module] = _parse_level(level_name.strip(), part)
+                raise ValueError(f"Invalid BAKE_LOG format: empty module name in entry {entry}")
+            level_per_module[module] = _parse_level(level_name.strip(), entry)
         else:
-            level_per_module[""] = _parse_level(part, part)
+            level_per_module[""] = _parse_level(part, entry)
 
     if "" not in level_per_module:
         raise ValueError(

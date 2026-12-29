@@ -208,7 +208,7 @@ class TestGetBakefileObjectBakeLogDefaults:
             ("info,bake=debug", None, "info,bake=debug", 3),
             ("warning,bakelib=info", None, "warning,bakelib=info", 2),
             ("debug,bakefile=warning", None, "debug,bakefile=warning", 3),
-            # A level between two verbosities: the lowest one that shows it
+            # A level between two verbosities: the lowest one that shows it, else 3
             ("notset", None, "notset", 3),
             ("trace", None, "trace", 3),
             ("success", None, "success", 2),

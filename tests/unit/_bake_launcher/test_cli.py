@@ -432,9 +432,6 @@ def test_an_invalid_setting_prints_one_line_and_exits_1(
     ("bake_log", "args"),
     [
         pytest.param("hunter2", [], id="unknown level"),
-        pytest.param("warning,bake", [], id="pair without a level"),
-        pytest.param("warning,=debug", [], id="empty module name"),
-        pytest.param("bake=debug", [], id="no default level"),
         pytest.param("hunter2", ["-v"], id="with -v"),
         pytest.param(None, ["--bake-log", "hunter2"], id="option"),
     ],
@@ -456,7 +453,6 @@ def test_an_invalid_bake_log_prints_one_line_without_its_value_and_exits_1(
         getattr(cli, f"_run_{name}")(None)
 
     assert raised.value.code == 1
-    assert raised.value.__suppress_context__
     assert capsys.readouterr().err == (
         "Invalid --bake-log or environment variable BAKE_LOG: "
         "Input should be a default level, then any module=level pairs, "

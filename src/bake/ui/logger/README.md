@@ -65,11 +65,11 @@ bake_log = "debug"            # All modules at DEBUG
 bake_log = "warning,bake=debug"           # bake module at DEBUG, others at WARNING
 bake_log = "info,myapp=debug,myapp.db=error"  # Multiple per-module overrides
 
-# Per-module only (no global default)
-bake_log = "myapp=debug"      # Only myapp logs, no global default
+# Refused: the global level is required
+bake_log = "myapp=debug"
 ```
 
-Valid level names: `critical`, `error`, `warning`, `warn`, `info`, `debug`
+Valid level names: `critical`, `error`, `warning`, `success`, `info`, `debug`, `trace`, `notset`
 
 **Verbosity as floor:**
 
