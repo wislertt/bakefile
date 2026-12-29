@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -99,8 +100,10 @@ def test_a_bake_that_was_not_stopped_waits_for_a_pipe_whose_reader_pauses(
             "terminate-caught-crash",
             f"RuntimeError: crash boom\n\n{MARKS.start} caught entry\n",
         ),
-        # the end row ends with its time
-        ("terminate-caught-in-step", f"s\n\n{MARKS.start} caught entry\n"),
+        (
+            "terminate-caught-in-step",
+            rf"\n{MARKS.ok} a step +[\d.]+s\n\n{MARKS.start} caught entry\n",
+        ),
         (
             "-c terminate-caught inner",
             f"{MARKS.cmd} bake terminate-caught\n\n{MARKS.start} caught entry\n",
@@ -118,7 +121,7 @@ def test_a_bake_that_caught_a_sigterm_prints_the_rest_to_a_reader(
 
     assert result.returncode == 143
     assert result.stdout == b""
-    assert result.stderr.decode().endswith(end)
+    assert re.search(rf"{end}\Z", result.stderr.decode())
 
 
 def test_a_crash_with_a_closed_stderr_ends_in_a_system_exit(tmp_path: Path) -> None:
