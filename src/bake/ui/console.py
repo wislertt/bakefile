@@ -157,7 +157,8 @@ class _DecidedOnUse:
 
 def _redraws_now(console: RichConsole) -> bool:
     # not `console.file`: NULL_FILE would be imported inside a run, where Python can drop a Ctrl-C
-    stream = cast("TextIO", RichConsole.file.fget(console))
+    shown = console._file or (sys.stderr if console.stderr else sys.stdout)
+    stream = cast("TextIO | None", getattr(shown, "rich_proxied_file", shown))
     is_tty = bool(console._force_terminal) or isatty(stream)
     return may_redraw(stream, is_tty=is_tty, is_terminal=console.is_terminal)
 

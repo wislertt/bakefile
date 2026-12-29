@@ -577,10 +577,12 @@ def test_an_interactive_command_outlives_a_ctrl_c_and_then_raises(tmp_path: Path
     class Interrupts(Heard):
         def started(self, pid: int) -> None:
             super().started(pid)
+            # one that comes sooner is repeated to the command
+            time.sleep(stopping.NOTE_LIMIT + 0.1)
             os.kill(os.getpid(), signal.SIGINT)
 
     heard = Interrupts()
-    text = f"sleep 0.4; touch {tmp_path}/ran"
+    text = f"sleep 1; touch {tmp_path}/ran"
     with pytest.raises(KeyboardInterrupt):
         execute(Command(["/bin/sh", "-c", text], text, own_session=False), heard)
 
