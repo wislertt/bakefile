@@ -49,7 +49,7 @@ Pick the suite by what the test runs for real, not by the area it covers:
 - The `no_network` fixture refuses network access in the unit test process only. It cannot see a command the test starts, so a real `uv add` or `uv lock` there can still reach PyPI. Mock that command or move the test to integration, unless the coverage rule above keeps the test in unit.
 - A test that needs more than about 10 seconds, or that changes machine-wide tools (brew, mise, rustup), belongs in e2e. Split it if only part of it is slow.
 - A test that talks to a service we do not run (a package registry's upload endpoint) is e2e, and its assertions must show the service refused the request, so a test can never change anything there.
-- All three suites run under pytest-xdist (`-n auto`, at most 4 workers outside CI), so each test works in its own `tmp_path` or sandbox and never in shared state.
+- All three suites run under pytest-xdist (`-n auto`, outside CI as many workers as CPUs are free, up to half of them), so each test works in its own `tmp_path` or sandbox and never in shared state.
 - Moving a test to another suite never drops an assertion: the suites differ in what they run, not in how much they check.
 
 ### Integration Tests (`tests/integration/`)
