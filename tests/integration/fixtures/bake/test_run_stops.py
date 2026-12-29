@@ -121,7 +121,8 @@ def test_an_exception_at_any_moment_leaves_nothing_running(
     # an early alarm may find nothing started, or a file still empty
     texts = [file.read_text() for name in ("command", "helper") for file in tmp_path.rglob(name)]
     pids = [int(text) for text in texts if text]
-    assert len(pids) >= 2
+    # the last alarm leaves time for both: where it landed tells what was slow
+    assert len(pids) >= 2, program.outcome(f"alarm after {moments[-1]}").held
     assert wait_until(lambda: not any(map(_is_running, pids)), timeout=2)
 
 
