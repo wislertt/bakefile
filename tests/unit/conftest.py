@@ -111,10 +111,10 @@ def real_ctx(tmp_path: Path, log_console: None) -> Context:
 
 @pytest.fixture(autouse=True)
 def isolate_machine_locks(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+    new_folder: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # a step with a machine lock must not wait on, or block, a real bake on this machine
-    locks_dir = tmp_path_factory.mktemp("machine-locks")
+    locks_dir = new_folder("machine-locks")
     monkeypatch.setattr("bake.steps.machine_lock.machine_locks_dir", lambda: locks_dir)
 
 
