@@ -257,11 +257,13 @@ def test_ctrl_c_belongs_to_an_interactive_command(code: int, tmp_path: Path) -> 
 
     with playing(tmp_path, "interactive", {"stop": (cmd, {})}, terminal=True) as program:
         pid = _pid(program, "command")
-        program.press_ctrl_c()
-        assert wait_until((tmp_path / "caught").exists)
-        time.sleep(0.7)
-        assert _is_running(pid)
-        assert program.process.poll() is None
+        for _ in range(2):
+            program.press_ctrl_c()
+            assert wait_until((tmp_path / "caught").exists)
+            time.sleep(0.7)
+            assert _is_running(pid)
+            assert program.process.poll() is None
+            (tmp_path / "caught").unlink()
         (tmp_path / "go").touch()
         program.end()
 
