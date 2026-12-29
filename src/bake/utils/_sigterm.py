@@ -33,6 +33,10 @@ class _SigtermHandler(RaisesSigterm):
             recorder.end_threads()
             raise SigtermInterrupt
 
+    def end_wait(self, *, heard_sigterm: bool) -> None:
+        self.seen = self.seen or heard_sigterm
+        self.has_waited = self.seen
+
 
 def current_sigterm_handler() -> _SigtermHandler | None:
     handler = signal.getsignal(signal.SIGTERM)
@@ -76,8 +80,7 @@ def _ctrl_c_ends_threads(older: set[threading.Thread]) -> Generator[None]:
             spares_interactive = not has_seen_sigterm()
             heard_sigterm = recorder.end_command(older, spares_interactive=spares_interactive)
             if handler is not None:
-                handler.seen = handler.seen or heard_sigterm
-                handler.has_waited = handler.seen
+                handler.end_wait(heard_sigterm=heard_sigterm)
         raise
 
 

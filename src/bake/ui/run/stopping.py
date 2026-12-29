@@ -39,6 +39,7 @@ NO_SIGNAL = 0
 ENDING = -1
 
 Note = tuple[float, int]
+HeardSigterm = bool
 
 
 # a KeyboardInterrupt so that every Ctrl-C cleanup also runs on SIGTERM
@@ -233,7 +234,9 @@ class _Recorder:
             time.sleep(0.01)
 
     # the program that called the command may go on: only what the command left stays ended
-    def end_command(self, older: set[threading.Thread], *, spares_interactive: bool) -> bool:
+    def end_command(
+        self, older: set[threading.Thread], *, spares_interactive: bool
+    ) -> HeardSigterm:
         heard_sigterm = self.end_all(spares_interactive=spares_interactive)
         left = set(threading.enumerate()) - older
         if not left and all(list(self.live)):
@@ -246,8 +249,7 @@ class _Recorder:
         self._ending = self._ended = None
         self.ending_at = time.monotonic()
 
-    # whether a SIGTERM came during the wait: its own handler never saw it
-    def end_all(self, *, spares_interactive: bool = False) -> bool:
+    def end_all(self, *, spares_interactive: bool = False) -> HeardSigterm:
         self.spares_interactive = spares_interactive
         self.end_runs()
         if all(list(self.live)):
