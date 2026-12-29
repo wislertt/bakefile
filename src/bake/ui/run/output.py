@@ -41,12 +41,18 @@ def write_all(fd: int, data: bytes, is_over: Callable[[], bool] = lambda: False)
 
 # small enough that a slow terminal takes each piece well within a second
 PIECE = 4096
-# since when each thread is in a write of one piece
-_writing: dict[int, float] = {}
+# since when each thread is in a write of one piece, and to which stream
+_writing: dict[int, tuple[float, TextIO]] = {}
 
 
-def stuck_for() -> float:
-    return time.monotonic() - min(list(_writing.values()), default=time.monotonic())
+# with a stream, only the writes to it and those of `thread` count
+def stuck_for(stream: TextIO | None = None, thread: int | None = None) -> float:
+    now = time.monotonic()
+    writes = list(_writing.items())
+    return now - min(
+        (at for by, (at, to) in writes if stream is None or to is stream or by == thread),
+        default=now,
+    )
 
 
 # Python cannot end while a thread is stuck in `stream.write`: it holds the stream's lock
@@ -64,7 +70,7 @@ class _Unlocked:
             for start in range(0, len(data) or 1, PIECE):
                 if getattr(thread, "is_dropped", False):
                     raise SystemExit
-                _writing[threading.get_ident()] = time.monotonic()
+                _writing[threading.get_ident()] = time.monotonic(), stream
                 if not start:
                     stream.flush()
                 write_all(stream.fileno(), data[start : start + PIECE])

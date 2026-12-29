@@ -74,6 +74,15 @@ class RunSummaryBakebook(Bakebook):
         thread.join()
 
     @command()
+    def leave_in_thread(self) -> None:
+        console.echo("leave-in-thread body")
+        # as `fzf` ends when you leave it with Esc
+        run = partial(self.ctx.run, "exit 130", interactive=True, echo=False)
+        thread = threading.Thread(target=run)
+        thread.start()
+        thread.join()
+
+    @command()
     def terminate_caught(self) -> None:
         self.ctx.summary.info("caught entry")
         if "FILLS_STDERR" in os.environ:

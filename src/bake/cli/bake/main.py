@@ -47,10 +47,15 @@ from bake.manage.script_envs import (
 )
 from bake.ui import console, style
 from bake.ui.run.output import unlocked
-from bake.ui.run.step import print_unless_stuck
+from bake.ui.run.step import print_thread_error, print_unless_stuck
 from bake.ui.summary import RunSummary
 from bake.utils import BakebookError
-from bake.utils._sigterm import comes_from_interrupt, has_seen_sigterm, sigterm_interrupts
+from bake.utils._sigterm import (
+    comes_from_interrupt,
+    has_seen_sigterm,
+    is_being_stopped,
+    sigterm_interrupts,
+)
 from bake.utils.constants import (
     DEFAULT_BAKE_LOG,
     DEFAULT_BAKE_LOG_PRETTY,
@@ -161,7 +166,7 @@ def _print_thread_error(
                 sys.excepthook(type(error), error, error.__traceback__)
 
     if has_seen_sigterm() or comes_from_interrupt(args.exc_value):
-        print_unless_stuck(show)
+        print_thread_error(show, is_being_stopped)
     else:
         hook(args)
 

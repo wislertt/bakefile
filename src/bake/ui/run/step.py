@@ -60,6 +60,7 @@ __all__ = [
     "fit_result",
     "interrupted_exit_code",
     "mark_step",
+    "print_thread_error",
     "print_unless_stuck",
     "step",
     "step_depth",
@@ -86,11 +87,11 @@ class _Ending(threading.Thread):
         context = copy_context()
         super().__init__(target=context.run, args=(work,), name="bake-end", daemon=True)
 
-    def wait(self, *, leaves_when_stuck: bool) -> None:
+    def wait(self, must_leave: Callable[[], bool] = lambda: False) -> None:
         try:
             while self.is_alive():
                 self.join(0.05)
-                if leaves_when_stuck and stuck_for() > JOIN_LIMIT:
+                if must_leave():
                     return
         except BaseException:
             # Python crashes at its end when a thread is still printing
@@ -103,7 +104,20 @@ class _Ending(threading.Thread):
 def print_unless_stuck(show: Callable[[], None]) -> None:
     ending = _Ending(show)
     ending.start()
-    ending.wait(leaves_when_stuck=True)
+    ending.wait(lambda: stuck_for() > JOIN_LIMIT)
+
+
+# another thread's stuck stream says nothing about this error, and only a stop is in a hurry
+def print_thread_error(show: Callable[[], None], is_stopping: Callable[[], bool]) -> None:
+    ending = _Ending(show)
+    began = time.monotonic()
+    ending.start()
+
+    def must_leave() -> bool:
+        waited = min(time.monotonic() - began, stuck_for(sys.__stderr__, ending.ident))
+        return waited > JOIN_LIMIT and is_stopping()
+
+    ending.wait(must_leave)
 
 
 # an exception does not wait for a terminal that takes no output: the lines follow once it does
@@ -122,7 +136,7 @@ def print_end(show: Callable[[], None], live: Live | None = None) -> None:
     if live is not None:
         stopping = _Ending(live.stop)
         stopping.start()
-        stopping.wait(leaves_when_stuck=False)
+        stopping.wait()
     show()
 
 
