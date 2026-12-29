@@ -548,7 +548,7 @@ def _run_step_showing_its_error(
     try:
         with _exit_fails_the_step():
             _run_step(ctx, step, stop)
-    except (RunError, typer.Exit):
+    except (RunError, typer.Exit, typer.Abort):
         raise
     except Exception as exc:
         _show_error(exc)

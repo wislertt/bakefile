@@ -361,6 +361,28 @@ def test_lint_shows_a_click_error_of_a_step_without_a_traceback(
     assert "Traceback" not in err
 
 
+def test_ctrl_c_at_a_prompt_inside_a_step_fails_the_step_without_a_traceback(
+    real_ctx: Context, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class CtrlC(io.StringIO):
+        def readline(self, *_: object) -> str:
+            raise KeyboardInterrupt
+
+    class Asking(SteppedSpace):
+        def _get_lint_steps(self, **options: object) -> LintSteps:
+            steps = super()._get_lint_steps(**options)
+            return steps.replace("format-a", run=lambda: typer.prompt("Name"), interactive=True)
+
+    monkeypatch.setattr(sys, "stdin", CtrlC())
+    with real_ctx, pytest.raises(typer.Exit) as exc_info:
+        Asking().lint()
+
+    assert exc_info.value.exit_code == 1
+    err = strip_ansi(capsys.readouterr().err)
+    assert f"{MARKS.fail} format-a  exit 1" in err
+    assert "Traceback" not in err
+
+
 def test_lint_opens_a_group_per_step_in_github_actions(
     real_ctx: Context, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
