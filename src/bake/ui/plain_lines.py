@@ -46,14 +46,22 @@ def is_interactive() -> bool:
     if console is not None:
         return console.err.is_interactive
     stream = _stream()
-    if stream is None or environment.github_actions:
+    if stream is None:
+        return False
+    return may_redraw(is_tty=isatty(stream), is_terminal=_is_terminal(stream))
+
+
+def may_redraw(*, is_tty: bool, is_terminal: bool) -> bool:
+    # a forced terminal in GitHub Actions is still a log
+    if environment.github_actions:
         return False
     asked = os.environ.get("TTY_INTERACTIVE")
-    if asked is None and not isatty(stream):
-        return False
     if asked in ("0", "1"):
         return asked == "1"
-    return _is_terminal(stream) and not _is_dumb()
+    # FORCE_COLOR makes a pipe count as a terminal: right for colour, not redrawing
+    if asked is None and not is_tty:
+        return False
+    return is_terminal and not _is_dumb()
 
 
 def width() -> int:

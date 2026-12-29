@@ -199,6 +199,7 @@ While the `bake` or `bakefile` CLI runs, SIGTERM raises a `KeyboardInterrupt` su
 - Inside a collapsing step the rows draw in the step's live area, each with up to 3 of its latest output lines under it (`ROW_LINES`), shared as a step batch's are; the line then keeps the command.
 - With more running entries than terminal rows, the live lines end in `… N more running`; finished lines scroll away above.
 - Redrawing is decided by `console.err.is_interactive`, not by whether it is a terminal: GitHub Actions forces a terminal for colour but is never interactive, and neither is a pipe or a file that `FORCE_COLOR` makes rich read as a terminal (a bake started by `ctx.run` or foreach with its output captured). `TTY_INTERACTIVE=0` turns redrawing off, and `TTY_INTERACTIVE=1` turns it on where the stream is not a terminal.
+- It is decided at each use, from the stream `sys.stderr` is at that moment, and so are the colours. Where a test swaps `sys.stderr` for a capture while a live area is open, the area draws nothing there and goes on when the terminal is back. A value set on `console.err.is_interactive` by hand wins until it is deleted.
 - Ctrl-C kills the running entries' process trees, clears the live lines, shows the cursor and exits 130. A parallel batch waits up to 1 second after the kill for its commands to end, then exits even if some still run. SIGTERM does the same and exits 143.
 - A command of a parallel batch that cannot start (`FileNotFoundError`) ends the batch: the other commands are killed before the error is raised. The batch waits for its commands in order, so it notices this only once every earlier command has ended.
 
@@ -308,7 +309,7 @@ False is absolute (no color anywhere); True only permits — per-call knobs
 `bake_settings.no_color` is a sticky off-switch (env/.env at startup);
 the live env read keeps runtime changes working.
 
-The console module applies the gate at console construction:
+The console module applies the gate at console construction (whether the stream takes colour is decided at each print):
 
 - Colors enabled: marks (`✓`, `!`, `✗`, ...) and a `prefix` label are coloured
 - NO_COLOR set (non-empty, per no-color.org): marks stay as they are, without colour or bold; only a label you pass yourself (`prefix`, `info(label=...)`) gets brackets, e.g. `[DEPLOY]`
