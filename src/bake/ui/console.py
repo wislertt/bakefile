@@ -1,15 +1,15 @@
 import io
-import os
 import re
 import sys
 import textwrap
-from collections.abc import Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext, redirect_stderr
 from typing import IO, TYPE_CHECKING, Any, Literal, NotRequired, TextIO, cast
 
 import rich
 import rich.style
 from rich._null_file import NULL_FILE
+from rich.color import ColorSystem
 from rich.console import Console as RichConsole
 from rich.console import ConsoleOptions, JustifyMethod, OverflowMethod, RenderableType
 from rich.emoji import Emoji
@@ -36,7 +36,7 @@ from bake.ui.look import (
     unstyled,
 )
 from bake.ui.open_lines import open_lines
-from bake.ui.plain_lines import isatty
+from bake.ui.plain_lines import isatty, may_redraw
 from bake.ui.run.open_step import current_step
 from bake.ui.run.output import unlocked
 from bake.ui.style import BLUE, BOLD_BLUE, BOLD_GREEN
@@ -56,16 +56,6 @@ _FORCE_TERMINAL_DEFAULT = (
     # By default, use None for auto-detection (preserves normal behavior).
     True if environment.github_actions else None
 )
-
-
-def _force_interactive(stream: TextIO | None) -> bool | None:
-    # A forced terminal in GitHub Actions is still a log: never redraw lines in place.
-    if environment.github_actions:
-        return False
-    # bake's FORCE_COLOR makes rich read a pipe as a terminal: right for colour, not redrawing
-    if "TTY_INTERACTIVE" not in os.environ and not isatty(stream):
-        return False
-    return None
 
 
 _LEGACY_WINDOWS_DEFAULT = (
@@ -156,10 +146,34 @@ def _without_bel_codes(text: str) -> str:
     return _BEL_CODE.sub("\x1b[0m", text)
 
 
+# has no __set__, so a value set by hand on a console wins until it is deleted
+class _DecidedOnUse:
+    def __init__(self, decide: Callable[[Any], Any]) -> None:
+        self._decide = decide
+
+    def __get__(self, console: RichConsole, owner: type) -> Any:
+        return self._decide(console)
+
+
+def _redraws_now(console: RichConsole) -> bool:
+    file = console.file
+    stream = None if file is NULL_FILE else cast("TextIO", file)
+    is_tty = bool(console._force_terminal) or isatty(stream)
+    return may_redraw(stream, is_tty=is_tty, is_terminal=console.is_terminal)
+
+
 class Console(RichConsole):
+    is_interactive: bool = cast("Any", _DecidedOnUse(_redraws_now))
+    _color_system: ColorSystem | None = cast("Any", _DecidedOnUse(RichConsole._detect_color_system))
+
     def __init__(self, **kwargs: Any) -> None:
         kwargs.setdefault("highlighter", _Highlighter())
         super().__init__(**kwargs)
+        # rich decides both once, from the stream at construction
+        if kwargs.get("force_interactive") is None:
+            vars(self).pop("is_interactive", None)
+        if kwargs.get("color_system", "auto") == "auto":
+            vars(self).pop("_color_system", None)
 
     def render_str(self, text: str, *, markup: bool | None = None, **kwargs: Any) -> Text:
         if markup or (markup is None and self._markup):
@@ -250,7 +264,6 @@ out = Console(
     # no_color alone still renders bold and dim
     color_system="auto" if environment.allows_colors else None,
     force_terminal=_FORCE_TERMINAL_DEFAULT,
-    force_interactive=_force_interactive(sys.stdout),
     legacy_windows=_LEGACY_WINDOWS_DEFAULT,
 )
 err = Console(
@@ -258,7 +271,6 @@ err = Console(
     no_color=not environment.allows_colors,
     color_system="auto" if environment.allows_colors else None,
     force_terminal=_FORCE_TERMINAL_DEFAULT,
-    force_interactive=_force_interactive(sys.stderr),
     legacy_windows=_LEGACY_WINDOWS_DEFAULT,
 )
 plain_out = _PlainConsole(no_color=True, color_system=None, stderr=False)
