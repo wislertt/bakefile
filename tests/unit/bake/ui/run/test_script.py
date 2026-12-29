@@ -320,6 +320,7 @@ IN_THREADS = "[threading.Thread(target=work).start() for _ in range(6)]; run('sl
     [(ON_THE_MAIN_THREAD, 1), (IN_THREADS, 6)],
     ids=["main thread", "other threads"],
 )
+@pytest.mark.slow
 def test_a_program_ended_by_a_signal_leaves_no_script_file(
     body: str, scripts: int, number: signal.Signals, tmp_path: Path
 ) -> None:

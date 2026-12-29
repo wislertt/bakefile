@@ -520,6 +520,7 @@ def test_on_a_terminal_each_running_fetch_has_a_live_row_and_then_a_result(app: 
 @needs_posix
 @pytest.mark.usefixtures("default_sigint")
 @pytest.mark.parametrize("slow_config_files", [False, True])
+@pytest.mark.slow
 def test_ctrl_c_on_a_terminal_ends_every_child_and_saves_nothing(
     app: _App, slow_config_files: bool
 ) -> None:

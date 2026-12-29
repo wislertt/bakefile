@@ -17,6 +17,8 @@ from bake.utils._sigterm import SIGTERM_EXIT_CODE, sigterm_interrupts
 from tests.utils.errors import all_an_error_holds
 from tests.utils.relay import run_collapsed
 
+pytestmark = pytest.mark.slow
+
 SLEEP = ["sleep", "8"]
 ECHO = [sys.executable, "-c", "print(1)"]
 TASKS = [CliTask("a", SLEEP), CliTask("b", SLEEP)]

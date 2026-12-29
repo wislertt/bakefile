@@ -168,6 +168,7 @@ needs_pty = pytest.mark.skipif(os.name != "posix", reason="PTY only on Unix")
 
 @needs_pty
 @pytest.mark.parametrize("case", ["fetched", "declared"])
+@pytest.mark.slow
 def test_a_captured_get_spins_on_the_terminal_and_captures_only_the_value(
     app: _App, case: str
 ) -> None:
@@ -190,6 +191,7 @@ def test_the_spinner_clears_before_the_value_prints_on_the_same_terminal(app: _A
 
 
 @needs_pty
+@pytest.mark.slow
 def test_a_failed_fetch_leaves_only_the_error_box(app: _App) -> None:
     shown = app.on_terminal("failed")
 
@@ -201,6 +203,7 @@ def test_a_failed_fetch_leaves_only_the_error_box(app: _App) -> None:
 
 @needs_pty
 @pytest.mark.usefixtures("default_sigint")
+@pytest.mark.slow
 def test_ctrl_c_during_the_fetch_restores_the_cursor_and_leaves_an_interrupted_row(
     app: _App,
 ) -> None:
@@ -214,6 +217,7 @@ def test_ctrl_c_during_the_fetch_restores_the_cursor_and_leaves_an_interrupted_r
 
 @needs_pty
 @pytest.mark.parametrize("case", ["cached", "custom", "subclass"])
+@pytest.mark.slow
 def test_no_spinner_for_a_cached_value_or_a_fetch_function_that_may_ask(
     app: _App, case: str
 ) -> None:
@@ -223,6 +227,7 @@ def test_no_spinner_for_a_cached_value_or_a_fetch_function_that_may_ask(
 
 
 @pytest.mark.parametrize("case", ["fetched", "cached", "custom"])
+@pytest.mark.slow
 def test_a_piped_get_prints_the_value_and_nothing_on_stderr(app: _App, case: str) -> None:
     exit_code, stdout, stderr = app.piped(case)
 
@@ -230,6 +235,7 @@ def test_a_piped_get_prints_the_value_and_nothing_on_stderr(app: _App, case: str
 
 
 @needs_pty
+@pytest.mark.slow
 def test_a_python_fetch_after_a_get_in_the_same_process_has_no_spinner(app: _App) -> None:
     shown = app.on_terminal("python-after-get")
     during_get, _, after_get = shown.terminal.partition(f"{AFTER_GET}\r\n")

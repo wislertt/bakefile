@@ -302,6 +302,7 @@ def test_ctrl_c_ends_the_children_of_a_group_inside_nested_parallel_steps(
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no process groups")
 @pytest.mark.usefixtures("default_sigint", "terminal", "quick_stops")
+@pytest.mark.slow
 def test_ctrl_c_ends_a_helper_that_ignores_it_and_outlives_its_leader(tmp_path: Path) -> None:
     pid = tmp_path / "pid"
     helper = f"trap '' INT TERM; echo $$ > '{pid}'; while :; do sleep 0.1; done"
@@ -319,6 +320,7 @@ def test_ctrl_c_ends_a_helper_that_ignores_it_and_outlives_its_leader(tmp_path: 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 @pytest.mark.usefixtures("default_sigint", "terminal", "quick_stops")
 @pytest.mark.parametrize("second", ["SIGINT", "SIGTERM"])
+@pytest.mark.slow
 def test_a_signal_after_a_ctrl_c_does_not_cut_the_kill_short(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, second: str
 ) -> None:

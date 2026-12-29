@@ -36,6 +36,7 @@ def test_every_module_of_src_can_be_imported_on_windows() -> None:
     assert not _failing(REPO / "src", REPO / "src")
 
 
+@pytest.mark.slow
 def test_every_test_module_can_be_collected_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     collected = {*TESTS.rglob("test_*.py"), *TESTS.rglob("conftest.py")}
     collected -= _ignored_on_windows(monkeypatch)

@@ -157,6 +157,7 @@ class TestTheResultIsTheSameHoweverItLooks:
 
 
 @every_way
+@pytest.mark.slow
 class TestATimeout:
     # SIGINT comes first and would print a traceback
     PRINTS_THEN_SLEEPS = (
@@ -185,6 +186,7 @@ class TestATimeout:
 @pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell")
 @pytest.mark.parametrize("options", [{}, {"stream": True}, {"collapse": True}], ids=str)
 @pytest.mark.usefixtures("terminal", "quick_stops")
+@pytest.mark.slow
 def test_a_timeout_ends_the_wait_for_a_helper_that_holds_the_output(
     options: dict[str, Any], tmp_path: Path
 ) -> None:
@@ -208,6 +210,7 @@ def test_a_timeout_ends_the_wait_for_a_helper_that_holds_the_output(
     "options", [{}, {"stream": True}, {"collapse": True}, {"redact": True}], ids=str
 )
 @pytest.mark.usefixtures("terminal")
+@pytest.mark.slow
 def test_a_timeout_in_the_middle_of_a_character_is_still_a_timeout(
     options: dict[str, Any],
 ) -> None:
@@ -425,6 +428,7 @@ class TestAFailure:
 
     @pytest.mark.usefixtures("terminal")
     @pytest.mark.parametrize("options", [{}, {"stream": True}], ids=["quiet", "shown"])
+    @pytest.mark.slow
     def test_a_timeout_in_a_step_leaves_the_result_and_the_output(
         self, options: dict[str, Any], capfd: pytest.CaptureFixture[str]
     ) -> None:
