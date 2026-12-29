@@ -7,6 +7,7 @@
         {
             // bake generates these workflows, and `bake update` moves their pins
             matchManagers: ["github-actions"],
+            matchDepTypes: ["action", "workflow"],
             matchFileNames: [".github/workflows/**", "!.github/workflows/demo.yml"],
             enabled: false,
         },

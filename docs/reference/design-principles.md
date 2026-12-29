@@ -58,10 +58,10 @@ Areas:
 
 ### A person skips the release wait, never bake
 
-`bake` applies the release wait and gives no way to skip it: no option, no built-in exemption, and no command that does it for one version. A skip is decided case by case, for one package at one time, so the person runs the tool itself, such as `uv` or `mise` ("Taking one update early" in `docs/site/bakelib/spaces.mdx`). Areas:
+No bake option or command takes one release before the wait (`release_age_days`) is over, a release of bakefile included. Such a skip is decided case by case, so the person makes it with the tool itself, such as `uv` or `mise` ("Taking one update early" in `docs/site/bakelib/spaces.mdx`). A repo can still set another wait, or none, for all its tools. Areas:
 
-- `bake update`, for every tool it updates.
-- Any command that moves a repo to a named release, of bakefile itself too.
+- `bake update`, for each tool that has the wait.
+- Any command that moves a repo to a named release.
 
 ### Wrapped tools
 
