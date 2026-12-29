@@ -20,6 +20,7 @@ from bakelib.refreshable_cache import MemoryCache, SecretError
 from bakelib.refreshable_cache.fnox import FnoxCache, _age_pubkey, check_fnox_runs
 from bakelib.spaces.misc.fnox import SEED_SECRETS_STEP
 from tests.utils.bake_group import invoke_in_bake
+from tests.utils.cli import flat
 from tests.utils.fake_fnox import INVALID_CLIENT, LOST_KEY, UNREACHABLE, FakeFnox
 from tests.utils.setup_fnox import run_setup_fnox
 
@@ -93,7 +94,7 @@ def _setup_fnox(tmp_path: Path, book: type[FnoxSpace] = Book, *, dry_run: bool =
 
 def _text(result: Result) -> str:
     shown = re.sub(r"  \d+\.\ds$", "", strip_ansi(result.output), flags=re.MULTILINE)
-    return " ".join(shown.replace("│", " ").split())
+    return flat(shown)
 
 
 def _in_file(fnox: FakeFnox, tmp_path: Path, name: str = SEED) -> str | None:

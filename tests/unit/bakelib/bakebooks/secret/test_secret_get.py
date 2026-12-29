@@ -6,11 +6,11 @@ import pytest
 from typer.testing import CliRunner
 
 from bake.cli.common.context import context
-from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib.bakebooks.secret.secret import SecretUtils
 from bakelib.refreshable_cache import FetchFn, NullFetchFn
 from bakelib.spaces.misc.fnox import FnoxSpace
+from tests.utils.cli import flat
 from tests.utils.fake_fnox import FakeFnox
 
 KEY = "DEMO_TOKEN"
@@ -128,7 +128,7 @@ def test_get_of_an_unset_key_with_nothing_to_fetch_names_the_command_that_sets_i
 
     assert result.exit_code == 1
     assert result.stdout == ""
-    output = " ".join(strip_ansi(result.stderr).replace("│", " ").split())
+    output = flat(result.stderr)
     assert f"Secret '{KEY}' not found. Run `bake secret set {KEY}` to save a value." in output
 
 
@@ -149,7 +149,7 @@ def test_get_of_an_empty_fetch_saves_nothing_and_names_the_cause_not_the_set_com
 
     assert result.exit_code == 1
     assert not bakebook.vault().get_cache(KEY).has_value()
-    output = " ".join(strip_ansi(result.stderr).replace("│", " ").split())
+    output = flat(result.stderr)
     assert (
         f"Secret '{KEY}' not found: its fetch returned {cause}. "
         f"Give it a value in the remote, then run `bake secret get {KEY}` again."

@@ -18,6 +18,7 @@ from bakelib.bakebooks.secret.secret import SecretUtils
 from bakelib.refreshable_cache import FetchFn, NullFetchFn, SecretError, UserInputFetchFn
 from bakelib.refreshable_cache.fnox import DeclaredFnoxFetchFn
 from bakelib.refreshable_cache.utils import _read_some, ask_hidden
+from tests.utils.cli import flat
 from tests.utils.fake_fnox import FakeFnox
 
 if sys.platform == "win32":
@@ -173,7 +174,7 @@ def test_set_refuses_a_multi_line_paste_and_leaves_the_shell_none_of_it(
     assert _set(bakebook, terminal) == 1
 
     _assert_nothing_escaped(terminal)
-    message = " ".join(strip_ansi(terminal.screen.decode()).replace("│", " ").split())
+    message = flat(terminal.screen.decode())
     assert PIPE_FORM in message
     assert "saved" not in message
     assert bakebook.get_secret(KEY) == "kept-old"
