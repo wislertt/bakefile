@@ -1,3 +1,4 @@
+import contextlib
 import os
 import signal
 import sys
@@ -47,6 +48,12 @@ class RunSummaryBakebook(Bakebook):
     def terminate(self) -> None:
         self.ctx.summary.info("terminate entry")
         signal.raise_signal(signal.SIGTERM)
+
+    @command()
+    def terminate_caught(self) -> None:
+        self.ctx.summary.info("caught entry")
+        with contextlib.suppress(KeyboardInterrupt):
+            signal.raise_signal(signal.SIGTERM)
 
     @command()
     def crash(self) -> None:
