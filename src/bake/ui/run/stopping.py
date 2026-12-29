@@ -222,8 +222,9 @@ class _Recorder:
         ended_at, left = ended
         if thread in left or since < ended_at:
             return self.ending_at
-        # a thread that is left can start another one, whose command must not outlive the program
-        if self._shutdown_at is None and _is_shutting_down():
+        # a living thread that is left can start another, whose command must not outlive the program
+        is_left_alive = any(thread.is_alive() for thread in left)
+        if self._shutdown_at is None and is_left_alive and _is_shutting_down():
             self._shutdown_at = time.monotonic()
         return self._shutdown_at
 
