@@ -133,7 +133,7 @@ class _Recorder:
         self._pid = os.getpid()
 
     def know(self, user: "Asks") -> None:
-        for known in list(self.known):
+        for known in list(self.known):  # NOSONAR
             if known() is None:
                 self.known.discard(known)
         self.known.add(ref(user))
@@ -143,7 +143,7 @@ class _Recorder:
             return False
         if not self._users:
             # any other may be a run in a thread, which has yet to see an old note
-            if sum(known() is not None for known in list(self.known)) == 1:
+            if sum(known() is not None for known in list(self.known)) == 1:  # NOSONAR
                 self._notes.clear()
             self._opened_at = time.monotonic()
         self._users.add(user)
