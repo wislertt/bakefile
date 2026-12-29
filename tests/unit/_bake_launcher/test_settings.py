@@ -2,7 +2,12 @@ from pathlib import Path
 
 import pytest
 
-from _bake_launcher.settings import UnsupportedSettingsError, read_settings
+from _bake_launcher.settings import (
+    InvalidSettingsError,
+    UnsupportedSettingsError,
+    read_settings,
+)
+from bake.utils.settings import BakeSettings, _read_bake_settings
 
 
 @pytest.mark.parametrize(("value", "expected"), [("true", True), ("TRUE", True), ("0", False)])
@@ -44,6 +49,23 @@ def test_empty_values_count_as_unset(tmp_path: Path) -> None:
 def test_settings_the_launcher_leaves_to_bake(environ: dict[str, str], tmp_path: Path) -> None:
     with pytest.raises(UnsupportedSettingsError):
         read_settings(environ, dotenv=tmp_path / ".env")
+
+
+@pytest.mark.parametrize(
+    "variable",
+    [name.upper() for name in BakeSettings.model_fields]
+    + [field.alias for field in BakeSettings.model_fields.values() if field.alias],
+)
+def test_a_value_bake_refuses_never_reaches_a_reinvoked_process(
+    variable: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(variable, "foo")
+    try:
+        _read_bake_settings()
+    except InvalidSettingsError:
+        with pytest.raises(UnsupportedSettingsError):
+            read_settings({variable: "foo"}, dotenv=tmp_path / ".env")
 
 
 def test_a_dotenv_setting_is_left_to_bake(tmp_path: Path) -> None:

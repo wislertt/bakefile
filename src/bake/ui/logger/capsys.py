@@ -19,7 +19,9 @@ def has_required_keys(log: LogType) -> bool:
 
 def strip_ansi(text: str) -> str:
     """Remove ANSI color codes from text."""
-    ansi_escape = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
+    ansi_escape = re.compile(
+        r"\x1B(?:\][^\x07\x1B]*(?:\x07|\x1B\\)|\([0-~]|[0-Z\\-_]|\[[0-?]*[ -/]*[@-~])"
+    )
     return ansi_escape.sub("", text)
 
 

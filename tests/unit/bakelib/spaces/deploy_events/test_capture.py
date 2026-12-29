@@ -410,6 +410,25 @@ class TestDeployed:
         assert deployed.exit_code == checked.exit_code == 0
         assert _kinds() == ["deployed"]
 
+    @pytest.mark.parametrize("command_name", ["deploy", "check-deploy"])
+    def test_a_builder_that_returns_a_dict_stops_with_one_line(
+        self, real_ctx: Context, command_name: str
+    ) -> None:
+        class Dicts(UnitDeployEventsSpace, BaseDeployableSpace):
+            def _get_deploy_steps(self) -> Any:
+                return {}
+
+            def _get_check_deploy_steps(self) -> Any:
+                return {}
+
+        result = invoke(Dicts(), [command_name], real_ctx)
+
+        assert result.exit_code == 2
+        [line] = strip_ansi(result.output).splitlines()
+        assert line.endswith(
+            f"The builder of '{command_name}' returned dict: it must return Steps."
+        )
+
     def test_a_deploy_with_no_steps_still_writes_deployed(self, real_ctx: Context) -> None:
         class Empty(UnitDeployEventsSpace, BaseDeployableSpace): ...
 

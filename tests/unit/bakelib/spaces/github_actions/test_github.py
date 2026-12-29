@@ -160,7 +160,7 @@ class TestGitHubActionsSpace:
 
         assert len(commands(update_err)) == 1
         assert commands(update_err)[0].endswith(" post-update -ff")
-        assert commands(post_update_err) == ["actions-up --yes --min-age 3"]
+        assert commands(post_update_err) == ["actions-up --yes --min-age 1"]
 
     def test_pin_sources_are_listed_through_super(self) -> None:
         assert GitHubActionsSpace()._get_action_pin_sources() == []

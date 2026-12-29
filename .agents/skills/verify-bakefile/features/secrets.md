@@ -84,7 +84,7 @@ Preconditions:
     try 1 bake secret get TYPED_KEY
     for mode in "" MEMORY; do
         for args in list "get API_KEY" "del --all" refresh; do
-            BAKE_SECRET_CACHE_MODE=$mode WANT="bake_secret_cache_mode" try 1 sh -c "bake secret $args"
+            BAKE_SECRET_CACHE_MODE=$mode WANT="Environment variable: BAKE_SECRET_CACHE_MODE" try 1 sh -c "bake secret $args"
         done
     done
     unset BAKE_SECRET_CACHE_MODE
@@ -176,7 +176,7 @@ Preconditions:
 - **Several keys at once**, in `fnox/`, after the step above. `MISSING_KEY` is one that fnox does not know, and the `bws` in `tmp/slow` answers too late:
 
     ```sh
-    ANSWER=$TOKEN try 0 bake setup-fnox
+    ANSWER=$NEW_TOKEN try 0 bake setup-fnox
     cp bakefile.py "$RUN/secrets/tmp/bakefile.py"
     sed 's/"DEFAULTED_KEY")/"DEFAULTED_KEY", "MISSING_KEY")/' "$RUN/secrets/tmp/bakefile.py" >bakefile.py
     try 1 bake secret refresh

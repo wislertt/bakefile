@@ -305,6 +305,7 @@ def test_an_ignored_sigint_stays_ignored_for_the_child() -> None:
 def test_reinvoke_failed_child_with_broken_env_prints_hint(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> None:
     """Child re-invoke fails AND env cannot import CLI module -> actionable hint on stderr."""
     monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
@@ -320,15 +321,13 @@ def test_reinvoke_failed_child_with_broken_env_prints_hint(
         patch("_bake_launcher.reinvoke.subprocess.Popen", fake_popen_fails),
         pytest.raises(SystemExit) as exc_info,
     ):
-        _reinvoke_with_detected_python(
-            Path("/home/me/.config/bake/bakefile.py"), cli_module="bake.cli.bake"
-        )
+        _reinvoke_with_detected_python(tmp_path / "bakefile.py", cli_module="bake.cli.bake")
 
     assert exc_info.value.code == 1
     err = strip_ansi(capsys.readouterr().err)
     # str(Path(...)): output renders via Path str(), separator differs on Windows
     assert str(Path("/venv/bin/python")) in err
-    assert f"uv sync --script {Path('/home/me/.config/bake/bakefile.py')}" in err
+    assert f"uv sync --script {tmp_path / 'bakefile.py'}" in err
 
 
 @pytest.fixture
@@ -487,6 +486,25 @@ def test_reinvoke_never_reruns_a_task_that_failed_in_a_broken_env(
     assert len(pythons) == 1
     resync.assert_not_called()
     assert f"uv sync --script {inline_bakefile}" in strip_ansi(capsys.readouterr().err)
+
+
+def test_reinvoke_blames_no_env_for_a_task_that_deleted_its_project(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
+    _, fake_popen = _run_cli_returning(7)
+    gone = tmp_path / "gone"
+
+    with (
+        patch("bake.manage.find_python.find_python_path", return_value=gone / ".venv/bin/python"),
+        patch("_bake_launcher.target_python.can_import", return_value=False),
+        patch("_bake_launcher.reinvoke.subprocess.Popen", fake_popen),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        _reinvoke_with_detected_python(gone / "bakefile.py", cli_module="bake.cli.bake")
+
+    assert exc_info.value.code == 7
+    assert capsys.readouterr().err == ""
 
 
 def test_reinvoke_reports_a_cli_failure_in_a_healthy_env_as_exit_code_1(

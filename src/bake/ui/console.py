@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import sys
 import textwrap
 from collections.abc import Generator, Iterable, Iterator
@@ -10,9 +11,11 @@ import rich
 import rich.style
 from rich._null_file import NULL_FILE
 from rich.console import Console as RichConsole
-from rich.console import JustifyMethod, OverflowMethod, RenderableType
+from rich.console import ConsoleOptions, JustifyMethod, OverflowMethod, RenderableType
 from rich.emoji import Emoji
+from rich.highlighter import ReprHighlighter
 from rich.rule import Rule
+from rich.segment import Segment
 from rich.text import Text
 from typing_extensions import TypedDict, Unpack
 
@@ -136,7 +139,33 @@ class _VerbatimKwargs(TypedDict):
 VERBATIM: _VerbatimKwargs = {"markup": False, "highlight": False, "emoji": False}
 
 
+class _Highlighter(ReprHighlighter):
+    def highlight(self, text: Text) -> None:
+        # a style put inside a code breaks it, and one after it ends the code's colour
+        if "\x1b" not in text.plain:
+            super().highlight(text)
+
+
+# a code whose `[` and what follows read as a markup tag, as in `\x1b[m]`
+_CODE_LIKE_A_TAG = re.compile(r"\x1b(?=\[[a-z#/@][^\[]*?\])")
+_BEL_CODE = re.compile(r"\x1b\][^\x07\x1b]*\x07")
+
+
+# a Text drops the BEL that ends a link or title code; a code stays, or `[<link>ok]` reads as a tag
+def _without_bel_codes(text: str) -> str:
+    return _BEL_CODE.sub("\x1b[0m", text)
+
+
 class Console(RichConsole):
+    def __init__(self, **kwargs: Any) -> None:
+        kwargs.setdefault("highlighter", _Highlighter())
+        super().__init__(**kwargs)
+
+    def render_str(self, text: str, *, markup: bool | None = None, **kwargs: Any) -> Text:
+        if markup or (markup is None and self._markup):
+            text = _CODE_LIKE_A_TAG.sub(r"\g<0>\\", text)
+        return super().render_str(text, markup=markup, **kwargs)
+
     @RichConsole.file.getter
     def file(self) -> IO[str]:
         file = super().file
@@ -200,6 +229,21 @@ class Console(RichConsole):
         return is_workflow_command(str(objects[0]))
 
 
+class _PlainConsole(Console):
+    def render_str(self, text: str, **kwargs: Any) -> Text:
+        return super().render_str(_without_bel_codes(text), **kwargs)
+
+    def render(
+        self, renderable: RenderableType, options: ConsoleOptions | None = None
+    ) -> Iterable[Segment]:
+        # before rich wraps the text, so a code does not count in the width of a line
+        if isinstance(renderable, Text) and "\x1b" in renderable.plain:
+            renderable = renderable.blank_copy(strip_ansi(renderable.plain))
+        elif isinstance(renderable, str):
+            renderable = strip_ansi(renderable)
+        return super().render(renderable, options)
+
+
 out = Console(
     stderr=False,
     no_color=not environment.allows_colors,
@@ -217,8 +261,8 @@ err = Console(
     force_interactive=_force_interactive(sys.stderr),
     legacy_windows=_LEGACY_WINDOWS_DEFAULT,
 )
-plain_out = Console(no_color=True, color_system=None, stderr=False)
-plain_err = Console(no_color=True, color_system=None, stderr=True)
+plain_out = _PlainConsole(no_color=True, color_system=None, stderr=False)
+plain_err = _PlainConsole(no_color=True, color_system=None, stderr=True)
 
 
 def _replace_emoji(emoji_code: str) -> str:
@@ -281,6 +325,13 @@ def _print_message(
     if fold and _fold_into_step(console, chrome, message, kwargs):
         return
     target = _loose_target(console)
+    if no_color and target is not console:
+        # drawn first: the console of the live area has colours
+        with console.capture() as drawn:
+            console.print(*chrome, message, **kwargs)
+        said = defuse_commands(Text(drawn.get()))
+        target.print(said, end="", soft_wrap=True, **VERBATIM)
+        return
     if isinstance(message, BaseException):
         message = Text(str(message))
     if not isinstance(message, (str, Text)):
@@ -288,12 +339,25 @@ def _print_message(
         return
     text = message if isinstance(message, Text) else _rendered(target, message, kwargs)
     said = Text(kwargs.get("sep", " ")).join([*chrome, text])
-    target.print(defuse_commands(said), **kwargs)
+    target.print(defuse_commands(_coloured_or_plain(target, said)), **kwargs)
+
+
+# rich drops its own styles there, not the codes inside a text; stdout is data, kept as given
+def _drops_codes(console: Console) -> bool:
+    return isinstance(console, _PlainConsole) or (console.stderr and console.color_system is None)
+
+
+def _coloured_or_plain(console: Console, said: Text) -> Text:
+    return _without_codes(said) if _drops_codes(console) else said
+
+
+def _without_codes(said: Text) -> Text:
+    return Text(strip_ansi(said.plain)) if "\x1b" in said.plain else said
 
 
 def _rendered(console: Console, message: str, kwargs: PrintKwargs) -> Text:
     return console.render_str(
-        message,
+        _without_bel_codes(message) if _drops_codes(console) else message,
         emoji=kwargs.get("emoji"),
         markup=kwargs.get("markup"),
         highlight=kwargs.get("highlight"),
@@ -336,7 +400,7 @@ def _fold_into_step(
     # no chrome is echo: its text is data and prints as written
     defused = chrome or isinstance(message, GutterLine)
     for line in (defuse_commands(said) if defused else said).split():
-        window.wrote(line.plain if console.no_color else to_ansi(line))
+        window.wrote(strip_ansi(line.plain) if console.no_color else to_ansi(line))
     return True
 
 
@@ -455,9 +519,10 @@ def _print_guarded(message: Text, *, fold: bool, stderr: bool, no_color: bool) -
     said = defuse_commands(message)
     if fold and _fold_into_step(console, [], said, {}):
         return
+    target = _loose_target(console)
     # a plain print can go out through err, which has colours
-    shown = to_plain(said) if no_color else said
-    _loose_target(console).print(shown, soft_wrap=True, **VERBATIM)
+    shown = _without_codes(to_plain(said)) if no_color else _coloured_or_plain(target, said)
+    target.print(shown, soft_wrap=True, **VERBATIM)
 
 
 def text(message: str | Text, *, stderr: bool = True, no_color: bool = False) -> None:
@@ -555,7 +620,7 @@ def cmd(
     console = _get_console(stderr, no_color=no_color)
     arrow = Text(MARKS.cmd, style=unstyled(console, arrow_style))
     said = Text(kwargs.get("sep", " ")).join([arrow, Text(cmd_str)])
-    console.print(defuse_commands(said), **kwargs)
+    console.print(defuse_commands(_coloured_or_plain(console, said)), **kwargs)
 
 
 def _block_width(console: Console) -> int:
@@ -589,6 +654,8 @@ def _rule(title: Text, *, char: str, style: str, stderr: bool, no_color: bool) -
     console = _get_console(stderr, no_color=no_color)
     if console.no_color:
         title = to_plain(title)
+    # before the rule measures it: the rule characters fill what the title leaves
+    title = _coloured_or_plain(console, title)
     # a rule draws its title on one line, after the rule characters
     title = defuse_commands(title, keep_first=True)
     rule = Rule(title, characters=char, style=unstyled(console, style))
@@ -626,7 +693,7 @@ def block(
         _rule(start, char=outer_line_char, **rule_kwargs)
     else:
         _rule(Text(), char=outer_line_char, **rule_kwargs)
-        console.print(defuse_commands(start), highlight=False)
+        console.print(defuse_commands(_coloured_or_plain(console, start)), highlight=False)
         _rule(Text(), char=inner_line_char, **rule_kwargs)
     try:
         yield
@@ -655,13 +722,16 @@ def script_block(
     print_kwargs: PrintKwargs = {**VERBATIM, "soft_wrap": True}
     print_kwargs.update(kwargs)
     console = _get_console(stderr, no_color=no_color)
-    script_text = _rendered(console, formatted.strip("\n"), print_kwargs)
+    script_text = _coloured_or_plain(
+        console, _rendered(console, formatted.strip("\n"), print_kwargs)
+    )
     # not takes_workflow_commands: a nested bake's output can reach the log too
     if environment.github_actions:
         script_text = defuse_commands(script_text)
     if environment.takes_workflow_commands and not _in_step():
         # GitHub folds the group into one row; groups cannot nest, so block() keeps its rules.
-        console.print(f"::group::{escape_command_data(title)}", **print_kwargs)
+        group = Text(f"::group::{escape_command_data(title)}")
+        console.print(_coloured_or_plain(console, group), **print_kwargs)
         console.print(script_text, **print_kwargs)
         console.print("::endgroup::", **print_kwargs)
         return

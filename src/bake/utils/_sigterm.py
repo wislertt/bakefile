@@ -16,6 +16,8 @@ class _SigtermHandler(RaisesSigterm):
     def __init__(self, before: Callable[[int, types.FrameType | None], Any] | int) -> None:
         self.before = before
         self.seen = False
+        # the wait for a command that does not end takes seconds: not twice
+        self.has_waited = False
         self._pid = os.getpid()
 
     def __call__(self, signum: int, frame: types.FrameType | None) -> None:
@@ -48,7 +50,7 @@ if sys.platform != "win32":
     os.register_at_fork(after_in_child=_restore_in_forked_child)
 
 
-def _comes_from_ctrl_c(error: BaseException | None) -> bool:
+def comes_from_interrupt(error: BaseException | None) -> bool:
     # Typer turns it into a SystemExit
     while error is not None and not isinstance(error, KeyboardInterrupt):
         error = error.__context__
@@ -57,16 +59,19 @@ def _comes_from_ctrl_c(error: BaseException | None) -> bool:
 
 # a thread that has only just started missed the Ctrl-C, and would run its command after it
 @contextmanager
-def _ctrl_c_ends_threads() -> Generator[None]:
+def _ctrl_c_ends_threads(older: set[threading.Thread]) -> Generator[None]:
     # an earlier command of this process may have set it
     recorder.go_on()
     try:
         yield
     except BaseException as error:
-        if _comes_from_ctrl_c(error):
+        if comes_from_interrupt(error):
             handler = current_sigterm_handler()
             # a Ctrl-C belongs to an interactive command, a SIGTERM does not
-            recorder.end_all(spares_interactive=handler is None or not handler.seen)
+            spares_interactive = handler is None or not handler.seen
+            recorder.end_command(older, spares_interactive=spares_interactive)
+            if handler is not None:
+                handler.has_waited = not spares_interactive
         raise
 
 
@@ -75,20 +80,21 @@ def sigterm_interrupts() -> Generator[None]:
     if threading.current_thread() is not threading.main_thread():
         yield
         return
+    older = set(threading.enumerate())
     before = signal.getsignal(signal.SIGTERM)
     # an ignored signal (`trap '' TERM`) stays ignored, as in the launcher
     if sys.platform == "win32" or before is None or before == signal.SIG_IGN:
-        with _ctrl_c_ends_threads():
+        with _ctrl_c_ends_threads(older):
             yield
         return
     handler = _SigtermHandler(before)
     signal.signal(signal.SIGTERM, handler)
     try:
-        with _ctrl_c_ends_threads():
+        with _ctrl_c_ends_threads(older):
             yield
     finally:
-        if handler.seen:
-            recorder.end_all()
+        if handler.seen and not handler.has_waited:
+            recorder.end_command(older, spares_interactive=False)
         signal.signal(signal.SIGTERM, before)
         if handler.seen:
             raise SystemExit(SIGTERM_EXIT_CODE) from None

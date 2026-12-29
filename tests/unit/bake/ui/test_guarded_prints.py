@@ -12,6 +12,9 @@ SOURCES = [Path(package.__file__).parent for package in (_bake_launcher, bake, b
 GUARDS = {"bake/ui/console.py", "bake/ui/look.py"}
 # file and call, without its options -> why that print may stay raw
 ALLOWED = {
+    "_bake_launcher/cli.py::sys.stderr.write(f'{error}\\n')": (
+        "bake's own setting names and pydantic's fixed messages, never the value"
+    ),
     "_bake_launcher/lazy_imports.py::sys.stderr.write(defuse_commands(held.getvalue()))": (
         "defused by the launcher's own guard"
     ),

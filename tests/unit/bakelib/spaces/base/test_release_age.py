@@ -2,6 +2,7 @@ import os
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -75,7 +76,7 @@ TOOLS = {
         BaseSpace,
         "mise.toml",
         '# keep\n[tools]\nuv = "latest"\n',
-        '# keep\n[tools]\nuv = "latest"\n\n[settings]\nminimum_release_age = "1d"\n',
+        '[settings]\nminimum_release_age = "1d"\n\n# keep\n[tools]\nuv = "latest"\n',
         '[settings]\nminimum_release_age = "9d"\n',
         ("mise settings get lockfile", "mise lock", "mise lock --check"),
     ),
@@ -120,11 +121,22 @@ def lint(space: type[BaseSpace], days: int | None = 1) -> int | None:
         )
 
 
+def run_by_default(space: type[BaseSpace], command: str, *, dry_run: bool = False) -> int | None:
+    with context(chdir=Path.cwd(), dry_run=dry_run):
+        return exit_code(lambda: getattr(space(), command)(no_tiers=True, include=["release-age"]))
+
+
 def write(path: str, text: str) -> Path:
     file = Path(path)
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_bytes(text.encode())
     return file
+
+
+def lint_warnings(space: type[BaseSpace]) -> list[str]:
+    with context(chdir=Path.cwd()) as ctx:
+        assert not exit_code(lambda: space().lint(no_tiers=True, include=["release-age"]))
+    return [entry.message for entry in ctx.obj.summary.entries if entry.steps is None]
 
 
 def files() -> dict[str, bytes]:
@@ -163,29 +175,33 @@ def test_setup_dev_holds_the_mise_lock_while_it_relocks_mise(
     assert not is_machine_lock_held("mise")
 
 
-@pytest.mark.parametrize(
-    ("name", "flags"),
-    [
-        ("uv", ["--sort-first=project,dependency-groups"]),
-        ("mise", ["--sort-table-keys"]),
-    ],
-)
-def test_the_line_is_stable_under_the_toml_sort_lint_steps(
-    name: str, flags: list[str], runs: list[Run]
-) -> None:
-    tool = TOOLS[name]
-    file = write(tool.path, tool.before)
-    sort = ["--sort-inline-arrays", "--in-place", *flags, tool.path]
-    setup_dev(tool.space)
-    toml_sort(sort)
-    once = file.read_text()
-    assert "# keep" in once
-    runs.clear()
+MISE_SORT = ("--sort-table-keys",)
 
-    setup_dev(tool.space)
+
+@pytest.mark.parametrize(
+    ("name", "flags", "before"),
+    [
+        ("uv", ("--sort-first=project,dependency-groups",), TOOLS["uv"].before),
+        ("mise", MISE_SORT, TOOLS["mise"].before),
+        ("mise", MISE_SORT, "# head\n\n# keep\n[tasks.a]\nrun = 'x'\n\n[tools]\nuv = '1'\n"),
+        ("mise", MISE_SORT, "[settings]\njobs = 2\n# keep\npipx.uvx = true\n\n[tools]\n"),
+    ],
+    ids=["uv", "mise", "mise-header-comment", "mise-has-settings"],
+)
+def test_the_toml_sort_lint_steps_have_nothing_to_change_in_a_sorted_file(
+    name: str, flags: tuple[str, ...], before: str, runs: list[Run]
+) -> None:
+    _ = runs
+    tool = TOOLS[name]
+    file = write(tool.path, before)
+    sort = ["--sort-inline-arrays", "--in-place", *flags, tool.path]
     toml_sort(sort)
-    assert file.read_text() == once
-    assert runs == []
+    setup_dev(tool.space)
+    added = file.read_text()
+    assert "# keep" in added
+
+    toml_sort(sort)
+    assert file.read_text() == added
     assert not lint(tool.space)
 
 
@@ -230,6 +246,15 @@ def test_setup_dev_says_to_run_mise_trust_only_after_the_first_mise_setting(
 
     setup_dev(tool.space)
     assert "mise trust" not in "".join(capsys.readouterr())
+
+
+def test_the_mise_line_goes_in_last_so_no_tool_behind_a_mise_shim_is_refused(
+    runs: list[Run],
+) -> None:
+    write("mise.toml", "[tools]\n")
+    setup_dev(PythonSpace)
+    cmds = [run.cmd for run in runs]
+    assert cmds.index("uv lock") < cmds.index("mise lock")
 
 
 @pytest.mark.parametrize(
@@ -469,6 +494,147 @@ def test_unset_adds_no_step(tool: Tool, mock_ctx: Context) -> None:
         space = space_with(tool.space, None)
         assert "release-age" not in space._get_setup_dev_steps()
         assert "release-age" not in space._get_lint_steps()
+        assert "release-age" not in space._get_update_steps()
+
+
+def test_by_default_update_adds_a_line_of_1_day_that_lint_only_warns_about(
+    tool: Tool, runs: list[Run]
+) -> None:
+    file = write(tool.path, tool.before)
+    [warning] = lint_warnings(tool.space)
+    assert f"{tool.path}: " in warning
+    assert "run `bake setup-dev --no-tiers --include release-age` to add it" in warning
+
+    assert not run_by_default(tool.space, "post_update")
+    assert file.read_text() == tool.after
+    assert [run.cmd for run in runs] == list(tool.relock)
+    assert lint_warnings(tool.space) == []
+
+
+@pytest.mark.filterwarnings("ignore:Field name")
+def test_a_delay_set_as_a_field_is_checked_strictly() -> None:
+    class FieldSpace(PythonSpace):
+        release_age_days: int | None = 5  # ty: ignore[incompatible-attribute-override]
+
+    assert run_by_default(FieldSpace, "lint") == 1
+
+
+def test_the_default_says_nothing_about_a_value_the_repo_has(
+    tool: Tool, runs: list[Run], capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = write(tool.path, tool.other_value)
+    assert not run_by_default(tool.space, "post_update")
+    assert not run_by_default(tool.space, "lint")
+    assert file.read_text() == tool.other_value
+    assert runs == []
+    assert "Kept" not in "".join(capsys.readouterr())
+
+
+def uv_lock(uploaded: datetime) -> str:
+    return (
+        'version = 1\n[[package]]\nname = "bakefile"\nversion = "0.0.151"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        f'wheels = [{{ url = "x", upload-time = "{uploaded:%Y-%m-%dT%H:%M:%SZ}" }}]\n'
+    )
+
+
+@pytest.mark.parametrize("script", [False, True], ids=["project", "script"])
+def test_the_uv_line_waits_while_the_locked_bakefile_is_younger_than_the_delay(
+    script: bool, runs: list[Run]
+) -> None:
+    if script:
+        Path("pyproject.toml").unlink()
+    path = write("bakefile.py", SCRIPT) if script else Path("pyproject.toml")
+    lock = Path("bakefile.py.lock" if script else "uv.lock")
+    space = BaseSpace if script else PythonSpace
+    before = path.read_text()
+
+    warnings: list[str] = []
+
+    def run(command: str) -> int | None:
+        with context(chdir=Path.cwd(), dry_run=False) as ctx:
+            ctx.obj.bakefile_path = path if script else None
+            code = exit_code(
+                lambda: getattr(space(), command)(no_tiers=True, include=["release-age"])
+            )
+        warnings.extend(entry.message for entry in ctx.obj.summary.entries if entry.steps is None)
+        return code
+
+    lock.write_text(uv_lock(datetime.now(UTC) - timedelta(hours=23)))
+    assert not run("post_update")
+    assert path.read_text() == before
+    assert runs == []
+    assert not run("lint")
+    [warning] = warnings
+    assert "bakefile 0.0.151 is younger than 1 day" in warning
+
+    lock.write_text(uv_lock(datetime.now(UTC) - timedelta(hours=25)))
+    warnings.clear()
+    assert not run("lint")
+    assert "exclude-newer is missing" in warnings.pop()
+    assert not run("post_update")
+    assert 'exclude-newer = "1 day"' in path.read_text()
+    assert not run("lint")
+    assert warnings == []
+
+
+NO_PUBLISH_TIME = """
+[[package]]
+name = "privpkg"
+version = "1.0"
+source = { registry = "https://example.com/simple" }
+wheels = [{ url = "x" }]
+"""
+NOT_FROM_AN_INDEX = """
+[[package]]
+name = "gitpkg"
+version = "1.0"
+source = { git = "https://example.com/gitpkg" }
+
+[[package]]
+name = "urlpkg"
+version = "1.0"
+source = { url = "https://example.com/urlpkg.whl" }
+wheels = [{ url = "x" }]
+"""
+
+
+@pytest.mark.parametrize("script", [False, True], ids=["project", "script"])
+def test_the_uv_line_alone_waits_for_a_package_without_a_publish_time(
+    script: bool, runs: list[Run]
+) -> None:
+    if script:
+        Path("pyproject.toml").unlink()
+    path = write("bakefile.py", SCRIPT) if script else Path("pyproject.toml")
+    lock = Path("bakefile.py.lock" if script else "uv.lock")
+    space = BaseSpace if script else PythonSpace
+    write("mise.toml", TOOLS["mise"].before)
+    before = path.read_text()
+
+    def warnings(command: str) -> list[str]:
+        with context(chdir=Path.cwd(), dry_run=False) as ctx:
+            ctx.obj.bakefile_path = path if script else None
+            getattr(space(), command)(no_tiers=True, include=["release-age"])
+        return [entry.message for entry in ctx.obj.summary.entries if entry.steps is None]
+
+    old = uv_lock(datetime.now(UTC) - timedelta(days=9)) + NOT_FROM_AN_INDEX
+    # uv locks a package once per version when its markers split
+    lock.write_text(old + NO_PUBLISH_TIME + NO_PUBLISH_TIME.replace("1.0", "2.0"))
+    [warning] = warnings("post_update")
+    assert "exclude-newer-package = { privpkg = false }" in warning
+    assert path.read_text() == before
+    assert Path("mise.toml").read_text() == TOOLS["mise"].after
+    assert warnings("lint") == []
+
+    exempt = "exclude-newer-package = { PrivPkg = false }\n"
+    if script:
+        path.write_text(before.replace("# ///\nimport", f"# [tool.uv]\n# {exempt}# ///\nimport"))
+    else:
+        path.write_text(f"{before}\n[tool.uv]\n{exempt}")
+    runs.clear()
+    assert warnings("post_update") == []
+    assert 'exclude-newer = "1 day"' in path.read_text()
+    assert len(runs) == 1
 
 
 @pytest.mark.parametrize(
@@ -525,6 +691,14 @@ def test_update_leaves_a_one_off_exemption_to_the_tool(
     assert not lint(tool.space)
 
 
+def test_the_line_goes_last_when_its_sorted_place_would_split_an_array(runs: list[Run]) -> None:
+    _ = runs
+    text = "[env]\nflags = [\n[true, false],\n]\n"
+    file = write("mise.toml", text)
+    setup_dev(BaseSpace)
+    assert file.read_text() == f'{text}\n[settings]\nminimum_release_age = "1d"\n'
+
+
 def test_a_file_the_line_cannot_be_added_to_is_kept_and_named(
     runs: list[Run], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -548,6 +722,7 @@ def test_a_script_without_a_block_is_kept_and_named() -> None:
         locks=list,
         table=("tool", "uv"),
         name="exclude-newer",
+        days=1,
     )
     assert file.value() is None
     with pytest.raises(ValueError, match=r"bakefile\.py has no PEP 723 block"):
@@ -628,18 +803,19 @@ class DetachedRenovateSpace(SyncedRenovateSpace):
 @pytest.mark.parametrize(
     ("space", "fix"),
     [
-        (SyncedRenovateSpace, "run `bake setup-dev` to add it"),
+        (SyncedRenovateSpace, "run `bake mc sync` to add it"),
         (DetachedRenovateSpace, "add it by hand"),
     ],
     ids=["synced", "detached"],
 )
-def test_lint_names_setup_dev_for_a_missing_renovate_delay_unless_the_file_is_detached(
+def test_lint_names_the_sync_for_a_missing_renovate_delay_unless_the_file_is_detached(
     space: type[BaseSpace], fix: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     write(RENOVATE_CONFIG, "{\n}\n")
     assert lint(space) == 1
     output = " ".join(strip_ansi("".join(capsys.readouterr())).split())
     assert f"minimumReleaseAge is missing, but release_age_days = 1 needs '1 day': {fix} " in output
+    assert bool(lint_warnings(space)) == (space is SyncedRenovateSpace)
 
 
 def test_setup_dev_leaves_the_renovate_delay_to_the_managed_content_sync(

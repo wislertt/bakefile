@@ -91,7 +91,7 @@ class MySpace(BaseSpace):
 ## Common gotchas
 
 - `bake` and `bakefile` are different CLIs. Running a task is `bake <task>`; `bakefile <subcommand>` manages the project.
-- `bake --dry-run` (short `-n`) prints commands without executing them. Useful for verification before real runs.
+- `bake --dry-run` (short `-n`) prints commands without executing them, apart from what the preview needs (syncing dependencies, listing files). Useful for verification before real runs.
 - Tasks defined inside the class use `@command()`. Functions outside use `@bakebook.command()`. Mixing up when each applies is the most common authoring mistake.
 - Dependencies for `bakefile.py` itself go in PEP 723 inline script metadata (the `# /// script` block at the top), managed by `bakefile add`/`bakefile lock`/`bakefile sync`.
 - Do not run the file directly with `python bakefile.py`. Use `bake`.

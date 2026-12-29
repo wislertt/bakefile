@@ -29,7 +29,7 @@ def pip(
     ],
 ) -> None:
     """
-    This runs `[bold]uv pip <command> <args> --python <bakefile-python-path>[/bold]`
+    This runs `uv pip <command> <args> --python <bakefile-python-path>`
 
     For complete docs: `uv pip --help`
     """
@@ -45,7 +45,7 @@ def pip(
 
 def add(ctx: Context) -> None:
     """
-    This runs `[bold]uv add --script bakefile.py <args>[/bold]`
+    This runs `uv add --script bakefile.py <args>`
 
     Requires PEP 723 inline metadata.
 
@@ -76,7 +76,7 @@ def lock(
     ] = False,
 ) -> None:
     """
-    This runs `[bold]uv lock --script bakefile.py <args>[/bold]`
+    This runs `uv lock --script bakefile.py <args>`
 
     Requires PEP 723 inline metadata.
 
@@ -115,7 +115,7 @@ def sync(
     ] = False,
 ) -> None:
     """
-    This runs `[bold]uv sync --script bakefile.py <args>[/bold]`
+    This runs `uv sync --script bakefile.py <args>`
 
     Requires PEP 723 inline metadata.
 

@@ -5,6 +5,7 @@ import threading
 import time
 from collections.abc import Callable, Generator
 from pathlib import Path
+from types import FrameType
 from typing import Any, Unpack
 
 import pytest
@@ -17,6 +18,7 @@ from tests.utils.errors import all_an_error_holds
 from tests.utils.relay import run_collapsed
 
 SLEEP = ["sleep", "8"]
+ECHO = [sys.executable, "-c", "print(1)"]
 TASKS = [CliTask("a", SLEEP), CliTask("b", SLEEP)]
 
 
@@ -142,6 +144,7 @@ class TestASignalDuringARun:
 
         assert "sleep" not in all_an_error_holds(raised.value)
 
+    @pytest.mark.usefixtures("quick_stops")
     @pytest.mark.parametrize("stream", [False, True], ids=["quiet", "shown"])
     def test_ctrl_c_ends_a_capture_whose_helper_holds_the_output(
         self,
@@ -156,7 +159,33 @@ class TestASignalDuringARun:
             signal_soon(signal.SIGINT)
             run(f"sleep 30 & echo $! > '{helper}'", capture_output=True, stream=stream, echo=False)
 
-        # a helper may ignore the SIGINT, and the SIGTERM comes after 3.5 s
+        # a helper may ignore the SIGINT, and the SIGTERM comes later
         assert time.monotonic() - started < 15
         with pytest.raises(ProcessLookupError):
             os.kill(int(helper.read_text()), 0)
+
+
+# Python drops the exception of a Ctrl-C that lands in a weak reference's callback
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda: run(ECHO, capture_output=True, input="hi", echo=False), id="capture"),
+        pytest.param(lambda: ParallelCliTaskRunner([CliTask("a", ECHO)]).run(), id="batch"),
+    ],
+)
+def test_no_ctrl_c_is_lost_in_the_clean_up_after_a_run(call: Callable[[], object]) -> None:
+    lost_in: list[str] = []
+
+    def look(frame: FrameType, event: str, _: object) -> None:
+        is_callback = event == "call" and "weakref" in frame.f_code.co_filename.lower()
+        if is_callback and signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+            lost_in.append(frame.f_code.co_name)
+
+    sys.setprofile(look)
+    try:
+        call()
+    finally:
+        sys.setprofile(None)
+
+    assert "_remove" not in lost_in

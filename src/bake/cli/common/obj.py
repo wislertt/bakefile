@@ -183,7 +183,7 @@ class BakefileObject:
     def _print_load_failure(exc: BaseException) -> None:
         failure = total_line(exc.__class__.__name__, "the bakebook did not load", 1)
         console.text(failure)
-        console.details(str(exc))
+        console.details("\n".join([str(exc), *getattr(exc, "__notes__", ())]))
 
     def _print_bakebook_error(self, e: BakebookError) -> None:
         exc_to_show = e.__cause__ if e.__cause__ else e

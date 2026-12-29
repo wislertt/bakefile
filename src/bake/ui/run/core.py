@@ -8,6 +8,7 @@ import time
 from contextlib import suppress
 from contextvars import copy_context
 from dataclasses import dataclass
+from functools import partial
 from typing import IO, Any, Protocol
 
 from bake.ui.open_lines import open_lines
@@ -77,8 +78,8 @@ def execute(command: Command, display: Display) -> End:
     asks = Asks(sigint_stops=command.own_session)
     life = _Life(command, display, asks)
     context = copy_context()
-    runner = threading.Thread(target=context.run, args=(life.run,), name="bake-run", daemon=True)
-    asked = attend(asks, runner, life.begun, life.done, life.is_overdue)
+    work = partial(context.run, life.run)
+    asked = attend(asks, work, "bake-run", life.begun, life.done, life.is_overdue)
     life.end_if_left()
     pass_on_sigterm(asked)
     life.report_display_error()
@@ -121,8 +122,9 @@ class _Life:
         finally:
             self.over.set()
             recorder.live.discard(self.over)
-            # Python drops a Ctrl-C that lands in the clean-up of a `Popen` on the main thread
-            self._group = None
+            # Python drops a Ctrl-C that lands in the clean-up of these on the main thread
+            self._group = self._feeder = None
+            self._readers.clear()
             self.done.set()
 
     def _live(self, terminal: Terminal) -> None:

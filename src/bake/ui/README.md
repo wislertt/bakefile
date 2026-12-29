@@ -53,6 +53,7 @@ console.info(f"Run [code]bakefile init --inline[/code] to create one")
 - `console.success("tests[unit] passed", markup=False)` keeps the green mark, prints message literally
 - With markup on (default), rich parses the message: `[unit]`-style tags are consumed, stray `[/tag]` raises `MarkupError`
 - For message text that may contain brackets (paths, globs, subprocess output), pass `markup=False`
+- A text that already holds ANSI codes is never highlighted, also with `highlight=True`: a style inside a code would break it
 - For text that must print exactly as written (no markup, highlighting or emoji shortcodes), spread `**console.VERBATIM`: `console.error(str(exc), **console.VERBATIM)`
 - Inside a step shown as one row (a collapsing step's window), a stderr helper's message goes into that window with the step's output, so it is gone when the step passes
 - While a live area shows on the terminal, stdout on that terminal is treated like stderr: `echo`, `info`, `skip` and `success` go into the window, and `warning`, `error` and `prefix` print above the live area. A redirected stdout keeps getting every line, so data still reaches a pipe. In GitHub Actions a workflow command that bake prints starts on its own line, also after output that ended without a newline (see `run()` below)
@@ -88,7 +89,9 @@ Running tests
 
 **Plain (no-color) output:**
 
-- Any console function accepts `no_color=True` to emit zero ANSI codes; `NO_COLOR` does the same for the default consoles
+- Any console function accepts `no_color=True` to emit zero ANSI codes, on stdout and stderr: the codes inside the given text go too
+- `NO_COLOR` drops only the styles that bake and rich add on the default consoles
+- On a stderr without colour (a pipe, `NO_COLOR`), every helper but `echo` also drops the ANSI codes inside its text. Without `no_color=True`, `echo` and anything on stdout keep the codes of their text, except inside a collapsed step, where `NO_COLOR` drops them
 - The marks stay; only the ANSI codes go. A caller's own label gets brackets (`[DEPLOY] msg`)
 - Use for machine-parseable output: `console.echo(value, no_color=True)`
 - Without Unicode (the console's encoding, `supports_unicode()`), the marks fall back to `ASCII_MARKS`

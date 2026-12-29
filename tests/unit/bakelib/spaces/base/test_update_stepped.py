@@ -950,7 +950,7 @@ def test_update_locks_managed_content_before_any_upgrade_and_refreshes_it_in_pos
 
     names = [row["STEP"] for row in plan_table(capsys.readouterr().out)]
     assert names[0] == "managed-content-lock"
-    assert names[-2:] == ["apply-migrations", "managed-content-refresh"]
+    assert names[-3:] == ["apply-migrations", "managed-content-refresh", "release-age"]
 
     with mock_ctx:
         ManagedPythonSpace().post_update()
@@ -1079,6 +1079,7 @@ BASE_STEPS = {
     "uv-python-upgrade": ("tools", "tools", *PARALLEL),
     "uv-tool-upgrade": ("tools", "tools", *PARALLEL),
     "apply-migrations": ("project", "post", *MISE),
+    "release-age": ("project", "post", *MISE),
 }
 MANAGED_STEPS = {
     **BASE_STEPS,
@@ -1188,6 +1189,7 @@ UPDATE_PLAN = [
     "apply-migrations",
     "managed-content-refresh",
     "actions-up",
+    "release-age",
 ]
 
 # on any other platform the platform phase runs inside the unsupported-platform context
@@ -1217,6 +1219,24 @@ def test_built_in_update_steps_run_in_the_audited_order(
         Everything().update(plan=True, slow=1)
 
     assert [row["STEP"] for row in plan_table(capsys.readouterr().out)] == expected
+
+
+@pytest.mark.parametrize("removed", ["managed-content-refresh", "actions-up"])
+def test_a_child_may_remove_a_step_that_runs_before_release_age(
+    mock_ctx: Context, capsys: pytest.CaptureFixture, removed: str
+) -> None:
+    class Child(GitHubActionsSpace):
+        bake_manage_content = True
+
+        def _get_update_steps(self, **options: object) -> UpdateSteps:
+            return super()._get_update_steps(**options).remove(removed)
+
+    with mock_ctx:
+        Child().update(plan=True)
+
+    names = [row["STEP"] for row in plan_table(capsys.readouterr().out)]
+    [kept] = {"managed-content-refresh", "actions-up"} - {removed}
+    assert names[-2:] == [kept, "release-age"]
 
 
 def test_update_stops_when_mise_upgrade_fails(real_ctx: Context) -> None:

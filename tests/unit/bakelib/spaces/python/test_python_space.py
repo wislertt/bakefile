@@ -39,6 +39,7 @@ class TestPythonSpace:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(PythonSpace, "release_age_days", None)
         write_pyproject(tmp_path)
         venv_bin = tmp_path / ".venv" / ("Scripts" if sys.platform == "win32" else "bin")
         venv_bin.mkdir(parents=True)
@@ -64,6 +65,7 @@ class TestPythonSpace:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(PythonSpace, "release_age_days", None)
         write_pyproject(tmp_path)
         with mock_ctx:
             PythonSpace().lint()

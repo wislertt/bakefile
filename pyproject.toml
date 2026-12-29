@@ -143,6 +143,9 @@ select = [
 [tool.ty.src]
 exclude = ["docs", "scripts"]
 
+[tool.uv]
+exclude-newer = "1 day"
+
 [tool.uv.build-backend]
 module-name = ["_bake_launcher", "bake", "bakelib"]
 module-root = "src"

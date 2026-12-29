@@ -327,6 +327,8 @@ def test_a_program_ended_by_a_signal_leaves_no_script_file(
 import signal, threading
 from bake import run, run_script
 signal.signal(signal.SIGINT, signal.default_int_handler)
+# python 3.13 can exit with 1 when a thread prints its traceback as the main thread ends
+threading.excepthook = lambda args: None
 def work():
     run_script("title", "echo > $TMPDIR/$$.up; exec sleep 30", redact=True)
 {body}

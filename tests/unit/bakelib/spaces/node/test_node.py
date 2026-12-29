@@ -21,6 +21,7 @@ def _package_json(tmp_path: Path, scripts: dict[str, str]) -> None:
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(BaseNodeSpace, "release_age_days", None)
     write_pyproject(tmp_path)
     return tmp_path
 

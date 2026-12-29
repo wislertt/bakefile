@@ -217,9 +217,9 @@ class ZervFlowGatesGitHubSettingsSpace(GitHubSettingsSpace, ZervFlowGatesSpace):
         ]
 
 
-class ReleaseAgeRenovateSpace(RenovateSpace):
+class NoReleaseAgeRenovateSpace(RenovateSpace):
     bake_manage_content = True
-    release_age_days = 1
+    release_age_days = None
 
 
 class DvcPreCommitSpace(DvcSpace, PreCommitSpace):
@@ -355,7 +355,7 @@ SUITE = TemplateSuite(
         ZervFlowPinLastJobSpace,
         CompanySecuritySpace,
         DvcPreCommitSpace,
-        ReleaseAgeRenovateSpace,
+        NoReleaseAgeRenovateSpace,
         LocalMarkdownFactory,
         ZervFlowLocalMarkdownFactory,
         SharedGlossaryFactory,

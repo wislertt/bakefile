@@ -31,7 +31,7 @@ A repo whose `bakefile.py` uses bakelib.
 _Avoid_: child repo, consumer repo
 
 **Dry run**:
-A run under `bake -n` that prints each command and each change on disk it would make, and makes none of them. Not `deploy --dry-run`, which runs the Registry tool's own check.
+A run under `bake -n` that shows what the real run would do and does none of it. It may run what the preview needs, such as syncing dependencies or listing files. Not `deploy --dry-run`, which runs the Registry tool's own check.
 _Avoid_: preview, simulation, plan (a stepped command's `--plan`)
 
 **Project folder**:

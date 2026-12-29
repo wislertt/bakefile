@@ -12,7 +12,7 @@ from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from types import FrameType
 from typing import Any
-from weakref import WeakSet
+from weakref import ref
 
 SLICE = 0.1
 JOIN_LIMIT = 1.0
@@ -120,20 +120,30 @@ class _Recorder:
         self.ending_at: float | None = None
         # None: the runs of all threads
         self._ending: set[threading.Thread] | None = None
+        # when a stopped bake command was over, and the threads it left
+        self._ended: tuple[float, set[threading.Thread]] | None = None
+        self._shutdown_at: float | None = None
         self.spares_interactive = False
         self._notes: list[Note] = []
         self._users: set[Asks] = set()
-        self.known: WeakSet[Asks] = WeakSet()
+        # no WeakSet: Python drops a Ctrl-C that lands in its callback
+        self.known: set[ref[Asks]] = set()
         self._before: dict[int, Any] = {}
         self._opened_at = 0.0
         self._pid = os.getpid()
+
+    def know(self, user: "Asks") -> None:
+        for known in list(self.known):  # NOSONAR
+            if known() is None:
+                self.known.discard(known)
+        self.known.add(ref(user))
 
     def open(self, user: "Asks") -> bool:
         if threading.current_thread() is not threading.main_thread():
             return False
         if not self._users:
             # any other may be a run in a thread, which has yet to see an old note
-            if len(self.known) == 1:
+            if sum(known() is not None for known in list(self.known)) == 1:  # NOSONAR
                 self._notes.clear()
             self._opened_at = time.monotonic()
         self._users.add(user)
@@ -196,26 +206,48 @@ class _Recorder:
         temp_files.forget()
 
     def go_on(self) -> None:
-        self.ending_at = self._ending = None
+        self.ending_at = self._ending = self._ended = None
 
     # not a thread that a cleanup starts from here on
     def end_threads(self) -> None:
         self.spares_interactive = False
+        self._ended = None
         self._ending = set(threading.enumerate())
         self.ending_at = time.monotonic()
 
-    def ending_of(self, thread: threading.Thread) -> float | None:
-        return self.ending_at if self._ending is None or thread in self._ending else None
+    def ending_of(self, thread: threading.Thread, since: float) -> float | None:
+        ended = self._ended
+        if ended is None:
+            return self.ending_at if self._ending is None or thread in self._ending else None
+        ended_at, left = ended
+        if thread in left or since < ended_at:
+            return self.ending_at
+        # a thread that is left can start another one, whose command must not outlive the program
+        if self._shutdown_at is None and _is_shutting_down():
+            self._shutdown_at = time.monotonic()
+        return self._shutdown_at
 
     def wait_for_all(self) -> None:
         limit = time.monotonic() + EXIT_LIMIT
         while time.monotonic() < limit and not all(list(self.live)):
             time.sleep(0.01)
 
+    # the program that called the command may go on: only what the command left stays ended
+    def end_command(self, older: set[threading.Thread], *, spares_interactive: bool) -> None:
+        self.end_all(spares_interactive=spares_interactive)
+        left = set(threading.enumerate()) - older
+        if not left and all(list(self.live)):
+            self.go_on()
+            return
+        self._ended = time.monotonic(), left
+
+    def end_runs(self) -> None:
+        self._ending = self._ended = None
+        self.ending_at = time.monotonic()
+
     def end_all(self, *, spares_interactive: bool = False) -> None:
         self.spares_interactive = spares_interactive
-        self._ending = None
-        self.ending_at = time.monotonic()
+        self.end_runs()
         if all(list(self.live)):
             return
         asks = Asks()
@@ -224,6 +256,12 @@ class _Recorder:
             self.wait_for_all()
         finally:
             asks.close()
+
+
+def _is_shutting_down() -> bool:
+    # Python joins the threads of a pool before it marks the main thread as ended
+    is_joining_pools = getattr(threading, "_SHUTTING_DOWN", False)
+    return is_joining_pools or not threading.main_thread().is_alive()
 
 
 def _may_take(number: int, old: object) -> bool:
@@ -251,7 +289,7 @@ class Asks:
         self._parent = shared if shared is not None and shared._is_usable() else None
         self._since = time.monotonic()
         self._thread = threading.current_thread()
-        recorder.known.add(self)
+        recorder.know(self)
 
     def _is_usable(self) -> bool:
         # a job that outlived a stopped batch still hears its asks, and may start nothing
@@ -308,7 +346,7 @@ class Asks:
             self._note_watcher(watcher.poll())
         if self._watched_at is not None:
             notes.append((self._watched_at, signal.SIGINT))
-        ending_at = recorder.ending_of(self._thread)
+        ending_at = recorder.ending_of(self._thread, self._since)
         is_spared = recorder.spares_interactive and not self._sigint_stops
         if ending_at is not None and not self._records and not is_spared:
             notes.append((ending_at, ENDING))
@@ -379,9 +417,14 @@ if sys.platform != "win32":
 
 # an exception of the caller's own signal handler can land on any line here: it counts as an ask
 def attend(
-    asks: Asks, thread: threading.Thread, begun: Flag, done: Flag, must_leave: Callable[[], bool]
+    asks: Asks,
+    work: Callable[[], None],
+    name: str,
+    begun: Flag,
+    done: Flag,
+    must_leave: Callable[[], bool],
 ) -> BaseException | None:
-    starter = _Starter(asks, thread)
+    starter = _Starter(asks, work, name)
 
     def wait(caught: BaseException | None) -> BaseException | None:
         if caught is not None:
@@ -420,9 +463,11 @@ def _insist(wait: Wait, caught: BaseException | None, levels: int) -> BaseExcept
 
 # one C call starts the thread: an exception inside Thread.start comes out as another error
 class _Starter:
-    def __init__(self, asks: Asks, thread: threading.Thread) -> None:
+    def __init__(self, asks: Asks, work: Callable[[], None], name: str) -> None:
         self._asks = asks
-        self._thread = thread
+        self._work = work
+        self._name = name
+        self._thread: threading.Thread | None = None
         self._left = [asks.open, self._begin]
         self._has_ended = Flag()
         self._native_id: int | None = None
@@ -437,8 +482,11 @@ class _Starter:
 
     def join(self) -> None:
         self._has_ended.wait(JOIN_LIMIT)
-        self._thread.join(JOIN_LIMIT)
-        wait_until_unlisted(self._native_id, self._thread.native_id)
+        if self._thread is not None:
+            self._thread.join(JOIN_LIMIT)
+            wait_until_unlisted(self._native_id, self._thread.native_id)
+            # Python drops a Ctrl-C that lands in its clean-up, unless the asks are still open
+            self._thread = None
 
     def _begin(self) -> None:
         _thread.start_new_thread(self._start, ())
@@ -446,6 +494,7 @@ class _Starter:
     def _start(self) -> None:
         self._native_id = threading.get_native_id()
         try:
+            self._thread = threading.Thread(target=self._work, name=self._name, daemon=True)
             self._thread.start()
         except BaseException as error:  # NOSONAR
             self._asks.blame(error)
@@ -471,12 +520,12 @@ def pass_on_sigterm(asked: BaseException | None) -> None:
         handler(signal.SIGTERM, None)
     elif handler is signal.SIG_DFL and _dies_of_sigterm():
         # runs in other threads end too, and start nothing new
-        recorder.ending_at = time.monotonic()
+        recorder.end_runs()
         recorder.wait_for_all()
         with temp_files.all_deleted():
             os.kill(os.getpid(), signal.SIGTERM)
             time.sleep(1)
-        recorder.ending_at = None
+        recorder.go_on()
 
 
 def _dies_of_sigterm() -> bool:

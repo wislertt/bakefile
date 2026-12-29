@@ -29,6 +29,11 @@ def test_rust_space_is_base_space() -> None:
 
 
 class TestRustSpace:
+    @pytest.fixture
+    def _no_release_age(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(RustSpace, "release_age_days", None)
+
+    @pytest.mark.usefixtures("_no_release_age")
     def test_lint_skips_clippy_by_default(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
@@ -40,6 +45,7 @@ class TestRustSpace:
         assert "cargo +nightly fmt" in captured.err
         assert "cargo +nightly clippy" not in captured.err
 
+    @pytest.mark.usefixtures("_no_release_age")
     def test_lint_slow_adds_clippy(self, mock_ctx: Context, capsys: pytest.CaptureFixture) -> None:
         space = RustSpace()
         with mock_ctx:

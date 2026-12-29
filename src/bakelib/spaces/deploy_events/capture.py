@@ -20,6 +20,7 @@ from bakelib.spaces.base.deployable import (
     DeployCommand,
     _DeployableSpace,
     _DeployUnitSpace,
+    require_steps,
 )
 from bakelib.utils.data_branch import run_git
 from bakelib.utils.deploy_units import ENV__BAKE_DECLARED_DEPLOY_UNITS, require_valid_deploy_units
@@ -324,6 +325,7 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
         *,
         dry_run: bool = False,
     ) -> Steps[Step]:
+        require_steps(steps, command)
         source, ci = recording_context(self.ctx, self._get_ci_context())
         recorder = _Recorder(
             space=self, source=source, ci=ci, dry_run=dry_run, env=env, version=version

@@ -517,20 +517,19 @@ These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import
 | `format`     | `uv-lock`, `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`, `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `cargo-sort`, `cargo-fmt`, `lint-script` |
 | `check`      | `ty`, `deptry`, `clippy`, `typecheck-script`, `stray-lockfiles`, `arbitre`, `arbitre-online`, `docs-check`, `dvc-check`, `release-age`                     |
 
-| Space                                                     | Fast steps                                                                                                 | Slow steps       |
-| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------- |
-| `BaseSpace`                                               | `expired-migrations`, `pending-migrations`, `uv-lock`, `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`\* |                  |
-| `BaseSpace`, managed content on                           | `managed-content-drift`                                                                                    |                  |
-| `BaseSpace`, [`release_age_days`](#release-age-delay) set | `release-age`                                                                                              |                  |
-| `PythonSpace`                                             | `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `ty`, `deptry`                                         |                  |
-| `RustSpace`                                               | `cargo-sort`, `cargo-fmt`                                                                                  | `clippy`         |
-| `GitHubActionsSpace`                                      | `arbitre`                                                                                                  | `arbitre-online` |
-| `DvcSpace`                                                | `dvc-check`†                                                                                               | `dvc-check`†     |
-| `BaseNodeSpace`                                           | `stray-lockfiles`, `lint-script`, `typecheck-script`                                                       |                  |
-| `MintlifySpace`                                           |                                                                                                            | `docs-check`     |
-| `BaseFactory`                                             | `claude-md-link`, `steering`                                                                               |                  |
-| `DesignPrinciplesFactory`                                 | `design-principles`                                                                                        |                  |
-| `LocalMarkdownTrackerFactory`                             | `tracker-layout`                                                                                           |                  |
+| Space                           | Fast steps                                                                                                                | Slow steps       |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `BaseSpace`                     | `expired-migrations`, `pending-migrations`, `uv-lock`, `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`\*, `release-age` |                  |
+| `BaseSpace`, managed content on | `managed-content-drift`                                                                                                   |                  |
+| `PythonSpace`                   | `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `ty`, `deptry`                                                        |                  |
+| `RustSpace`                     | `cargo-sort`, `cargo-fmt`                                                                                                 | `clippy`         |
+| `GitHubActionsSpace`            | `arbitre`                                                                                                                 | `arbitre-online` |
+| `DvcSpace`                      | `dvc-check`†                                                                                                              | `dvc-check`†     |
+| `BaseNodeSpace`                 | `stray-lockfiles`, `lint-script`, `typecheck-script`                                                                      |                  |
+| `MintlifySpace`                 |                                                                                                                           | `docs-check`     |
+| `BaseFactory`                   | `claude-md-link`, `steering`                                                                                              |                  |
+| `DesignPrinciplesFactory`       | `design-principles`                                                                                                       |                  |
+| `LocalMarkdownTrackerFactory`   | `tracker-layout`                                                                                                          |                  |
 
 \* Planned only for a `bakefile.py` with PEP 723 metadata.
 
@@ -719,26 +718,26 @@ A step is in one of three tiers, which say whether it runs: `project` (the defau
 
 A step's phase says when it runs: `pre`, `platform`, `tools`, `project` or `post`. `pre` means with the code and files as they are, before anything changes. `post` is empty in bakelib and free for a project. A step names its phase with `at=`; its tier does not set it, so a project step may run at `pre`.
 
-| Step                   | Space                               | Phase      | Tier     | Runs                                                                                                                                                                                                               |
-| ---------------------- | ----------------------------------- | ---------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `apply-migrations`     | `BaseSpace`                         | `pre`      | project  | the [Migrations](#migrations) that apply                                                                                                                                                                           |
-| `managed-content-sync` | `BaseSpace`, managed content on     | `pre`      | project  | writes the managed files                                                                                                                                                                                           |
-| `brew-update`          | `BaseSpace`                         | `platform` | platform | `brew update`                                                                                                                                                                                                      |
-| `brew-upgrade`         | `BaseSpace`                         | `platform` | platform | `brew upgrade --yes`                                                                                                                                                                                               |
-| `brew-cleanup`         | `BaseSpace`                         | `platform` | platform | `brew cleanup`                                                                                                                                                                                                     |
-| `mise`                 | `BaseSpace`                         | `platform` | platform | `brew install mise`                                                                                                                                                                                                |
-| `mise-tools`           | `BaseSpace`                         | `tools`    | tools    | `mise use` for each missing tool, `mise lock` and `mise lock --check` when no `mise.lock` sits beside `.mise.toml` or `mise.toml`, then `mise install`, `mise doctor` and `mise list --local`; it upgrades nothing |
-| `uv-python-install`    | `PythonSpace`                       | `tools`    | tools    | `uv python install`: the Python that `.python-version` pins; it upgrades no installed Python                                                                                                                       |
-| `submodules-sync`      | `SubmodulesSpace`                   | `tools`    | tools    | `git submodule update --init --recursive`                                                                                                                                                                          |
-| `clean`                | `BaseSpace`                         | `project`  | project  | the clean                                                                                                                                                                                                          |
-| `release-age`          | `BaseSpace`, `release_age_days` set | `project`  | project  | adds the [release-age delay](#release-age-delay) to each tool's config file, and re-locks                                                                                                                          |
-| `pre-commit-install`   | `PreCommitSpace`                    | `project`  | project  | `pre-commit install` with a `--hook-type` for each git stage the declared git hooks use                                                                                                                            |
-| `pep723-bakefile-sync` | `BaseSpace`                         | `project`  | project  | `bakefile sync --frozen`; planned only for a `bakefile.py` with PEP 723 metadata                                                                                                                                   |
-| `install-dependencies` | `BaseSpace`                         | `project`  | project  | the commands of `_get_install_commands()`                                                                                                                                                                          |
-| `fnox-age-key`         | `FnoxSpace`                         | `project`  | project  | makes the age key when it is missing                                                                                                                                                                               |
-| `fnox-seed-secrets`    | `FnoxSpace`                         | `project`  | project  | an [Opt-in step](#opt-in-steps): reports whether each seed secret is in env or saved, and names `bake setup-fnox` when one is missing, or the reason when the store cannot be read                                 |
-| `dvc-remote`           | `DvcSpace`                          | `project`  | project  | sets the DVC remote, then probes it                                                                                                                                                                                |
-| `github-settings`      | `GitHubSettingsSpace`               | `project`  | project  | `gh label list`, then warns when GitHub lacks a label the file lists or holds one the file would delete; skips when it cannot check                                                                                |
+| Step                   | Space                           | Phase      | Tier     | Runs                                                                                                                                                                                                               |
+| ---------------------- | ------------------------------- | ---------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `apply-migrations`     | `BaseSpace`                     | `pre`      | project  | the [Migrations](#migrations) that apply                                                                                                                                                                           |
+| `managed-content-sync` | `BaseSpace`, managed content on | `pre`      | project  | writes the managed files                                                                                                                                                                                           |
+| `brew-update`          | `BaseSpace`                     | `platform` | platform | `brew update`                                                                                                                                                                                                      |
+| `brew-upgrade`         | `BaseSpace`                     | `platform` | platform | `brew upgrade --yes`                                                                                                                                                                                               |
+| `brew-cleanup`         | `BaseSpace`                     | `platform` | platform | `brew cleanup`                                                                                                                                                                                                     |
+| `mise`                 | `BaseSpace`                     | `platform` | platform | `brew install mise`                                                                                                                                                                                                |
+| `mise-tools`           | `BaseSpace`                     | `tools`    | tools    | `mise use` for each missing tool, `mise lock` and `mise lock --check` when no `mise.lock` sits beside `.mise.toml` or `mise.toml`, then `mise install`, `mise doctor` and `mise list --local`; it upgrades nothing |
+| `uv-python-install`    | `PythonSpace`                   | `tools`    | tools    | `uv python install`: the Python that `.python-version` pins; it upgrades no installed Python                                                                                                                       |
+| `submodules-sync`      | `SubmodulesSpace`               | `tools`    | tools    | `git submodule update --init --recursive`                                                                                                                                                                          |
+| `clean`                | `BaseSpace`                     | `project`  | project  | the clean                                                                                                                                                                                                          |
+| `release-age`          | `BaseSpace`                     | `project`  | project  | adds the [release-age delay](#release-age-delay) to each tool's config file, and re-locks                                                                                                                          |
+| `pre-commit-install`   | `PreCommitSpace`                | `project`  | project  | `pre-commit install` with a `--hook-type` for each git stage the declared git hooks use                                                                                                                            |
+| `pep723-bakefile-sync` | `BaseSpace`                     | `project`  | project  | `bakefile sync --frozen`; planned only for a `bakefile.py` with PEP 723 metadata                                                                                                                                   |
+| `install-dependencies` | `BaseSpace`                     | `project`  | project  | the commands of `_get_install_commands()`                                                                                                                                                                          |
+| `fnox-age-key`         | `FnoxSpace`                     | `project`  | project  | makes the age key when it is missing                                                                                                                                                                               |
+| `fnox-seed-secrets`    | `FnoxSpace`                     | `project`  | project  | an [Opt-in step](#opt-in-steps): reports whether each seed secret is in env or saved, and names `bake setup-fnox` when one is missing, or the reason when the store cannot be read                                 |
+| `dvc-remote`           | `DvcSpace`                      | `project`  | project  | sets the DVC remote, then probes it                                                                                                                                                                                |
+| `github-settings`      | `GitHubSettingsSpace`           | `project`  | project  | `gh label list`, then warns when GitHub lacks a label the file lists or holds one the file would delete; skips when it cannot check                                                                                |
 
 - `mise-tools` and `clean` are first in their phase and run alone: `mise-tools` provides `uv` for the tools steps after it, and `clean` may remove a venv the project steps fill. It keeps the venv bake runs from, so setup-dev carries on after it. In the root of a MetaBakebook it [leaves the SubBakebooks' folders alone](/bakelib/meta-bakebook#cleaning-the-root). `release-age` follows `clean`, alone, so the installs read the locks it renewed. A step added at `tools` or `project` runs after them without naming them.
 - In a `RustSpace` project, `mise-tools` also installs Rust: with only mise on the machine, `bake setup-dev` installs the version pinned in `rust-toolchain.toml`, through mise's own `rust` tool. So that mise reads that file, it adds `rust` to `idiomatic_version_file_enable_tools` under `[settings]` in the mise config. With no pin, it adds `rust = "latest"` to the config's tools. When you add a pin later, the next `bake setup-dev` or `bake update` removes that entry, because mise uses a listed `rust` over the pin. Beside a pin, any other `rust` entry stops the run with an error: remove the entry or the pin. mise does not read the older `rust-toolchain` file, so `mise-tools` warns when that file holds the only pin. Keep `rust-toolchain.toml` at the repo root: with the pin in a subfolder, `bake setup-dev` can't install tools that mise builds with cargo, because `mise use cargo:...` at the root finds no Rust version. `cargo +nightly`, which lint uses, installs nightly on first use. A tool that mise builds with cargo because it has no prebuilt binary for your platform, such as `cargo-sort` on Linux arm64, also needs a C compiler. If you already have rustup, mise may update rustup itself, but it leaves your other toolchains and your default toolchain alone.
@@ -908,16 +907,19 @@ A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally
 | `submodules-update`         | `SubmodulesSpace`               | `project`  | project  | `git submodule update --init --recursive --remote`                                                                                                     |
 | `apply-migrations`          | `BaseSpace`                     | `post`     | project  | applies each pending [Migration](#migrations) of the upgraded code                                                                                     |
 | `managed-content-refresh`   | `BaseSpace`, managed content on | `post`     | project  | writes the managed files from the upgraded templates, fetching again                                                                                   |
-| `actions-up`                | `GitHubActionsSpace`            | `post`     | project  | `actions-up --yes --min-age 3`, or the days of [`release_age_days`](#release-age-delay)                                                                |
+| `actions-up`                | `GitHubActionsSpace`            | `post`     | project  | `actions-up --yes --min-age 1`, the days of [`release_age_days`](#release-age-delay)                                                                   |
+| `release-age`               | `BaseSpace`                     | `post`     | project  | adds the [release-age delay](#release-age-delay) to each tool's config file that lacks it, and re-locks                                                |
 
 - `mise-upgrade` is first at `tools` and runs alone: it can replace `uv` itself, so the uv steps start after it. It is at `tools` on purpose: it runs a bare `mise upgrade`, which upgrades the tools of your global mise config as well as the project's.
 - Commit `mise.lock` and the `.mise/locks/` folder beside it: `bake setup-dev` installs the versions they lock, and only `bake update` moves them, with `mise upgrade`.
 - When `mise lock --check` rejects the lock, bake runs `mise lock` once more and checks again: a new lock can lack platforms for some tools, such as the `-baseline` ones that `bun` adds. A second rejection fails `mise-tools` or `mise-upgrade`, since CI could not install the lock. `mise lock` and `mise upgrade` only warn when they cannot lock a tool in full, which happens to a tool published within mise's minimum release age (24 hours unless set). Lock an older version, or try again once the release is old enough.
 - `RustSpace` makes `uv-python-upgrade` and `uv-tool-upgrade` wait for `rustup` with `extend`, so `rustup` runs right after `mise-upgrade`. `rust-version-check` compares the project's Rust with the `stable` toolchain that `rustup` updates, and `project` comes after `tools`.
 - `GitHubActionsSpace` makes the project steps of its bases wait for `action-pin-sources` with `extend`, so the action pins are bumped in their sources before any project upgrade, and before `actions-up` rewrites the workflows.
+- `release-age` runs in `post`, so a repo gets the lines from the update that brings a bakefile with the delay. With `release_age_days = None` neither `bake update` nor `bake setup-dev` has the step.
+- `release-age` waits for `actions-up` where that step exists: once `.mise.toml` has the line, a tool behind a mise shim is refused until the config is trusted.
 - `actions-up` runs in `post`, after `managed-content-refresh`, and then relocks the managed files when managed content is on. A managed workflow it changed before the refresh would no longer match `bake.lock`, so the refresh would have to read it with the upgraded template, and fail wherever that template changed a fixed line.
 - The parallel steps are the two uv steps of the tools tier and every project step except `action-pin-sources`. Every other step runs alone, so a step a project adds at `project` without `parallel=True` starts once the batch before it has ended.
-- The three brew steps hold the machine lock `brew`, and `brew-upgrade` is an interactive step. `mise-upgrade`, `rustup` and `apply-migrations` hold `mise`, since mise installs Rust through rustup and a Migration may install a mise tool.
+- The three brew steps hold the machine lock `brew`, and `brew-upgrade` is an interactive step. `mise-upgrade`, `rustup`, `apply-migrations` and `release-age` hold `mise`, since mise installs Rust through rustup and a Migration may install a mise tool.
 - `rustup` is a tools step, so `bake update -f` does not run `rustup update`. A project-only run can still install a tool on the machine: `apply-migrations` is a project step, in `bake setup-dev -f` too, and a pending Migration may run `mise use` or `mise install`. In `bake update`, a `RustSpace` whose `rust_project_dir` is a subfolder also runs `mise install rust` there.
 
 ```python
@@ -972,17 +974,19 @@ class MySpace(PythonSpace):
 
 ## Release-age delay
 
-A malicious or broken release is often pulled within days. `release_age_days` makes every updater a repo uses skip releases younger than that many days:
+A malicious or broken release is often pulled within days. So the updaters in the table below skip releases younger than `release_age_days`, 1 day by default. `bake update` and `bake setup-dev` write the delay into the config file of each tool in use and re-lock, so it also holds when you run `uv add` or `npm install` by hand. A repo gets it by updating bakefile with `bake update`, with no edit to its `bakefile.py`. The uv line can come with a later `bake update`: see the bullets on a young bakefile and on a missing publish time. Commit the lines it adds.
+
+Set another number of days, or `None` for no delay:
 
 ```python
 from bakelib import PythonSpace
 
 
 class MyBakebook(PythonSpace):
-    release_age_days = 1
+    release_age_days = None
 ```
 
-It is `None` by default: no config file changes and each tool keeps its own default. Set, `bake setup-dev` writes the delay into the config file of each tool in use and re-locks, so it also holds when you run `uv add` or `npm install` by hand:
+With `None`, bake writes and checks no line, and each tool keeps its own default. The lines for 1 day:
 
 | Tool     | Space           | File                                                                                            | Line for 1 day                                  |
 | -------- | --------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------- |
@@ -995,12 +999,16 @@ It is `None` by default: no config file changes and each tool keeps its own defa
 | Renovate | `RenovateSpace` | `.github/renovate.json5`, as a [managed file](/bakelib/managed-content#what-each-space-manages) | `minimumReleaseAge: "1 day"`                    |
 
 - Without a workspace, the root is the [Project folder](#project-folder).
-- The setting also replaces the 3 days `actions-up` and the [pin sources](/bakelib/managed-content#the-zerv-flow) wait, so with `1` GitHub Actions wait less than by default.
+- `actions-up` and the [pin sources](/bakelib/managed-content#the-zerv-flow) wait the same number of days, so 1 by default. With `None` they wait 3.
 - With a `uv.toml` beside `pyproject.toml`, the line goes to the top level of `uv.toml`, since uv then ignores `[tool.uv]`.
 - With a `.cargo/config`, the line goes there instead of `.cargo/config.toml`, since cargo then ignores `config.toml`.
-- When the re-lock fails, `bake setup-dev` puts the config file back as it was, and the next `bake setup-dev` tries again.
-- An existing value is kept: `bake setup-dev` warns, and the `release-age` step of `bake lint` fails until you change one of the two. Lint also fails on a missing line. It compares the value as written, so `"24 hours"` does not pass for `"1 day"`.
-- When you remove the setting, delete the lines by hand. Only Renovate's goes by itself, at the next sync.
+- When the re-lock fails, the step fails and puts the config file and its lock back as they were. The next `bake update` or `bake setup-dev` tries again.
+- **A dependency required at a version younger than the delay**: the re-lock fails until that release is old enough, since no older one fits. To add the line sooner, [take that update early](#taking-one-update-early).
+- **A package without a publish time**: uv refuses it once the line is there. A private index often gives no time, and a lock an old uv wrote has none, which `bake update` fills in. So while a package from an index has none in the lock, bake leaves the uv line out, writes the other tools' lines, and `bake lint` does not ask for it. The warning of `bake update` names the packages. For a private index, add `exclude-newer-package = { <package> = false }` for each to `[tool.uv]`: the next `bake update` then adds the line. These packages get no delay.
+- **A bakefile younger than the delay**: with the line, uv would move `bakefile` itself back to an older release. So while the locked `bakefile` is that young, bake leaves the uv line out, says so in the summary of `bake update`, and `bake lint` does not ask for it. The first `bake update` or `bake setup-dev` that finds the locked release old enough adds it.
+- The `release-age` step of `bake lint` warns about a missing line while `release_age_days` is only the default, so an unchanged commit or a Renovate bump of `bakefile` never fails for it. Once your bakebook sets `release_age_days`, a missing line fails. Both name the command that adds only the lines: `bake setup-dev --no-tiers --include release-age`.
+- An existing value is kept. While `release_age_days` is only the default, bake says nothing about it. Once your bakebook sets `release_age_days`, `bake update` and `bake setup-dev` warn about another value, and `bake lint` fails until you change one of the two. It compares the value as written, so `"24 hours"` does not pass for `"1 day"`.
+- When you set `None`, delete the lines by hand. Only Renovate's goes by itself, at the next sync.
 - `pre-commit autoupdate` has no such option, so hooks get no delay.
 - To change which files get the line, extend `_get_release_age_files(days)` through `super()`. To give GitHub Actions another delay, override `_action_min_age_days()`.
 
@@ -1016,6 +1024,7 @@ bake has no exemption option. Use the tool itself:
 | bun   | Add `minimumReleaseAgeExcludes = ["<package>"]` to `[install]` in `bunfig.toml`, then `bun update <package>`      | Kept while the entry is there                                  |
 | cargo | `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE="0 days" cargo update <package>`                                           | Moved back by `cargo update`: cargo has no entry for a package |
 
+- uv refuses `"0 days"` for a package its index gives no publish time. Use `false` for it.
 - For uv and npm, a flag alone does not last. uv undoes it at the next plain `uv lock`, `uv sync` or `uv run`; `npm update` moves the package back, or fails when `package.json` asks for the new version.
 - bake leaves an entry as it is. Delete it once the release is older than the delay.
 - With a `uv.toml`, the uv entry goes there too, at the top level.
@@ -1023,8 +1032,8 @@ bake has no exemption option. Use the tool itself:
 
 ### Limits of the delay
 
-- **Locked versions**: when the line is added, uv moves a locked version that is too new back at once. npm, bun and cargo keep it until `bake update`.
-- **A bakebook inside a workspace member**: bake writes the line no higher than the bakebook's folder, so it goes into the member. For npm, bun and cargo, bake does not look for a workspace root above that folder. For uv it finds the root but leaves the root's file alone, because members set up at the same time would all edit it. The tool ignores the member's line when it runs at the root (uv, npm and bun ignore it from the member too). `bake lint` still passes. Set `release_age_days` in the bakebook at the workspace root.
+- **Locked versions**: when the line is added, uv moves a locked version that is too new back at once. `.venv` keeps the newer one until the next `uv sync` or `uv run`. npm, bun and cargo keep it until `bake update`.
+- **A bakebook inside a workspace member**: bake writes the line no higher than the bakebook's folder, so it goes into the member. For npm, bun and cargo, bake does not look for a workspace root above that folder. For uv it finds the root but leaves the root's file alone, because members set up at the same time would all edit it. The tool ignores the member's line when it runs at the root (uv, npm and bun ignore it from the member too). `bake lint` still passes. The bakebook at the workspace root adds the root's line, by default too.
 - **Old tools**: cargo 1.99.1, npm 10 and bun 1.2.0 accept the line and apply no delay; only cargo warns. cargo 1.100.1, npm 11.21.3 and bun 1.5.0 apply it.
 
 ### Trusting the mise config
@@ -1035,8 +1044,8 @@ mise refuses a config with `[settings]`, which the delay and `RustSpace` add, un
 - **Any other config** needs `mise trust`, for bake too: one with another setting, another table such as `[env]` or `[tasks]`, a tool with options, a tool from another source such as `github:`, a name with a dot outside `aqua:` such as `llama.cpp` or `npm:socket.io`, another version such as a branch or `nightly`, or a template. Read the file, then run `mise trust` once in the folder.
 - **What the trust covers**: the folder's `mise.lock` too, which bake does not check. `mise install`, which a full `bake setup-dev` runs, records the trust permanently, so mise also trusts later edits to the config.
 - **Not a sandbox**: every bake command runs the repo's `bakefile.py`. Read a repo you do not trust before you run bake in it.
-- **mise by hand**: run `mise trust` once, whatever the config holds beside these settings. When `bake setup-dev` adds the delay and nothing but these settings needs trust, it says so.
-- **Tools behind a mise shim**: `uv`, `npm` or `bun` started through a shim is refused until the config is trusted, also when bake starts it. For a config bake trusts, a full `bake setup-dev` is not affected, since its `mise install` records the trust first. A run without the tools tier, such as `bake setup-dev -f` or the `release-age` step alone, needs `mise trust` before it.
+- **mise by hand**: run `mise trust` once, whatever the config holds beside these settings. When bake adds the delay and nothing but these settings needs trust, it says so.
+- **Tools behind a mise shim**: `uv`, `npm` or `bun` started through a shim is refused until the config is trusted, also when bake starts it. So bake writes the mise line last, and the first command after that needs `mise trust`. For a config bake trusts, a full `bake setup-dev` is not affected, since its `mise install` records the trust first. A run without the tools tier, such as `bake setup-dev -f` or the `release-age` step alone, needs `mise trust` before it.
 
 ## Version
 

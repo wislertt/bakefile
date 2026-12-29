@@ -394,6 +394,39 @@ def test_ctrl_c_while_importing_bake_in_process_exits_130(
         assert raised.value.__suppress_context__
 
 
+@pytest.mark.parametrize("name", ["bake", "bakefile"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("raise InvalidSettingsError('CI: bad')", id="eager"),
+        pytest.param(
+            "raise ImportError('lazy import of x') from InvalidSettingsError('CI: bad')",
+            id="in a lazy import",
+        ),
+    ],
+)
+def test_an_invalid_setting_prints_one_line_and_exits_1(
+    name: str,
+    source: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (tmp_path / "main.py").write_text(
+        f"from _bake_launcher.settings import InvalidSettingsError\n{source}\n"
+    )
+    package = importlib.import_module(f"bake.cli.{name}")
+    monkeypatch.delitem(sys.modules, f"bake.cli.{name}.main", raising=False)
+    monkeypatch.setattr(package, "__path__", [str(tmp_path)])
+
+    with pytest.raises(SystemExit) as raised:
+        getattr(cli, f"_run_{name}")(None)
+
+    assert raised.value.code == 1
+    assert raised.value.__suppress_context__
+    assert capsys.readouterr().err == "CI: bad\n"
+
+
 @pytest.fixture
 def orphaned_env(project: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     environments = project.parent / "uv-cache" / "environments-v2"

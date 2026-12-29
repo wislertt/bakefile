@@ -6,7 +6,7 @@ import typer
 
 from bake import CmdType, SteppedOptions, console, stepped_command
 from bake.ui.run.result import exit_code
-from bakelib.utils._release_age import ReleaseAgeFile
+from bakelib.utils._release_age import ReleaseAgeFile, WritableReleaseAgeFile
 from bakelib.utils.project_dir import in_project_dir, project_cwd
 
 from ._migrations import _MigrationsSpace
@@ -16,7 +16,7 @@ OXFMT_SUFFIXES = ("js", "jsx", "ts", "tsx", "css", "json", "json5", "yaml", "yml
 
 
 class _LintSpace(_MigrationsSpace):
-    release_age_days: ClassVar[int | None] = None
+    release_age_days: ClassVar[int | None] = 1
 
     def _get_release_age_files(self, days: int) -> list[ReleaseAgeFile]:
         _ = days
@@ -26,26 +26,42 @@ class _LintSpace(_MigrationsSpace):
         days = self.release_age_days
         return [] if days is None else self._get_release_age_files(days)
 
+    def _sets_release_age(self) -> bool:
+        # a plain annotation makes it a field, which pydantic takes out of vars()
+        is_field = "release_age_days" in type(self).model_fields
+        # the default alone never argues with a value the repo already has
+        return is_field or any(
+            "release_age_days" in vars(cls) for cls in type(self).__mro__ if cls is not _LintSpace
+        )
+
+    @staticmethod
+    def _release_age_fix(file: ReleaseAgeFile, value: object | None) -> str:
+        if value is not None:
+            return "change one of the two by hand"
+        if isinstance(file, WritableReleaseAgeFile):
+            return "run `bake setup-dev --no-tiers --include release-age` to add it"
+        return "run `bake mc sync` to add it" if file.added_by_setup_dev else "add it by hand"
+
     def _check_release_age(self) -> None:
+        strict = self._sets_release_age()
         wrong = [
             (file, value)
             for file in self._release_age_files()
             if (value := file.value()) != file.wanted
+            and (strict or (value is None and file.added_by_setup_dev))
+            and not (value is None and file.waits_for())
         ]
         for file, value in wrong:
             found = "is missing" if value is None else f"is {value!r}"
-            if value is not None:
-                fix = "change one of the two by hand"
-            elif file.added_by_setup_dev:
-                fix = "run `bake setup-dev` to add it"
-            else:
-                fix = "add it by hand"
-            console.error(
+            fix = self._release_age_fix(file, value)
+            # by default, a release that turns a day old must not fail an unchanged commit
+            report = console.error if strict else self.ctx.summary.warning
+            report(
                 f"{file.path.as_posix()}: {file.key} {found}, but release_age_days = "
                 f"{self.release_age_days} needs {file.wanted!r}: {fix}",
                 markup=False,
             )
-        if wrong:
+        if wrong and strict:
             raise typer.Exit(1)
 
     def _command_lint_step(
@@ -98,7 +114,7 @@ class _LintSpace(_MigrationsSpace):
                             tier="fast",
                             at="check",
                             parallel=True,
-                            help="Fail when a tool's config file lacks the release_age_days delay",
+                            help="Check each tool's config file for the release_age_days delay",
                         )
                     }
                     if self.release_age_days is not None

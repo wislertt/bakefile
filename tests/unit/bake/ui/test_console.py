@@ -5,11 +5,12 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 from unittest import mock
 
 import pytest
 from rich.console import Console as RichConsole
+from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
@@ -863,6 +864,183 @@ def test_a_no_color_message_inside_a_step_is_recorded_plain(
     assert window.record == ["held back", "[note] kept"]
 
 
+def _say_block(said: str, **where: Any) -> None:
+    with console.block(said, start_label=said, end_label=said, **where):
+        pass
+
+
+@pytest.mark.usefixtures("local_run")
+@pytest.mark.parametrize("color_system", [None, "standard"])
+@pytest.mark.parametrize(
+    "say",
+    [
+        console.error,
+        lambda said: console.error("Failed", cause=said),
+        console.warning,
+        console.success,
+        console.info,
+        console.skip,
+        lambda said: console.prefix(said, label="DEPLOY"),
+        console.text,
+        lambda said: console.row("name", said),
+        console.details,
+        lambda said: console.total("name", said),
+        console.cmd,
+        console.line,
+        _say_block,
+        lambda said: console.script_block(said, f"echo '{said}'"),
+    ],
+    ids=[
+        "error",
+        "cause",
+        "warning",
+        "success",
+        "info",
+        "skip",
+        "prefix",
+        "text",
+        "row",
+        "details",
+        "total",
+        "cmd",
+        "line",
+        "block",
+        "script_block",
+    ],
+)
+def test_the_colour_codes_in_a_message_reach_stderr_only_with_colour(
+    monkeypatch: pytest.MonkeyPatch,
+    say: Callable[[str], None],
+    color_system: Literal["standard"] | None,
+) -> None:
+    buf = io.StringIO()
+    shown = console.Console(
+        file=buf,
+        stderr=True,
+        force_terminal=color_system is not None,
+        color_system=color_system,
+        no_color=False,
+        legacy_windows=False,
+    )
+    monkeypatch.setattr(console, "err", shown)
+
+    say("a \x1b[31mred\x1b[0m word")
+
+    assert "a red word" in strip_ansi(buf.getvalue())
+    assert ("\x1b[31mred\x1b[0m" in buf.getvalue()) == (color_system is not None)
+    assert ("\x1b" in buf.getvalue()) == (color_system is not None)
+
+
+@pytest.mark.usefixtures("local_run")
+@pytest.mark.parametrize(
+    "say",
+    [
+        console.echo,
+        lambda said, **where: console.echo(Text(said), **where),
+        lambda said, **where: console.echo(Panel(said), **where),
+        console.info,
+        lambda said, **where: console.info("done", label=said, **where),
+        console.text,
+        console.details,
+        console.cmd,
+        console.line,
+        lambda said, **where: console.script_block(said, f"echo '{said}'", **where),
+    ],
+    ids=[
+        "echo",
+        "echo_text",
+        "echo_panel",
+        "info",
+        "label",
+        "text",
+        "details",
+        "cmd",
+        "line",
+        "script_block",
+    ],
+)
+def test_a_no_color_call_prints_a_text_with_codes_as_the_text_without_them(
+    capsys: Capture, say: Callable[..., None]
+) -> None:
+    long = "word " * 15
+
+    say(f"a  red [b]word[/b] {long}", stderr=False, no_color=True)
+    without = capsys.readouterr()
+    say(f"a  \x1b[1;31mred\x1b[0m [b]word[/b] {long}\x1b[m", stderr=False, no_color=True)
+
+    assert capsys.readouterr() == without
+    assert "red" in without.out
+
+
+@pytest.mark.usefixtures("local_run")
+@pytest.mark.parametrize(
+    "say",
+    [lambda said: console.echo(said, stderr=True, no_color=True), console.info],
+    ids=["no_color", "stderr_without_colour"],
+)
+def test_a_link_that_ends_in_bel_leaves_only_its_text(
+    capsys: Capture, say: Callable[[str], None]
+) -> None:
+    say("see [\x1b]8;;https://example.com\x07docs\x1b]8;;\x07] now")
+
+    assert capsys.readouterr().err.endswith("see [docs] now\n")
+
+
+@pytest.mark.parametrize(
+    "say",
+    [
+        console.echo,
+        lambda said, **kwargs: console.echo(ValueError(said), **kwargs),
+        console.info,
+        console.cmd,
+        lambda said, **kwargs: console.script_block("title", said, **kwargs),
+    ],
+    ids=["echo", "exception", "info", "cmd", "script_block"],
+)
+@pytest.mark.parametrize("kwargs", [{}, {"highlight": True}], ids=["default", "highlight"])
+@pytest.mark.usefixtures("local_run")
+def test_the_highlighter_leaves_a_text_with_codes_as_written(
+    colour_err: io.StringIO, say: Callable[..., None], kwargs: dict[str, Any]
+) -> None:
+    text = "\x1b[31mred 12\x1b[0m done"
+
+    say(text, stderr=True, **kwargs)
+
+    assert text in colour_err.getvalue()
+
+
+@pytest.mark.usefixtures("local_run")
+def test_echo_highlights_a_text_without_codes(colour_err: io.StringIO) -> None:
+    console.echo("red 12", stderr=True)
+
+    assert colour_err.getvalue() == "red \x1b[1;36m12\x1b[0m\n"
+
+
+@pytest.mark.usefixtures("local_run")
+@pytest.mark.parametrize("say", [console.echo, console.info])
+@pytest.mark.parametrize("markup", [True, False])
+def test_markup_does_not_read_a_code_as_a_tag(
+    colour_err: io.StringIO, capsys: Capture, say: Callable[..., None], markup: bool
+) -> None:
+    text = "[\x1b[32mok\x1b[m] [bold]x[/bold]"
+
+    say(text, stderr=True, markup=markup)
+    say(text, stderr=True, markup=markup, no_color=True)
+
+    shown = "\x1b[1mx\x1b[0m" if markup else "[bold]x[/bold]"
+    assert f"[\x1b[32mok\x1b[m] {shown}\n" in colour_err.getvalue()
+    assert capsys.readouterr().err.endswith("[ok] x\n" if markup else "[ok] [bold]x[/bold]\n")
+
+
+@pytest.mark.parametrize("stderr", [False, True])
+def test_echo_keeps_the_codes_of_its_text_without_colour(capsys: Capture, stderr: bool) -> None:
+    text = "a \x1b[31mred\x1b[0m word"
+
+    console.echo(text, stderr=stderr)
+
+    assert "".join(capsys.readouterr()) == f"{text}\n"
+
+
 def _err(capsys: Capture) -> str:
     out, err = capsys.readouterr()
     assert out == ""
@@ -902,6 +1080,16 @@ def test_no_line_of_a_row_is_a_live_command(
     shown = _err(capsys)
     assert "::error::x" in shown
     assert not [line for line in shown.splitlines() if line.lstrip().startswith("::")]
+
+
+def test_a_command_behind_a_dropped_code_is_not_live(
+    capsys: Capture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+
+    console.text("\x1b(B::error::x", no_color=True)
+
+    assert _err(capsys) == f"{MARKS.gutter} ::error::x\n"
 
 
 def test_no_line_of_a_total_is_a_live_command(capsys: Capture) -> None:
@@ -1113,6 +1301,29 @@ def test_a_plain_error_on_stdout_has_a_plain_cause_in_a_live_step(
     gutter = f"  {MARKS.gutter} "
     shown = f"{MARKS.fail} it failed: a\n{gutter}a\n{gutter}b\n"
     assert shown in colour_terminal.getvalue()
+
+
+@pytest.mark.parametrize("stderr", [False, True])
+@pytest.mark.parametrize("kind", [str, Text])
+@pytest.mark.parametrize(
+    "say", [console.echo, console.info, console.text, console.error, console.warning]
+)
+def test_a_no_color_text_with_codes_is_plain_in_a_live_step_that_fails(
+    colour_terminal: io.StringIO,
+    monkeypatch: pytest.MonkeyPatch,
+    say: Callable[..., None],
+    kind: type[str] | type[Text],
+    stderr: bool,
+) -> None:
+    for plain in (console.plain_out, console.plain_err):
+        monkeypatch.setattr(plain, "_force_terminal", True)
+    monkeypatch.setattr(sys, "stderr", colour_terminal)
+
+    with pytest.raises(ValueError, match="stop"), console.step("deploy", collapse=True):
+        say(kind("a \x1b[31mred\x1b[0m word"), stderr=stderr, no_color=True)
+        raise ValueError("stop")
+
+    assert "a red word\n" in colour_terminal.getvalue()
 
 
 def test_the_cause_of_an_error_can_be_an_exception(capsys: Capture) -> None:

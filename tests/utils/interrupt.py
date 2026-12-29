@@ -9,6 +9,11 @@ from pathlib import Path
 
 from bake.ui.run.stopping import ONE_ASK, recorder
 
+# seconds after which a stopped command gets each further signal, in the order of `stopping.py`
+QUICK_STOPS = {"TERM_AT": 0.5, "UNSEEN_TERM_AT": 0.4, "TERM_AGAIN_AT": 0.75, "KILL_AT": 1.0}
+# the same for a test's own script
+STOP_QUICKLY = f"from bake.ui.run import stopping\nvars(stopping).update({QUICK_STOPS})\n"
+
 
 def wait_until(is_true: Callable[[], bool], *, timeout: float = 20) -> bool:
     deadline = time.monotonic() + timeout
@@ -52,7 +57,7 @@ def signal_bake_while_it_runs(
     pids = tmp_path / "pids"
     command = f"sleep 30 & echo $$ $! > {pids}.new; mv {pids}.new {pids}; wait"
     script = (
-        "from bake.ui import run\n"
+        f"{STOP_QUICKLY}from bake.ui import run\n"
         "from bake.utils._sigterm import sigterm_interrupts\n"
         f"COMMAND = ['sh', '-c', {command!r}]\n"
         "with sigterm_interrupts():\n"

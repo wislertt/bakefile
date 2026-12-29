@@ -120,12 +120,15 @@ BASE_STEPS = {
     "uv-lock": FAST_FORMAT,
     "oxfmt": FAST_FORMAT,
     "toml-sort-mise": FAST_FORMAT,
+    "release-age": FAST_CHECK,
 }
 # alone: it rewrites bake.lock, which pending-migrations reads beside it
 MANAGED_STEPS = {**BASE_STEPS, "managed-content-drift": ("pre-format", "fast", "alone")}
+# parallel, but alone in its phase, so it has no bracket
+LONE_CHECK = {"release-age": ("check", "fast", "alone")}
 AUDITED_SPACES = [
-    (BaseSpace, BASE_STEPS),
-    (ManagedSpace, MANAGED_STEPS),
+    (BaseSpace, {**BASE_STEPS, **LONE_CHECK}),
+    (ManagedSpace, {**MANAGED_STEPS, **LONE_CHECK}),
     (
         PythonSpace,
         {
@@ -143,8 +146,7 @@ AUDITED_SPACES = [
             **BASE_STEPS,
             "cargo-sort": FAST_FORMAT,
             "cargo-fmt": FAST_FORMAT,
-            # parallel, but alone in its phase, so it has no bracket
-            "clippy": ("check", "slow", "alone"),
+            "clippy": SLOW_CHECK,
         },
     ),
     (
@@ -160,8 +162,8 @@ AUDITED_SPACES = [
         GitHubActionsSpace,
         {**BASE_STEPS, "arbitre": FAST_CHECK, "arbitre-online": SLOW_CHECK},
     ),
-    (MintlifySpace, {**BASE_STEPS, "docs-check": ("check", "slow", "alone")}),
-    (ConfiguredDvcSpace, {**MANAGED_STEPS, "dvc-check": ("check", "slow", "alone")}),
+    (MintlifySpace, {**BASE_STEPS, "docs-check": SLOW_CHECK}),
+    (ConfiguredDvcSpace, {**MANAGED_STEPS, "dvc-check": SLOW_CHECK}),
 ]
 AUDITED = pytest.mark.parametrize(
     ("space", "expected"),

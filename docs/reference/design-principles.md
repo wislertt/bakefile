@@ -41,6 +41,21 @@ A plain `<Tool>Space` holds what nearly every repo wants, and one way of working
 - Git hook tools: `PreCommitSpace`, not `BaseSpace`.
 - The Factory: `ZervFlowFactory`, not `BaseFactory`.
 
+### A Dry run is for the person reading it
+
+`bake -n` shows what the real run would do, as exactly as it can.
+
+- It may run anything that makes the preview true, the task's own commands included: syncing dependencies so the bakefile loads, listing files, fetching, or a tool's own dry mode.
+- It never does what the person is previewing: the delete, write, push or deploy is printed, not done.
+- `ctx.run` only prints by default. A task passes `dry_run=False` for a command the preview needs.
+- When it cannot show the real thing, it fails with the reason, and never shows a guess.
+
+Areas:
+
+- Loading the bakefile: a missing import still runs `uv sync` under `-n`.
+- `bake clean`: lists the ignored files for real, then prints each path it would remove.
+- `DvcSpace`: its gc fetches for real and passes `--dry` to `dvc gc`.
+
 ### Wrapped tools
 
 Do not reinvent what a wrapped tool already does: use the tool's own command by default, such as `uv sync --frozen` rather than bake tracking a lock hash (wislertt/bakefile#222). A copy of the tool's state drifts from the tool.

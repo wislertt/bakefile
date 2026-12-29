@@ -411,13 +411,13 @@ repository = "github.com/oxc-project/oxc"
 version = "4.7.0"
 backend = "pipx:pre-commit"
 specifiers = ["latest"]
-uv = { path = ".mise/locks/pipx-pre-commit/4.7.0", digest = "sha256:a91a7f09be90606c3d53a4a4893f927bab3c2c4ab0d88cc93d2eb14a36837810" }
+uv = { path = ".mise/locks/pipx-pre-commit/4.7.0", digest = "sha256:4bb6c40f24c25f10f853e13927717b032634b22d08beda48768c2d0fa42ff8a3" }
 
 [[tools."pipx:toml-sort"]]
 version = "0.26.0"
 backend = "pipx:toml-sort"
 specifiers = ["latest"]
-uv = { path = ".mise/locks/pipx-toml-sort/0.26.0", digest = "sha256:467cf3a75954d605a55a7665214512ee48bc378e0b76bfd0a3f065b607d77813" }
+uv = { path = ".mise/locks/pipx-toml-sort/0.26.0", digest = "sha256:3b11ec48b24fc374d4f5ab90ac7dd4d501d0a08d37476f65e8e5f200991f38f4" }
 
 [[tools."pipx:zerv-version"]]
 version = "1.0.4"

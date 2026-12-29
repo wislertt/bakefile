@@ -49,7 +49,7 @@ Pick the suite by what the test runs for real, not by the area it covers:
 - The `no_network` fixture refuses network access in the unit test process only. It cannot see a command the test starts, so a real `uv add` or `uv lock` there can still reach PyPI. Mock that command or move the test to integration, unless the coverage rule above keeps the test in unit.
 - A test that needs more than about 10 seconds, or that changes machine-wide tools (brew, mise, rustup), belongs in e2e. Split it if only part of it is slow.
 - A test that talks to a service we do not run (a package registry's upload endpoint) is e2e, and its assertions must show the service refused the request, so a test can never change anything there.
-- All three suites run under pytest-xdist (`-n auto`), so each test works in its own `tmp_path` or sandbox and never in shared state.
+- All three suites run under pytest-xdist (`-n auto`, at most 4 workers outside CI), so each test works in its own `tmp_path` or sandbox and never in shared state.
 - Moving a test to another suite never drops an assertion: the suites differ in what they run, not in how much they check.
 
 ### Integration Tests (`tests/integration/`)
@@ -143,7 +143,7 @@ The modules of `tests/utils/` whose use the name does not show:
 - `core.py` - for the tests of the core of `run()`: `Heard`, a display that notes what it is told, `sh` and `helper`, which build commands, and `running`, the processes whose arguments hold a mark
 - `deploy_events.py` - `older_format`: a deploy event's JSON without its `unit`, the format bake no longer reads
 - `markdown.py` - `section`: the text of one `## ` section of a Markdown file
-- `interrupt.py` - `SecondCtrlC`: sends a second Ctrl-C at a chosen point after the first, so a test of a signal race needs no timing
+- `interrupt.py` - `SecondCtrlC`: sends a second Ctrl-C at a chosen point after the first, so a test of a signal race needs no timing. `STOP_QUICKLY`: the first lines of a test's own script, which shorten the seconds `run()` waits before each further signal, as the `quick_stops` fixture does in the test process
 - `misc.py` - the `mock_ctx` fixture (a dry-run context), the `flaky_on_macos_ci` and `flaky_on_windows_ci` marks, and `xfail_on_local_failure`
 - `names.py` - `canonical_name`: a distribution name normalised as PEP 503 says
 - `runs.py` - `Run` and `record_runs`: patch `Context.run` to record each command with its `cwd`, which a dry run does not print; the `runs` fixture in `tests/unit/bakelib/spaces/conftest.py` wraps it for the Project folder tests
@@ -170,6 +170,7 @@ The fixtures are in the `conftest.py` files and the `tests/utils/` modules they 
 - `no_fnox_in_the_checkout` (autouse, unit and integration `conftest.py`) - Refuse bake's fnox runner in this checkout. It does not see a command the test starts
 - `scratch_machine` (`tests/unit/bakelib/conftest.py`) - A bootstrapped `fnox.local.toml` in `tmp_path`
 - `pin_platform` (autouse, `tests/unit/conftest.py`) - Set `bake_settings.platform` to `"macos"`. A test of another platform patches `bake_settings.platform` itself
+- `quick_stops` (`tests/unit/bake/ui/run/conftest.py`) - Shorten the seconds `run()` waits before each further signal to a command it stops. Use it in a test that waits for the SIGTERM or the SIGKILL, unless the test checks the real seconds
 - `real_ctx`, `log_console`, `terminal` (`tests/unit/conftest.py`), `platform_space` (`tests/unit/bakelib/spaces/base/conftest.py`) - For the stepped command tests: a context that is not dry, a console that is neither interactive nor in GitHub Actions (the log shape, which `real_ctx` and `terminal` build on), an interactive terminal captured in a buffer with no live redraw, and a fresh `PlatformSpace`
     - `context(chdir=...)`, which `real_ctx` and `mock_ctx` use, does not move the process: `ctx.run` and relative paths still start from the current folder. A test that runs git in a repo, or a Migration's `apply`, in `tmp_path` also calls `monkeypatch.chdir`
     - `log_console` sets `bake_settings.github_actions` to False, so a fixture that sets it to True takes `log_console` as a parameter, which makes `log_console` run first

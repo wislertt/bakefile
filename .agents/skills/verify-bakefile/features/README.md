@@ -92,8 +92,10 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 |                                         | `mono-workspace`     | drive                                                                    |
 |                                         | `mono-clean`         | drive                                                                    |
 | [Secrets](./secrets.md)                 | `secret-keyring`     | drive                                                                    |
+|                                         | `secret-cache-mode`  | drive                                                                    |
 |                                         | `secret-fnox`        | drive                                                                    |
 |                                         | `secret-setup-fnox`  | drive                                                                    |
+|                                         | `secret-fnox-memory` | drive                                                                    |
 |                                         | `secret-errors`      | drive                                                                    |
 |                                         | `secret-attacks`     | drive                                                                    |
 |                                         | `secret-no-leak`     | drive                                                                    |

@@ -2,7 +2,7 @@ import functools
 import logging
 import types
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import cached_property
@@ -10,10 +10,16 @@ from inspect import get_annotations, getattr_static
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar
 
 import typer
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, field_validator
 from pydantic.fields import FieldInfo
 from pydantic.warnings import PydanticDeprecationWarning
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    DotEnvSettingsSource,
+    EnvSettingsSource,
+    SettingsConfigDict,
+    SettingsError,
+)
 from typer.main import get_command_name
 from typer.models import CommandFunctionType, Default
 
@@ -437,9 +443,25 @@ def _fix_model_config_mro(cls: type[BaseModel]) -> None:
         cls.model_config = ConfigDict(**resolved)
 
 
+def _malformed_variable(
+    source: EnvSettingsSource, name: str, field: FieldInfo, prefix: str
+) -> str | None:
+    value, key, is_complex = source.get_field_value(field, name)
+    try:
+        source.prepare_field_value(name, field, value, is_complex)
+    except ValueError:
+        # an alias is the whole name of its variable
+        return f"{prefix}{name}" if key == name else key
+    return None
+
+
 class Bakebook(BaseSettings):
     model_config: ClassVar[SettingsConfigDict] = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        # a field may hold a secret, and a model validator's error prints every field
+        hide_input_in_errors=True,
     )
 
     bake_log: str = (
@@ -511,9 +533,52 @@ class Bakebook(BaseSettings):
         return ctx
 
     def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
+        try:
+            super().__init__(**kwargs)
+        except (ValidationError, SettingsError) as exc:
+            if variables := self._invalid_variables(exc, given=kwargs):
+                exc.add_note(f"Environment variable: {', '.join(variables)}")
+            raise
         self._register_marked_methods()
         self._run_init_steps()
+
+    @classmethod
+    def _invalid_variables(
+        cls, exc: ValidationError | SettingsError, given: Mapping[str, Any]
+    ) -> list[str]:
+        prefix = cls.model_config.get("env_prefix", "")
+        env_file = given.get("_env_file", cls.model_config.get("env_file"))
+        sources = [EnvSettingsSource(cls), DotEnvSettingsSource(cls, env_file=env_file)]
+        if isinstance(exc, SettingsError):
+            variables = [
+                variable
+                for name, field in cls.model_fields.items()
+                for source in sources
+                if (variable := _malformed_variable(source, name, field, prefix)) is not None
+            ]
+            return cls._as_written(dict.fromkeys(variables))
+        read = {name for source in sources for name in source()}
+        names = dict.fromkeys(
+            error["loc"][0]
+            for error in exc.errors()
+            # a missing field may be one no variable can set, as an EnvBakebook's env
+            if error["loc"] and error["type"] != "missing"
+        )
+        variables = [
+            f"{prefix}{name}"
+            for name in names
+            # an error on an aliased field already names its variable
+            if name in read
+            and name not in given
+            and (field := cls.model_fields.get(str(name))) is not None
+            and field.validation_alias is None
+        ]
+        return cls._as_written(variables)
+
+    @classmethod
+    def _as_written(cls, variables: Iterable[str]) -> list[str]:
+        is_exact = cls.model_config.get("case_sensitive", False)
+        return [variable if is_exact else variable.upper() for variable in variables]
 
     def _get_command_kwargs(self, method: CommandFunction) -> CommandKwargs | None:
         """Get command kwargs from a method, static method, or class method."""

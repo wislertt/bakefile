@@ -1,4 +1,5 @@
 import itertools
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -47,6 +48,22 @@ class TestMain:
             assert "hello" in captured.out
         else:
             assert "hello" not in captured.out
+
+    def test_help_without_colour_shows_the_path_as_it_is(
+        self, tmp_path: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(sys.modules["bake.cli.bake.main"], "rich_markup_mode", None)
+        project = tmp_path / "[a]"
+        project.mkdir()
+        (project / DEFAULT_FILE_NAME).write_text(
+            "from bake import Bakebook\nbakebook = Bakebook()\n", encoding="utf-8"
+        )
+
+        captured = run_cli(command=CMD_BAKE, dir_path=project, args=["--help"])
+
+        # the help wraps at any space or hyphen of the path
+        shown = "".join(captured.out.split())
+        assert f"manageit.Using:{project / DEFAULT_FILE_NAME}Options:" in shown
 
     def test_main_help_contains_agent_docs_pointers(
         self,

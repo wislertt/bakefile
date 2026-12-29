@@ -341,6 +341,6 @@ def test_an_invalid_mode_fails_every_command_and_never_falls_back_to_the_store(
     result = run_cli(CMD_BAKE, tmp_path, ["secret", *args]).stripped()
 
     assert result.exit_code == 1
-    assert MODE.lower() in result.err
+    assert f"Environment variable: {MODE}" in flat(result.err)
     assert "'persistent' or 'memory'" in flat(result.err)
     assert result.out == ""

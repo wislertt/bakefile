@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 import pytest
 import typer
-from pydantic_settings import SettingsConfigDict
+from pydantic import Field, ValidationError
+from pydantic_settings import SettingsConfigDict, SettingsError
 
 from bake import Bakebook, Context, command, parse_bake_log, serialize_bake_log
 from bake.bakebook.bakebook import CommandKwargs, GroupKwargs
@@ -573,6 +574,62 @@ class TestBakeLogValidation:
     def test_invalid_bake_log_raises(self, bake_log: str, match: str) -> None:
         with pytest.raises(Exception, match=match):
             Bakebook(bake_log=bake_log)
+
+
+class TestInvalidSetting:
+    def test_the_error_names_each_variable_and_shows_no_value(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class MyBakebook(Bakebook):
+            model_config = SettingsConfigDict(env_prefix="MY_")
+            port: int = 1
+            token: int = 1
+            given: int = 1
+            required: str
+
+        monkeypatch.setenv("MY_PORT", "fake-port")
+        monkeypatch.setenv("MY_TOKEN", "fake-token")
+
+        with pytest.raises(ValidationError) as caught:
+            MyBakebook(given="fake-given")
+
+        assert caught.value.__notes__ == ["Environment variable: MY_PORT, MY_TOKEN"]
+        assert "fake-" not in str(caught.value)
+
+    def test_an_invalid_default_blames_no_variable_that_is_unset(self, tmp_path: Path) -> None:
+        class MyBakebook(Bakebook):
+            port: int = "fake-default"  # ty: ignore[invalid-assignment]
+            token: int = 1
+
+        (tmp_path / "other.env").write_text("TOKEN=fake-token\n")
+
+        with pytest.raises(ValidationError) as unset:
+            MyBakebook()
+        with pytest.raises(ValidationError) as from_file:
+            MyBakebook(_env_file=tmp_path / "other.env")
+
+        assert not hasattr(unset.value, "__notes__")
+        assert from_file.value.__notes__ == ["Environment variable: TOKEN"]
+
+    def test_malformed_json_names_its_variable_and_shows_no_value(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        class MyBakebook(Bakebook):
+            model_config = SettingsConfigDict(env_prefix="MY_")
+            hosts: list[str] = Field(default=[])
+            labels: dict[str, str] = Field(default={}, validation_alias="LABELS")
+            ports: list[int] = Field(default=[])
+
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".env").write_text("MY_HOSTS=[fake-host\n")
+        monkeypatch.setenv("LABELS", "{fake-label")
+        monkeypatch.setenv("MY_PORTS", "[1]")
+
+        with pytest.raises(SettingsError) as caught:
+            MyBakebook()
+
+        assert caught.value.__notes__ == ["Environment variable: MY_HOSTS, LABELS"]
+        assert "fake-" not in f"{caught.value} {caught.value.__cause__}"
 
 
 class TestBakeLogSubclassDefaults:

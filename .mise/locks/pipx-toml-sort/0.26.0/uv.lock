@@ -3,7 +3,7 @@ revision = 5
 requires-python = ">=3.11"
 
 [options]
-exclude-newer = "2026-12-17T04:27:49.154721Z"
+exclude-newer = "2026-12-27T23:41:35.96666Z"
 
 [[package]]
 name = "mise-pypi-tool-environment"
@@ -30,14 +30,14 @@ wheels = [
 
 [[package]]
 name = "tomlrt"
-version = "2.3.7"
+version = "2.4.0"
 source = { registry = "https://pypi.org/simple/" }
 dependencies = [
     { name = "typing-extensions", marker = "python_full_version < '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c5/0b/f1b180ba04da2ccbbabbe22166ae7a53be194d2b73245f176de13e6950ee/tomlrt-2.3.7.tar.gz", hash = "sha256:0a76807a9acfc2a2cd3a8f295140902c3d6491af48459648a65967be7dc5ac1e", size = 354057, upload-time = "2026-12-14T20:18:09.052Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5b/33/aa89d173c359810e50e6c302a157485b1986b037ada40812fb21e329d604/tomlrt-2.4.0.tar.gz", hash = "sha256:da10c7c094a6a78aaaa2c9fd8d75879074b1850edb1b559f825dcdf70ea4de5c", size = 339158, upload-time = "2026-12-23T01:45:56.21Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/96/72/cd24715ae26726ca76d31df3582614ca8b0cefa03ce1a02e60f7e2676477/tomlrt-2.3.7-py3-none-any.whl", hash = "sha256:48f67db19230e151311ac0ddacdd4669e3bd31dd6692211cb10239c3fc918154", size = 131358, upload-time = "2026-12-14T20:18:07.455Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/a1/d202978a825fe619784f2660157b60f71df8bf960a3f712ef873e6c1ce09/tomlrt-2.4.0-py3-none-any.whl", hash = "sha256:189de65c36759dfb5e0b46271edfb93a5dc1477637ad4604096904afe7305b87", size = 120741, upload-time = "2026-12-23T01:45:55.125Z" },
 ]
 
 [[package]]
