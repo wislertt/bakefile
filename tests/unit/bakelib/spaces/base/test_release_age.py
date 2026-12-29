@@ -691,6 +691,14 @@ def test_update_leaves_a_one_off_exemption_to_the_tool(
     assert not lint(tool.space)
 
 
+def test_the_line_goes_last_when_its_sorted_place_would_split_an_array(runs: list[Run]) -> None:
+    _ = runs
+    text = "[env]\nflags = [\n[true, false],\n]\n"
+    file = write("mise.toml", text)
+    setup_dev(BaseSpace)
+    assert file.read_text() == f'{text}\n[settings]\nminimum_release_age = "1d"\n'
+
+
 def test_a_file_the_line_cannot_be_added_to_is_kept_and_named(
     runs: list[Run], capsys: pytest.CaptureFixture[str]
 ) -> None:
