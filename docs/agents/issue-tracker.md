@@ -1,10 +1,10 @@
 <!-- managed by bakefile; run `bake mc view <path>` to see what you may edit -->
 
-# Issue tracker: agent-home, with older work in `.tracker/`
+# Issue tracker: agent-home
 
 New specs and tickets go in agent-home, the maintainer's private repo, at `memory/2-mid/01-action-support/repos/bakefile/<job>/`. Read that repo's `docs/agents/issue-tracker.md` before writing one, and follow it instead of the conventions below.
 
-A spec or ticket already in `.tracker/` stays there until it is finished, and the conventions below are for it. Debriefs, retro state and watches stay in `.tracker/`; a debrief for a spec in agent-home is named as for a task with no spec folder.
+`.tracker/` holds only debriefs, retro state and watches. A debrief for a spec in agent-home is named as for a task with no spec folder.
 
 A contributor needs no ticket.
 

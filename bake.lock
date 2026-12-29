@@ -85,7 +85,7 @@ hash = "sha256:5c58478e10a3ad2043265fc82e6100f1d0d2f1a179206983e90bfc7fd5c7f546"
 
 [managed-content."AGENTS.md"]
 template = "bakelib.factories:agents.md"
-hash = "sha256:52278d41a354389736b72bce9564413591dc8457ae6850d3f240c527262c7eab"
+hash = "sha256:96d0c40b15b7fab80c13e51333b2e4ac6698019a7e2f59b8d13d8f76d0b6151b"
 editable.intro = "**bakefile** is a Python task runner (Make/Justfile alternative) that uses OOP for task reuse, and manages tasks for any project type. Two CLIs: `bake` runs tasks from `bakefile.py`; `bakefile` manages bakefile.py files and their environments.\n"
 editable.pointers = "- Read \"Gates\" in `.agents/skills/verify-bakefile/SKILL.md` before changing a feature that has a page in `.agents/skills/verify-bakefile/features/`: the same PR updates the page.\n- Read `docs/reference/architecture.md` before changing how bake finds, loads or runs a `bakefile.py`.\n- Read `docs/reference/ci-caching.md` before writing a GitHub Actions cache step.\n- Read \"Rules for templates\" in `docs/site/bakelib/managed-content.mdx` before writing or changing a managed-content template.\n- Read `src/bake/bakebook/README.md` before changing the Bakebook class, commands, env vars or context.\n- Read `src/bake/ui/README.md` before printing with the `console` helpers.\n- Read `src/bake/ui/logger/README.md` before changing logging config.\n- Read `src/bake/ui/run/README.md` before changing `run()`.\n- Read `src/bakelib/factories/README.md` before changing a Factory or a file it manages.\n- Read `src/bakelib/spaces/README.md` before changing a Space or a lint step.\n- Read `tests/README.md` before writing tests or trying a Space with a real `bake` run.\n"
 editable.rules = "- During work, run only the targeted tests for what you changed: `uv run pytest <path>::<test> -v`.\n- Write no docstrings, not even placeholders; the developer adds them where needed.\n- Do not commit automatically.\n- When working from a task list, do exactly the task named (e.g. \"1.1\") and stop for review.\n"
@@ -97,7 +97,7 @@ editable.body = "## Docstrings\n\n- Multi-line docstrings use NumPy format.\n\n#
 
 [managed-content."CONTRIBUTING.md"]
 template = "bakelib.factories:contributing.md"
-hash = "sha256:00d70b28c3643546e813b948659f30096bacd12df72d65f30c361c99ea8a482e"
+hash = "sha256:ec7339dea5c2dce6fd17a3c8feb38de0c19f5e65800e4cc043e9a62505085000"
 editable.repo = "- Architecture and load flow: [docs/reference/architecture.md](./docs/reference/architecture.md).\n- `bake lint --all-tiers` (`-a`) adds the locked-pins guard. `bake test-e2e` runs the end-to-end tests; [tests/README.md](./tests/README.md) says which suite a test belongs in. Targeted runs: `uv run pytest <path>::<test> -v`.\n- A tool the repo needs goes in `.mise.toml` when mise can install it. List one it cannot install here, with what needs it: Docker, for the clean-machine test of `bake test-e2e`; a C compiler, for `complexipy` on Linux on Arm.\n- Before writing tests, read [tests/README.md](./tests/README.md).\n- Unit tests cover every line, and only their coverage is uploaded, so a `codecov/patch` failure means a missing unit test.\n- After changing a managed template, run `bake update-expected`. It rewrites the `.expected` snapshots and runs `bake mc sync`, in place of `BAKE_UPDATE_EXPECTED=1` by hand.\n- To show what a change does to a command's output (`--help`, `--plan`, `-n`), run `bake cli-diff <ref> -- <args>`.\n- `bake lint` fails when it had to fix a file. Commit the fixed file with your change, `bake.lock` included after an edit to a managed file, and run it again until it passes.\n- To run CI's full OS matrix on a pushed branch before its pull request, run `gh workflow run ci.yml --ref <branch>`. It tags and uploads nothing.\n- Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.\n- How a beta or a release candidate is published (maintainers): [docs/reference/releasing.md](./docs/reference/releasing.md).\n- Read one CI job's log as soon as that job ends with `gh api --allow-escape-sequences repos/wislertt/bakefile/actions/jobs/<job-id>/logs > <file>`, then grep the file. `gh run view --log --job <job-id>` prints nothing until the whole run ends.\n- How to write a GitHub Actions cache step (maintainers): [docs/reference/ci-caching.md](./docs/reference/ci-caching.md).\n"
 
 [managed-content."GLOSSARY-MAP.md"]
@@ -119,7 +119,7 @@ hash = "sha256:1744129badaab7f2373e7c33fa7da2689dfbad57b74c27dbe4e545e96908b3f2"
 
 [managed-content."docs/agents/issue-tracker.md"]
 template = "bakelib.factories.tracker:local-markdown-issue-tracker.md"
-hash = "sha256:3585194ebe99d982ed969271458161d145203ea4bb594d791841af826d114f05"
+hash = "sha256:611d05cc11c542874abf9acab02b796dbdff1c6d422415ce6f11933563633113"
 
 [managed-content."docs/agents/pstack/LICENSE.md"]
 template = "bakelib.factories:pstack-license.md"

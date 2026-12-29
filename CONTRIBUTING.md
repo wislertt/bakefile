@@ -30,7 +30,7 @@
 
 ## Tickets
 
-A contribution needs no ticket. The maintainer's specs and tickets are in a private repo, and older ones in `.tracker/` until they are finished. Read `docs/agents/issue-tracker.md` before reading or writing one.
+A contribution needs no ticket. The maintainer's specs and tickets are in a private repo. Read `docs/agents/issue-tracker.md` before reading or writing one.
 
 ## More to read
 
