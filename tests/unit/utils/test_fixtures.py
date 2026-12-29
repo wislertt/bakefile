@@ -55,7 +55,6 @@ def uv_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     cache = tmp_path / "cache"
 
     def fake_uv(args: list[str], *, cwd: Path | None = None, **_: object) -> object:
-        # uv keeps the script env of <folder>/bakefile.py at <folder's name> in this fake
         found = cache if cwd is None else cache / "environments-v2" / cwd.name / "bin" / "python"
         return subprocess.CompletedProcess(args, 0, stdout=f"{found}\n", stderr="")
 

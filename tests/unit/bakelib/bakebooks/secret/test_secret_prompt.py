@@ -55,6 +55,7 @@ class Terminal:
         self.screen_end, self.program_end = pty.openpty()
         self.modes = termios.tcgetattr(self.program_end)
         self.screen = b""
+        self._answered = threading.Event()
         self._stopped = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -76,6 +77,7 @@ class Terminal:
                     self.screen_end, piece[start : start + 256].encode(errors="surrogateescape")
                 )
             time.sleep(pause)
+        self._answered.set()
         self._show_until(self._stopped.is_set)
 
     def _show_until(self, is_done: Callable[[], bool]) -> None:
@@ -101,8 +103,14 @@ class Terminal:
         raw[3] &= ~(termios.ICANON | termios.ECHO)
         termios.tcsetattr(self.program_end, termios.TCSANOW, raw)
         left = b""
-        while select.select([self.program_end], [], [], 0.3)[0]:
-            left += os.read(self.program_end, 4096)
+        is_over = False
+        give_up = time.monotonic() + 30
+        while not is_over:
+            assert time.monotonic() < give_up, "the answer was never typed whole"
+            # asked first: what the answer wrote last is there by then
+            is_over = self._answered.is_set()
+            while select.select([self.program_end], [], [], 0.05)[0]:
+                left += os.read(self.program_end, 4096)
         return left
 
 
@@ -111,6 +119,12 @@ def terminal() -> Iterator[Terminal]:
     terminal = Terminal()
     yield terminal
     terminal.close()
+
+
+@pytest.fixture
+def short_wait_after_enter(monkeypatch: pytest.MonkeyPatch) -> None:
+    # only for answers with nothing after their end: a plain paste may pause between its lines
+    monkeypatch.setattr("bakelib.refreshable_cache.utils.SECONDS_BETWEEN_PASTED_LINES", 0.02)
 
 
 @contextmanager
@@ -140,8 +154,15 @@ def _assert_nothing_escaped(terminal: Terminal) -> None:
     assert terminal.screen.count(b"\x1b[?2004h") == terminal.screen.count(b"\x1b[?2004l") == 1
 
 
-@pytest.mark.parametrize("end", ["", "\r"], ids=["no-final-newline", "final-newline"])
-@pytest.mark.parametrize("brackets", [True, False], ids=["bracketed", "plain"])
+@pytest.mark.parametrize(
+    ("brackets", "end"),
+    [
+        pytest.param(True, "", id="bracketed-no-final-newline"),
+        pytest.param(True, "\r", id="bracketed-final-newline", marks=pytest.mark.slow),
+        pytest.param(False, "", id="plain-no-final-newline", marks=pytest.mark.slow),
+        pytest.param(False, "\r", id="plain-final-newline"),
+    ],
+)
 def test_set_refuses_a_multi_line_paste_and_leaves_the_shell_none_of_it(
     terminal: Terminal, brackets: bool, end: str
 ) -> None:
@@ -169,23 +190,29 @@ def test_set_reads_a_bracketed_paste_that_arrives_in_slow_pieces(terminal: Termi
     assert bakebook.get_secret(KEY) is None
 
 
+@pytest.mark.usefixtures("short_wait_after_enter")
 @pytest.mark.parametrize(
     ("typed", "brackets", "stored"),
     [
-        ((LONG + "\r",), False, LONG),
-        ((LONG + "\r",), True, LONG),
-        ((" fäke ✓\t\r",), False, " fäke ✓\t"),
-        (("fake-wrong\x15fake one\x17twoo\x7f\r",), False, "fake two"),
-        (("  \x17fake one \t\x17two\r",), False, "fake two"),
-        (("fake\x1a-one\r",), False, "fake-one"),
-    ],
-    ids=[
-        "long",
-        "long-bracketed",
-        "spaces-and-accents",
-        "line-word-and-character-erased",
-        "spaces-and-word-before-spaces-erased",
-        "suspend-key",
+        pytest.param((LONG + "\r",), False, LONG, id="long", marks=pytest.mark.slow),
+        pytest.param((LONG + "\r",), True, LONG, id="long-bracketed"),
+        pytest.param(
+            (" fäke ✓\t\r",), False, " fäke ✓\t", id="spaces-and-accents", marks=pytest.mark.slow
+        ),
+        pytest.param(
+            ("fake-wrong\x15fake one\x17twoo\x7f\r",),
+            False,
+            "fake two",
+            id="line-word-and-character-erased",
+        ),
+        pytest.param(
+            ("  \x17fake one \t\x17two\r",),
+            False,
+            "fake two",
+            id="spaces-and-word-before-spaces-erased",
+            marks=pytest.mark.slow,
+        ),
+        pytest.param(("fake\x1a-one\r",), False, "fake-one", id="suspend-key"),
     ],
 )
 def test_set_saves_a_single_line_whole(
@@ -200,15 +227,17 @@ def test_set_saves_a_single_line_whole(
     assert bakebook.get_secret(KEY) == stored
 
 
+@pytest.mark.usefixtures("short_wait_after_enter")
 def test_set_saves_a_bracketed_paste_once_enter_is_pressed(terminal: Terminal) -> None:
     bakebook = _Typed()
-    terminal.answer("\x1b[200~fake-one\x1b[201~", "\r", pause=0.3)
+    terminal.answer("\x1b[200~fake-one\x1b[201~", "\r", pause=0.1)
 
     assert _set(bakebook, terminal) == 0
 
     assert bakebook.get_secret(KEY) == "fake-one"
 
 
+@pytest.mark.usefixtures("short_wait_after_enter")
 def test_set_stops_at_ctrl_d_and_saves_nothing(terminal: Terminal) -> None:
     bakebook = _Typed()
     terminal.answer("fake-part\x04")
@@ -219,6 +248,7 @@ def test_set_stops_at_ctrl_d_and_saves_nothing(terminal: Terminal) -> None:
     assert bakebook.get_secret(KEY) is None
 
 
+@pytest.mark.usefixtures("short_wait_after_enter")
 def test_set_refuses_typed_bytes_that_are_not_text(terminal: Terminal) -> None:
     bakebook = _Typed()
     terminal.answer("fake-\udcff\r")
@@ -260,6 +290,7 @@ def test_a_fetch_function_that_asks_refuses_a_multi_line_paste_too(terminal: Ter
     assert b"Paste your demo token" in terminal.screen
 
 
+@pytest.mark.usefixtures("short_wait_after_enter")
 def test_get_asks_on_the_terminal_and_gives_a_command_substitution_only_the_value(
     terminal: Terminal, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -289,6 +320,7 @@ def _lose_the_terminal(_fd: int) -> bytes:
     raise EOFError
 
 
+@pytest.mark.usefixtures("short_wait_after_enter")
 @pytest.mark.parametrize("name", ["get", "refresh"])
 @pytest.mark.parametrize(
     ("read", "code", "is_interrupted"),
@@ -324,7 +356,7 @@ def test_only_ctrl_c_at_the_prompt_is_called_an_interrupt(
     assert len(rows) == is_interrupted
 
 
-@pytest.mark.usefixtures("fake_fnox")
+@pytest.mark.usefixtures("fake_fnox", "short_wait_after_enter")
 @pytest.mark.parametrize(
     ("read", "code"),
     [(_press_ctrl_c, 130), (lambda _fd: b"\x04", 1), (_lose_the_terminal, 1)],

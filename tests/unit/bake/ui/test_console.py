@@ -1,3 +1,4 @@
+import importlib.util
 import inspect
 import io
 import os
@@ -5,6 +6,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable
+from types import ModuleType
 from typing import Any, Literal
 from unittest import mock
 
@@ -758,9 +760,11 @@ _DECIDES_THE_CONSOLE = (
 @pytest.mark.parametrize(
     ("env", "expected"),
     [
-        ({}, "False False"),
+        pytest.param({}, "False False", marks=pytest.mark.slow),
         ({"FORCE_COLOR": "1"}, "True False"),
-        ({"FORCE_COLOR": "1", "TTY_INTERACTIVE": "1"}, "True True"),
+        pytest.param(
+            {"FORCE_COLOR": "1", "TTY_INTERACTIVE": "1"}, "True True", marks=pytest.mark.slow
+        ),
     ],
     ids=["plain", "forced colour", "asked to redraw"],
 )
@@ -856,10 +860,17 @@ print(*seen, console.out.is_interactive, console.err.is_interactive, file=real, 
 """
 
 
-@pytest.mark.parametrize("env", [{}, {"FORCE_COLOR": "1"}], ids=["plain", "forced colour"])
+@pytest.mark.parametrize(
+    "env",
+    [{}, pytest.param({"FORCE_COLOR": "1"}, marks=pytest.mark.slow)],
+    ids=["plain", "forced colour"],
+)
 @pytest.mark.parametrize(
     ("at_import", "expected"),
-    [("terminal", "True True False False"), ("captured", "False False True True")],
+    [
+        ("terminal", "True True False False"),
+        pytest.param("captured", "False False True True", marks=pytest.mark.slow),
+    ],
 )
 def test_the_consoles_redraw_by_the_stream_of_now_not_the_one_at_import(
     at_import: str, expected: str, env: dict[str, str]
@@ -876,6 +887,42 @@ def test_the_consoles_redraw_by_the_stream_of_now_not_the_one_at_import(
     )
 
     assert result.stdout.strip() == expected
+
+
+def _imported_again() -> ModuleType:
+    spec = importlib.util.find_spec("bake.ui.console")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _redraws(module: ModuleType) -> list[bool]:
+    return [module.out.is_interactive, module.err.is_interactive]
+
+
+def test_a_console_imported_while_captured_redraws_on_a_terminal(
+    terminal_env: pytest.MonkeyPatch,
+) -> None:
+    for name in ("stdout", "stderr"):
+        _swapped_in(terminal_env, name, tty=False)
+    module = _imported_again()
+    captured = _redraws(module)
+    for name in ("stdout", "stderr"):
+        _swapped_in(terminal_env, name, tty=True)
+
+    assert (captured, _redraws(module)) == ([False, False], [True, True])
+
+
+def test_a_console_on_a_real_pipe_neither_colours_nor_redraws(
+    terminal_env: pytest.MonkeyPatch,
+) -> None:
+    ours, theirs = os.pipe()
+    with os.fdopen(ours), os.fdopen(theirs, "w") as stderr:
+        terminal_env.setattr(sys, "stderr", stderr)
+        err = _imported_again().err
+
+        assert (err.is_terminal, err.is_interactive) == (False, False)
 
 
 @pytest.mark.parametrize("name", ["stdout", "stderr"])

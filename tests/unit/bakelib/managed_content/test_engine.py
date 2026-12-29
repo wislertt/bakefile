@@ -441,7 +441,7 @@ def _sync_in_memory(files: dict[str, str], change: _Change, *, force: bool) -> P
     return plan_sync(Path(), new, first.lock, force=force)
 
 
-@pytest.mark.parametrize("seed", range(2))
+@pytest.mark.parametrize("seed", [0, pytest.param(1, marks=pytest.mark.slow)])
 def test_sync_never_stores_an_edit_under_another_block_after_a_random_template_change(
     files_in_memory: dict[str, str], seed: int
 ):

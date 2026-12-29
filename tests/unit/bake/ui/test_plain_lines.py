@@ -2,6 +2,7 @@ import os
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -25,14 +26,19 @@ run("true\\necho $HOME\\n\\ntrue")
 run("true # \\u65e5\\u672c")
 run("exit 3", check=False)
 run("true", dry_run=True)
+"""
+TIMES_OUT = """
 try:
     run("exec sleep 9", timeout=0.1)
 except subprocess.TimeoutExpired:
     pass
+"""
+TELLS = """
 styles = ("bold", "bold green", "dim", "red", "green", "yellow", "blue", "")
 print_parts([(f"{style}, ", style) for style in styles] + [("", "red"), ("end", "")])
 Path(sys.argv[2]).write_text(f"{is_interactive()} {width()} {'rich' in sys.modules}")
-# the light way ends here: these need rich
+"""
+NEEDS_RICH = """
 run("true # \\t tab", dry_run=True)
 run("true # \\t tab, trailing  ")
 run("echo a; exit 3", check=False, stream=False)
@@ -44,8 +50,8 @@ def _variables() -> dict[str, str]:
     return {name: value for name, value in os.environ.items() if name not in dropped}
 
 
-def _played(how: str, env: dict[str, str], on_terminal: bool, told: str) -> bytes:
-    command = [sys.executable, "-c", PRINTS, how, told]
+def _played(script: str, how: str, env: dict[str, str], on_terminal: bool, told: str) -> bytes:
+    command = [sys.executable, "-c", script, how, told]
     variables = {**_variables(), "TERM": "xterm-256color", **env}
     if not on_terminal:
         ended = subprocess.run(command, env=variables, capture_output=True, check=True, timeout=30)
@@ -67,7 +73,11 @@ def _played(how: str, env: dict[str, str], on_terminal: bool, told: str) -> byte
 
 
 # rich is slow to load, so the plain lines are written without it: nobody may see a difference
-@pytest.mark.parametrize("on_terminal", [True, False], ids=["terminal", "pipe"])
+@pytest.mark.parametrize(
+    "on_terminal",
+    [True, pytest.param(False, marks=pytest.mark.slow)],
+    ids=["terminal", "pipe"],
+)
 @pytest.mark.parametrize(
     "env",
     [
@@ -85,16 +95,30 @@ def _played(how: str, env: dict[str, str], on_terminal: bool, told: str) -> byte
 def test_a_line_without_rich_looks_as_with_it(
     env: dict[str, str], on_terminal: bool, tmp_path: os.PathLike[str]
 ) -> None:
-    seen = {}
-    for how in ("light", "rich"):
+    script = PRINTS + TIMES_OUT + TELLS + NEEDS_RICH
+
+    _assert_looks_as_with_rich(script, env, on_terminal, tmp_path)
+
+
+def test_a_line_in_a_pipe_without_rich_looks_as_with_it(tmp_path: os.PathLike[str]) -> None:
+    _assert_looks_as_with_rich(PRINTS + TELLS, {}, False, tmp_path)
+
+
+def _assert_looks_as_with_rich(
+    script: str, env: dict[str, str], on_terminal: bool, tmp_path: os.PathLike[str]
+) -> None:
+    def seen(how: str) -> tuple[bytes, str, str]:
         told = os.path.join(tmp_path, how)
-        text = _without_times(_played(how, env, on_terminal, told))
+        text = _without_times(_played(script, how, env, on_terminal, told))
         with open(told, encoding="utf-8") as file:
             interactive, width, has_rich = file.read().split()
         assert has_rich == str(how == "rich")
-        seen[how] = (text, interactive, width)
+        return text, interactive, width
 
-    assert seen["light"] == seen["rich"]
+    with ThreadPoolExecutor() as pool:
+        light, rich = pool.map(seen, ("light", "rich"))
+
+    assert light == rich
 
 
 def _without_times(screen: bytes) -> bytes:

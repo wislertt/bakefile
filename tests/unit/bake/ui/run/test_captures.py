@@ -20,6 +20,7 @@ from bake.ui.look import MARKS
 from bake.ui.run import CapturedProcess, RunError, run, run_script, run_uv, window
 from tests.utils.errors import all_an_error_holds
 from tests.utils.interrupt import wait_until
+from tests.utils.quick_cases import mark_slow_except
 
 SECRET = "SECRETVALUE-do-not-show-123"
 
@@ -89,9 +90,31 @@ WAYS = [
 every_way = pytest.mark.parametrize(("way", "options"), WAYS)
 Way = Callable[..., Any]
 
+# each way once, and most of those that draw on a terminal there
+QUICK = {
+    ("quiet", "terminal"),
+    ("shown", "terminal"),
+    ("shown", "no_terminal"),
+    ("collapsed", "terminal"),
+    ("redacted", "no_terminal"),
+    ("quiet-thread", "no_terminal"),
+    ("shown-thread", "terminal"),
+    ("quiet-step", "no_terminal"),
+    ("shown-step", "terminal"),
+}
 
-@every_way
-@pytest.mark.parametrize("screen", ["terminal", "no_terminal"])
+
+@pytest.mark.parametrize(
+    ("way", "options", "screen"),
+    mark_slow_except(
+        QUICK,
+        (
+            ((way.id, screen), pytest.param(*way.values, screen, id=f"{screen}-{way.id}"))
+            for screen in ("terminal", "no_terminal")
+            for way in WAYS
+        ),
+    ),
+)
 class TestTheResultIsTheSameHoweverItLooks:
     @pytest.fixture(autouse=True)
     def on_screen(self, screen: str, request: pytest.FixtureRequest) -> None:
@@ -143,7 +166,11 @@ class TestTheResultIsTheSameHoweverItLooks:
         assert (len(result.stderr), result.stdout) == (size, "end")
 
     @pytest.mark.parametrize(
-        "value", ["x" * 1_000_000, b"\xff\x00" * 500_000], ids=["str", "bytes"]
+        "value",
+        [
+            pytest.param("x" * 1_000_000, id="str"),
+            pytest.param(b"\xff\x00" * 500_000, id="bytes", marks=pytest.mark.slow),
+        ],
     )
     def test_input_larger_than_a_pipe_does_not_block(
         self, way: Way, options: dict[str, Any], value: str | bytes
@@ -154,6 +181,16 @@ class TestTheResultIsTheSameHoweverItLooks:
         result = way(_python(echo), input=value, capture_output=True, timeout=60, **options)
 
         assert result.stdout_bytes == (value.encode() if isinstance(value, str) else value)
+
+
+@pytest.mark.parametrize("options", [{}, {"stream": True}], ids=["quiet", "shown"])
+def test_bytes_input_larger_than_a_pipe_does_not_block(options: dict[str, Any]) -> None:
+    value = b"\xff\x00" * 500_000
+    echo = "import shutil, sys; shutil.copyfileobj(sys.stdin.buffer, sys.stdout.buffer)"
+
+    result = run(_python(echo), input=value, capture_output=True, timeout=60, **options)
+
+    assert result.stdout_bytes == value
 
 
 @every_way
@@ -468,11 +505,15 @@ def test_captured_output_goes_into_no_log_record(
     assert SECRET not in str([vars(record) for record in caplog.records])
 
 
-@pytest.mark.parametrize("screen", ["terminal", "no_terminal"])
-@pytest.mark.parametrize(
+every_screen = pytest.mark.parametrize("screen", ["terminal", "no_terminal"])
+every_capture = pytest.mark.parametrize(
     "options", [{}, {"capture_output": True}, {"capture_output": True, "stream": False}], ids=str
 )
+
+
 class TestRedact:
+    @every_screen
+    @every_capture
     def test_nothing_shows_the_command_the_output_or_the_input(
         self,
         options: dict[str, Any],
@@ -493,6 +534,8 @@ class TestRedact:
         assert SECRET not in str(raised.value) + str(vars(raised.value))
         assert raised.value.exit_code == 3
 
+    @every_screen
+    @every_capture
     def test_a_missing_program_is_not_named(
         self, options: dict[str, Any], screen: str, request: pytest.FixtureRequest
     ) -> None:
@@ -505,6 +548,20 @@ class TestRedact:
 
     # under coverage a new Python can miss the first signal, a Ctrl-C
     @pytest.mark.usefixtures("quick_stops")
+    @pytest.mark.parametrize(
+        ("options", "screen"),
+        [
+            ({}, "terminal"),
+            pytest.param({}, "no_terminal", marks=pytest.mark.slow),
+            pytest.param({"capture_output": True}, "terminal", marks=pytest.mark.slow),
+            ({"capture_output": True}, "no_terminal"),
+            ({"capture_output": True, "stream": False}, "terminal"),
+            pytest.param(
+                {"capture_output": True, "stream": False}, "no_terminal", marks=pytest.mark.slow
+            ),
+        ],
+        ids=str,
+    )
     def test_a_timeout_does_not_hold_the_command(
         self, options: dict[str, Any], screen: str, request: pytest.FixtureRequest
     ) -> None:
@@ -521,6 +578,8 @@ class TestRedact:
         assert timed_out.value.args == ("<redacted>", 0.1)
         assert SECRET not in all_an_error_holds(timed_out.value)
 
+    @every_screen
+    @every_capture
     def test_an_error_the_caller_was_handling_is_left_alone(
         self, options: dict[str, Any], screen: str, request: pytest.FixtureRequest
     ) -> None:

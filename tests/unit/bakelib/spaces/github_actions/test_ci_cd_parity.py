@@ -1,4 +1,5 @@
 import copy
+import functools
 import re
 from collections.abc import Callable, Iterator
 from pathlib import PurePosixPath
@@ -194,6 +195,7 @@ def parity_problems(workflows: dict[str, dict]) -> list[str]:
 OWN = ".github/workflows"
 
 
+@functools.cache
 def _own_workflows() -> dict[str, dict]:
     return {key: w for key, w in shipped_workflows().items() if key.startswith(OWN)}
 

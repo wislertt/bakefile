@@ -24,6 +24,7 @@ from bake.ui.run.batch import (
 )
 from bake.ui.run.display import BatchDisplay, Entry, EntryStarted
 from bake.ui.run.step_batch import StepBatch
+from bake.utils._sigterm import SIGTERM_EXIT_CODE, sigterm_interrupts
 from tests.utils.interrupt import sigterm_bake_while_it_runs
 
 # Import the module (not the re-exported classes) so monkeypatch can patch its globals.
@@ -1028,6 +1029,21 @@ class TestGitHubActions:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.usefixtures("default_sigint")
+def test_sigterm_ends_a_parallel_batch_and_its_command(tmp_path: Path) -> None:
+    pid = tmp_path / "pid"
+    command = ["sh", "-c", f"echo $$ > {pid}; kill -TERM $PPID; exec sleep 20"]
+
+    with pytest.raises(SystemExit) as raised, sigterm_interrupts():
+        ParallelCliTaskRunner([CliTask("one", command)]).run()
+
+    assert raised.value.code == SIGTERM_EXIT_CODE
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid.read_text()), 0)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.slow
 def test_sigterm_kills_the_commands_of_a_parallel_batch(tmp_path: Path) -> None:
     body = (
         "from bake.ui.run.batch import CliTask, ParallelCliTaskRunner\n"

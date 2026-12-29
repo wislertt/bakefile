@@ -4,7 +4,6 @@ import signal
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +14,7 @@ import keyring
 import pytest
 
 from bake._typer_compat import Abort
+from bake.ui import console
 from bake.ui.look import MARKS
 from bake.ui.run import run
 from bake.ui.run.step import current_step
@@ -36,6 +36,7 @@ from tests.unit.bakelib.bakebooks.secret.test_secret_refresh import (
 )
 from tests.utils.cli import read_terminal
 from tests.utils.fake_fnox import FakeFnox
+from tests.utils.interrupt import wait_until
 
 KEYS = tuple(f"KEY_{number}" for number in range(8))
 BAD_KEYS = ("BAD_0", "BAD_1")
@@ -205,6 +206,34 @@ def test_an_abort_while_reading_the_seeds_stops_the_refresh(events: _Events) -> 
     ]
 
 
+def test_each_running_fetch_has_a_live_row_and_then_a_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shown = _live_terminal(monkeypatch)
+    keys = ("API_KEY", "BAD", "DB_KEY")
+    fnox = FakeFnox(remote={"API_KEY": VALUE, "DB_KEY": VALUE})
+
+    def spins(key: str) -> bool:
+        row = f"{key:<7}  $ fnox get {key}"
+        return any(f"{mark} {row}" in strip_ansi(shown.getvalue()) for mark in SPINNER)
+
+    def fetch(argv: list[str], **kwargs: Any) -> Any:
+        if "get" in argv:
+            assert wait_until(lambda: all(map(spins, keys)))
+        return fnox(argv, **kwargs)
+
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fetch)
+
+    assert _refresh(_book(*map(FnoxFetchFn, keys))).exit_code == 1
+
+    before, _, left = shown.getvalue().rpartition(ERASE_LINE)
+    assert "refreshed" not in before
+    rows = _lines(left)
+    assert f"{MARKS.ok} API_KEY  refreshed  TIME" in rows
+    assert f"{MARKS.fail} BAD      failed  TIME" in rows
+    assert f"{MARKS.ok} DB_KEY   refreshed  TIME" in rows
+
+
 @pytest.mark.usefixtures("default_sigint")
 def test_ctrl_c_while_fetching_saves_nothing_and_marks_every_key(
     monkeypatch: pytest.MonkeyPatch, events: _Events
@@ -341,9 +370,7 @@ def test_ctrl_c_on_a_parallel_step_ends_the_running_save_and_starts_no_other(
         assert reached.wait(timeout=20)
         signal.raise_signal(signal.SIGINT)
         # the main thread notes the signal, late on a busy computer
-        limit = time.monotonic() + 10
-        while not batch.interrupted and time.monotonic() < limit:
-            time.sleep(0.01)
+        wait_until(lambda: batch.interrupted, timeout=10)
         interrupted.set()
 
     batch = StepBatch(["secrets"])
@@ -501,6 +528,7 @@ needs_posix = pytest.mark.skipif(os.name != "posix", reason="a PTY and a shell s
 
 
 @needs_posix
+@pytest.mark.slow
 def test_on_a_terminal_each_running_fetch_has_a_live_row_and_then_a_result(app: _App) -> None:
     exit_code, terminal = app.on_terminal("API_KEY BAD DB_KEY")
 
@@ -547,11 +575,28 @@ def test_ctrl_c_on_a_terminal_ends_every_child_and_saves_nothing(
 
 
 @needs_posix
-def test_in_a_pipe_every_row_is_whole_and_nothing_moves(app: _App) -> None:
-    with app.start("API_KEY DB_KEY", subprocess.PIPE) as bake:
-        stdout, stderr = bake.communicate(timeout=30)
+def test_a_refresh_on_a_real_pipe_writes_whole_rows_and_nothing_moves(
+    app: _App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", run)
+    monkeypatch.setenv("PATH", f"{app.folder / 'bin'}{os.pathsep}{os.defpath}")
+    monkeypatch.setenv("HOME", str(app.folder))
+    monkeypatch.setenv("FAKE_SECONDS", "0.05")
+    for name in ("FORCE_COLOR", "CLICOLOR_FORCE", "TTY_INTERACTIVE", "TTY_COMPATIBLE"):
+        monkeypatch.delenv(name, raising=False)
+    ours, theirs = os.pipe()
+    with os.fdopen(ours, "rb") as pipe:
+        with os.fdopen(theirs, "w", encoding="utf-8") as stderr:
+            monkeypatch.setattr(console, "err", console.Console(file=stderr))
+            result = _refresh(_book(FnoxFetchFn("API_KEY"), FnoxFetchFn("DB_KEY")))
+        shown = pipe.read()
 
-    assert (bake.returncode, stdout) == (0, b"")
+    assert result.exit_code == 0
+    assert len([line for line in app.log() if line.startswith("end")]) == 2
+    _assert_whole_rows(shown)
+
+
+def _assert_whole_rows(stderr: bytes) -> None:
     assert b"\x1b" not in stderr
     assert b"\r" not in stderr
     assert _lines(stderr.decode()) == [
@@ -562,3 +607,13 @@ def test_in_a_pipe_every_row_is_whole_and_nothing_moves(app: _App) -> None:
         "",
         f"{MARKS.ok} refresh  2 refreshed  TIME",
     ]
+
+
+@needs_posix
+@pytest.mark.slow
+def test_in_a_pipe_every_row_is_whole_and_nothing_moves(app: _App) -> None:
+    with app.start("API_KEY DB_KEY", subprocess.PIPE) as bake:
+        stdout, stderr = bake.communicate(timeout=30)
+
+    assert (bake.returncode, stdout) == (0, b"")
+    _assert_whole_rows(stderr)

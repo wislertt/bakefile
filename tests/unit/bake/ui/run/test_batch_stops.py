@@ -11,6 +11,7 @@ import pytest
 
 from bake import strip_ansi
 from bake.ui import run
+from bake.ui.run import workers
 from bake.ui.run.batch import CliTask, CliTaskRunner, ParallelCliTaskRunner, SequentialCliTaskRunner
 from bake.ui.run.step_batch import StepBatch
 from bake.ui.run.waiting import Call, call_together
@@ -98,7 +99,10 @@ def test_an_entry_that_cannot_start_gets_its_line_and_stops_no_other(
 
 
 @pytest.mark.usefixtures("default_sigint")
-def test_ctrl_c_leaves_a_step_that_is_stuck_in_python_code() -> None:
+def test_ctrl_c_leaves_a_step_that_is_stuck_in_python_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(workers, "JOIN_LIMIT", 0.2)
     stuck, freed = threading.Event(), threading.Event()
 
     def in_step() -> None:

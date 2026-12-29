@@ -1131,12 +1131,21 @@ def _files(folder: Path) -> dict[str, tuple[int, bytes] | None]:
 
 
 @pytest.mark.usefixtures("memory")
-@pytest.mark.parametrize("dry_run", [False, True], ids=["real", "dry-run"])
-@pytest.mark.parametrize("variable", [SEED, FALLBACK])
 @pytest.mark.parametrize(
-    "args",
-    [["secret", "get", "API_KEY"], ["secret", "refresh", "API_KEY"], ["setup-fnox"]],
-    ids=" ".join,
+    ("args", "variable", "dry_run"),
+    [
+        pytest.param(
+            args,
+            variable,
+            dry_run,
+            id=f"{' '.join(args)}-{variable}-{'dry-run' if dry_run else 'real'}",
+            # the variable makes no difference after the first read of it
+            marks=pytest.mark.slow if variable == FALLBACK and args[1:2] != ["get"] else (),
+        )
+        for dry_run in (False, True)
+        for variable in (SEED, FALLBACK)
+        for args in (["secret", "get", "API_KEY"], ["secret", "refresh", "API_KEY"], ["setup-fnox"])
+    ],
 )
 def test_memory_mode_works_from_an_exported_seed_and_writes_nothing(
     monkeypatch: pytest.MonkeyPatch,

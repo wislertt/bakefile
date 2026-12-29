@@ -22,6 +22,7 @@ from bakelib.refreshable_cache.fnox import (
 )
 from bakelib.refreshable_cache.registry import RefreshableCacheRegistry
 from bakelib.refreshable_cache.utils import UserInputFetchFn, can_prompt
+from tests.utils.quick_cases import mark_slow_except
 
 
 def _real_bin(name: str) -> str | None:
@@ -704,6 +705,22 @@ class _Passed:
     read: str = ""
 
 
+# one of each kind: no provider, one that refuses, one out of reach, a missing key or profile
+QUICK_CODES = {
+    "fnox::command::execution_failed",
+    "fnox::config::invalid_toml",
+    "fnox::encryption::age::decrypt_failed",
+    "fnox::io::error",
+    "fnox::not_in_build",
+    "fnox::profile::not_found",
+    "fnox::provider::api_error",
+    "fnox::provider::auth_failed",
+    "fnox::provider::cli_failed",
+    "fnox::provider::timed_out",
+    "fnox::secret::not_found",
+}
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -722,7 +739,16 @@ class _Passed:
     ],
     ids=["stored", "stored-equals-exported", "exported", "fallback", "unset", "no-seed"],
 )
-@pytest.mark.parametrize("code", sorted(FNOX_ERROR_CODES - {PROVIDER_SECRET_NOT_FOUND}))
+@pytest.mark.parametrize(
+    "code",
+    mark_slow_except(
+        QUICK_CODES,
+        (
+            (code, pytest.param(code))
+            for code in sorted(FNOX_ERROR_CODES - {PROVIDER_SECRET_NOT_FOUND})
+        ),
+    ),
+)
 def test_every_unclear_failed_fetch_tells_where_the_seed_came_from_and_ends_with_the_command(
     code: str, case: _Passed, monkeypatch: pytest.MonkeyPatch
 ) -> None:

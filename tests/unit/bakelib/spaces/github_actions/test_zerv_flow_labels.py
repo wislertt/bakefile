@@ -449,15 +449,25 @@ BASE_ORDERS = [
     *permutations((GitHubSettingsSpace, ZervFlowGitHubActionsSpace)),
     *permutations((ZervFlowGitHubSettingsSpace, ZervFlowGitHubActionsSpace)),
     *permutations((TriageSpace, ZervFlowGitHubActionsSpace, PythonLibSpace)),
-    *permutations(
+    (TriageSpace, ZervFlowGitHubSettingsSpace, ZervFlowGitHubActionsSpace, PythonLibSpace),
+    (ZervFlowGitHubActionsSpace, ZervFlowGitHubSettingsSpace, PythonLibSpace, TriageSpace),
+    (PythonLibSpace, ZervFlowGitHubActionsSpace, TriageSpace, ZervFlowGitHubSettingsSpace),
+    (ZervFlowGitHubSettingsSpace, PythonLibSpace, TriageSpace, ZervFlowGitHubActionsSpace),
+]
+SLOW_BASE_ORDERS = [
+    bases
+    for bases in permutations(
         (TriageSpace, ZervFlowGitHubSettingsSpace, ZervFlowGitHubActionsSpace, PythonLibSpace)
-    ),
+    )
+    if bases not in BASE_ORDERS
 ]
 
 
 class TestBaseOrder:
     @pytest.mark.parametrize(
-        "bases", BASE_ORDERS, ids=lambda bases: "-".join(base.__name__ for base in bases)
+        "bases",
+        [*BASE_ORDERS, *(pytest.param(o, marks=pytest.mark.slow) for o in SLOW_BASE_ORDERS)],
+        ids=lambda bases: "-".join(base.__name__ for base in bases),
     )
     def test_every_order_of_the_bases_collects_every_label_and_setting(
         self, bases: tuple[type[BaseSpace], ...], tmp_path: Path

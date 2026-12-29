@@ -1,12 +1,14 @@
 import _thread
 import io
 import os
+import queue
 import sys
 import threading
 import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 import typer
@@ -19,6 +21,7 @@ from bake.steps.machine_lock import machine_lock
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bakelib import BaseSpace, LintStep, LintSteps
+from tests.utils.interrupt import wait_until
 from tests.utils.stepped import is_machine_lock_held, lint_steps
 
 
@@ -141,18 +144,33 @@ def test_a_step_waits_for_its_machine_lock_and_names_the_holder(
 
 @pytest.mark.usefixtures("default_sigint")
 def test_ctrl_c_ends_a_parallel_step_that_waits_for_its_machine_lock(
-    real_ctx: Context, capfd: pytest.CaptureFixture[str], held_elsewhere: threading.Event
+    real_ctx: Context,
+    capfd: pytest.CaptureFixture[str],
+    held_elsewhere: threading.Event,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _ = capfd, held_elsewhere
+    wait = machine_lock_module._wait
+    stops: queue.Queue[threading.Event] = queue.Queue()
+
+    def wait_and_tell(
+        *args: Any, say: Callable[[str], None], stop: threading.Event, **options: Any
+    ) -> None:
+        def say_and_tell(line: str) -> None:
+            say(line)
+            stops.put(stop)
+
+        wait(*args, say=say_and_tell, stop=stop, **options)
+
+    monkeypatch.setattr(machine_lock_module, "_wait", wait_and_tell)
     ran: list[str] = []
     workers: list[threading.Thread] = []
 
     def interrupt() -> None:
         workers.append(threading.current_thread())
-        # the other step is waiting by now: its row says so
-        time.sleep(0.3)
+        stop = stops.get(timeout=20)
         _thread.interrupt_main()
-        time.sleep(0.3)
+        assert wait_until(stop.is_set)
 
     class WaitingSpace(BaseSpace):
         def _get_lint_steps(self, **_: object) -> LintSteps:

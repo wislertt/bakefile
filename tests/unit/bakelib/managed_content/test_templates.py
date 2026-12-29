@@ -56,6 +56,7 @@ from bakelib.spaces.node import BunSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.utils.gitignore import Upstream
+from tests.utils.quick_cases import mark_slow_except
 
 SECURITY_PATH = ".github/workflows/security.yml"
 OXFMT_CONFIG = "oxfmt.config.ts"
@@ -363,7 +364,61 @@ SUITE = TemplateSuite(
     ],
 )
 CASES = SUITE.cases()
+# with QUICK_BLOCK_NAMES, one case of every template in the quick run
+QUICK_RENDERS = {
+    "agents.md@LocalMarkdownFactory->AGENTS.md",
+    "contributing.md@ZervFlowLocalMarkdownFactory->CONTRIBUTING.md",
+    "gitkeep->docs/adr/.gitkeep",
+    "glossary-map.md@SharedGlossaryFactory->GLOSSARY-MAP.md",
+    "shared-glossary.md@SharedGlossaryFactory->docs/reference/SHARED-GLOSSARY.md",
+    "steering.md@LocalMarkdownFactory->docs/agents/steering.md",
+    "gitignore->.gitignore",
+    "pre-commit-config.yaml@PreCommitSpace->.pre-commit-config.yaml",
+    "build.yml@ZervFlowRustPythonLibSpace->.github/workflows/build.yml",
+    "cd.yml@ZervFlowPythonLibSpace->.github/workflows/cd.yml",
+    "ci.yml@ZervFlowPythonLibSpace->.github/workflows/ci.yml",
+    "lint.yml@ZervFlowPythonLibSpace->.github/workflows/lint.yml",
+    "test.yml@ZervFlowPythonLibSpace->.github/workflows/test.yml",
+    "deploy-report.yml@ZervFlowDeployReportSpace->.github/workflows/deploy-report.yml",
+    "github-settings.yml@ZervFlowGitHubSettingsSpace->.github/settings.yml",
+    "renovate.json5@RenovateSpace->.github/renovate.json5",
+}
+QUICK_BLOCK_NAMES = {
+    "coding-standards.md->CODING_STANDARDS.md",
+    "comment-sicko.md->docs/agents/pstack/comment-sicko.md",
+    "debrief.md@LocalMarkdownFactory->docs/agents/debrief.md",
+    "design-principles.md->docs/reference/design-principles.md",
+    "domain.md->docs/agents/domain.md",
+    "pstack-license.md->docs/agents/pstack/LICENSE.md",
+    "unslop.md->docs/agents/pstack/unslop.md",
+    "local-markdown-issue-tracker.md@LocalMarkdownTrackerFactory->docs/agents/issue-tracker.md",
+    "local-markdown-triage-labels.md->docs/agents/triage-labels.md",
+    "oxfmt-config.ts->oxfmt.config.ts",
+    "worktreeinclude->.worktreeinclude",
+    "ci.yml@ZervFlowMinimalSpace->.github/workflows/ci.yml",
+    "deploy-crates.yml->.github/workflows/deploy-crates.yml",
+    "regressed-in.yml@ZervFlowPythonLibBothDeployEventsSpaces->.github/workflows/regressed-in.yml",
+    "releaserc.mjs->.releaserc.mjs",
+    "security.yml->.github/workflows/security.yml",
+    "semantic-pull-request.yml->.github/workflows/semantic-pull-request.yml",
+}
 WORKFLOW_CASES = [case for case in CASES if case.path.startswith(".github/workflows/")]
+
+
+def _short_name(case: TemplateCase) -> str:
+    return str(case).rpartition("/managed/")[2]
+
+
+def _slow_but(quick: set[str]) -> list[pytest.ParameterSet]:
+    return mark_slow_except(quick, ((_short_name(case), pytest.param(case)) for case in CASES))
+
+
+def test_every_template_has_a_quick_case() -> None:
+    quick = QUICK_RENDERS | QUICK_BLOCK_NAMES
+
+    assert {case.template for case in CASES if _short_name(case) in quick} == {
+        case.template for case in CASES
+    }
 
 
 def test_templates_are_found() -> None:
@@ -378,12 +433,12 @@ def test_every_expected_file_belongs_to_a_template() -> None:
     SUITE.assert_no_stale_expected()
 
 
-@pytest.mark.parametrize("case", CASES, ids=str)
+@pytest.mark.parametrize("case", _slow_but(QUICK_RENDERS), ids=str)
 def test_template_renders_to_its_expected_file(case: TemplateCase, tmp_path: Path) -> None:
     SUITE.assert_renders(case, tmp_path)
 
 
-@pytest.mark.parametrize("case", CASES, ids=str)
+@pytest.mark.parametrize("case", _slow_but(QUICK_BLOCK_NAMES), ids=str)
 def test_template_block_names_match_their_snapshot(case: TemplateCase, tmp_path: Path) -> None:
     SUITE.assert_block_names(case, tmp_path)
 

@@ -16,6 +16,7 @@ from bake.ui.look import MARKS
 from bake.ui.run import RunError, main, run
 from bake.ui.run.window import Folded
 from bake.utils.settings import bake_settings
+from tests.unit.bake.ui.run.time_out import time_out_once
 from tests.utils.interrupt import wait_until
 
 if sys.platform != "win32":
@@ -165,10 +166,21 @@ def test_a_redacted_command_shows_neither_itself_nor_its_output(
 @pytest.mark.usefixtures("log_console")
 @pytest.mark.parametrize("check", [True, False])
 def test_a_capture_that_times_out_shows_its_last_50_lines(
-    check: bool, capfd: pytest.CaptureFixture[str]
+    check: bool,
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    said = tmp_path / "said"
+    timeout = time_out_once(said.exists, monkeypatch)
+
     with pytest.raises(subprocess.TimeoutExpired):
-        run("seq 1 60; exec sleep 20", capture_output=True, timeout=1.5, check=check)
+        run(
+            f"seq 1 60; touch {said}; exec sleep 60",
+            capture_output=True,
+            timeout=timeout,
+            check=check,
+        )
 
     _, err = _printed(capfd)
     assert re.search(r"  timed out  \d+\.\ds$", err[1])
@@ -177,10 +189,18 @@ def test_a_capture_that_times_out_shows_its_last_50_lines(
 
 @pytest.mark.usefixtures("log_console")
 def test_a_redacted_capture_that_times_out_shows_no_output(
-    capfd: pytest.CaptureFixture[str],
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    said = tmp_path / "said"
+    timeout = time_out_once(said.exists, monkeypatch)
+
     with pytest.raises(subprocess.TimeoutExpired):
-        run("echo token; exec sleep 20", capture_output=True, timeout=0.5, redact=True)
+        run(
+            f"echo token; touch {said}; exec sleep 60",
+            capture_output=True,
+            timeout=timeout,
+            redact=True,
+        )
 
     _, err = _printed(capfd)
     assert len(err) == 2
@@ -232,10 +252,13 @@ def test_a_command_given_a_pipe_nobody_writes_to_reads_an_empty_input() -> None:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX terminals")
 def test_a_command_that_is_stopped_leaves_the_terminal_as_it_was(tmp_path: Path) -> None:
-    ready = tmp_path / "ready"
+    ready, due = tmp_path / "ready", tmp_path / "due"
     script = (
-        "import subprocess\nfrom bake.ui import run\n"
-        f"try: run('stty -echo -icanon; touch {ready}; exec sleep 20', timeout=2)\n"
+        "import os, subprocess, time\nfrom types import SimpleNamespace\n"
+        "from bake.ui import run\nfrom bake.ui.run import core\n"
+        f"now, due = time.monotonic, {str(due)!r}\n"
+        "core.time = SimpleNamespace(monotonic=lambda: now() + 20 * os.path.exists(due))\n"
+        f"try: run('stty -echo -icanon; touch {ready}; exec sleep 60', timeout=20)\n"
         "except subprocess.TimeoutExpired: pass\n"
         "input()\n"
     )
@@ -244,6 +267,7 @@ def test_a_command_that_is_stopped_leaves_the_terminal_as_it_was(tmp_path: Path)
         before = termios.tcgetattr(terminal.follower)
         assert wait_until(ready.exists)
         assert termios.tcgetattr(terminal.follower)[3] != before[3]
+        due.touch()
         assert wait_until(lambda: b"timed out" in terminal.screen)
         assert termios.tcgetattr(terminal.follower)[3] == before[3]
 
@@ -539,7 +563,7 @@ def test_a_ctrl_c_python_notes_late_still_reaches_an_interactive_command() -> No
     # another thread takes the signal, so the main thread notes it when its long wait slice ends
     script = (
         "import os, signal, sys\nfrom bake.ui import run\nfrom bake.ui.run import stopping\n"
-        "stopping.SLICE = 0.6\n"
+        "stopping.SLICE = 0.3\n"
         "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
         "signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGINT])\n"
         "def interrupt(event, args):\n"
@@ -569,10 +593,10 @@ def test_a_ctrl_c_while_an_interactive_command_starts_is_left_to_the_command(
         "        super().__init__(*args, **options)\n"
         "        while not os.path.exists('ready'): time.sleep(0.01)\n"
         "        os.kill(os.getpid(), signal.SIGINT)\n"
-        "        time.sleep(0.2)\n"
+        "        time.sleep(0.1)\n"
         "subprocess.Popen = Slow\n"
         "command = \"trap 'touch heard' INT; touch ready; \"\n"
-        "command += 'while [ ! -e heard ]; do sleep 0.05; done; sleep 0.5; touch finished'\n"
+        "command += 'while [ ! -e heard ]; do sleep 0.05; done; sleep 0.2; touch finished'\n"
         "try: run(command, interactive=True)\n"
         "except KeyboardInterrupt: sys.exit(7)\n"
     )
@@ -589,8 +613,8 @@ def test_an_interactive_command_in_a_worker_thread_gets_one_ctrl_c_once(tmp_path
     script = (
         "import os, signal, threading, time\nfrom bake.ui import run\n"
         "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
-        "command = \"trap 'echo heard >> heard' INT; sleep 0.5; touch ready; \"\n"
-        "command += 'while [ ! -e heard ]; do sleep 0.05; done; sleep 0.5; touch finished'\n"
+        "command = \"trap 'echo heard >> heard' INT; sleep 0.2; touch ready; \"\n"
+        "command += 'while [ ! -e heard ]; do sleep 0.05; done; sleep 0.3; touch finished'\n"
         "worker = threading.Thread(target=run, args=(command,), kwargs={'interactive': True})\n"
         # Python 3.12 and older end without the worker, and bake then ends the command
         "worker.start()\ntry: worker.join()\n"
@@ -725,7 +749,8 @@ def test_an_annotation_starts_its_line_while_a_helper_left_running_writes(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     wrote = tmp_path / "wrote"
-    run(f"(sleep 0.5; printf 50%% >&2; touch {wrote}; sleep 1) &")
+    run(f"({UNTIL_GO}; printf 50%% >&2; touch wrote; sleep 1) &", cwd=tmp_path)
+    (tmp_path / "go").touch()
     assert wait_until(wrote.exists)
     console.error("bad")
 

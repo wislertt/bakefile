@@ -2,11 +2,14 @@ import json
 import logging
 from pathlib import Path
 
+import pytest
+
 from bake.ui.logger import setup_logging
 from bake.ui.look import MARKS
-from bake.utils.constants import CMD_BAKEFILE
+from bake.utils.constants import CMD_BAKEFILE, CMD_INIT, DEFAULT_FILE_NAME
 from tests.conftest import RunCli
 from tests.utils.cli import get_error_label
+from tests.utils.found_python import finds_python_of
 
 
 class TestBakefilePip:
@@ -28,6 +31,7 @@ class TestBakefilePip:
         assert "pydantic" in package_names
         assert "typer" in package_names
 
+    @pytest.mark.slow
     def test_list_with_inline_metadata(self, empty_project_folder: Path, run_cli: RunCli) -> None:
         self.inner_test_pip_cli_list(run_cli=run_cli, project_folder=empty_project_folder)
 
@@ -41,10 +45,19 @@ class TestBakefilePip:
         assert get_error_label() in result.err
         assert "Bakefile not found at" in result.err
 
-    def test_invalid_uv_args(self, uv_project_folder: Path, run_cli: RunCli) -> None:
+    def test_invalid_uv_args(
+        self,
+        empty_project_folder_no_inline: Path,
+        run_cli: RunCli,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        finds = finds_python_of(empty_project_folder_no_inline / DEFAULT_FILE_NAME)
+        monkeypatch.setattr("bake.manage.run_uv.find_python_path", finds)
         setup_logging(level_per_module={"": logging.DEBUG}, is_pretty_log=False)
         result = run_cli(
-            command=CMD_BAKEFILE, dir_path=uv_project_folder, args=["pip", "list", "--xx"]
+            command=CMD_BAKEFILE,
+            dir_path=empty_project_folder_no_inline,
+            args=["pip", "list", "--xx"],
         )
 
         assert result.exit_code == 2
@@ -94,6 +107,16 @@ class TestBakefileLock:
         # Check that lock was created
         assert "Resolved" in result.err or "Locked" in result.err
 
+    def test_the_options_reach_uv(self, tmp_path: Path, run_cli: RunCli) -> None:
+        run_cli(command=CMD_BAKEFILE, dir_path=tmp_path, args=[CMD_INIT, "--inline"])
+        result = run_cli(
+            command=CMD_BAKEFILE, dir_path=tmp_path, args=["--dry-run", "lock", "--upgrade"]
+        )
+
+        assert result.exit_code == 0, result.err
+        assert "uv lock --script bakefile.py --upgrade" in result.err
+
+    @pytest.mark.slow
     def test_with_inline_metadata(self, empty_project_folder: Path, run_cli: RunCli) -> None:
         self.inner_test_lock_cli(run_cli=run_cli, project_folder=empty_project_folder)
 
@@ -129,6 +152,18 @@ class TestBakefileSync:
         assert "Resolved" in result.err
         assert "packages" in result.err
 
+    def test_the_options_reach_uv(self, tmp_path: Path, run_cli: RunCli) -> None:
+        run_cli(command=CMD_BAKEFILE, dir_path=tmp_path, args=[CMD_INIT, "--inline"])
+        result = run_cli(
+            command=CMD_BAKEFILE,
+            dir_path=tmp_path,
+            args=["--dry-run", "sync", "--upgrade", "--reinstall"],
+        )
+
+        assert result.exit_code == 0, result.err
+        assert "uv sync --script bakefile.py --upgrade --reinstall" in result.err
+
+    @pytest.mark.slow
     def test_with_inline_metadata(self, empty_project_folder: Path, run_cli: RunCli) -> None:
         self.inner_test_sync_cli(run_cli=run_cli, project_folder=empty_project_folder)
 

@@ -111,9 +111,10 @@ def test_lint_concurrency_1_runs_parallel_steps_one_at_a_time(real_ctx: Context)
     assert timeline.events == ["a starts", "a ends", "b starts", "b ends", "c starts", "c ends"]
 
 
-def test_lint_concurrency_n_runs_at_most_n_steps_at_once(real_ctx: Context) -> None:
+@pytest.mark.parametrize("seconds", [0.05, pytest.param(0.2, marks=pytest.mark.slow)])
+def test_lint_concurrency_n_runs_at_most_n_steps_at_once(seconds: float, real_ctx: Context) -> None:
     timeline = _Timeline(peak=2)
-    steps = {name: _check(timeline.step(name, 0.2)) for name in ("a", "b", "c", "d", "e")}
+    steps = {name: _check(timeline.step(name, seconds)) for name in ("a", "b", "c", "d", "e")}
     with real_ctx:
         _space(steps).lint(concurrency=2)
 
@@ -129,7 +130,7 @@ def test_lint_concurrency_0_runs_one_step_per_cpu_up_to_the_batch_size(
     monkeypatch.setattr(os, "cpu_count", lambda: cpus)
     monkeypatch.delenv(ENV__BAKE_CONCURRENCY_BUDGET, raising=False)
     timeline = _Timeline(peak=most_at_once)
-    steps = {name: _check(timeline.step(name, 0.2)) for name in ("a", "b", "c", "d")}
+    steps = {name: _check(timeline.step(name)) for name in ("a", "b", "c", "d")}
     with real_ctx:
         _space(steps).lint()
 
@@ -144,7 +145,7 @@ def test_lint_concurrency_0_is_capped_by_the_budget_foreach_gave_and_an_explicit
     monkeypatch.setattr(os, "cpu_count", lambda: 8)
     monkeypatch.setenv(ENV__BAKE_CONCURRENCY_BUDGET, "2")
     timeline = _Timeline(peak=most_at_once)
-    steps = {name: _check(timeline.step(name, 0.2)) for name in ("a", "b", "c", "d")}
+    steps = {name: _check(timeline.step(name)) for name in ("a", "b", "c", "d")}
     with real_ctx:
         _space(steps).lint(concurrency=concurrency)
 

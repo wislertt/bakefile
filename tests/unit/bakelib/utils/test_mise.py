@@ -18,6 +18,7 @@ from bakelib.utils._mise import (
     needs_trust_only_for_bake_settings,
     upgrade_mise_tools,
 )
+from tests.utils.quick_cases import mark_slow_except
 from tests.utils.runs import record_runs
 
 NPM_OXFMT = f"{NPM_BACKEND_PREFIX}oxfmt"
@@ -370,6 +371,56 @@ REFUSED_TOOLS = [
 ]
 
 
+# one of each kind of version and tool; the others are slow
+QUICK_TOOLS = {
+    repr(tool)
+    for tool in [
+        *(("uv", version) for version in ACCEPTED_TOOLS["uv"]),
+        ("node", "lts"),
+        ("node", ["lts", "22"]),
+        ("aqua:kubernetes/kubernetes/kubectl", "latest"),
+        ("cargo:cargo-audit", "0.22.1"),
+        ("npm:@antfu/ni", "latest"),
+        ("npm:oxfmt", "1.2.3"),
+        ("pipx:pre-commit", "4.6.0rc1"),
+        ("pipx:bakefile", "0.0.141b6.post4"),
+        ("pipx:bakefile", "0.0.141a1.dev2"),
+        ("uv", "0a1b2c3d4e5f"),
+        ("uv", "1.2.3-rc.1"),
+        ("uv", "lts"),
+        ("uv", "path:./evil"),
+        ("uv", " path:./evil"),
+        ("uv", "ref:main"),
+        ("uv", "latest\n"),
+        ("uv", "-1"),
+        ("uv", "\u0661.2"),
+        ("uv", ""),
+        ("uv", True),
+        ("uv", {"version": "latest"}),
+        ("uv", ["1.7", "path:./evil"]),
+        ("uv", [["1.7"]]),
+        ("node", "lts/jod"),
+        ("aqua:owner/tool", "1.2.3/../evil"),
+        ("cargo:cargo-audit", "HEAD"),
+        ("npm:evil", "1.tgz"),
+        ("pipx:evil", "1.0 @ file:x"),
+        ("go:./evil", "latest"),
+        ("asdf:owner/plugin", "latest"),
+        ("github:owner/tool", "latest"),
+        ("npm:git+https://example.invalid/x", "latest"),
+        ("pipx:owner/repo", "latest"),
+        ("aqua:owner/..", "latest"),
+        ("uv[postinstall=evil]", "latest"),
+        ("./evil", "latest"),
+        ("", "latest"),
+    ]
+}
+
+
+def _tool(name: str, version: object, trusted: bool) -> tuple[str, pytest.ParameterSet]:
+    return repr((name, version)), pytest.param(name, version, trusted)
+
+
 class TestOnlyPublishedReleasesAreTrusted:
     SETTINGS = '[settings]\nminimum_release_age = "1d"\n'
 
@@ -382,11 +433,22 @@ class TestOnlyPublishedReleasesAreTrusted:
 
     @pytest.mark.parametrize(
         ("name", "version", "trusted"),
-        [
-            *((name, v, True) for name, versions in ACCEPTED_TOOLS.items() for v in versions),
-            *((name, v, False) for name, versions in REFUSED_VERSIONS.items() for v in versions),
-            *((name, "latest", False) for name in REFUSED_TOOLS),
-        ],
+        mark_slow_except(
+            QUICK_TOOLS,
+            [
+                *(
+                    _tool(name, v, True)
+                    for name, versions in ACCEPTED_TOOLS.items()
+                    for v in versions
+                ),
+                *(
+                    _tool(name, v, False)
+                    for name, versions in REFUSED_VERSIONS.items()
+                    for v in versions
+                ),
+                *(_tool(name, "latest", False) for name in REFUSED_TOOLS),
+            ],
+        ),
         ids=repr,
     )
     def test_a_tool_is_trusted_only_as_a_published_release(

@@ -1,9 +1,9 @@
 import asyncio
 import contextlib
 import logging
-import sys
 import time
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import keyring
 import pytest
@@ -111,17 +111,23 @@ class TestCacheBasics:
 
     @pytest.mark.parametrize(
         "cache_class, ttl",
-        # MemoryCache ttl must stay well above scheduler jitter on loaded CI
-        # runners: the cache-hit call must land inside the ttl window
         [(MemoryCache, 0.5)] + ([(KeyringCache, 0.2)] if keyring_backend_available() else []),
     )
     @flaky_on_windows_ci()
     @flaky_on_macos_ci()
     def test_cache_respects_ttl(
-        self, cache_class: type[RefreshableCache], ttl: float, capsys: pytest.CaptureFixture[str]
+        self,
+        cache_class: type[RefreshableCache],
+        ttl: float,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
     ):
         setup_logging(
             level_per_module={"": logging.WARNING, "bakelib": logging.DEBUG}, is_pretty_log=False
+        )
+        clock = SimpleNamespace(now=time.time())
+        monkeypatch.setattr(
+            "bakelib.refreshable_cache.cache.time", SimpleNamespace(time=lambda: clock.now)
         )
 
         # Ensure clean state - delete any existing entry from previous test runs
@@ -151,9 +157,7 @@ class TestCacheBasics:
         logs = capsys_to_logs(capsys)
         assert has_all_messages_in_logs(logs, ["Cache miss", "Fetching value", "Cache hit"])
 
-        # Use larger buffer on Windows due to timing precision issues
-        buffer = 2 if sys.platform == "win32" else 0.1
-        time.sleep(ttl + buffer)
+        clock.now += ttl + 0.1
 
         # Third call - should refetch after TTL expires
         result3 = cache.get()

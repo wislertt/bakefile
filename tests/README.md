@@ -105,7 +105,9 @@ Each module's uv cache starts empty, and each run builds the wheel afresh, so it
 
 Read `CONTRIBUTING.md` before running tests.
 
-Plain `bake test` leaves out the unit tests marked `@pytest.mark.slow` and measures no coverage. `bake test --tier unit` runs them all, as CI does.
+Plain `bake test` leaves out the unit tests marked `@pytest.mark.slow` and measures no coverage. After each pytest step, it warns about each test function whose cases together take over 0.5 seconds. Make such a test faster or mark it slow. `bake test --tier unit` runs them all, as CI does.
+
+Marking single cases slow means rewriting a `parametrize` list, which can drop a case, and the tests still pass. Compare the test ids of `uv run pytest <path> --collect-only -q` from before and after the change.
 
 ## Topic guides
 
@@ -125,6 +127,7 @@ The modules of `tests/utils/` whose use the name does not show:
 - `interrupt.py` - `SecondCtrlC`: sends a second Ctrl-C at a chosen point after the first, so a test of a signal race needs no timing. `STOP_QUICKLY`: the first lines of a test's own script, which shorten the seconds `run()` waits before each further signal, as the `quick_stops` fixture does in the test process
 - `misc.py` - the `mock_ctx` fixture (a dry-run context), the `flaky_on_macos_ci` and `flaky_on_windows_ci` marks, and `xfail_on_local_failure`
 - `names.py` - `canonical_name`: a distribution name normalised as PEP 503 says
+- `quick_cases.py` - `mark_slow_except`: mark every case slow but the ones named quick. It fails when a quick name matches no case
 - `runs.py` - `Run` and `record_runs`: patch `Context.run` to record each command with its `cwd`, which a dry run does not print; the `runs` fixture in `tests/unit/bakelib/spaces/conftest.py` wraps it for the Project folder tests
 - `real_home.py` - The guards that keep a test off the real fnox, age and keychain files, which the unit and integration `conftest.py` load: `isolate_home`, `no_fnox_in_the_checkout`, `isolate_keyring_backend`
 - `package_leaks.py` - `refuse_leaks`: fail the test when a file in a built package holds one of the `private_values` (sandbox path, wheel folder, home folder, git name, git email). The message names the file and the kind, never the value. A git name or email that is not set is not searched for
@@ -168,6 +171,7 @@ The fixtures are in the `conftest.py` files and the `tests/utils/` modules they 
 2. **Mock subprocess calls** - In unit tests, use `unittest.mock.patch` or fixture-based mocks. A fake of a wrapped tool returns what the real tool prints and raises (coloured or empty output, the exception the wrapper raises, the escaping its shell keeps), and one integration test runs the real tool on the same case
 3. **Use descriptive test names** - `test_<what>_<expected_outcome>` format
 4. **Build expected paths from `Path`** - `f"Kept {Path('.github/a.yml')}"`, not a `/` literal: Windows prints `\`, and only CI runs Windows
+5. **Let a program that waits for a signal sleep in short slices** - `while True: time.sleep(0.1)`, not `time.sleep(60)`: Python can miss a signal that comes just before the sleep until that sleep ends
 
 ### Test Organization
 

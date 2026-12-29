@@ -183,7 +183,7 @@ class TestAHiddenCommand:
         ],
         ids=["missing", "null-byte", "timeout"],
     )
-    @pytest.mark.parametrize("capture", [False, True])
+    @pytest.mark.parametrize("capture", [False, pytest.param(True, marks=pytest.mark.slow)])
     def test_the_other_errors_name_only_what_is_shown(
         self,
         command: list[str],
