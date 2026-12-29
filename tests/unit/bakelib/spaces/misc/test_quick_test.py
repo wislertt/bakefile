@@ -105,6 +105,45 @@ def test_a_pytest_step_with_its_own_function_runs_as_it_is_in_a_quick_run(
     assert [run.cmd for run in runs] == ["own tests/unit/"]
 
 
+class ReplacedStepSpace(QuickLastSpace):
+    def _get_test_steps(self, **options: object) -> TestSteps:
+        own = self._pytest_step(
+            "tests/ more/", tier="unit", extra_args="--ignore=tests/e2e", markers="not cloud"
+        )
+        return super()._get_test_steps(**options).replace("pytest-unit", own)
+
+
+def test_a_replaced_pytest_step_keeps_its_folders_and_options_in_a_quick_run(
+    ctx: Context, runs: list[Run]
+) -> None:
+    result = invoke(ReplacedStepSpace(), ["test"], ctx)
+
+    assert result.exit_code == 0, result.output
+    assert [run.cmd.removeprefix("nice -n 19 ") for run in runs] == [
+        'uv run pytest tests/ more/ -m "(not cloud) and not slow" --ignore=tests/e2e'
+    ]
+
+
+class RemovedStepSpace(QuickLastSpace):
+    def _get_test_steps(self, **options: object) -> TestSteps:
+        return super()._get_test_steps(**options).remove("pytest-unit")
+
+
+class MovedStepSpace(QuickLastSpace):
+    def _get_test_steps(self, **options: object) -> TestSteps:
+        return super()._get_test_steps(**options).replace("pytest-unit", tier="integration")
+
+
+@pytest.mark.parametrize("space", [RemovedStepSpace, MovedStepSpace])
+def test_a_bakebook_with_no_pytest_step_in_the_unit_tier_has_no_quick_tests(
+    space: type[QuickTestSpace], ctx: Context, runs: list[Run]
+) -> None:
+    result = invoke(space(), ["test"], ctx)
+
+    assert result.exit_code == 0, result.output
+    assert runs == []
+
+
 class OwnTestsSpace(QuickTestSpace):
     quick_name: str = "suite"
 

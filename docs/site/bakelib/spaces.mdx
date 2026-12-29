@@ -741,11 +741,12 @@ class MySpace(BunSpace, QuickTestSpace):
         return {**quick_tests, "test-script": lambda: self._run_script("test:quick")}
 ```
 
-The quick pytest run is built by `_pytest_step()`, so it keeps the options your override sets, and a `markers=` there is joined with `not slow`. When your override returns a step with a function of its own, there is no quick version. A repo must override `_get_quick_tests()` in these cases:
+The quick pytest run is your own `pytest-unit` step, with the marker changed and coverage off. It keeps the folders and options you set in `_pytest_step()` or in a step you put in its place. There is no quick version when you remove the step, move it out of the `unit` tier or give it a function that does not run `PythonSpace._test()`.
 
-- **It has `-m` in pytest's `addopts`.** pytest uses only the last `-m`, so `-m "not slow"` replaces yours, and quick can run tests that the full run leaves out, such as ones that reach a real service. Return a version that selects with both, such as `-m "not cloud and not slow"`.
-- **It replaces the `pytest-unit` step** in `_get_test_steps()`. Quick would still run the unit folder with the options of `_pytest_step()`, not what your step runs.
-- **It removes the `pytest-unit` step.** Remove the name from the returned dict too, or every `bake test` exits 2 with `No step named 'pytest-unit'`.
+- Set a marker with `markers=` and coverage with `coverage_report=`, not inside `extra_args`: `extra_args` comes last on the command line, so a `-m` or `--cov` there still applies in a quick run.
+- If pytest's `addopts` has a `-m`, pass the same marker in `_pytest_step()`, such as `markers="not real"`. pytest uses only the last `-m`, so without it `-m "not slow"` replaces yours, and quick can run tests that the full run leaves out, such as ones that reach a real service. With it, quick runs `-m "(not real) and not slow"`.
+- A `run_by_tier={"unit": ...}` of your own runs only with `--tier unit`: plain `bake test` selects `quick`, and `-s` selects both tiers.
+- `_get_quick_tests()` calls `_get_test_steps()`, so do not call it from there.
 
 ### Test shortcuts
 

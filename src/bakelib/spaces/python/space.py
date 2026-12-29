@@ -388,11 +388,11 @@ class PythonSpace(BaseSpace):
 
     def _get_quick_tests(self, **options: Any) -> dict[str, StepFunction]:
         quick_tests = super()._get_quick_tests(**options)
-        path = self._get_test_folders().get("unit")
-        if path is None or not self._python_path(path).exists():
+        step = self._get_test_steps(**options).get("pytest-unit")
+        if step is None or "unit" not in step.tiers:
             return quick_tests
-        run = self._pytest_step(path, tier="unit", durations=options.get("durations")).run
-        # an override may give the step a function that takes no pytest options
+        run = step.run
+        # a bakebook may give the step a function that takes no pytest options
         if not isinstance(run, partial) or run.func != self._test:
             return quick_tests
         own = run.keywords.get("markers")
