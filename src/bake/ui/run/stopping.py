@@ -253,8 +253,8 @@ class _Recorder:
         if all(list(self.live)):
             return False
         asks = Asks()
-        asks.open()
         try:
+            asks.open()
             self.wait_for_all()
         finally:
             asks.close()
