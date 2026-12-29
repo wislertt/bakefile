@@ -39,6 +39,8 @@ jobs:
         steps:
             - name: checkout
               uses: actions/checkout@{% editable pin_build_actions_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
+              with:
+                  persist-credentials: false
 
             - name: set-python-version
               if: ${{ inputs.python_version != '' }}

@@ -198,6 +198,8 @@ cargo-audit:
     steps:
         - name: checkout
           uses: actions/checkout@<sha> # <version>
+          with:
+              persist-credentials: false
 
         - name: setup-mise
           uses: jdx/mise-action@<sha> # <version>

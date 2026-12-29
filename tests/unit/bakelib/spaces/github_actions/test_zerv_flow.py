@@ -1729,11 +1729,15 @@ def _shipped_pin(action: str, text: str) -> str:
 
 
 CHECKOUT_PIN = _shipped_pin("actions/checkout", SETUP_STEPS)
+# a private repo needs the token to fetch old blobs, and every repo to push its events
+FULL_HISTORY_CHECKOUT = {"fetch-depth": 0, "filter": "blob:none", "persist-credentials": True}
 MISE_PIN = _shipped_pin("jdx/mise-action", SETUP_STEPS)
 DOWNLOAD_PIN = _shipped_pin("actions/download-artifact", DOWNLOAD_DIST)
 DEPLOY_STEPS = f"""\
             - name: checkout
               uses: actions/checkout@{CHECKOUT_PIN}
+              with:
+                  persist-credentials: true # the deploy may use git on origin
 
             - name: setup-mise
               uses: jdx/mise-action@{MISE_PIN}
@@ -2016,6 +2020,8 @@ jobs:
         steps:
             - name: checkout
               uses: actions/checkout@{CHECKOUT_PIN}
+              with:
+                  persist-credentials: true # the deploy may use git on origin
 
             - name: setup-mise
               uses: jdx/mise-action@{MISE_PIN}
@@ -2344,6 +2350,8 @@ def _local_npm_deploy(head: str) -> str:
         steps:
             - name: checkout
               uses: actions/checkout@{CHECKOUT_PIN}
+              with:
+                  persist-credentials: true # the deploy may use git on origin
 
             - name: setup-mise
               uses: jdx/mise-action@{MISE_PIN}
@@ -2419,6 +2427,8 @@ jobs:
         steps:
             - name: checkout
               uses: actions/checkout@{CHECKOUT_PIN}
+              with:
+                  persist-credentials: true # the deploy may use git on origin
 
             - name: setup-mise
               uses: jdx/mise-action@{MISE_PIN}
@@ -3313,7 +3323,7 @@ class TestDeployEvents:
         workflow = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[path])
 
         for job in _deploy_jobs_of(workflow).values():
-            assert _step(job, "checkout")["with"] == {"fetch-depth": 0, "filter": "blob:none"}
+            assert _step(job, "checkout")["with"] == FULL_HISTORY_CHECKOUT
 
     def test_a_deploy_job_passes_the_version_so_its_event_names_it(self, tmp_path: Path) -> None:
         cd = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[CD])
@@ -3338,7 +3348,7 @@ class TestDeployEvents:
         assert cd["jobs"]["deploy-crates"]["permissions"]["contents"] == "write"
         assert cd["jobs"]["deploy-crates"]["permissions"]["pull-requests"] == "read"
         assert _step(job, "deploy")["env"]["GH_TOKEN"] == "${{ github.token }}"
-        assert _step(job, "checkout")["with"] == {"fetch-depth": 0, "filter": "blob:none"}
+        assert _step(job, "checkout")["with"] == FULL_HISTORY_CHECKOUT
         assert "record-event" not in cd["jobs"]
 
     def test_the_report_runs_a_manual_run_only_from_the_release_branch(
