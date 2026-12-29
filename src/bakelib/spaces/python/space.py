@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import tomllib
 from collections.abc import Callable
 from functools import partial
@@ -32,6 +33,7 @@ from bakelib.spaces.base import (
     UpdateSteps,
 )
 from bakelib.spaces.base.steps import OWN_REPO, CiWorkflow
+from bakelib.spaces.python._test_times import warn_over_limit
 from bakelib.utils._release_age import ReleaseAgeFile, UvReleaseAge, in_days
 from bakelib.utils.project_dir import in_project_dir, project_cwd
 
@@ -400,8 +402,32 @@ class PythonSpace(BaseSpace):
             return quick_tests
         own = run.keywords.get("markers")
         markers = f"({own}) and not slow" if own else "not slow"
-        quick = partial(run, markers=markers, coverage_report=False)
-        return {**quick_tests, "pytest-unit": quick}
+        return {
+            **quick_tests,
+            "pytest-unit": partial(run, markers=markers, coverage_report=False),
+        }
+
+    def _warn_when_slow(self, name: str, run: StepFunction, limit: float) -> StepFunction:
+        if not isinstance(run, partial) or run.func != self._test:
+            return super()._warn_when_slow(name, run, limit)
+        # pytest refuses --junitxml when the plugin that adds it is off
+        if "no:junitxml" in (run.keywords.get("extra_args") or ""):
+            return run
+        return partial(self._test_then_warn_when_slow, name, run, limit)
+
+    def _test_then_warn_when_slow(self, step: str, test: partial[Any], limit: float) -> None:
+        with tempfile.TemporaryDirectory(prefix="bake-quick-tests-") as folder:
+            report = Path(folder) / "times.xml"
+            # first, so that a --junitxml of the repo's own wins
+            args = [
+                f'--junitxml="{report.as_posix()}"',
+                "-o junit_duration_report=total",
+                test.keywords.get("extra_args", ""),
+            ]
+            try:
+                test(extra_args=" ".join(filter(None, args)))
+            finally:
+                warn_over_limit(report, limit, step=step, root=self._python_path("."))
 
     def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:
         return TestStep(

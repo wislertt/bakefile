@@ -42,6 +42,10 @@ class _CoreSpace(CleanUtils, Bakebook):
     def _get_quick_tests(self, **_: object) -> dict[str, StepFunction]:
         return {}
 
+    def _warn_when_slow(self, name: str, run: StepFunction, limit: float) -> StepFunction:
+        _ = name, limit
+        return run
+
     @command(
         help=(
             "Run integration tests (= bake test --tier integration; use bake test for other flags)"
