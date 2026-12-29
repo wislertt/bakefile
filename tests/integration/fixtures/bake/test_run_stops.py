@@ -146,6 +146,20 @@ def test_no_import_of_a_run_is_where_a_stop_can_land(
     assert not (tmp_path / "imports").exists(), (tmp_path / "imports").read_text()
 
 
+@pytest.mark.parametrize("in_bake", [False, True], ids=["program", "bake"])
+def test_ctrl_c_drops_what_waits_in_the_queue_of_a_pool_map(in_bake: bool, tmp_path: Path) -> None:
+    calls: dict[str, Call] = {"stop": ([ONE, "touch queued"], {})}
+
+    with playing(tmp_path, Way("pool"), calls, terminal=True, in_bake=in_bake) as program:
+        _pid(program, "command")
+        program.press_ctrl_c()
+        program.end()
+
+    assert _are_gone(program, "command")
+    assert program.outcome("stop").raised[0] == "KeyboardInterrupt"
+    assert not (tmp_path / "queued").exists()
+
+
 def test_an_exception_in_a_parallel_run_leaves_nothing_running(tmp_path: Path) -> None:
     calls: dict[str, Call] = {"alarm after 0.5": (GROUP, {})}
 
@@ -467,6 +481,23 @@ class Book(Bakebook):
             with ThreadPoolExecutor() as pool:
                 pool.submit(self.ctx.run, "touch cleaned").result()
 
+    @command()
+    def cleans_up_on_main(self) -> None:
+        try:
+            self.ctx.run("echo $$ > command; touch ready; exec sleep 300")
+        finally:
+            self.ctx.run("touch cleaned")
+
+    @command()
+    def stubborn(self) -> None:
+        cmd = "trap '' INT TERM; echo $$ > command; touch ready; while :; do sleep 0.1; done"
+        with ThreadPoolExecutor() as pool:
+            pool.submit(self.ctx.run, cmd).result()
+
+    @command()
+    def calls_stubborn(self) -> None:
+        self.stubborn()
+
 bakebook = Book()
 """
 
@@ -508,6 +539,24 @@ def test_a_cleanup_after_a_sigterm_may_run_a_command_in_a_new_thread(tmp_path: P
     assert _stop_bake(tmp_path, signal.SIGTERM, "cleans-up") == 143
 
     assert (tmp_path / "cleaned").exists()
+
+
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize(("number", "code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
+def test_a_cleanup_on_the_main_thread_runs_and_the_stop_goes_on(
+    number: int, code: int, tmp_path: Path
+) -> None:
+    assert _stop_bake(tmp_path, number, "cleans-up-on-main") == code
+
+    assert (tmp_path / "cleaned").exists()
+    assert not _is_running(int((tmp_path / "command").read_text()))
+
+
+# started by run("bake stubborn"), the command would be left
+def test_a_stop_reaches_the_command_of_a_bake_command_called_as_a_method(tmp_path: Path) -> None:
+    assert _stop_bake(tmp_path, signal.SIGTERM, "calls-stubborn") == 143
+
+    assert not _is_running(int((tmp_path / "command").read_text()))
 
 
 def test_a_daemon_threads_command_is_stopped_when_the_program_ends(tmp_path: Path) -> None:

@@ -214,6 +214,15 @@ def _in_worker(cmd: Any, **options: Any) -> Any:
     return _in_a_thread(lambda: run(cmd, **options))
 
 
+# one worker, so every command after the first waits in the queue
+def _by_a_pool(commands: Any, **options: Any) -> Any:
+    from concurrent.futures import ThreadPoolExecutor
+    from functools import partial
+
+    with ThreadPoolExecutor(1) as pool:
+        return list(pool.map(partial(run, **options), commands))
+
+
 # the program ends while the thread still waits for its command
 def _in_a_daemon_thread(cmd: Any, **options: Any) -> Any:
     import threading
@@ -235,6 +244,7 @@ def _by_subprocess(cmd: Any, **options: Any) -> Any:
 PLACES: dict[str, Callable[..., Any]] = {
     "program": _as_it_is,
     "thread": _in_worker,
+    "pool": _by_a_pool,
     "daemon": _in_a_daemon_thread,
     "script": _as_a_script,
     "subprocess": _by_subprocess,
