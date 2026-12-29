@@ -115,7 +115,8 @@ def print_end(show: Callable[[], None], live: Live | None = None) -> None:
 
     error = sys.exception()
     # `less` reads a pipe only when you scroll: an error waits for it, a stop does not
-    if isinstance(error, KeyboardInterrupt) or (error is not None and console.err.is_terminal):
+    is_stopped = has_seen_sigterm() or isinstance(error, KeyboardInterrupt)
+    if is_stopped or (error is not None and console.err.is_terminal):
         print_unless_stuck(end)
         return
     if live is not None:

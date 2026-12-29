@@ -55,14 +55,17 @@ def test_a_stopped_bake_does_not_wait_for_a_pipe_that_nobody_reads(
         assert program.wait(timeout=30) == code
 
 
-def test_a_chain_goes_on_past_a_pipe_that_nobody_reads_after_a_caught_sigterm(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("command", "body"),
+    [("-c terminate-caught inner", "inner body\n"), ("terminate-caught-in-step", "")],
+)
+def test_a_bake_that_caught_a_sigterm_goes_on_past_a_pipe_that_nobody_reads(
+    command: str, body: str, tmp_path: Path
 ) -> None:
-    command = "-c terminate-caught inner"
     with _bake_on_a_full_pipe(command, tmp_path, is_filled_by_command=True) as (program, _):
         assert program.wait(timeout=30) == 143
         assert program.stdout is not None
-        assert program.stdout.read().decode() == "inner body\n"
+        assert program.stdout.read().decode() == body
 
 
 # `less` reads on only when you scroll
@@ -94,6 +97,8 @@ def test_a_bake_that_was_not_stopped_waits_for_a_pipe_whose_reader_pauses(
             "terminate-caught-crash",
             f"RuntimeError: crash boom\n\n{MARKS.start} caught entry\n",
         ),
+        # the end row ends with its time
+        ("terminate-caught-in-step", f"s\n\n{MARKS.start} caught entry\n"),
         (
             "-c terminate-caught inner",
             f"{MARKS.cmd} bake inner\n\n{MARKS.start} caught entry\n{MARKS.ok} inner entry\n",

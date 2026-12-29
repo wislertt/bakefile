@@ -67,6 +67,11 @@ class RunSummaryBakebook(Bakebook):
             signal.raise_signal(signal.SIGTERM)
 
     @command()
+    def terminate_caught_in_step(self) -> None:
+        with self.ctx.step("a step"):
+            self.terminate_caught()
+
+    @command()
     def terminate_caught_crash(self) -> None:
         self.terminate_caught()
         raise RuntimeError("crash boom")
