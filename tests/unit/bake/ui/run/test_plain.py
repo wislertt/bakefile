@@ -583,6 +583,32 @@ def test_a_ctrl_c_while_an_interactive_command_starts_is_left_to_the_command(
     assert (tmp_path / "finished").exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_an_interactive_command_in_a_worker_thread_gets_one_ctrl_c_once(tmp_path: Path) -> None:
+    # the terminal gives it to the whole process group
+    script = (
+        "import signal, threading\nfrom bake.ui import run\n"
+        "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+        "command = \"trap 'echo heard >> heard' INT; sleep 0.5; touch ready; \"\n"
+        "command += 'while [ ! -e heard ]; do sleep 0.05; done; sleep 0.5; touch finished'\n"
+        "worker = threading.Thread(target=run, args=(command,), kwargs={'interactive': True})\n"
+        "worker.start()\nworker.join()\n"
+    )
+
+    with subprocess.Popen(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    ) as program:
+        assert wait_until((tmp_path / "ready").exists, timeout=20)
+        os.killpg(program.pid, signal.SIGINT)
+        program.wait(timeout=20)
+
+    assert wait_until((tmp_path / "finished").exists, timeout=5)
+    assert (tmp_path / "heard").read_text().splitlines() == ["heard"]
+
+
 def test_a_plain_command_writes_to_the_programs_own_terminal(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

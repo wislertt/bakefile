@@ -344,7 +344,9 @@ class Asks:
     # one that came while the command started may have missed it: a second does less harm than none
     def repeat_ctrl_c(self, pid: int) -> None:
         if self._repeat_until is None:
-            self._repeat_until = time.monotonic() + NOTE_LIMIT
+            # in a worker thread a watcher sees it at once, and the main thread may never look
+            limit = NOTE_LIMIT if self.records_signals else 2 * SLICE
+            self._repeat_until = time.monotonic() + limit
             recorder.starts.add(self)
         if any(
             n == signal.SIGINT and self._given_from < at < self._repeat_until
@@ -358,8 +360,8 @@ class Asks:
     def note_look(self) -> None:
         self._looks_left -= 1
         if self._looks_left == 0:
-            recorder.starts.discard(self)
             self._repeat_until = min(self._repeat_until or math.inf, time.monotonic())
+            recorder.starts.discard(self)
 
     def add(self, number: int = NO_SIGNAL) -> None:
         self._own.append((time.monotonic(), number))
