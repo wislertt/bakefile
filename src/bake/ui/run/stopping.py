@@ -16,7 +16,8 @@ from weakref import ref
 
 SLICE = 0.1
 JOIN_LIMIT = 1.0
-NOTE_DELAY = 0.005
+# only the main thread notes a signal, which can take it a slice
+NOTE_LIMIT = 2 * SLICE
 # with an alarm each millisecond on a busy computer, two were too few
 LEVELS = 8
 # a group kill and a launcher that forwards the signal deliver two for one wish
@@ -286,6 +287,7 @@ class Asks:
     def __init__(self, *, sigint_stops: bool = True) -> None:
         self._sigint_stops = sigint_stops
         self._given_from = math.inf
+        self._repeat_until: float | None = None
         self.cause: BaseException | None = None
         self._own: list[Note] = []
         self._pid = os.getpid()
@@ -330,14 +332,15 @@ class Asks:
 
     # one that came while the command started may have missed it: a second does less harm than none
     def repeat_ctrl_c(self, pid: int) -> None:
-        # only the main thread notes a signal, and it may be a little late
-        for delay in 0, NOTE_DELAY:
-            time.sleep(delay)
-            if any(n == signal.SIGINT and at > self._given_from for at, n in self._notes()):
-                # a command of another user, such as sudo, takes no signal from here
-                with suppress(OSError):
-                    os.kill(pid, signal.SIGINT)
-                break
+        self._repeat_until = self._repeat_until or time.monotonic() + NOTE_LIMIT
+        if any(
+            n == signal.SIGINT and self._given_from < at < self._repeat_until
+            for at, n in self._notes()
+        ):
+            self._repeat_until = -math.inf
+            # a command of another user, such as sudo, takes no signal from here
+            with suppress(OSError):
+                os.kill(pid, signal.SIGINT)
 
     def add(self, number: int = NO_SIGNAL) -> None:
         self._own.append((time.monotonic(), number))

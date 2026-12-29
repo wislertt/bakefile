@@ -518,37 +518,33 @@ def test_a_ctrl_c_while_a_failed_folded_step_prints_ends_the_program_cleanly() -
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
-def test_a_ctrl_c_python_hands_over_after_the_start_still_reaches_the_command() -> None:
-    script = (
-        "import os, signal, subprocess, sys, threading\n"
-        "from bake.ui.run.stopping import Asks\n"
-        "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
-        "sys.setswitchinterval(5)\n"
-        "asks = Asks(sigint_stops=False)\n"
-        "asks.open()\n"
-        "command = subprocess.Popen(['sleep', '30'])\n"
-        "def start():\n"
-        "    asks.give_ctrl_c()\n"
-        "    os.kill(os.getpid(), signal.SIGINT)\n"
-        "    asks.repeat_ctrl_c(command.pid)\n"
-        "thread = threading.Thread(target=start)\n"
-        "thread.start()\n"
-        "thread.join()\n"
-        "sys.exit(7 if command.wait(9) == -signal.SIGINT and asks.count() == 0 else 1)\n"
-    )
-
-    result = subprocess.run([sys.executable, "-c", script], check=False)
-
-    assert result.returncode == 7
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 def test_a_ctrl_c_just_before_an_interactive_command_starts_is_not_lost() -> None:
     script = (
         "import os, signal, sys\nfrom bake.ui import run\n"
         "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
         "def interrupt(event, args):\n"
         "    if event == 'subprocess.Popen': os.kill(os.getpid(), signal.SIGINT)\n"
+        "sys.addaudithook(interrupt)\n"
+        "try: run(['sleep', '30'], interactive=True)\n"
+        "except KeyboardInterrupt: sys.exit(7)\n"
+    )
+
+    result = subprocess.run([sys.executable, "-c", script], check=False, timeout=20)
+
+    assert result.returncode == 7
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_a_ctrl_c_python_notes_late_still_reaches_an_interactive_command() -> None:
+    # another thread takes the signal, so the main thread notes it when its wait slice ends
+    script = (
+        "import os, signal, sys\nfrom bake.ui import run\n"
+        "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+        "signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGINT])\n"
+        "def interrupt(event, args):\n"
+        "    if event == 'subprocess.Popen':\n"
+        "        signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGINT])\n"
+        "        os.kill(os.getpid(), signal.SIGINT)\n"
         "sys.addaudithook(interrupt)\n"
         "try: run(['sleep', '30'], interactive=True)\n"
         "except KeyboardInterrupt: sys.exit(7)\n"
