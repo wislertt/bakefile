@@ -114,6 +114,14 @@ RUN_STRESS_ROUNDS=30 uv run pytest tests/e2e/run/test_run_stress.py -n 2
 
 A failed round is a fault in `run()` or in `judge.py`, so find out which: a retry or an `xfail` hides it. Of the four nested cases that the [run() page](/docs/site/usage/run.mdx) refuses, `plan.py` draws the worker thread only in a bake command, with the one stop that always ends clean (`_nest`), and `judge.py` excuses the commands left three programs deep (`excused_commands`). It also leaves out the worker thread in an interactive bake command on a screen that takes no output, which can hang. Nothing else is excused.
 
+These rare failures are known. Report one that looks different, or that you see again under "cause unknown":
+
+- **Exit code -6, on Linux.** Python itself aborts when it exits while a thread still prints a traceback. It came in 1 of 300 runs, and no command was left. If a command is left, it is another fault.
+- **`release unlocked lock`, from Rich. Cause unknown.** It came in 1 of 640 runs, and in none of about 500 on macOS.
+- **A nested bake that hangs on Python 3.11 after a Ctrl-C while it starts. Cause unknown.** It came once: the bake hung for over 6 minutes, until a SIGTERM, and had started no command.
+
+A test that starts bake with `python -c "from bake.cli.bake.main import main; main()"` skips the launcher. When such a bake is blocked while it writes its summary to a full pipe, a Ctrl-C does not end it. The real `bake` ends with 130, so test that case with the real one.
+
 ```bash
 bake test-e2e
 uv run pytest tests/e2e/startup/test_project_level.py -v
