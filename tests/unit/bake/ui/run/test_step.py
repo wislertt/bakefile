@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 
 import pytest
 import typer
+from rich.console import RenderableType
 from rich.live import Live
 
 from bake.cli.common.context import context
@@ -273,6 +274,44 @@ class TestStepCollapse:
             assert "\x1b[?25h" not in err.getvalue()
 
         assert err.getvalue().count("\x1b[?25h") == 1
+
+    def test_a_stream_swapped_in_while_the_window_is_open_gets_no_frames(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd
+        monkeypatch.delenv("TTY_INTERACTIVE", raising=False)
+        monkeypatch.delenv("TTY_COMPATIBLE", raising=False)
+        monkeypatch.delenv("NO_COLOR", raising=False)
+        monkeypatch.setenv("FORCE_COLOR", "1")
+        monkeypatch.setenv("TERM", "xterm-256color")
+        windows: list[Live] = []
+        make_live = step_module._make_live
+
+        def drawn_by_hand(frame: RenderableType) -> Live:
+            window = make_live(frame)
+            window.auto_refresh = False
+            windows.append(window)
+            return window
+
+        monkeypatch.setattr(step_module, "_make_live", drawn_by_hand)
+        terminal, captured = io.StringIO(), io.StringIO()
+        monkeypatch.setattr(terminal, "isatty", lambda: True, raising=False)
+        monkeypatch.setattr(sys, "stderr", terminal)
+        monkeypatch.setattr(console, "err", console.Console(stderr=True, width=100))
+
+        with console.step("build", collapse=True):
+            windows[0].refresh()
+            with monkeypatch.context() as patch:
+                patch.setattr(sys, "stderr", captured)
+                windows[0].refresh()
+                console.err.print("said meanwhile")
+            windows[0].refresh()
+
+        assert captured.getvalue() == "said meanwhile\n"
+        shown = terminal.getvalue()
+        assert shown.count("\x1b[?25l") == shown.count("\x1b[?25h") == 1
+        # the last frame is erased, then the result line stands in its place
+        assert re.fullmatch(rf"{MARKS.ok} build  {TIME}\n", strip_ansi(shown.split("\x1b[2K")[-1]))
 
     def test_dry_run_prints_a_plain_step(self, live: list[str], err: io.StringIO) -> None:
         with console.step("Build", collapse=True, dry_run=True):

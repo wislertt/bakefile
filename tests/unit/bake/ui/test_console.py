@@ -824,30 +824,122 @@ class _Stream(io.StringIO):
         return self._tty
 
 
-@pytest.mark.parametrize(
-    ("github_actions", "tty", "tty_interactive", "expected"),
-    [
-        (True, True, False, False),
-        (False, False, False, False),
-        (False, True, False, None),
-        (False, False, True, None),
-    ],
-    ids=["github actions", "pipe", "terminal", "pipe asked to redraw"],
-)
-def test_a_console_redraws_only_on_a_terminal_or_when_asked_and_never_in_github_actions(
-    monkeypatch: pytest.MonkeyPatch,
-    local_run: BakeSettings,
-    github_actions: bool,
-    tty: bool,
-    tty_interactive: bool,
-    expected: bool | None,
-) -> None:
-    local_run.github_actions = github_actions
-    monkeypatch.delenv("TTY_INTERACTIVE", raising=False)
-    if tty_interactive:
-        monkeypatch.setenv("TTY_INTERACTIVE", "1")
+def _swapped_in(monkeypatch: pytest.MonkeyPatch, name: str, *, tty: bool) -> _Stream:
+    stream = _Stream(tty=tty)
+    monkeypatch.setattr(sys, name, stream)
+    return stream
 
-    assert console._force_interactive(_Stream(tty=tty)) is expected
+
+@pytest.fixture
+def terminal_env(monkeypatch: pytest.MonkeyPatch, local_run: BakeSettings) -> pytest.MonkeyPatch:
+    _ = local_run
+    for name in _DECIDES_THE_CONSOLE:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    return monkeypatch
+
+
+_SWAPS_A_STREAM = """
+import io, sys
+
+class Stream(io.StringIO):
+    def __init__(self, tty):
+        super().__init__()
+        self.isatty = lambda: tty
+
+real, tty = sys.stdout, sys.argv[1] == "terminal"
+sys.stdout, sys.stderr = Stream(tty), Stream(tty)
+from bake.ui import console
+seen = [console.out.is_interactive, console.err.is_interactive]
+sys.stdout, sys.stderr = Stream(not tty), Stream(not tty)
+print(*seen, console.out.is_interactive, console.err.is_interactive, file=real)
+"""
+
+
+@pytest.mark.parametrize("env", [{}, {"FORCE_COLOR": "1"}], ids=["plain", "forced colour"])
+@pytest.mark.parametrize(
+    ("at_import", "expected"),
+    [("terminal", "True True False False"), ("captured", "False False True True")],
+)
+def test_the_consoles_redraw_by_the_stream_of_now_not_the_one_at_import(
+    at_import: str, expected: str, env: dict[str, str]
+) -> None:
+    inherited = {
+        name: value for name, value in os.environ.items() if name not in _DECIDES_THE_CONSOLE
+    }
+    result = subprocess.run(
+        [sys.executable, "-c", _SWAPS_A_STREAM, at_import],
+        env={**inherited, "TERM": "xterm-256color", **env},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert result.stdout.strip() == expected
+
+
+@pytest.mark.parametrize("name", ["stdout", "stderr"])
+@pytest.mark.parametrize("tty_first", [True, False], ids=["terminal first", "captured first"])
+def test_a_console_colours_by_the_stream_of_now(
+    terminal_env: pytest.MonkeyPatch, name: str, tty_first: bool
+) -> None:
+    first = _swapped_in(terminal_env, name, tty=tty_first)
+    made = console.Console(stderr=name == "stderr", no_color=False)
+    made.print("[bold]x[/]")
+    second = _swapped_in(terminal_env, name, tty=not tty_first)
+    made.print("[bold]x[/]")
+
+    on_terminal, captured = (first, second) if tty_first else (second, first)
+    assert on_terminal.getvalue() == "\x1b[1mx\x1b[0m\n"
+    assert captured.getvalue() == "x\n"
+
+
+@pytest.mark.parametrize(
+    ("env", "tty", "expected"),
+    [
+        ({}, True, True),
+        ({}, False, False),
+        ({"FORCE_COLOR": "1"}, False, False),
+        ({"TTY_INTERACTIVE": "0"}, True, False),
+        ({"TTY_INTERACTIVE": "1"}, False, True),
+        ({"TERM": "dumb"}, True, False),
+    ],
+    ids=lambda value: " ".join(value) or "nothing" if isinstance(value, dict) else None,
+)
+@pytest.mark.parametrize("name", ["stdout", "stderr"])
+def test_a_console_redraws_on_a_terminal_or_when_asked(
+    terminal_env: pytest.MonkeyPatch, name: str, env: dict[str, str], tty: bool, expected: bool
+) -> None:
+    for variable, value in env.items():
+        terminal_env.setenv(variable, value)
+    _swapped_in(terminal_env, name, tty=not tty)
+    made = console.Console(stderr=name == "stderr")
+    _swapped_in(terminal_env, name, tty=tty)
+
+    assert made.is_interactive is expected
+
+
+def test_a_console_never_redraws_in_github_actions(
+    terminal_env: pytest.MonkeyPatch, local_run: BakeSettings
+) -> None:
+    local_run.github_actions = True
+    terminal_env.setenv("TTY_INTERACTIVE", "1")
+    _swapped_in(terminal_env, "stderr", tty=True)
+
+    assert not console.Console(stderr=True, force_terminal=True).is_interactive
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_a_value_set_by_hand_outlives_a_swap_until_it_is_dropped(
+    terminal_env: pytest.MonkeyPatch, value: bool
+) -> None:
+    _swapped_in(terminal_env, "stderr", tty=value)
+    made = console.Console(stderr=True)
+    with mock.patch.object(made, "is_interactive", value):
+        _swapped_in(terminal_env, "stderr", tty=not value)
+        assert made.is_interactive is value
+
+    assert made.is_interactive is not value
 
 
 def test_a_no_color_message_inside_a_step_is_recorded_plain(
