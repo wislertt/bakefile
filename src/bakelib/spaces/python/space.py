@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from bake import CmdType, StrOrNoneCompletedProcess, console
 from bake.manage.tool_pins import tool_run_args
+from bake.steps.steps import StepFunction
 from bake.ui.logger import strip_ansi
 from bake.ui.run.uv import run_uv
 from bake.utils.exceptions import BakebookError
@@ -385,6 +386,20 @@ class PythonSpace(BaseSpace):
                 }
             )
         )
+
+    def _get_quick_tests(self, **options: Any) -> dict[str, StepFunction]:
+        quick_tests = super()._get_quick_tests(**options)
+        path = self._get_test_folders().get("unit")
+        if path is None or not self._python_path(path).exists():
+            return quick_tests
+        quick = partial(
+            self._test,
+            tests_paths=path,
+            markers="not slow",
+            coverage_report=False,
+            durations=options.get("durations"),
+        )
+        return {**quick_tests, "pytest-unit": quick}
 
     def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:
         return TestStep(

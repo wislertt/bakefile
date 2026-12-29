@@ -3,7 +3,7 @@ import subprocess
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, field
 from difflib import get_close_matches
 from enum import Enum, auto
 from graphlib import CycleError, TopologicalSorter
@@ -59,6 +59,8 @@ class Step:
     help: str | None = None
     # selected whenever a step it waits for is; it needs no tier and runs after a --fail-fast stop
     companion: bool = False
+    # by tier: runs in place of `run` when that tier is the only one of the step's selected
+    run_by_tier: Mapping[str, StepFunction] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
         if self.interactive and self.parallel:
@@ -548,6 +550,12 @@ class Steps(Mapping[str, StepT]):
         # the steps it waits for select a companion, so it needs no tier
         if not (step.companion and step.tier is None):
             _check_setting("tier", name, step.tiers, self._tiers, option="tier", phrase="has tier")
+        for tier in step.run_by_tier:
+            if tier not in step.tiers:
+                raise StepsError(
+                    f"Step {name!r} has a function for tier {tier!r}, which is not one of its own."
+                    f"{name_hint(tier, step.tiers, 'Its tiers')}"
+                )
         _check_not_waiting_for_itself(name, _names(step.after))
         at = () if step.at is None else (step.at,)
         _check_setting("phase", name, at, self._phases, option="at", phrase="is in")

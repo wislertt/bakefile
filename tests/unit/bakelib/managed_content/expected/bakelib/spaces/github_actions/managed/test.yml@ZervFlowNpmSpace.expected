@@ -49,6 +49,6 @@ jobs:
               run: npm ci --ignore-scripts
 
             - name: run-tests
-              run: bake test
+              run: bake test --tier unit
 
     # additional jobs

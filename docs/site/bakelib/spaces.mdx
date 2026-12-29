@@ -32,6 +32,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `GitHubSettingsSpace` - manages `.github/settings.yml`, which the Settings GitHub App applies to the repo: the GitHub labels, repository settings and rulesets your Spaces declare, plus your own, with `delete_branch_on_merge: true` by default ([GitHub settings](/bakelib/managed-content#github-settings)); a files-only Space, so it needs managed content on; root bakebook only
 - `ZervFlowGitHubSettingsSpace` - `GitHubSettingsSpace` plus the squash-merge set of repository settings the zerv flow's versioning relies on: squash merge only, with the pull request title as the commit title, and its body as the commit message when the bakebook also lists `RootDeployEventsSpace` ([GitHub settings](/bakelib/managed-content#github-settings)); a files-only Space, so it needs managed content on; root bakebook only
 - `DvcSpace` - DVC data commands, lint and setup; declares the `dvc-push` git hook at pre-push, which keeps `bake dvc gc --cloud` safe, so a bakebook that lists it also lists `PreCommitSpace` and sets `bake_manage_content = True`; root bakebook only
+- `QuickTestSpace` - makes plain `bake test` run a quick part of the unit tests; combine it with a language Space ([Quick tests](#quick-tests))
 - `MintlifySpace` - Mintlify docs commands: `docs` and `docs-check`, which `bake lint --slow` runs ([MintlifySpace](#mintlifyspace))
 - `BaseDeployableSpace`, `BaseVersionedDeployableSpace` - `build`, `deploy`, `bd` and `check-deploy` as stepped commands, without or with one version ([Deployables](#deployables))
 - `SubmodulesSpace` - sync git submodules; works in a non-root bakebook too
@@ -701,6 +702,45 @@ class MySpace(PythonSpace):
 ```
 
 Override `_get_test_steps()`, not `test()` itself.
+
+### Quick tests
+
+When the full unit run is slow, add `QuickTestSpace`. It puts a `quick` tier before `unit`, makes it the default and adds it to every unit step:
+
+```python
+from bakelib import PythonSpace, QuickTestSpace
+
+
+class MySpace(PythonSpace, QuickTestSpace): ...
+```
+
+| Command                 | With `QuickTestSpace`  | Without it         |
+| ----------------------- | ---------------------- | ------------------ |
+| `bake test`             | quick                  | unit               |
+| `bake test --tier unit` | all unit               | all unit           |
+| `bake test -s`          | all unit               | unit + integration |
+| `bake test -ss`         | all unit + integration | everything         |
+| `bake test -a`          | everything             | everything         |
+
+- For pytest, quick is the same unit folder without the tests marked `slow`, and without coverage: `pytest tests/unit/ -m "not slow"`. Mark a slow test with `@pytest.mark.slow`, and register the mark in the pytest settings: `markers = ["slow: left out of the quick run"]`.
+- The quick tests never run beside the full ones: when `unit` is selected too, only the full version runs.
+- A unit step with no quick version runs as it is in a quick run.
+- The zerv flow's CI runs `bake test --tier unit`, so it runs all unit tests.
+
+`_get_quick_tests(**options)` maps a step's name to its quick version, a function with no arguments. Override it for tests that are not pytest, or to give the quick pytest run your own options, since it does not go through `_pytest_step()`. A name that is no unit step is an error:
+
+```python
+from bake.steps.steps import StepFunction
+from bakelib import BunSpace, QuickTestSpace
+
+
+class MySpace(BunSpace, QuickTestSpace):
+    def _get_quick_tests(self, **options: object) -> dict[str, StepFunction]:
+        quick_tests = super()._get_quick_tests(**options)
+        return {**quick_tests, "test-script": lambda: self._run_script("test:quick")}
+```
+
+### Test shortcuts
 
 Three shortcuts run `test` with a tier picked for you. Each takes only `--plan` and `--durations`, and its plan, rows and tally say `test`; for `--include`, `--exclude`, `-v` or any other flag, use `bake test`.
 

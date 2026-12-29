@@ -82,6 +82,7 @@ if TYPE_CHECKING:
     from bakelib.spaces.misc import (
         FnoxSpace,
         MintlifySpace,
+        QuickTestSpace,
         RenovateSpace,
         SubmodulesSpace,
         TrivySpace,
@@ -152,6 +153,7 @@ __all__ = [
     "ProdEnvBakebook",
     "PythonLibSpace",
     "PythonSpace",
+    "QuickTestSpace",
     "RegistryJob",
     "RenovateSpace",
     "RootCheckStep",
@@ -269,6 +271,7 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
     "bakelib.spaces.misc": (
         "FnoxSpace",
         "MintlifySpace",
+        "QuickTestSpace",
         "RenovateSpace",
         "SubmodulesSpace",
         "TrivySpace",

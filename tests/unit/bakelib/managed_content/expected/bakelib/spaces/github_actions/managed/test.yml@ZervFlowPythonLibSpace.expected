@@ -82,7 +82,7 @@ jobs:
                   fi
 
             - name: run-tests
-              run: bake test
+              run: bake test --tier unit
 
             - name: upload-coverage-reports-to-codecov
               if: ${{ inputs.upload_coverage && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}

@@ -41,7 +41,7 @@ Pick the suite by what the test runs for real, not by the area it covers:
 
 | Suite                | Runs for real                                                                                                                                                                                                                                                           | Time per test       | Where it runs                                  |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------------- |
-| `tests/unit/`        | The code under test in the test process, with subprocesses mocked by default. A test may start a local tool (uv, mise, `bakefile`) on its own temp folder when that is only its setup or one step of the code it covers. No network beyond loopback                     | Well under a second | `bake test`, every PR, full matrix             |
+| `tests/unit/`        | The code under test in the test process, with subprocesses mocked by default. A test may start a local tool (uv, mise, `bakefile`) on its own temp folder when that is only its setup or one step of the code it covers. No network beyond loopback                     | Well under a second | `bake test --tier unit`, every PR, full matrix |
 | `tests/integration/` | Real `bake`, `bakefile` or Python processes, and local tools (uv, git) on a temp fixture or the repo's own environment                                                                                                                                                  | Under 10 seconds    | `bake test-integration`, every PR, full matrix |
 | `tests/e2e/`         | A whole user workflow, or an environment built from an empty uv cache: an example project through `setup-dev` and `update` (mise tools, uv Python installs), a bare container set up with only git and mise, the built wheel's wrappers, a release downloaded from PyPI | Minutes are fine    | `bake test-e2e`, every PR, full matrix         |
 
@@ -128,6 +128,8 @@ Each module's uv cache starts empty, and each run builds the wheel afresh, so it
 
 Read `CONTRIBUTING.md` before running tests.
 
+Plain `bake test` leaves out the unit tests marked `@pytest.mark.slow` and measures no coverage. `bake test --tier unit` runs them all, as CI does.
+
 ## Topic guides
 
 - Read `tests/_docs/managed-content.md` before adding or changing a managed-content template or its tests.
@@ -199,5 +201,5 @@ The fixtures are in the `conftest.py` files and the `tests/utils/` modules they 
 
 ## Coverage Goals
 
-- Unit tests cover every line of `src/`. Only they run under coverage, and `bake test` writes the report to `htmlcov/` and `coverage.xml`, the file Codecov and Sonar read.
+- Unit tests cover every line of `src/`. Only they run under coverage, and `bake test --tier unit` writes the report to `htmlcov/` and `coverage.xml`, the file Codecov and Sonar read.
 - Integration and e2e tests cover critical user workflows, without coverage.

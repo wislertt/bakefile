@@ -53,7 +53,7 @@ jobs:
             {% hook install %}
             {% hook after_install %}
             - name: run-tests
-              run: bake test
+              run: bake test --tier unit
             {% hook after_test %}
 {% editable test_steps %}
 {% endeditable %}

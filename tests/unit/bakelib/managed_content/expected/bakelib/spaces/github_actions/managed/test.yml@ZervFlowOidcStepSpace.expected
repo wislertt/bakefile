@@ -48,7 +48,7 @@ jobs:
                       ${{ env.CACHE_KEY_PREFIX }}-
 
             - name: run-tests
-              run: bake test
+              run: bake test --tier unit
 
             - name: request-oidc-token
               run: echo "$ACTIONS_ID_TOKEN_REQUEST_URL"

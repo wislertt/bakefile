@@ -2,6 +2,7 @@ import logging
 import os
 import sys
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 from textwrap import dedent
 from typing import Annotated, Any
@@ -15,6 +16,7 @@ from bake import (
     command,
     console,
 )
+from bake.steps.steps import StepFunction
 from bake.utils.settings import bake_settings
 from bakelib import (
     BaseFactory,
@@ -28,6 +30,7 @@ from bakelib import (
     MintlifySpace,
     PreCommitSpace,
     PythonLibSpace,
+    QuickTestSpace,
     RenovateSpace,
     RootDeployEventsSpace,
     SecurityGitHubActionsSpace,
@@ -80,6 +83,7 @@ class MyBakebook(
     RootDeployEventsSpace,
     UnitDeployEventsSpace,
     PythonLibSpace,
+    QuickTestSpace,
     MintlifySpace,
     DemoBakebook,
     MetaBakebook,
@@ -102,17 +106,31 @@ class MyBakebook(
         "check": ForeachCommand(),
     }
 
-    def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:
+    def _pytest_workers(self) -> str:
         # added after the default of 2, and the last --maxprocesses wins
-        workers = "" if bake_settings.ci else "--maxprocesses 4"
+        return "" if bake_settings.ci else "--maxprocesses 4"
+
+    def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:
         return super()._pytest_step(
             tests_paths,
             tier=tier,
             parallel=True,
             coverage_report=tier == "unit",
-            extra_args=workers,
+            extra_args=self._pytest_workers(),
             **test_options,
         )
+
+    def _get_quick_tests(self, **options: Any) -> dict[str, StepFunction]:
+        quick = partial(
+            self._test,
+            tests_paths="tests/unit/",
+            markers="not slow",
+            coverage_report=False,
+            parallel=True,
+            extra_args=self._pytest_workers(),
+            durations=options.get("durations"),
+        )
+        return {**super()._get_quick_tests(**options), "pytest-unit": quick}
 
     @command(help="Refresh the templates' expected files, then sync this repo's managed files")
     def update_expected(self) -> None:

@@ -5,6 +5,7 @@ import typer
 
 from bake import Bakebook, SteppedOptions, command, console, stepped_command
 from bake._params import PlanOption
+from bake.steps.steps import StepFunction
 from bake.utils.constants import (
     DEFAULT_BAKE_LOG_PRETTY,
     DEFAULT_BAKEBOOK_NAME,
@@ -36,6 +37,10 @@ class _CoreSpace(CleanUtils, Bakebook):
 
     def _get_test_steps(self, **_: object) -> TestSteps:
         return TestSteps(phases=TEST_PHASES, tiers=TEST_TIERS, default_tier=TEST_DEFAULT_TIER)
+
+    # step name to its quick version, which only QuickTestSpace reads
+    def _get_quick_tests(self, **_: object) -> dict[str, StepFunction]:
+        return {}
 
     @command(
         help=(

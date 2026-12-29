@@ -376,6 +376,8 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
 
 Only bakelib's own `test.yml`, `lint.yml` and `build.yml` are filled; a kind whose `workflows` holds another file at those paths fills its own. To replace one of them, put your file at its path in `ZervFlowJobs.workflows`, in your kind or in `_get_zerv_flow_jobs()` (`jobs.workflows[".github/workflows/test.yml"] = ManagedFile.from_text(...)`), not in `_get_managed_files()`: the flow writes every file in `workflows`, so a `_get_managed_files()` entry at the same path fails `bake mc sync` as already managed. Each of these workflows has the `workflow_keys` block for `permissions:` and `concurrency:`; it has no `concurrency:` by default, since ci and cd hold it for the run.
 
+`test.yml` always runs `bake test --tier unit`, so CI runs every unit test, also when plain `bake test` runs only the [quick ones](/bakelib/spaces#quick-tests). A `test` you override with a plain `@command` needs a `--tier` option.
+
 `lint.yml` always runs `bake lint --all-tiers`, so it runs every lint tier, a tier your bakebook adds included. When your bakebook lists a hook tool, a `run-<hook tool>` step before it runs the command the hook tool gives (`SKIP=lint pre-commit run --all-files` for `PreCommitSpace`, which leaves `lint` to the step after it), and the hook tool may add its own cache step; without a hook tool, `lint.yml` has neither. The flow reads the command from `_get_hook_tool_ci_command()`, which returns `None` on `BaseSpace`, so it never names pre-commit itself.
 
 **Your own kind.** Write a kind when no shipped one fits, in your bakebook or in a company library, from the exported jobs and your own:

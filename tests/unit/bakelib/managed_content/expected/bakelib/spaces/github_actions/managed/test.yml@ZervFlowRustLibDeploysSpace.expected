@@ -49,6 +49,6 @@ jobs:
                       ${{ env.CACHE_KEY_PREFIX }}-
 
             - name: run-tests
-              run: bake test
+              run: bake test --tier unit
 
     # additional jobs

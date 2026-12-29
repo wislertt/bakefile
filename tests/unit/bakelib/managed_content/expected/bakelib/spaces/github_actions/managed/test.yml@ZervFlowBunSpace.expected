@@ -50,6 +50,6 @@ jobs:
               run: bun install --frozen-lockfile --ignore-scripts
 
             - name: run-tests
-              run: bake test
+              run: bake test --tier unit
 
     # additional jobs

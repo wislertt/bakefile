@@ -74,6 +74,7 @@ EXPORTS = {
     "PreCommitSpace",
     "PythonLibSpace",
     "PythonSpace",
+    "QuickTestSpace",
     "RegistryJob",
     "RenovateSpace",
     "RootCheckStep",
