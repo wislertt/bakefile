@@ -907,8 +907,8 @@ A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally
 | `submodules-update`         | `SubmodulesSpace`               | `project`  | project  | `git submodule update --init --recursive --remote`                                                                                                     |
 | `apply-migrations`          | `BaseSpace`                     | `post`     | project  | applies each pending [Migration](#migrations) of the upgraded code                                                                                     |
 | `managed-content-refresh`   | `BaseSpace`, managed content on | `post`     | project  | writes the managed files from the upgraded templates, fetching again                                                                                   |
-| `release-age`               | `BaseSpace`                     | `post`     | project  | adds the [release-age delay](#release-age-delay) to each tool's config file that lacks it, and re-locks                                                |
 | `actions-up`                | `GitHubActionsSpace`            | `post`     | project  | `actions-up --yes --min-age 1`, the days of [`release_age_days`](#release-age-delay)                                                                   |
+| `release-age`               | `BaseSpace`                     | `post`     | project  | adds the [release-age delay](#release-age-delay) to each tool's config file that lacks it, and re-locks                                                |
 
 - `mise-upgrade` is first at `tools` and runs alone: it can replace `uv` itself, so the uv steps start after it. It is at `tools` on purpose: it runs a bare `mise upgrade`, which upgrades the tools of your global mise config as well as the project's.
 - Commit `mise.lock` and the `.mise/locks/` folder beside it: `bake setup-dev` installs the versions they lock, and only `bake update` moves them, with `mise upgrade`.
@@ -916,6 +916,7 @@ A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally
 - `RustSpace` makes `uv-python-upgrade` and `uv-tool-upgrade` wait for `rustup` with `extend`, so `rustup` runs right after `mise-upgrade`. `rust-version-check` compares the project's Rust with the `stable` toolchain that `rustup` updates, and `project` comes after `tools`.
 - `GitHubActionsSpace` makes the project steps of its bases wait for `action-pin-sources` with `extend`, so the action pins are bumped in their sources before any project upgrade, and before `actions-up` rewrites the workflows.
 - `release-age` runs in `post`, so a repo gets the lines from the update that brings a bakefile with the delay. With `release_age_days = None` neither `bake update` nor `bake setup-dev` has the step.
+- `release-age` waits for `actions-up` where that step exists: once `.mise.toml` has the line, a tool behind a mise shim is refused until the config is trusted.
 - `actions-up` runs in `post`, after `managed-content-refresh`, and then relocks the managed files when managed content is on. A managed workflow it changed before the refresh would no longer match `bake.lock`, so the refresh would have to read it with the upgraded template, and fail wherever that template changed a fixed line.
 - The parallel steps are the two uv steps of the tools tier and every project step except `action-pin-sources`. Every other step runs alone, so a step a project adds at `project` without `parallel=True` starts once the batch before it has ended.
 - The three brew steps hold the machine lock `brew`, and `brew-upgrade` is an interactive step. `mise-upgrade`, `rustup`, `apply-migrations` and `release-age` hold `mise`, since mise installs Rust through rustup and a Migration may install a mise tool.
@@ -973,7 +974,7 @@ class MySpace(PythonSpace):
 
 ## Release-age delay
 
-A malicious or broken release is often pulled within days. So every updater a repo uses skips releases younger than `release_age_days`, 1 day by default. `bake update` and `bake setup-dev` write the delay into the config file of each tool in use and re-lock, so it also holds when you run `uv add` or `npm install` by hand. A repo gets it by updating bakefile with `bake update`, with no edit to its `bakefile.py`. Commit the lines it adds.
+A malicious or broken release is often pulled within days. So the updaters in the table below skip releases younger than `release_age_days`, 1 day by default. `bake update` and `bake setup-dev` write the delay into the config file of each tool in use and re-lock, so it also holds when you run `uv add` or `npm install` by hand. A repo gets it by updating bakefile with `bake update`, with no edit to its `bakefile.py`. The uv line can come with a later `bake update`: see the bullets on a young bakefile and on a missing publish time. Commit the lines it adds.
 
 Set another number of days, or `None` for no delay:
 
@@ -1002,8 +1003,10 @@ With `None`, bake writes and checks no line, and each tool keeps its own default
 - With a `uv.toml` beside `pyproject.toml`, the line goes to the top level of `uv.toml`, since uv then ignores `[tool.uv]`.
 - With a `.cargo/config`, the line goes there instead of `.cargo/config.toml`, since cargo then ignores `config.toml`.
 - When the re-lock fails, the step fails and puts the config file and its lock back as they were. The next `bake update` or `bake setup-dev` tries again.
+- **A dependency required at a version younger than the delay**: the re-lock fails until that release is old enough, since no older one fits. To add the line sooner, [take that update early](#taking-one-update-early).
+- **A package without a publish time**: uv refuses it once the line is there. A private index often gives no time, and a lock an old uv wrote has none, which `bake update` fills in. So while a package from an index has none in the lock, bake leaves the uv line out, writes the other tools' lines, and `bake lint` does not ask for it. The warning of `bake update` names the packages. For a private index, add `exclude-newer-package = { <package> = false }` for each to `[tool.uv]`: the next `bake update` then adds the line. These packages get no delay.
 - **A bakefile younger than the delay**: with the line, uv would move `bakefile` itself back to an older release. So while the locked `bakefile` is that young, bake leaves the uv line out, says so in the summary of `bake update`, and `bake lint` does not ask for it. The first `bake update` or `bake setup-dev` that finds the locked release old enough adds it.
-- The `release-age` step of `bake lint` fails on a missing line and names `bake setup-dev`.
+- The `release-age` step of `bake lint` warns about a missing line while `release_age_days` is only the default, so an unchanged commit or a Renovate bump of `bakefile` never fails for it. Once your bakebook sets `release_age_days`, a missing line fails. Both name the command that adds only the lines: `bake setup-dev --no-tiers --include release-age`.
 - An existing value is kept. While `release_age_days` is only the default, bake says nothing about it. Once your bakebook sets `release_age_days`, `bake update` and `bake setup-dev` warn about another value, and `bake lint` fails until you change one of the two. It compares the value as written, so `"24 hours"` does not pass for `"1 day"`.
 - When you set `None`, delete the lines by hand. Only Renovate's goes by itself, at the next sync.
 - `pre-commit autoupdate` has no such option, so hooks get no delay.
@@ -1021,6 +1024,7 @@ bake has no exemption option. Use the tool itself:
 | bun   | Add `minimumReleaseAgeExcludes = ["<package>"]` to `[install]` in `bunfig.toml`, then `bun update <package>`      | Kept while the entry is there                                  |
 | cargo | `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE="0 days" cargo update <package>`                                           | Moved back by `cargo update`: cargo has no entry for a package |
 
+- uv refuses `"0 days"` for a package its index gives no publish time. Use `false` for it.
 - For uv and npm, a flag alone does not last. uv undoes it at the next plain `uv lock`, `uv sync` or `uv run`; `npm update` moves the package back, or fails when `package.json` asks for the new version.
 - bake leaves an entry as it is. Delete it once the release is older than the delay.
 - With a `uv.toml`, the uv entry goes there too, at the top level.
@@ -1028,8 +1032,8 @@ bake has no exemption option. Use the tool itself:
 
 ### Limits of the delay
 
-- **Locked versions**: when the line is added, uv moves a locked version that is too new back at once. npm, bun and cargo keep it until `bake update`.
-- **A bakebook inside a workspace member**: bake writes the line no higher than the bakebook's folder, so it goes into the member. For npm, bun and cargo, bake does not look for a workspace root above that folder. For uv it finds the root but leaves the root's file alone, because members set up at the same time would all edit it. The tool ignores the member's line when it runs at the root (uv, npm and bun ignore it from the member too). `bake lint` still passes. Set `release_age_days` in the bakebook at the workspace root.
+- **Locked versions**: when the line is added, uv moves a locked version that is too new back at once. `.venv` keeps the newer one until the next `uv sync` or `uv run`. npm, bun and cargo keep it until `bake update`.
+- **A bakebook inside a workspace member**: bake writes the line no higher than the bakebook's folder, so it goes into the member. For npm, bun and cargo, bake does not look for a workspace root above that folder. For uv it finds the root but leaves the root's file alone, because members set up at the same time would all edit it. The tool ignores the member's line when it runs at the root (uv, npm and bun ignore it from the member too). `bake lint` still passes. The bakebook at the workspace root adds the root's line, by default too.
 - **Old tools**: cargo 1.99.1, npm 10 and bun 1.2.0 accept the line and apply no delay; only cargo warns. cargo 1.100.1, npm 11.21.3 and bun 1.5.0 apply it.
 
 ### Trusting the mise config

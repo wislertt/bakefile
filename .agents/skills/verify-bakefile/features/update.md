@@ -29,7 +29,7 @@ Preconditions:
 
 - Plain `update` leaves out the platform tier. On Linux, `bake update -s` runs that tier as a dry run: it warns that `linux` is not officially supported and prints the three `brew` commands. On macOS `-s` changes the whole machine: check it with `--plan` and report the real brew steps as not run.
 - `bake --dry-run update` ends with the `bake post-update` command, without its steps, so preview `actions-up` through `post-update`.
-- A repo whose locked `bakefile` is younger than the delay gets a warning instead of the uv line. The wheel this run installs has no upload time, so it does not show here: `tests/unit/bakelib/spaces/base/test_release_age.py` covers it.
+- A repo whose locked `bakefile` is younger than the delay, or whose lock holds a package without a publish time, gets a warning instead of the uv line. The wheel this run installs has no upload time, so it does not show here: `tests/unit/bakelib/spaces/base/test_release_age.py` covers it.
 - That a package updated early stays through the next update needs a release younger than the delay: `tests/integration/fixtures/bakelib/test_release_age.py` covers uv and mise with its own package index.
 - `actions-up` calls GitHub's API, anonymously unless the caller set `GITHUB_TOKEN`. A failure on its rate limit is an environment limit, handled as Launch in `SKILL.md` says. Without a token, a second update within the hour failed on it (2026-12-24), so run the full `update` first and later ones with `--exclude actions-up`.
 - `uv-upgrade` relocks every package; a `bakefile` back on a PyPI version in `uv.lock` means the update dropped the wheel, and the rest of the run no longer tests this build: rerun the Doctor.

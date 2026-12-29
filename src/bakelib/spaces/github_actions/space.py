@@ -229,6 +229,9 @@ class GitHubActionsSpace(BaseSpace, CiVars):
                 "actions-up": UpdateStep(self._run_actions_up_step, at="post"),
             }
         )
+        if "release-age" in steps:
+            # mise's shims refuse actions-up once the config has [settings] and no trust
+            steps.extend("release-age", after="actions-up")
         # sources first, so the rendered pins land on the new defaults
         for name in project:
             steps.extend(name, after="action-pin-sources")

@@ -3,7 +3,7 @@ import tomllib
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
@@ -11,6 +11,9 @@ from typing import Any, ClassVar
 from _bake_launcher.inline import find_inline, inline_toml
 
 SECONDS_PER_DAY = 24 * 60 * 60
+EXEMPTIONS = "exclude-newer-package"
+MAX_NAMED_PACKAGES = 5
+_NAME_SEPARATOR = re.compile(r"[-_.]+")
 _NPM_KEY = "min-release-age"
 _NPM_LINE = re.compile(rf"^[ \t]*{_NPM_KEY}[ \t]*=(?P<value>[^;#\n]*)", re.MULTILINE)
 _NPM_SECTION = re.compile(r"^[ \t]*\[", re.MULTILINE)
@@ -174,18 +177,42 @@ class UvReleaseAge(TomlReleaseAge):
     days: int
 
     def waits_for(self) -> str | None:
-        # with the line, uv would lock an older bakefile than the one that just ran, or find none
         cutoff = datetime.now(UTC) - timedelta(days=self.days)
-        for package in self._locked_packages():
+        untimed: list[str] = []
+        for package in self._delayed_packages():
             files = [package.get("sdist", {}), *package.get("wheels", [])]
             uploads = [
                 datetime.fromisoformat(file["upload-time"])
                 for file in files
                 if "upload-time" in file
             ]
-            if package["name"] == "bakefile" and uploads and min(uploads) > cutoff:
-                return f"bakefile {package['version']} is younger than {self.wanted}"
-        return None
+            if not uploads:
+                untimed.append(package["name"])
+            elif package["name"] == "bakefile" and min(uploads) > cutoff:
+                # with the line, uv would lock an older bakefile than the one that just ran
+                return (
+                    f"bakefile {package['version']} is younger than {self.wanted}. The next "
+                    "`bake update` or `bake setup-dev` adds it once the release is old enough"
+                )
+        return self._untimed_reason(untimed) if untimed else None
+
+    def _untimed_reason(self, names: list[str]) -> str:
+        # uv refuses every version without a publish time once the line is there
+        shown = names[:MAX_NAMED_PACKAGES]
+        more = f" and {len(names) - len(shown)} more" if len(names) > len(shown) else ""
+        entries = ", ".join(f"{name} = false" for name in shown)
+        return (
+            f"the lock has no publish time for {', '.join(shown)}{more}. If `bake update` does not "
+            "fill it in, the package index gives none: add the line by hand, with "
+            f"`{EXEMPTIONS} = {{ {entries} }}`"
+        )
+
+    def _delayed_packages(self) -> Iterable[dict[str, Any]]:
+        entries: Any = replace(self, name=EXEMPTIONS).value() or {}
+        exempt = {_NAME_SEPARATOR.sub("-", name).lower() for name in entries if not entries[name]}
+        for package in self._locked_packages():
+            if "registry" in package.get("source", {}) and package["name"] not in exempt:
+                yield package
 
     def _locked_packages(self) -> Iterable[dict[str, Any]]:
         for lock in self.locks():

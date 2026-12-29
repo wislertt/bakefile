@@ -28,6 +28,7 @@ from bakelib.utils._mise import (
 
 TOOL = "early-tool"
 DEPENDENCY = "early-dep"
+UNTIMED = "untimed-pkg"
 PIPX_TOOL = f"pipx:{TOOL}"
 OLD, NEW = "1.0.0", "1.1.0"
 SIMPLE_JSON = "application/vnd.pypi.simple.v1+json"
@@ -94,7 +95,12 @@ def index_url() -> Iterator[str]:
     # a local index, so a release less than a day old always exists and no network is needed
     now = datetime.now(UTC)
     old = now - timedelta(days=400)
+    untimed = _index_pages(UNTIMED, {OLD: old})
+    project = json.loads(untimed[f"/simple/{UNTIMED}/"][1])
+    del project["files"][0]["upload-time"]
+    untimed[f"/simple/{UNTIMED}/"] = (SIMPLE_JSON, json.dumps(project).encode())
     pages = {
+        **untimed,
         **_index_pages(DEPENDENCY, {OLD: old}),
         **_index_pages(
             TOOL,
@@ -319,4 +325,24 @@ def test_uv_waits_when_a_uv_toml_hides_the_pyproject_table(ctx: Context) -> None
     space = OneDaySpace()
     space._write_release_age()
     space._check_release_age()
+    assert uv_locked() == OLD
+
+
+def test_a_package_the_index_gives_no_publish_time_keeps_the_lock_and_the_named_entry_works(
+    ctx: Context,
+) -> None:
+    pyproject = Path("pyproject.toml")
+    before = pyproject.read_text().replace(f'"{TOOL}"', f'"{TOOL}", "{UNTIMED}"')
+    pyproject.write_text(before)
+    ctx.run("uv lock")
+    space = OneDaySpace()
+    space.post_update(no_tiers=True, include=["release-age"])
+    space._check_release_age()
+    assert pyproject.read_text() == before
+    assert uv_locked() == NEW
+
+    entry = f"exclude-newer-package = {{ {UNTIMED} = false }}"
+    assert any(entry in message.message for message in ctx.obj.summary.entries)
+    pyproject.write_text(f"{before}{entry}\n")
+    space.post_update(no_tiers=True, include=["release-age"])
     assert uv_locked() == OLD

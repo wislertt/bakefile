@@ -133,6 +133,12 @@ def write(path: str, text: str) -> Path:
     return file
 
 
+def lint_warnings(space: type[BaseSpace]) -> list[str]:
+    with context(chdir=Path.cwd()) as ctx:
+        assert not exit_code(lambda: space().lint(no_tiers=True, include=["release-age"]))
+    return [entry.message for entry in ctx.obj.summary.entries if entry.steps is None]
+
+
 def files() -> dict[str, bytes]:
     return {path.as_posix(): path.read_bytes() for path in Path().rglob("*") if path.is_file()}
 
@@ -491,16 +497,26 @@ def test_unset_adds_no_step(tool: Tool, mock_ctx: Context) -> None:
         assert "release-age" not in space._get_update_steps()
 
 
-def test_by_default_update_adds_a_line_of_1_day_that_lint_asks_for(
+def test_by_default_update_adds_a_line_of_1_day_that_lint_only_warns_about(
     tool: Tool, runs: list[Run]
 ) -> None:
     file = write(tool.path, tool.before)
-    assert run_by_default(tool.space, "lint") == 1
+    [warning] = lint_warnings(tool.space)
+    assert f"{tool.path}: " in warning
+    assert "run `bake setup-dev --no-tiers --include release-age` to add it" in warning
 
     assert not run_by_default(tool.space, "post_update")
     assert file.read_text() == tool.after
     assert [run.cmd for run in runs] == list(tool.relock)
-    assert not run_by_default(tool.space, "lint")
+    assert lint_warnings(tool.space) == []
+
+
+@pytest.mark.filterwarnings("ignore:Field name")
+def test_a_delay_set_as_a_field_is_checked_strictly() -> None:
+    class FieldSpace(PythonSpace):
+        release_age_days: int | None = 5  # ty: ignore[incompatible-attribute-override]
+
+    assert run_by_default(FieldSpace, "lint") == 1
 
 
 def test_the_default_says_nothing_about_a_value_the_repo_has(
@@ -517,6 +533,7 @@ def test_the_default_says_nothing_about_a_value_the_repo_has(
 def uv_lock(uploaded: datetime) -> str:
     return (
         'version = 1\n[[package]]\nname = "bakefile"\nversion = "0.0.151"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
         f'wheels = [{{ url = "x", upload-time = "{uploaded:%Y-%m-%dT%H:%M:%SZ}" }}]\n'
     )
 
@@ -552,10 +569,71 @@ def test_the_uv_line_waits_while_the_locked_bakefile_is_younger_than_the_delay(
     assert "bakefile 0.0.151 is younger than 1 day" in warning
 
     lock.write_text(uv_lock(datetime.now(UTC) - timedelta(hours=25)))
-    assert run("lint") == 1
+    warnings.clear()
+    assert not run("lint")
+    assert "exclude-newer is missing" in warnings.pop()
     assert not run("post_update")
     assert 'exclude-newer = "1 day"' in path.read_text()
     assert not run("lint")
+    assert warnings == []
+
+
+NO_PUBLISH_TIME = """
+[[package]]
+name = "privpkg"
+version = "1.0"
+source = { registry = "https://example.com/simple" }
+wheels = [{ url = "x" }]
+"""
+NOT_FROM_AN_INDEX = """
+[[package]]
+name = "gitpkg"
+version = "1.0"
+source = { git = "https://example.com/gitpkg" }
+
+[[package]]
+name = "urlpkg"
+version = "1.0"
+source = { url = "https://example.com/urlpkg.whl" }
+wheels = [{ url = "x" }]
+"""
+
+
+@pytest.mark.parametrize("script", [False, True], ids=["project", "script"])
+def test_the_uv_line_alone_waits_for_a_package_without_a_publish_time(
+    script: bool, runs: list[Run]
+) -> None:
+    if script:
+        Path("pyproject.toml").unlink()
+    path = write("bakefile.py", SCRIPT) if script else Path("pyproject.toml")
+    lock = Path("bakefile.py.lock" if script else "uv.lock")
+    space = BaseSpace if script else PythonSpace
+    write("mise.toml", TOOLS["mise"].before)
+    before = path.read_text()
+
+    def warnings(command: str) -> list[str]:
+        with context(chdir=Path.cwd(), dry_run=False) as ctx:
+            ctx.obj.bakefile_path = path if script else None
+            getattr(space(), command)(no_tiers=True, include=["release-age"])
+        return [entry.message for entry in ctx.obj.summary.entries if entry.steps is None]
+
+    old = uv_lock(datetime.now(UTC) - timedelta(days=9)) + NOT_FROM_AN_INDEX
+    lock.write_text(old + NO_PUBLISH_TIME)
+    [warning] = warnings("post_update")
+    assert "exclude-newer-package = { privpkg = false }" in warning
+    assert path.read_text() == before
+    assert Path("mise.toml").read_text() == TOOLS["mise"].after
+    assert warnings("lint") == []
+
+    exempt = "exclude-newer-package = { PrivPkg = false }\n"
+    if script:
+        path.write_text(before.replace("# ///\nimport", f"# [tool.uv]\n# {exempt}# ///\nimport"))
+    else:
+        path.write_text(f"{before}\n[tool.uv]\n{exempt}")
+    runs.clear()
+    assert warnings("post_update") == []
+    assert 'exclude-newer = "1 day"' in path.read_text()
+    assert len(runs) == 1
 
 
 @pytest.mark.parametrize(
@@ -716,19 +794,19 @@ class DetachedRenovateSpace(SyncedRenovateSpace):
 @pytest.mark.parametrize(
     ("space", "fix"),
     [
-        (SyncedRenovateSpace, "run `bake setup-dev` to add it"),
+        (SyncedRenovateSpace, "run `bake mc sync` to add it"),
         (DetachedRenovateSpace, "add it by hand"),
     ],
     ids=["synced", "detached"],
 )
-def test_lint_names_setup_dev_for_a_missing_renovate_delay_unless_the_file_is_detached(
+def test_lint_names_the_sync_for_a_missing_renovate_delay_unless_the_file_is_detached(
     space: type[BaseSpace], fix: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     write(RENOVATE_CONFIG, "{\n}\n")
     assert lint(space) == 1
     output = " ".join(strip_ansi("".join(capsys.readouterr())).split())
     assert f"minimumReleaseAge is missing, but release_age_days = 1 needs '1 day': {fix} " in output
-    assert bool(run_by_default(space, "lint")) == (space is SyncedRenovateSpace)
+    assert bool(lint_warnings(space)) == (space is SyncedRenovateSpace)
 
 
 def test_setup_dev_leaves_the_renovate_delay_to_the_managed_content_sync(

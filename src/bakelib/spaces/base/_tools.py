@@ -268,12 +268,8 @@ class _ToolsSpace(_LintSpace):
     def _add_release_age_line(self, file: WritableReleaseAgeFile) -> None:
         line = f"{file.key} = {file.wanted!r}"
         path = file.path.as_posix()
-        if (too_new := file.waits_for()) is not None:
-            self.ctx.summary.warning(
-                f"{line} is not in {path} yet: {too_new}. The next `bake update` or "
-                "`bake setup-dev` adds it once the release is old enough",
-                markup=False,
-            )
+        if (reason := file.waits_for()) is not None:
+            self.ctx.summary.warning(f"{line} is not in {path} yet: {reason}", markup=False)
             return
         if self.ctx.dry_run:
             console.info(f"Would add {line} to {path}", **console.VERBATIM)

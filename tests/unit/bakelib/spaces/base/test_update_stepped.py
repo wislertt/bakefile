@@ -1188,8 +1188,8 @@ UPDATE_PLAN = [
     "submodules-update",
     "apply-migrations",
     "managed-content-refresh",
-    "release-age",
     "actions-up",
+    "release-age",
 ]
 
 # on any other platform the platform phase runs inside the unsupported-platform context
