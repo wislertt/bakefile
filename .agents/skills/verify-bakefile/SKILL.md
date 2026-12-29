@@ -1,6 +1,6 @@
 ---
 name: verify-bakefile
-description: "Verify the bakefile wheel the way a user meets it. Builds it from the checkout, installs its bake, bakefile and bf as a uv tool, runs the e2e tests against it, then drives setup-dev, update, lint and test in a clean clone of leetcode-py. Use before a bakefile PR is called ready (touched features) and before the merge to main that releases to PyPI (every feature)."
+description: "Verify the bakefile wheel the way a user meets it. Builds it from the checkout, installs its bake, bakefile and bf as a uv tool, runs the e2e tests against it, then drives setup-dev, update, lint and test in a clean clone of leetcode-py. Use before a bakefile PR is called ready (touched features) and before the merge to main of a risky change (every feature)."
 ---
 
 # Verify bakefile
@@ -23,7 +23,7 @@ It prints `$RUN/env.sh`. It accepts only a folder outside the checkout that is n
 ## Launch
 
 - Start each drive in a fresh shell: `. "$RUN/env.sh" && cd "$RUN/leetcode-py"`.
-- `env.sh` points `HOME` and every `XDG_*` folder at `$RUN/home`, so mise, uv Python, uv tools and the pre-commit cache install into the run folder, and the user's own mise config and tools are neither read nor changed. It drops the caller's `MISE_*` variables and mise tool folders from `PATH` (keeping the caller's `uv`, and its `uvx` when present, last), stops mise's config search at `$RUN`, drops the variables that move a tool's folder or settings out of `HOME` (`CARGO_*`, `RUSTUP_*`, `UV_*`, `NPM_*`, `BUN_*`, `PRE_COMMIT_*` and the others `scripts/prepare` lists), so `rustup` and the rest change only the run's copies, puts the wheel's `bake` first on `PATH` and the run's own mise shims next, trusts the clone's `.mise.toml`, and sets `BROWSER=/usr/bin/false` and `NO_COLOR=1`.
+- `env.sh` points `HOME` and every `XDG_*` folder at `$RUN/home`, so mise, uv Python, uv tools and the pre-commit cache install into the run folder, and the user's own mise config and tools are neither read nor changed. It drops the caller's `MISE_*` variables, and the mise tool folders and cargo's `bin` from `PATH` (keeping the caller's `uv`, and its `uvx` when present, last), stops mise's config search at `$RUN`, drops the variables that move a tool's folder or settings out of `HOME` (`CARGO_*`, `RUSTUP_*`, `UV_*`, `NPM_*`, `BUN_*`, `PRE_COMMIT_*` and the others `scripts/prepare` lists), so `rustup` and the rest change only the run's copies, puts the wheel's `bake` first on `PATH` and the run's own mise shims next, trusts the clone's `.mise.toml`, and sets `BROWSER=/usr/bin/false` and `NO_COLOR=1`.
 - `env.sh` passes on a `GITHUB_TOKEN` (or `GH_TOKEN`, as `GITHUB_TOKEN`) already set in the caller's environment, and no other credential. Never read a token from `gh`, the keychain or any secret store. With no token set, `update`'s `actions-up` step may hit GitHub's anonymous rate limit: record that as an environment limit, not a bakefile failure.
 - Never run `env`, `printenv` or `set -x` in a sweep: they print token values. Evidence holds token names only, never values.
 - Run `bake setup-dev` and `bake update` plain: their tools and project tiers stay inside `$RUN`. Their platform tier (`-s`, `-a`) runs `brew update`, `brew upgrade` and `brew cleanup`, which change the whole machine whatever `HOME` is. Run a platform tier only on a machine you may change.
@@ -90,7 +90,7 @@ End the run with one bullet for the PR body's Evidence section, in this form and
 
 - Touched features, before a PR is called ready: the features whose entry points the branch changes (`git diff main...HEAD`), driven as above.
 - E2E in CI on every PR: the `test-e2e` job of `.github/workflows/test.yml` runs `bake test-e2e`, against the built wheel.
-- Every feature, before each release: every sub-feature marked `drive`, with the `e2e` marks taken from CI. Every merge to `main` can release to PyPI (semantic-release in `cd.yml`), so the full sweep runs before the merge the user approves. The full sweep runs on Opus (decided 2026-12-20). The cadence of the full sweep is the user's call, set on the measured cost of a run.
+- Every feature, before the merge of a risky change, one that deletes data, pushes, handles secrets, or changes how bake installs, starts or restarts: every sub-feature marked `drive`, with the `e2e` marks taken from CI. Every merge to `main` can release to PyPI (semantic-release in `cd.yml`), so this full sweep runs before the merge the user approves. It runs on Opus. For any other change, the touched features are enough: a full sweep costs millions of tokens.
 - A feature's map entry is updated inside the PR that changes the feature, through `maintain-verification-skill` (in agent-home's `.agents/skills/`).
 
 ## Wrong turns

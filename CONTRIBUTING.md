@@ -38,6 +38,7 @@ Work is tracked as markdown files under `.tracker/`, committed to git. Read `doc
 - `bake lint --all-tiers` (`-a`) adds the locked-pins guard. `bake test-e2e` runs the end-to-end tests; [tests/README.md](./tests/README.md) says which suite a test belongs in. Targeted runs: `uv run pytest <path>::<test> -v`.
 - A tool the repo needs goes in `.mise.toml` when mise can install it. List one it cannot install here, with what needs it: Docker, for the clean-machine test of `bake test-e2e`; a C compiler, for `complexipy` on Linux on Arm.
 - Before writing tests, read [tests/README.md](./tests/README.md).
+- Unit tests cover every line, and only their coverage is uploaded, so a `codecov/patch` failure means a missing unit test.
 - After changing a managed template, run `bake update-expected`. It rewrites the `.expected` snapshots and runs `bake mc sync`, in place of `BAKE_UPDATE_EXPECTED=1` by hand.
 - To show what a change does to a command's output (`--help`, `--plan`, `-n`), run `bake cli-diff <ref> -- <args>`.
 - `bake lint` fails when it had to fix a file. Run it again until it passes.

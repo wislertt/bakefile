@@ -21,4 +21,4 @@ Preconditions:
 
 ## Gotchas
 
-- leetcode-py runs about 26,000 tests in under a minute on all cores; run it alone, not beside the e2e tests.
+- leetcode-py's suite runs for minutes on all cores; run it alone, not beside the e2e tests.

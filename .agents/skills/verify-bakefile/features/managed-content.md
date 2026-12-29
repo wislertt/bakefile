@@ -17,7 +17,7 @@ Preconditions:
 
 - `setup-dev` passed in `$RUN/leetcode-py`.
 
-- **View.** Run `bake mc view`. Exit code `0`; it lists every managed file with its editable block count: on 2026-12-20, 12 files, the `.github/workflows/*.yml`, `.github/renovate.json5`, `.gitignore`, `.pre-commit-config.yaml`, `.releaserc.mjs` and `oxfmt.config.ts`. A bakefile that manages `.worktreeinclude` lists it too, with one editable block (not driven yet).
+- **View.** Run `bake mc view`. Exit code `0`; it lists every managed file with its editable block count, the `.github/workflows/*.yml`, `.gitignore`, `.worktreeinclude`, `AGENTS.md` and `CONTRIBUTING.md` among them, then the files with none.
 - **Write.** `setup-dev` runs `managed-content-sync` and prints `written` per file; `update` runs `managed-content-refresh`; `lint` runs `managed-content-drift`. Read those lines in their logs.
 
 ## Gotchas
