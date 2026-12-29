@@ -4,6 +4,7 @@ import os
 import signal
 import sys
 import threading
+from collections.abc import Callable
 from unittest.mock import patch
 
 import pytest
@@ -253,11 +254,13 @@ class TestSigterm:
         assert inside == [before]
 
 
-# True: it ended by itself. False: it was stopped
-def _run_in_a_thread(*, interactive: bool = False) -> bool:
+# the thread starts now, its command at the call. True: it ended by itself. False: it was stopped
+def _command_of_a_thread(*, interactive: bool = False) -> Callable[[], bool]:
     ended: list[bool] = []
+    go_on = threading.Event()
 
     def work() -> None:
+        go_on.wait()
         try:
             run("exit 0", echo=False, interactive=interactive)
         except KeyboardInterrupt:
@@ -265,10 +268,15 @@ def _run_in_a_thread(*, interactive: bool = False) -> bool:
         else:
             ended.append(True)
 
-    thread = threading.Thread(target=work)
+    thread = threading.Thread(target=work, daemon=True)
     thread.start()
-    thread.join()
-    return ended[0]
+
+    def finish() -> bool:
+        go_on.set()
+        thread.join()
+        return ended[0]
+
+    return finish
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
@@ -281,7 +289,7 @@ class TestThreadsAfterTheEnd:
         [(KeyboardInterrupt(), False), (Exit(130), True), (ValueError(), True)],
         ids=["ctrl-c", "code 130", "another error"],
     )
-    def test_only_a_ctrl_c_stops_a_command_that_a_thread_starts_later(
+    def test_only_a_ctrl_c_stops_a_command_that_a_left_thread_starts_later(
         self, sigterm: signal.Handlers, error: Exception, goes_on: bool
     ) -> None:
         before = signal.signal(signal.SIGTERM, sigterm)
@@ -291,47 +299,38 @@ class TestThreadsAfterTheEnd:
                 sigterm_interrupts(),
                 typer_exception_handler(standalone_mode=True, rich_markup_mode=None),
             ):
+                run_left = _command_of_a_thread()
                 raise error
         finally:
             signal.signal(signal.SIGTERM, before)
 
-        assert _run_in_a_thread() is goes_on
+        assert run_left() is goes_on
 
     def test_the_next_bake_command_of_the_process_runs_its_threads_commands(self) -> None:
         with pytest.raises(KeyboardInterrupt), sigterm_interrupts():
             raise KeyboardInterrupt
 
         with sigterm_interrupts():
-            assert _run_in_a_thread()
+            assert _command_of_a_thread()()
 
     def test_an_interactive_command_outlives_a_ctrl_c_and_not_a_sigterm(self) -> None:
         with pytest.raises(KeyboardInterrupt), sigterm_interrupts():
+            run_left = _command_of_a_thread(interactive=True)
             raise KeyboardInterrupt
-        assert _run_in_a_thread(interactive=True)
+        assert run_left()
 
         with pytest.raises(SystemExit), sigterm_interrupts():
+            run_left = _command_of_a_thread(interactive=True)
             _receive_sigterm()
-        assert not _run_in_a_thread(interactive=True)
+        assert not run_left()
 
     def test_a_sigterm_stops_the_threads_there_are_and_not_a_later_one(self) -> None:
         has_ended: list[bool] = []
-        go_on = threading.Event()
-
-        def work() -> None:
-            go_on.wait()
-            try:
-                run("exit 0", echo=False)
-            except KeyboardInterrupt:
-                has_ended.append(False)
-
-        thread = threading.Thread(target=work)
-        thread.start()
+        run_older = _command_of_a_thread()
         with pytest.raises(SystemExit), sigterm_interrupts():
             try:
                 _receive_sigterm()
             finally:
-                go_on.set()
-                thread.join()
-                has_ended.append(_run_in_a_thread())
+                has_ended += [run_older(), _command_of_a_thread()()]
 
         assert has_ended == [False, True]

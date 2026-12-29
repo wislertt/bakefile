@@ -28,7 +28,8 @@ class UnsupportedSettingsError(Exception):
     pass
 
 
-class InvalidSettingsError(Exception):
+# a ValueError, as pydantic's own: `run()` in any program goes on without the settings
+class InvalidSettingsError(ValueError):
     pass
 
 
