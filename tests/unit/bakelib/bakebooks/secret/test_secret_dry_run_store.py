@@ -270,6 +270,22 @@ def test_dry_run_with_a_read_only_gitignore_ends_as_the_real_run_does(
         assert str(gitignore) in "".join(dry[2].replace("│", "").split())
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no write-only file")
+@pytest.mark.parametrize("args", COMMANDS[1:], ids=" ".join)
+def test_dry_run_with_a_gitignore_bake_cannot_read_ends_as_the_real_run_does(
+    tmp_path: Path, args: tuple[str, ...]
+) -> None:
+    gitignore = tmp_path / ".gitignore"
+    gitignore.write_text("*.local.toml\n", encoding="utf-8")
+    gitignore.chmod(0o200)
+
+    dry = _run(FnoxBook(), *args, dry_run=True)
+    real = _run(FnoxBook(), *args, dry_run=False)
+
+    assert (dry[0], real[0]) == (1, 1), (dry, real)
+    assert str(gitignore) in "".join(dry[2].replace("│", "").split())
+
+
 @pytest.fixture
 def refused_parent_file(fnox: FakeFnox, tmp_path: Path) -> Path:
     file = tmp_path / "outer" / "fnox.local.toml"

@@ -43,6 +43,7 @@ DEFAULT_AGE_KEY_FILE = Path.home() / ".config" / "fnox" / "age.txt"
 #: Per-project cache file: lives next to ``fnox.toml``, gitignored — committed
 #: config holds references only.
 FNOX_LOCAL_FILE = "fnox.local.toml"
+GITIGNORE_FILE = ".gitignore"
 #: Gitignore pattern; covers the cache file and the copy a save writes beside it.
 FNOX_GITIGNORE_LINE = "*.local.toml"
 # fnox finds no provider in a file named `fnox.<anything>.toml`, `fnox.local.toml` aside
@@ -626,7 +627,7 @@ class FnoxCache(RefreshableCache[CachedT]):
             return
         try:
             self._refuse_locked_folder(store.parent)
-            self._refuse_locked_gitignore(store.with_name(".gitignore"))
+            self._refuse_locked_gitignore(store.with_name(GITIGNORE_FILE))
             self._refuse_locked_folder(store.resolve().parent)
         except OSError as e:
             raise self._store_error("write", str(e)) from e
@@ -671,7 +672,7 @@ class FnoxCache(RefreshableCache[CachedT]):
             _delete_copy(copy)
 
     def _refuse_links_out(self, store: Path) -> None:
-        root, gitignore = _project_root().resolve(), store.with_name(".gitignore")
+        root, gitignore = _project_root().resolve(), store.with_name(GITIGNORE_FILE)
         # the user's own environment or bakefile may keep the store outside the project
         if not store.parent.resolve().is_relative_to(root):
             return
@@ -982,7 +983,7 @@ def _lists_the_store(gitignore: bytes) -> bool:
 
 
 def _ensure_gitignored(cache_file: Path) -> Path:
-    gitignore = cache_file.parent / ".gitignore"
+    gitignore = cache_file.parent / GITIGNORE_FILE
     content = gitignore.read_bytes() if gitignore.exists() else b""
     if _lists_the_store(content):
         return gitignore
