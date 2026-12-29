@@ -591,7 +591,7 @@ def test_a_refresh_on_a_real_pipe_writes_whole_rows_and_nothing_moves(
             result = _refresh(_book(FnoxFetchFn("API_KEY"), FnoxFetchFn("DB_KEY")))
         shown = pipe.read()
 
-    assert result.exit_code == 0
+    assert (result.exit_code, result.output) == (0, "")
     assert len([line for line in app.log() if line.startswith("end")]) == 2
     _assert_whole_rows(shown)
 

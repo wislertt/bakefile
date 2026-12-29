@@ -290,6 +290,10 @@ def test_launcher_parser_matches_bakefiles_typer_parse(args: list[str]) -> None:
     assert parse_bakefile_args(args) == _bakefile_typer_parse(args)
 
 
+def test_every_slow_bakefile_case_is_a_case() -> None:
+    assert [args for args in SLOW_BAKEFILE_CASES if args not in BAKEFILE_CASES] == []
+
+
 EXPAND_CASES = [
     ["hello"],
     ["*.py"],

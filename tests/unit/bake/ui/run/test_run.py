@@ -796,13 +796,17 @@ class TestSigterm:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(stopping, "TERM_AT", 0.1)
+        monkeypatch.setattr(stopping, "KILL_AT", 10)
         pids = tmp_path / "pids"
         script = f"sleep 20 & echo $$ $! > {pids}; kill -TERM $PPID; wait"
+        started = time.monotonic()
 
         with pytest.raises(SystemExit) as raised, sigterm_interrupts():
             run_collapsed(["sh", "-c", script])
 
         assert raised.value.code == 143
+        # only SIGTERM can end them this early
+        assert time.monotonic() - started < 5
         for pid in pids.read_text().split():
             assert wait_until(lambda pid=int(pid): has_ended(pid), timeout=2)
 
