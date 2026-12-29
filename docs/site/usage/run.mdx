@@ -247,19 +247,19 @@ finally:
 
 ### Clean up after a stop
 
-Put the cleanup in `finally`. In a bake command it runs after a Ctrl-C, a SIGTERM and an ordinary error:
+Put the cleanup in `finally`, on the main thread. In a bake command it runs after a Ctrl-C, a SIGTERM or an ordinary error:
 
 ```python
-self.ctx.run("docker run --detach --name test-db postgres")
 try:
+    self.ctx.run("docker run --detach --name test-redis redis")
     self.ctx.run("npm test")
 finally:
-    self.ctx.run("docker rm --force test-db")
+    self.ctx.run("docker rm --force test-redis")
 ```
 
-In a program that is not a bake command and does not handle SIGTERM, a SIGTERM skips the `finally`.
+In your own program, a SIGTERM skips the `finally` unless the program handles SIGTERM.
 
-A bake command needs more only when it must have its own SIGTERM handler. Keep bake's handler, call it at the end of yours, and put it back afterwards:
+Only a command that must have its own SIGTERM handler needs more. Call bake's handler at the end of yours, and put it back afterwards:
 
 ```python
 import signal
@@ -271,20 +271,21 @@ def on_sigterm(number, frame):
     Path("deploy.stopped").touch()
     bake_handler(number, frame)  # raises KeyboardInterrupt
 
-signal.signal(signal.SIGTERM, on_sigterm)
+if callable(bake_handler):  # it is not when SIGTERM is ignored
+    signal.signal(signal.SIGTERM, on_sigterm)
 try:
     self.ctx.run("make deploy")
 finally:
     signal.signal(signal.SIGTERM, bake_handler)
 ```
 
-Without that call, bake does not learn of the SIGTERM:
+Without that call, bake does not know about the SIGTERM:
 
-- It stops no running command, on the main thread or in a worker thread.
-- A [chain](/cli/bake#chaining-commands) goes on with its next command.
+- Unless your handler raises, running commands go on.
+- A [chain](/cli/bake#chaining-commands) goes on, and the exit code is not 143.
 - At the end, bake can wait forever on a pipe that nobody reads.
 
-When you call bake's handler but do not put it back, a chain still goes on after a command that caught the `KeyboardInterrupt`.
+If you do not put bake's handler back, a chain goes on after a command that caught the `KeyboardInterrupt`.
 
 ## What you see
 
