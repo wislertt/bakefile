@@ -13,7 +13,12 @@ from _bake_launcher.output import print_using
 from _bake_launcher.reinvoke import reinvoke
 from _bake_launcher.resolution import BakefileResolution, resolve_bakefile_path
 from _bake_launcher.script_envs import count_script_envs, script_env_cache_dir, uv_cache_dir
-from _bake_launcher.settings import LauncherSettings, UnsupportedSettingsError, read_settings
+from _bake_launcher.settings import (
+    InvalidSettingsError,
+    LauncherSettings,
+    UnsupportedSettingsError,
+    read_settings,
+)
 from _bake_launcher.target_python import CliModule, TargetPythonLookup, resolve_target_python
 from _bake_launcher.uv import uv_runner
 
@@ -71,7 +76,7 @@ def bakefile() -> None:
 
 
 def _run_bake(handover: Handover | None) -> None:
-    with _quiet_interrupt():
+    with _without_traceback():
         lazy_imports.enable()
         from bake.cli.bake.main import main
 
@@ -79,7 +84,7 @@ def _run_bake(handover: Handover | None) -> None:
 
 
 def _run_bakefile(handover: Handover | None) -> None:
-    with _quiet_interrupt():
+    with _without_traceback():
         lazy_imports.enable()
         from bake.cli.bakefile.main import main
 
@@ -87,12 +92,16 @@ def _run_bakefile(handover: Handover | None) -> None:
 
 
 @contextmanager
-def _quiet_interrupt() -> Generator[None]:
+def _without_traceback() -> Generator[None]:
     try:
         yield
-    except (KeyboardInterrupt, ImportError) as e:
-        if lazy_imports.is_interrupt(e):
+    except (KeyboardInterrupt, ImportError, InvalidSettingsError) as e:
+        error = lazy_imports.unwrap(e)
+        if isinstance(error, KeyboardInterrupt):
             raise SystemExit(130) from None
+        if isinstance(error, InvalidSettingsError):
+            sys.stderr.write(f"{error}\n")
+            raise SystemExit(1) from None
         raise
 
 

@@ -6,11 +6,11 @@ from datetime import tzinfo
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from pydantic import Field, PrivateAttr
+from pydantic import Field, PrivateAttr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from _bake_launcher.resolution import global_bake_dir
-from _bake_launcher.settings import DEFAULT_SCRIPT_ENV_WARN_LIMIT
+from _bake_launcher.settings import DEFAULT_SCRIPT_ENV_WARN_LIMIT, InvalidSettingsError
 from bake.bakebook.utils import parse_bake_log
 from bake.ui.logger import deferred
 from bake.utils.constants import ENV__BAKE_CONCURRENCY_BUDGET as ENV__BAKE_CONCURRENCY_BUDGET
@@ -57,6 +57,7 @@ class BakeSettings(BaseSettings):
         # Empty env vars count as unset (no-color.org: "NO_COLOR=" must not
         # disable color; also avoids "" bool-parsing crashes).
         env_ignore_empty=True,
+        hide_input_in_errors=True,
     )
 
     ci: bool = False
@@ -133,7 +134,21 @@ class BakeSettings(BaseSettings):
         deferred._reset_logging_guards()
 
 
-bake_settings = BakeSettings()
+def _read_bake_settings() -> BakeSettings:
+    try:
+        return BakeSettings()
+    except ValidationError as exc:
+        # from None: the error may end up in a public CI log, and pydantic's keeps the value
+        raise InvalidSettingsError(
+            "\n".join(
+                f"Invalid environment variable {str(error['loc'][0]).upper()} "
+                f"(it may be set in .env): {error['msg']}"
+                for error in exc.errors(include_input=False, include_url=False)
+            )
+        ) from None
+
+
+bake_settings = _read_bake_settings()
 # read once into settings; any process started from here (a nested bake too) starts fresh
 os.environ.pop(ENV__BAKE_REINVOKED, None)
 os.environ.pop(ENV__BAKE_PROJECT_SYNCED, None)

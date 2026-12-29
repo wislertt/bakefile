@@ -113,11 +113,15 @@ def _guard_traceback() -> None:
     sys.excepthook = guarded
 
 
-def is_interrupt(error: BaseException) -> bool:
-    # a lazy import wraps a Ctrl-C that arrives while it resolves
+def unwrap(error: BaseException) -> BaseException:
+    # a lazy import wraps what is raised while it resolves, a Ctrl-C too
     while isinstance(error, ImportError) and error.__cause__ is not None:
         error = error.__cause__
-    return isinstance(error, KeyboardInterrupt)
+    return error
+
+
+def is_interrupt(error: BaseException) -> bool:
+    return isinstance(unwrap(error), KeyboardInterrupt)
 
 
 def main(argv: list[str]) -> None:

@@ -8,15 +8,27 @@ from _bake_launcher.trace import ENV__BAKE_REINVOKED
 
 DEFAULT_SCRIPT_ENV_WARN_LIMIT = 35
 
-# the BakeSettings fields the launcher reads; pydantic-settings matches them in any case
-_SETTINGS = frozenset(
-    {"bake_config_dir", "xdg_config_home", "bake_script_env_warn_limit", "no_color"}
-    | {"github_actions"}
-    | {ENV__BAKE_REINVOKED.lower()}
+_BOOL_SETTINGS = frozenset(
+    {"ci", "github_actions", "pre_commit", "no_color"}
+    # bake reads its internal markers with and without the leading underscore
+    | {"_bake_nested", "bake_nested", "bake_reinvoked"}
 )
+_PLATFORMS = ("macos", "linux", "windows", "other")
+# the BakeSettings fields a value can break or the launcher reads, which match in any case
+_SETTINGS = _BOOL_SETTINGS | {
+    "bake_config_dir",
+    "xdg_config_home",
+    "bake_script_env_warn_limit",
+    "platform",
+    ENV__BAKE_REINVOKED.lower(),
+}
 
 
 class UnsupportedSettingsError(Exception):
+    pass
+
+
+class InvalidSettingsError(Exception):
     pass
 
 
@@ -45,7 +57,10 @@ def read_settings(
     limit = settings.get("bake_script_env_warn_limit", str(DEFAULT_SCRIPT_ENV_WARN_LIMIT))
     if not limit.isdigit():
         raise UnsupportedSettingsError("script_env_warn_limit")
-    github_actions = _bool(settings.get("github_actions", "false"))
+    if settings.get("platform", "other") not in _PLATFORMS:
+        raise UnsupportedSettingsError("platform")
+    # a value that bake refuses must not reach a re-invoked process, which would look broken
+    bools = {name: _bool(settings[name]) for name in _BOOL_SETTINGS & settings.keys()}
     config_dir = settings.get("bake_config_dir")
     xdg_config_home = settings.get("xdg_config_home")
     global_dir = global_bake_dir(
@@ -56,7 +71,7 @@ def read_settings(
         global_dir=global_dir.resolve(),
         script_env_warn_limit=int(limit),
         colors_enabled="no_color" not in settings,
-        github_actions=github_actions,
+        github_actions=bools.get("github_actions", False),
     )
 
 

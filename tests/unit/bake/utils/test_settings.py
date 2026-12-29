@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
+from _bake_launcher.settings import InvalidSettingsError
 from bake.ui.logger.deferred import LoggingSetupError
 from bake.utils import settings as settings_module
 from bake.utils.settings import (
@@ -35,6 +36,27 @@ class TestReinvokedMarker:
 
         assert getattr(fresh["bake_settings"], marker.lower().removeprefix("_")) == expected
         assert marker not in os.environ
+
+
+class TestInvalidSetting:
+    def test_import_names_each_variable_and_never_its_value(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".env").write_text("CI=hunter2\n")
+        monkeypatch.delenv("CI", raising=False)
+        monkeypatch.setenv("_BAKE_NESTED", "hunter2")
+
+        with pytest.raises(InvalidSettingsError) as exc_info:
+            runpy.run_path(settings_module.__file__)
+
+        reason = "Input should be a valid boolean, unable to interpret input"
+        assert str(exc_info.value) == (
+            f"Invalid environment variable CI (it may be set in .env): {reason}\n"
+            f"Invalid environment variable _BAKE_NESTED (it may be set in .env): {reason}"
+        )
+        # pydantic's own error, which keeps the value, is not printed with it
+        assert exc_info.value.__suppress_context__
 
 
 class TestSetupBakeLogging:
