@@ -275,21 +275,16 @@ def test_after_a_stopped_bake_command_only_the_threads_it_left_run_nothing(
             start(left)
 
 
-@pytest.mark.parametrize("leaves", [False, True], ids=["none-left", "left-one-ended"])
-def test_a_stopped_bake_command_with_no_thread_left_alive_cuts_nothing_at_exit(
-    leaves: bool, monkeypatch: pytest.MonkeyPatch
+def test_a_stopped_bake_command_that_left_no_thread_cuts_nothing_at_exit(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(recorder, "_shutdown_at", None)
-    with ThreadPoolExecutor(1) as older, ThreadPoolExecutor(1) as left:
+    with ThreadPoolExecutor(1) as older:
         older.submit(int).result()
         with pytest.raises(KeyboardInterrupt), sigterm_interrupts():
-            if leaves:
-                left.submit(int).result()
             raise KeyboardInterrupt
-        left.shutdown()
         monkeypatch.setattr(stopping, "_is_shutting_down", lambda: True)
-        # a KeyboardInterrupt from `result` would end pytest itself
-        assert older.submit(run, [sys.executable, "-c", ""], echo=False).exception(20) is None
+        command = [sys.executable, "-c", ""]
+        assert older.submit(run, command, echo=False).result(20).returncode == 0
 
 
 def test_a_new_thread_starts_no_command_at_exit_once_a_stopped_bake_command_left_a_thread(

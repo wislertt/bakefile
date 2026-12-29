@@ -419,7 +419,7 @@ Three exceptions:
 - **A helper that left the command's process group** is not stopped.
 - **A program that is killed outright** cannot stop its command. That means SIGKILL, a closed terminal, or a SIGTERM your program does not handle while only a worker thread's command runs.
 - **The rest of a string such as `a; b`** can still start after a stop. Under bash, which is `/bin/sh` on macOS, `b` starts when `a` ends in an orderly way on the Ctrl-C, as when you press it yourself. `b` is stopped too, but can run for up to 5 seconds. Write `a && b`, or start with `set -e`.
-- **What other threads start, queue or run while a bake command runs**, when your own program called that command, catches its stop and goes on. In such a thread, `run()` can raise `KeyboardInterrupt`, at the stop or later, or still run its command. While a thread that started in that time is alive, the exit of your program also stops the commands that its other threads still run.
+- **What other threads start, queue or run while a bake command runs**, when your own program called that command, catches its stop and goes on. In such a thread, `run()` can raise `KeyboardInterrupt`, at the stop or later, or still run its command. If a thread that started in that time was still there at the stop, the exit of your program also stops the commands that its other threads still run.
 
 ### Signals and nested programs
 
