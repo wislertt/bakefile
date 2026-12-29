@@ -49,10 +49,9 @@ FULL_HISTORY = """\
   with:
       fetch-depth: 0
       filter: blob:none
-      persist-credentials: true # git fetches old files on demand and pushes the deploy events
+      persist-credentials: true # git fetches old files on demand; a real deploy pushes its events
 """
-# a Registry's own deploy can run any git command, so its job keeps the token
-CHECKOUT_TOKEN = """\
+KEEPS_TOKEN = """\
   with:
       persist-credentials: true # the deploy may use git on origin
 """
@@ -305,7 +304,7 @@ def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsCon
     check_run = 'bake check-deploy --registry "$REGISTRY"'
     check_run += version_option if _version_format(registry_job) else ""
     check = _real_deploy_step(_run_step("check-deploy", registry_job.env, check_run), config)
-    checkout_with = FULL_HISTORY if records_events else CHECKOUT_TOKEN
+    checkout_with = FULL_HISTORY if records_events else KEEPS_TOKEN
     return (
         SETUP_STEPS.format(checkout_with=checkout_with, install=install)
         + (DOWNLOADS[registry_job.dist] if registry_job.dist else "")
