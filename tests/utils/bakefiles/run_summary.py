@@ -54,6 +54,11 @@ class RunSummaryBakebook(Bakebook):
         raise KeyboardInterrupt
 
     @command()
+    def interrupt_caught(self) -> None:
+        with contextlib.suppress(KeyboardInterrupt):
+            self.interrupt()
+
+    @command()
     def terminate(self) -> None:
         self.ctx.summary.info("terminate entry")
         signal.raise_signal(signal.SIGTERM)
