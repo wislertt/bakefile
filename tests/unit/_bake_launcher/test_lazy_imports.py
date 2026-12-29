@@ -1,6 +1,8 @@
+import signal
 import sys
 import textwrap
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -186,3 +188,21 @@ def test_main_ends_quietly_only_on_ctrl_c(
     interrupted = "KeyboardInterrupt" in cli_source
     assert exit_info.value.code == (130 if interrupted else lazy_imports.EXIT_BAKEFILE_NOT_LOADED)
     assert ("Traceback" in capsys.readouterr().err) is not interrupted
+
+
+def test_system_ctrl_c_leaves_the_handler_alone_off_the_main_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+
+    def handler_inside() -> object:
+        with lazy_imports.SystemCtrlC():
+            return signal.getsignal(signal.SIGINT)
+
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            assert pool.submit(handler_inside).result() is signal.default_int_handler
+        assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    finally:
+        signal.signal(signal.SIGINT, before)
