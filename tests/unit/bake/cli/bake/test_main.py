@@ -22,6 +22,12 @@ class Book(Bakebook):
         # run() raises KeyboardInterrupt for this code, as for a Ctrl-C
         run([sys.executable, "-c", "raise SystemExit(130)"], interactive=True, echo=False)
 
+    def stop_over_an_error(self):
+        try:
+            raise ValueError("the real error")
+        finally:
+            self.stop()
+
     def interrupt(self):
         raise KeyboardInterrupt("my own")
 
@@ -201,6 +207,7 @@ class TestMain:
         ("name", "shown"),
         [
             ("stop", []),
+            ("stop_over_an_error", ["KeyboardInterrupt: "]),
             ("interrupt", ["KeyboardInterrupt: my own"]),
             ("crash", ["RuntimeError: crash boom"]),
         ],

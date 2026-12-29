@@ -160,7 +160,9 @@ def _stopped_threads_end_quietly(older: set[threading.Thread]) -> Generator[None
 
     def hook(args: threading.ExceptHookArgs) -> None:
         is_interrupt = issubclass(args.exc_type, KeyboardInterrupt)
-        if not (is_interrupt and _is_raised_by_bake(args.exc_traceback)):
+        # raised while another error was handled: that error must be shown
+        is_over_another = getattr(args.exc_value, "__context__", None) is not None
+        if is_over_another or not (is_interrupt and _is_raised_by_bake(args.exc_traceback)):
             before(args)
 
     threading.excepthook = hook
