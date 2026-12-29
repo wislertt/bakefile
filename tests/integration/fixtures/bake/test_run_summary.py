@@ -115,3 +115,24 @@ def test_a_bake_that_caught_a_sigterm_prints_the_rest_to_a_reader(
     assert result.returncode == 143
     assert result.stdout == b""
     assert result.stderr.decode().endswith(end)
+
+
+def test_a_crash_with_a_closed_stderr_ends_in_a_system_exit(tmp_path: Path) -> None:
+    shutil.copy(BAKEFILE, tmp_path / DEFAULT_FILE_NAME)
+    program = """
+from bake.cli.bake.main import main
+try:
+    main()
+except SystemExit as error:
+    print("exit", error.code)
+"""
+
+    result = subprocess.run(
+        ["/bin/sh", "-c", 'exec "$@" 2>&-', "sh", sys.executable, "-c", program, "crash"],
+        cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.stdout.decode() == "crash body\nexit 1\n"
