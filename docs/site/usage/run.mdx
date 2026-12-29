@@ -383,10 +383,11 @@ Three exceptions:
 - **The command runs in its own session.** A Ctrl-Z, a closed terminal, or a signal sent to your program's group does not reach it. With `interactive=True` it does.
 - **Your own SIGINT handler** is not called during a run. `run()` raises `KeyboardInterrupt` instead. So a program that shuts itself down in such a handler does not reach that code, nor does an asyncio server that waits for `run()` in a thread.
 - **In a program that is not a bake command, a SIGTERM, or a SIGINT sent to the program alone** (`kill -INT <pid>`), while only a worker thread's command runs. It does not stop that command. A Ctrl-C in the terminal does. In a bake command, a SIGTERM stops it at once, and a SIGINT sent to bake alone only once the code of the bake command has ended.
-- **Three nested cases can leave a command running.** All need a program that uses `run()`, started by another `run()`:
+- **Four nested cases can leave a command running.** All need a program that uses `run()`, started by another `run()`:
     - the inner program runs, in a worker thread, a command that ignores SIGINT. A thread cannot catch the SIGTERM that follows, so the inner program can die before it has stopped its command
     - the stop arrives in the split second in which the inner program starts a worker thread, before its `run()` listens. The command can then start after the stop, and run on until it ends by itself. This needs an inner program that is not a bake command, or a bake command that catches the Ctrl-C and returns as if nothing happened
     - the programs are three deep, the command ignores both SIGINT and SIGTERM, and Ctrl-C is pressed twice
+    - the Ctrl-C arrives while the inner program still imports its modules, and the command ignores both SIGINT and SIGTERM. Python can drop a Ctrl-C there (seen on 3.11), so the inner program starts its command and is killed before it has stopped it
 - **The exact exit code when two signals arrive within milliseconds.**
 - **Two Ctrl-C presses within 0.25 seconds** count as one. On a stalled computer, so can two that are further apart. Press again.
 
