@@ -132,17 +132,23 @@ def test_get_of_an_unset_key_with_nothing_to_fetch_names_the_command_that_sets_i
     assert f"Secret '{KEY}' not found. Run `bake secret set {KEY}` to save a value." in output
 
 
-@pytest.mark.parametrize(("value", "cause"), [("", "an empty value"), (None, "no value")])
-def test_get_of_an_empty_fetch_names_the_cause_and_does_not_offer_to_set_the_key(
+@pytest.mark.parametrize(
+    ("value", "cause"),
+    [("", "an empty value"), (" \n\t", "an empty value"), (None, "no value")],
+    ids=["empty", "blank", "none"],
+)
+def test_get_of_an_empty_fetch_saves_nothing_and_names_the_cause_not_the_set_command(
     value: str | None, cause: str
 ) -> None:
     class Empty(_Typed):
         def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
             return (_Remote(KEY, value=value),)
 
-    result = CliRunner().invoke(Empty()._app, ["secret", "get", KEY], obj=context().obj)
+    bakebook = Empty()
+    result = CliRunner().invoke(bakebook._app, ["secret", "get", KEY], obj=context().obj)
 
     assert result.exit_code == 1
+    assert not bakebook.vault().get_cache(KEY).has_value()
     output = " ".join(strip_ansi(result.stderr).replace("│", " ").split())
     assert (
         f"Secret '{KEY}' not found: its fetch returned {cause}. "

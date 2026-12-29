@@ -333,6 +333,10 @@ def _mask(value: str | None) -> None:
         console.github_action_add_mask(value)
 
 
+def _blank_to_empty(value: str | None) -> str | None:
+    return "" if value is not None and not value.strip() else value
+
+
 class _SetCommand(BakeCommand):
     ignore_unknown_options = True
     allow_extra_args = True
@@ -402,6 +406,7 @@ class SecretUtils(Bakebook):
         if self._vault is None:
             vault = self._build_registry()
             vault.on_value = _mask
+            vault.clean_fetched = _blank_to_empty
             for fetch_fn in self.get_secret_fetch_fns():
                 vault.insert_cache(fetch_fn.key, fetch_fn=fetch_fn)
             self._vault = vault

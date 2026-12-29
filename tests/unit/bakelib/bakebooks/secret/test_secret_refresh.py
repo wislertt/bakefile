@@ -230,6 +230,18 @@ def test_only_a_value_that_is_there_counts_as_kept(monkeypatch: pytest.MonkeyPat
     ]
 
 
+def test_a_refresh_that_fetches_only_whitespace_keeps_the_saved_value(fnox: FakeFnox) -> None:
+    fnox.remote["API_KEY"] = " \n"
+    book = _book(FnoxFetchFn("API_KEY"))
+    book.vault().set("API_KEY", VALUE)
+
+    result = _refresh(book, "API_KEY")
+
+    assert result.exit_code == 1
+    assert "nothing was fetched" in strip_ansi(result.stderr)
+    assert book.vault().get("API_KEY") == VALUE
+
+
 def test_in_github_actions_an_annotation_replaces_the_row_of_a_kept_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
