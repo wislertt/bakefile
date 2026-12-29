@@ -15,6 +15,7 @@ from bake import (
     command,
     console,
 )
+from bake.utils.settings import bake_settings
 from bakelib import (
     BaseFactory,
     DeployJob,
@@ -102,8 +103,15 @@ class MyBakebook(
     }
 
     def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:
+        # added after the default of 2, and the last --maxprocesses wins
+        workers = "" if bake_settings.ci else "--maxprocesses 4"
         return super()._pytest_step(
-            tests_paths, tier=tier, parallel=True, coverage_report=tier == "unit", **test_options
+            tests_paths,
+            tier=tier,
+            parallel=True,
+            coverage_report=tier == "unit",
+            extra_args=workers,
+            **test_options,
         )
 
     @command(help="Refresh the templates' expected files, then sync this repo's managed files")

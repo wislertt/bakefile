@@ -172,6 +172,8 @@ class TestAHiddenCommand:
         assert SECRET not in all_an_error_holds(raised.value)
         assert SECRET.encode() not in pickle.dumps(raised.value)
 
+    # under coverage a new Python can miss the first signal, a Ctrl-C
+    @pytest.mark.usefixtures("quick_stops")
     @pytest.mark.parametrize(
         ("command", "options"),
         [

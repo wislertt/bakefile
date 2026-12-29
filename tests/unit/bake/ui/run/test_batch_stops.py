@@ -141,16 +141,28 @@ if sys.platform != "win32":
     def ends_with(tmp_path: Path, number: str, body: str) -> str:
         caught = tmp_path / "caught"
         script = (
-            "import os, signal, threading\nfrom pathlib import Path\n"
+            "import os, signal, threading, time\nfrom pathlib import Path\n"
             "for name in ('CI', 'GITHUB_ACTIONS', 'NO_COLOR'): os.environ.pop(name, None)\n"
             "os.environ['TERM'] = 'xterm-256color'\n"
             "from bake.ui.run import run\n"
             "from bake.ui.run.batch import CliTask, ParallelCliTaskRunner\n"
+            "from bake.ui.run.output import stuck_for\n"
             "from bake.ui.run.step import step\n"
             "from bake.ui.run.waiting import waiting\n"
             "from bake.utils._sigterm import sigterm_interrupts\n"
             "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
-            f"threading.Timer(5, os.kill, (os.getpid(), signal.{number})).start()\n"
+            f"os.chdir({str(tmp_path)!r})\n"
+            "def wait_until_stuck():\n"
+            # a terminal on Linux takes far more than these redraws
+            "    limit = time.monotonic() + 3.5\n"
+            "    while stuck_for() < 0.3 and time.monotonic() < limit: time.sleep(0.05)\n"
+            "    Path('stuck').touch()\n"
+            # longer than a stopped program waits for its last lines
+            "    time.sleep(1.5)\n"
+            "def stop():\n"
+            "    wait_until_stuck()\n"
+            f"    os.kill(os.getpid(), signal.{number})\n"
+            "threading.Thread(target=stop).start()\n"
             "try:\n"
             f"    with sigterm_interrupts(): {body}\n"
             "except BaseException as error:\n"
@@ -164,9 +176,11 @@ if sys.platform != "win32":
         ("number", "error"), [("SIGINT", "KeyboardInterrupt"), ("SIGTERM", "SystemExit")]
     )
 
+    FAILS_ONCE_STUCK = "until [ -e stuck ]; do sleep 0.05; done; exit 3"
+
     # an entry that fails there holds the lock its row prints under
     @ENDS
-    @pytest.mark.parametrize("neighbour", ["sleep 60", "sleep 2; exit 3"])
+    @pytest.mark.parametrize("neighbour", ["sleep 60", FAILS_ONCE_STUCK])
     def test_a_parallel_batch_ends_while_the_terminal_takes_no_output(
         tmp_path: Path, number: str, error: str, neighbour: str
     ) -> None:
@@ -186,8 +200,8 @@ if sys.platform != "win32":
     @pytest.mark.parametrize(
         ("raises", "error"),
         [
-            (f"run({CHATTY!r}, timeout=4, echo=False, collapse=True)", "TimeoutExpired"),
-            ("time.sleep(6); raise ValueError", "ValueError"),
+            (f"run({CHATTY!r}, timeout=3, echo=False, collapse=True)", "TimeoutExpired"),
+            ("wait_until_stuck(); raise ValueError", "ValueError"),
         ],
         ids=["timeout", "error"],
     )
@@ -196,5 +210,5 @@ if sys.platform != "win32":
         tmp_path: Path, area: str, raises: str, error: str
     ) -> None:
         # nothing listens to SIGURG
-        body = f"\n        import time\n        with {area}: {raises}"
+        body = f"\n        with {area}: {raises}"
         assert ends_with(tmp_path, "SIGURG", body) == error

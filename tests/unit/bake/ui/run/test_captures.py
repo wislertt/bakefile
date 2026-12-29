@@ -184,7 +184,7 @@ class TestATimeout:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell")
 @pytest.mark.parametrize("options", [{}, {"stream": True}, {"collapse": True}], ids=str)
-@pytest.mark.usefixtures("terminal")
+@pytest.mark.usefixtures("terminal", "quick_stops")
 def test_a_timeout_ends_the_wait_for_a_helper_that_holds_the_output(
     options: dict[str, Any], tmp_path: Path
 ) -> None:
@@ -499,6 +499,8 @@ class TestRedact:
 
         assert SECRET not in all_an_error_holds(raised.value)
 
+    # under coverage a new Python can miss the first signal, a Ctrl-C
+    @pytest.mark.usefixtures("quick_stops")
     def test_a_timeout_does_not_hold_the_command(
         self, options: dict[str, Any], screen: str, request: pytest.FixtureRequest
     ) -> None:

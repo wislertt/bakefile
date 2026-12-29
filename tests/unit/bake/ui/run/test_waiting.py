@@ -232,7 +232,8 @@ def _sleep(ends: list[str]) -> None:
         raise
 
 
-@pytest.mark.usefixtures("default_sigint")
+# under coverage a new Python can miss the first signal, a Ctrl-C
+@pytest.mark.usefixtures("default_sigint", "quick_stops")
 def test_ctrl_c_ends_the_running_child_and_one_that_starts_after_it(terminal: io.StringIO) -> None:
     ends: list[str] = []
     running = threading.Event()
@@ -255,7 +256,8 @@ def test_ctrl_c_ends_the_running_child_and_one_that_starts_after_it(terminal: io
     assert terminal.getvalue().rindex(SHOW_CURSOR) > terminal.getvalue().rindex("\x1b[?25l")
 
 
-@pytest.mark.usefixtures("default_sigint")
+# under coverage a new Python can miss the first signal, a Ctrl-C
+@pytest.mark.usefixtures("default_sigint", "quick_stops")
 @pytest.mark.parametrize("live", [True, False])
 @pytest.mark.parametrize("depth", [1, 3])
 def test_ctrl_c_ends_the_children_of_a_group_inside_nested_parallel_steps(
@@ -299,7 +301,7 @@ def test_ctrl_c_ends_the_children_of_a_group_inside_nested_parallel_steps(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no process groups")
-@pytest.mark.usefixtures("default_sigint", "terminal")
+@pytest.mark.usefixtures("default_sigint", "terminal", "quick_stops")
 def test_ctrl_c_ends_a_helper_that_ignores_it_and_outlives_its_leader(tmp_path: Path) -> None:
     pid = tmp_path / "pid"
     helper = f"trap '' INT TERM; echo $$ > '{pid}'; while :; do sleep 0.1; done"
@@ -315,7 +317,7 @@ def test_ctrl_c_ends_a_helper_that_ignores_it_and_outlives_its_leader(tmp_path: 
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
-@pytest.mark.usefixtures("default_sigint", "terminal")
+@pytest.mark.usefixtures("default_sigint", "terminal", "quick_stops")
 @pytest.mark.parametrize("second", ["SIGINT", "SIGTERM"])
 def test_a_signal_after_a_ctrl_c_does_not_cut_the_kill_short(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, second: str

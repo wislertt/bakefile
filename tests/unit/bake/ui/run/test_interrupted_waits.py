@@ -144,6 +144,7 @@ class TestASignalDuringARun:
 
         assert "sleep" not in all_an_error_holds(raised.value)
 
+    @pytest.mark.usefixtures("quick_stops")
     @pytest.mark.parametrize("stream", [False, True], ids=["quiet", "shown"])
     def test_ctrl_c_ends_a_capture_whose_helper_holds_the_output(
         self,
@@ -158,7 +159,7 @@ class TestASignalDuringARun:
             signal_soon(signal.SIGINT)
             run(f"sleep 30 & echo $! > '{helper}'", capture_output=True, stream=stream, echo=False)
 
-        # a helper may ignore the SIGINT, and the SIGTERM comes after 3.5 s
+        # a helper may ignore the SIGINT, and the SIGTERM comes later
         assert time.monotonic() - started < 15
         with pytest.raises(ProcessLookupError):
             os.kill(int(helper.read_text()), 0)
