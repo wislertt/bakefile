@@ -155,23 +155,25 @@ class _DecidedOnUse:
         return self._decide(console)
 
 
-def _may_redraw(console: RichConsole) -> bool:
-    is_tty = bool(console._force_terminal) or isatty(cast("TextIO", console.file))
-    return may_redraw(is_tty=is_tty, is_terminal=console.is_terminal)
+def _redraws_now(console: RichConsole) -> bool:
+    file = console.file
+    stream = None if file is NULL_FILE else cast("TextIO", file)
+    is_tty = bool(console._force_terminal) or isatty(stream)
+    return may_redraw(stream, is_tty=is_tty, is_terminal=console.is_terminal)
 
 
 class Console(RichConsole):
-    is_interactive: bool = cast("Any", _DecidedOnUse(_may_redraw))
+    is_interactive: bool = cast("Any", _DecidedOnUse(_redraws_now))
     _color_system: ColorSystem | None = cast("Any", _DecidedOnUse(RichConsole._detect_color_system))
 
     def __init__(self, **kwargs: Any) -> None:
         kwargs.setdefault("highlighter", _Highlighter())
         super().__init__(**kwargs)
-        # rich settles both for the stream of now, and prints to the stream of later
+        # rich decides both once, from the stream at construction
         if kwargs.get("force_interactive") is None:
-            del self.is_interactive
+            vars(self).pop("is_interactive", None)
         if kwargs.get("color_system", "auto") == "auto":
-            del self._color_system
+            vars(self).pop("_color_system", None)
 
     def render_str(self, text: str, *, markup: bool | None = None, **kwargs: Any) -> Text:
         if markup or (markup is None and self._markup):

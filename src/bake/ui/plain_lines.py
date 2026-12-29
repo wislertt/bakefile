@@ -45,13 +45,13 @@ def is_interactive() -> bool:
     console = _console() or (_load_console() if _is_unusual_terminal() else None)
     if console is not None:
         return console.err.is_interactive
-    stream = _stream()
-    if stream is None:
+    stream = sys.stderr
+    return may_redraw(stream, is_tty=isatty(stream), is_terminal=_is_terminal(stream))
+
+
+def may_redraw(stream: TextIO | None, *, is_tty: bool, is_terminal: bool) -> bool:
+    if stream is None or getattr(stream, "closed", False):
         return False
-    return may_redraw(is_tty=isatty(stream), is_terminal=_is_terminal(stream))
-
-
-def may_redraw(*, is_tty: bool, is_terminal: bool) -> bool:
     # a forced terminal in GitHub Actions is still a log
     if environment.github_actions:
         return False
@@ -129,7 +129,7 @@ def _stream() -> TextIO | None:
     return None if stream is None or getattr(stream, "closed", False) else stream
 
 
-def _is_terminal(stream: TextIO) -> bool:
+def _is_terminal(stream: TextIO | None) -> bool:
     if environment.github_actions:
         return True
     compatible = os.environ.get("TTY_COMPATIBLE")

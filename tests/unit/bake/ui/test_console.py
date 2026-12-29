@@ -919,6 +919,14 @@ def test_a_console_redraws_on_a_terminal_or_when_asked(
     assert made.is_interactive is expected
 
 
+def test_a_console_told_it_is_a_terminal_redraws_on_any_stream(
+    terminal_env: pytest.MonkeyPatch,
+) -> None:
+    _swapped_in(terminal_env, "stderr", tty=False)
+
+    assert console.Console(stderr=True, force_terminal=True).is_interactive
+
+
 def test_a_console_never_redraws_in_github_actions(
     terminal_env: pytest.MonkeyPatch, local_run: BakeSettings
 ) -> None:

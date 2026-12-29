@@ -310,7 +310,6 @@ class TestStepCollapse:
         assert captured.getvalue() == "said meanwhile\n"
         shown = terminal.getvalue()
         assert shown.count("\x1b[?25l") == shown.count("\x1b[?25h") == 1
-        # the last frame is erased, then the result line stands in its place
         assert re.fullmatch(rf"{MARKS.ok} build  {TIME}\n", strip_ansi(shown.split("\x1b[2K")[-1]))
 
     def test_dry_run_prints_a_plain_step(self, live: list[str], err: io.StringIO) -> None:
