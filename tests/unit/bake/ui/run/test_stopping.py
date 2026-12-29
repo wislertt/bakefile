@@ -7,6 +7,7 @@ import time
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -317,17 +318,47 @@ def test_a_sigterm_stops_a_thread_after_an_inner_bake_command_left_another() -> 
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="bake sets no SIGTERM handler on Windows")
-def test_a_sigterm_waits_once_for_a_command_that_does_not_end(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("first", [signal.SIGINT, signal.SIGTERM])
+def test_a_sigterm_before_or_during_the_wait_ends_with_143_after_one_wait(
+    first: signal.Signals, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     waits: list[bool] = []
-    monkeypatch.setattr(recorder, "live", {Flag()})
-    monkeypatch.setattr(recorder, "wait_for_all", lambda: waits.append(True))
 
-    with pytest.raises(SystemExit), sigterm_interrupts():
+    def wait() -> None:
+        waits.append(True)
         signal.raise_signal(signal.SIGTERM)
 
+    monkeypatch.setattr(recorder, "live", {Flag()})
+    monkeypatch.setattr(recorder, "wait_for_all", wait)
+
+    with pytest.raises((KeyboardInterrupt, SystemExit)) as raised, sigterm_interrupts():
+        signal.raise_signal(first)
+
+    assert getattr(raised.value, "code", None) == 143
     assert len(waits) == 1
+    assert not recorder.spares_interactive
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="bake sets no SIGTERM handler on Windows")
+def test_a_sigterm_as_the_wait_takes_the_signals_leaves_your_ctrl_c_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = signal.getsignal(signal.SIGINT)
+    real = signal.signal
+
+    def set_handler(number: int, handler: Any) -> Any:
+        old = real(number, handler)
+        if number == signal.SIGINT and current_sigterm_handler() is not None:
+            signal.raise_signal(signal.SIGTERM)
+        return old
+
+    monkeypatch.setattr(recorder, "live", {Flag()})
+    monkeypatch.setattr(recorder, "wait_for_all", lambda: None)
+    monkeypatch.setattr(signal, "signal", set_handler)
+    with pytest.raises(SystemExit), sigterm_interrupts():
+        raise KeyboardInterrupt
+
+    assert signal.getsignal(signal.SIGINT) == before
 
 
 def test_a_flag_wakes_its_waiter() -> None:

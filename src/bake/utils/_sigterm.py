@@ -33,6 +33,10 @@ class _SigtermHandler(RaisesSigterm):
             recorder.end_threads()
             raise SigtermInterrupt
 
+    def end_wait(self, *, heard_sigterm: bool) -> None:
+        self.seen = self.seen or heard_sigterm
+        self.has_waited = self.seen
+
 
 def current_sigterm_handler() -> _SigtermHandler | None:
     handler = signal.getsignal(signal.SIGTERM)
@@ -74,9 +78,9 @@ def _ctrl_c_ends_threads(older: set[threading.Thread]) -> Generator[None]:
             handler = current_sigterm_handler()
             # a Ctrl-C belongs to an interactive command, a SIGTERM does not
             spares_interactive = not has_seen_sigterm()
-            recorder.end_command(older, spares_interactive=spares_interactive)
+            heard_sigterm = recorder.end_command(older, spares_interactive=spares_interactive)
             if handler is not None:
-                handler.has_waited = not spares_interactive
+                handler.end_wait(heard_sigterm=heard_sigterm)
         raise
 
 

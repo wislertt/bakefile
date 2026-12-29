@@ -372,7 +372,7 @@ If one of these does not hold, it is a bug. Please [report it](https://github.co
 5. **Nothing of the command is left running when `run()` ends early.** That covers a Ctrl-C, a timeout and any other exception raised while it waits, in a worker thread too. The cases it does not cover are [listed below](#what-stays-or-goes-on), the nested ones [after them](#signals-and-nested-programs).
     - A stopped command gets SIGINT, as from a Ctrl-C, then SIGTERM after 3.5 seconds at most. It is killed after 5 seconds. A second Ctrl-C shortens this.
     - An interactive command gets SIGTERM at once. So does any command when your program ignores SIGINT, as under `nohup`.
-    - In a bake command, a SIGTERM counts as a Ctrl-C, with exit code 143. Either one stops the commands of its worker threads too. After a SIGTERM, a thread that was already there starts no other command while the bake command runs, so [clean up](#clean-up-after-a-stop) on the main thread or in a new thread. In your own program, `run()` stops the command first. Then the program ends of the SIGTERM, as before. A program that handles SIGTERM itself keeps its handler. After a Ctrl-C, a thread can start commands until your bake command has ended, and a `with ThreadPoolExecutor()` block first works through its queue. When your own program called the bake command and goes on, only the threads that the command left can run nothing more. This has three gaps: jobs it queued on a thread pool that you already had, threads started with the raw `_thread` module, and threads that are still there when you call another bake command. While such a thread is there, a command that another thread still runs when your program exits is stopped.
+    - In a bake command, a SIGTERM counts as a Ctrl-C, with exit code 143. Either one stops the commands of its worker threads too. After a SIGTERM, a thread that was already there starts no other command while the bake command runs, so [clean up](#clean-up-after-a-stop) on the main thread or in a new thread. In your own program, `run()` stops the command first. Then the program ends of the SIGTERM, as before. A program that handles SIGTERM itself keeps its handler. After a Ctrl-C, a thread can start commands until your bake command has ended, and a `with ThreadPoolExecutor()` block first works through its queue. When your own program called the bake command and catches the stop, it can go on and use `run()`. What its other threads start, queue or run while the bake command runs is [not promised](#what-stays-or-goes-on).
     - With `interactive=True`, a Ctrl-C belongs to the command, and `run()` waits for it to end. A timeout, a SIGTERM or another exception stops only the command itself.
 6. **What you mark as secret is never shown.** With `redact=True`, the command and its output appear nowhere: not on screen, in a log or in an error. Captured output is never logged, marked or not.
 7. **It is a good guest.** It never exits your program, puts signal handlers back, and leaves a signal that your program ignores ignored. It leaves the terminal as it was after a command that was stopped. It works in a thread, and needs no bake command.
@@ -419,6 +419,7 @@ Three exceptions:
 - **A helper that left the command's process group** is not stopped.
 - **A program that is killed outright** cannot stop its command. That means SIGKILL, a closed terminal, or a SIGTERM your program does not handle while only a worker thread's command runs.
 - **The rest of a string such as `a; b`** can still start after a stop. Under bash, which is `/bin/sh` on macOS, `b` starts when `a` ends in an orderly way on the Ctrl-C, as when you press it yourself. `b` is stopped too, but can run for up to 5 seconds. Write `a && b`, or start with `set -e`.
+- **What other threads start, queue or run while a bake command runs**, when your own program called that command, catches its stop and goes on. A command that another thread is running at the stop is stopped, and `run()` raises `KeyboardInterrupt` there. A thread that was started in that time can get the same error from a later `run()`. A job that was queued in that time may still run. If a thread that was started in that time is still there at the stop, the end of your program stops every command that a thread still runs, also one started later.
 
 ### Signals and nested programs
 
@@ -432,6 +433,7 @@ Three exceptions:
     - the Ctrl-C arrives while the inner program still imports its modules, and the command ignores both SIGINT and SIGTERM. Python can drop a Ctrl-C there, so the inner program starts its command and is killed before it has stopped it. In a bake command, most of bake's own imports are safe from this. What is left is the imports of the `bakefile.py`, and on Python 3.15 also the parts of bake that load on first use
 - **The exact exit code when two signals arrive within milliseconds.**
 - **Two Ctrl-C presses within 0.25 seconds** count as one. On a stalled computer, so can two that are further apart. Press again.
+- **A Ctrl-C in the last microseconds of a folded step.** Python can drop it, and your program goes on. Press again.
 
 ### Jobs for other tools
 
@@ -452,4 +454,5 @@ You will rarely meet these.
 - **A signal can take 0.1 seconds longer** to end the wait.
 - **After a timeout, `run()` returns within about 1 second** when a helper in its own session still holds the output. `subprocess.run` waits until the helper closes it.
 - **A screen that takes no output is left 1 second after a stop**, so the last lines may be missing there. So is a pipe whose reader has stopped reading, such as `less`, after a Ctrl-C or SIGTERM. After a Ctrl-C, an `interactive=True` call of a bake command that runs a command in a worker thread may return only once the screen takes output again.
+- **A stopped bake can hang on a pipe that nobody reads**, when stdout and stderr share that pipe and your bake command used `print()`. Python writes the rest of that output as it exits, and waits for a reader. A second Ctrl-C does not end it. A SIGTERM does.
 - **A command in a daemon thread is stopped** when your program ends. `subprocess.run` leaves it running.
