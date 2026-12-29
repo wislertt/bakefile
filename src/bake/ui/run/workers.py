@@ -30,8 +30,7 @@ def workers(
     if not jobs:
         return
     crew = _Crew(jobs, limit, asks, copy_context(), area or nullcontext())
-    lead = threading.Thread(target=crew.run, name="bake-lead", daemon=True)
-    asked = attend(asks, lead, crew.begun, crew.done, crew.is_overdue)
+    asked = attend(asks, crew.run, "bake-lead", crew.begun, crew.done, crew.is_overdue)
     pass_on_sigterm(asked)
     error = asked or crew.error()
     if error is not None:

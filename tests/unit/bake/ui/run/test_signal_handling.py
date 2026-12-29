@@ -19,13 +19,12 @@ SETS_HANDLERS = {
 }
 # function that starts threads -> why it may
 STARTS_THREADS = {
-    "bake/ui/run/core.py::execute": "it records every ask while its thread runs",
     "bake/ui/run/output.py::Reader": "it only reads output, and `execute` records every ask",
     "bake/ui/run/output.py::feed": "its thread only writes input",
     "bake/ui/run/step.py::_Ending": "its thread only prints how a step ended",
+    "bake/ui/run/stopping.py::_Starter._start": "`attend` records every ask while it runs",
     "bake/ui/run/window.py::Folded.close": "its thread only erases the live rows",
     "bake/ui/run/workers.py::_Crew._run_jobs": "its caller records every ask while they run",
-    "bake/ui/run/workers.py::workers": "it records every ask while its thread runs",
 }
 
 

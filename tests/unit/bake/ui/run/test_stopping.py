@@ -5,12 +5,12 @@ import sys
 import threading
 import time
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from weakref import WeakSet
 
 import pytest
 
-from bake.ui.run import stopping
+from bake.ui.run import run, stopping
 from bake.ui.run.stopping import (
     Asks,
     Flag,
@@ -107,7 +107,7 @@ def test_your_own_sigterm_handler_still_runs(asks: Asks) -> None:
 
 def test_old_notes_go_once_nobody_can_ask_for_them(monkeypatch: pytest.MonkeyPatch) -> None:
     # a failure pytest shows later may still hold the asks of an earlier test
-    monkeypatch.setattr(recorder, "known", WeakSet())
+    monkeypatch.setattr(recorder, "known", set())
     for _ in range(3):
         asks = Asks()
         asks.open()
@@ -252,6 +252,69 @@ def test_a_second_sigterm_in_a_bake_command_is_no_ask(asks: Asks) -> None:
         asks.close()
         assert asks.count() == 0
         assert current_sigterm_handler() is not None
+
+
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
+def test_after_a_stopped_bake_command_only_the_threads_it_left_run_nothing(
+    number: signal.Signals,
+) -> None:
+    if sys.platform == "win32" and number == signal.SIGTERM:
+        pytest.skip("bake sets no SIGTERM handler on Windows")
+
+    def start(pool: ThreadPoolExecutor) -> int:
+        return pool.submit(run, [sys.executable, "-c", ""], echo=False).result(20).returncode
+
+    with ThreadPoolExecutor(1) as older, ThreadPoolExecutor(1) as left:
+        older.submit(int).result()
+        with pytest.raises((KeyboardInterrupt, SystemExit)), sigterm_interrupts():
+            left.submit(int).result()
+            signal.raise_signal(number)
+        with ThreadPoolExecutor(1) as newer:
+            assert (start(older), start(newer)) == (0, 0)
+        with pytest.raises(KeyboardInterrupt):
+            start(left)
+
+
+def test_a_stopped_bake_command_that_left_no_thread_cuts_nothing_at_exit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with ThreadPoolExecutor(1) as older:
+        older.submit(int).result()
+        with pytest.raises(KeyboardInterrupt), sigterm_interrupts():
+            raise KeyboardInterrupt
+        monkeypatch.setattr(stopping, "_is_shutting_down", lambda: True)
+        command = [sys.executable, "-c", ""]
+        assert older.submit(run, command, echo=False).result(20).returncode == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="bake sets no SIGTERM handler on Windows")
+def test_a_sigterm_stops_a_thread_after_an_inner_bake_command_left_another() -> None:
+    command = [sys.executable, "-c", "import time; time.sleep(20)"]
+    started = time.monotonic()
+    with ThreadPoolExecutor(1) as left, pytest.raises(SystemExit), sigterm_interrupts():
+        with pytest.raises(KeyboardInterrupt), sigterm_interrupts():
+            left.submit(int).result()
+            raise KeyboardInterrupt
+        with ThreadPoolExecutor(1) as pool:
+            pool.submit(run, command, echo=False)
+            while all(list(recorder.live)):
+                time.sleep(0.01)
+            signal.raise_signal(signal.SIGTERM)
+    assert time.monotonic() - started < 15
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="bake sets no SIGTERM handler on Windows")
+def test_a_sigterm_waits_once_for_a_command_that_does_not_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    waits: list[bool] = []
+    monkeypatch.setattr(recorder, "live", {Flag()})
+    monkeypatch.setattr(recorder, "wait_for_all", lambda: waits.append(True))
+
+    with pytest.raises(SystemExit), sigterm_interrupts():
+        signal.raise_signal(signal.SIGTERM)
+
+    assert len(waits) == 1
 
 
 def test_a_flag_wakes_its_waiter() -> None:

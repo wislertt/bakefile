@@ -433,13 +433,16 @@ def sleep_a_minute():
 
 class Book(Bakebook):
     @command()
-    def late(self, start: float = 0, end: float = 0) -> None:
+    def late(self, start: float = 0, end: float = 0, nested: bool = False) -> None:
         # once bake has ended, its context and folder are gone
         stopped, run, here = threading.Event(), self.ctx.run, Path.cwd()
         def work():
             stopped.wait()
             time.sleep(start)
-            run({ONE!r}, cwd=here)
+            if nested:
+                threading.Thread(target=run, args=({ONE!r},), kwargs={{'cwd': here}}).start()
+            else:
+                run({ONE!r}, cwd=here)
         thread = threading.Thread(target=work)
         thread.start()
         try:
@@ -483,8 +486,13 @@ def _stop_bake(here: Path, number: int, *args: str) -> int:
 @pytest.mark.usefixtures("default_sigint")
 @pytest.mark.parametrize(
     "args",
-    [("late", "--start", "1"), ("late-already",), ("--chain", "late-already")],
-    ids=["after the end", "before the end", "in a chain"],
+    [
+        ("late", "--start", "1"),
+        ("late", "--start", "1", "--nested"),
+        ("late-already",),
+        ("--chain", "late-already"),
+    ],
+    ids=["after the end", "in a new thread after the end", "before the end", "in a chain"],
 )
 def test_a_command_that_a_thread_starts_after_the_ctrl_c_is_not_left(
     args: tuple[str, ...], tmp_path: Path
