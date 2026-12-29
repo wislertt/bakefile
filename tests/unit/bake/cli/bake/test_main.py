@@ -1,5 +1,6 @@
 import itertools
 import sys
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -10,6 +11,30 @@ from bake.cli.bake.main import bake_app_callback_with_obj
 from bake.cli.common.obj import BakefileObject
 from bake.utils.constants import CMD_BAKE, DEFAULT_BAKEBOOK_NAME, DEFAULT_FILE_NAME
 from tests.conftest import RunCli
+
+SETS_A_HOOK = """
+import threading
+from functools import partial
+from bake import Bakebook, command
+
+def print_error(args):
+    print(args.exc_type.__name__, threading.current_thread() is args.thread)
+
+def fail(error):
+    raise error
+
+class Book(Bakebook):
+    @command()
+    def go(self):
+        {in_command}
+        for error in RuntimeError, KeyboardInterrupt:
+            thread = threading.Thread(target=partial(fail, error))
+            thread.start()
+            thread.join()
+
+{in_module}
+bakebook = Book()
+"""
 
 
 class TestMain:
@@ -164,6 +189,32 @@ class TestMain:
         assert "Hello world!" in captured.out
         # foo should not run after nonexistent fails
         assert "Doing foo with" not in captured.out
+
+    # a hook called on another thread has a time limit
+    @pytest.mark.parametrize(
+        ("place", "printed"),
+        [
+            ("in_module", "RuntimeError True\nKeyboardInterrupt False\n"),
+            ("in_command", "RuntimeError True\nKeyboardInterrupt True\n"),
+        ],
+    )
+    def test_a_thread_error_goes_to_the_hook_of_the_bakefile(
+        self,
+        place: str,
+        printed: str,
+        tmp_path: Path,
+        run_cli: RunCli,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+        places = {"in_module": "", "in_command": ""}
+        places[place] = "threading.excepthook = print_error"
+        (tmp_path / DEFAULT_FILE_NAME).write_text(SETS_A_HOOK.format(**places), encoding="utf-8")
+
+        captured = run_cli(command=CMD_BAKE, dir_path=tmp_path, args=["go"])
+
+        assert captured.out == printed
+        assert getattr(threading.excepthook, "__name__", None) == "print_error"
 
 
 class TestBakeAppCallbackWithObj:

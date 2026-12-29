@@ -112,7 +112,7 @@ RUN_STRESS_SEED=445531:step:sigterm:1 RUN_STRESS_ROUNDS=20 uv run pytest tests/e
 RUN_STRESS_ROUNDS=30 uv run pytest tests/e2e/run/test_run_stress.py -n 2
 ```
 
-A failed round is a fault in `run()` or in `judge.py`, so find out which: a retry or an `xfail` hides it. Of the four nested cases that the [run() page](/docs/site/usage/run.mdx) refuses, `plan.py` draws the worker thread only in a bake command, with the one stop that always ends clean (`_nest`), and `judge.py` excuses the commands left three programs deep (`excused_commands`). It also leaves out the worker thread in an interactive bake command on a screen that takes no output, which can hang. Nothing else is excused.
+A failed round is a fault in `run()` or in `judge.py`, so find out which: a retry or an `xfail` hides it. Of the four nested cases that the [run() page](/docs/site/usage/run.mdx) refuses, `plan.py` draws the worker thread only in a bake command, with the one stop that always ends clean (`_nest`), and `judge.py` excuses the commands left three programs deep (`excused_commands`). Nothing else is excused.
 
 ```bash
 bake test-e2e

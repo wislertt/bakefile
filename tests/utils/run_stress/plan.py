@@ -115,15 +115,13 @@ def _timeout(r: random.Random, moment: str, seconds: float, nest: str) -> float:
     return r.uniform(0.4, 0.9) + {"": 0, "two": 2}.get(nest, 1)
 
 
-def _nest(r: random.Random, way: str, cause: str, kind: str, *, unread: bool) -> str:
+def _nest(r: random.Random, way: str, cause: str, kind: str) -> str:
     nests = {"": 15, "plain": 2, "captured": 2, "thread": 2, "two": 1}
     is_told_alone = way == "interactive" and not cause.endswith("ctrl-c")
     # a thread cannot record the SIGTERM that follows, so its program can end before the command
     ends_first = cause != "ctrl-c" or way == "thread"
     outlives = kind == "no-signal" or (kind == "no-sigint" and ends_first)
-    # docs/site/usage/run.mdx refuses this one: it can hang
-    hangs = way == "interactive" and unread
-    if is_told_alone or outlives or hangs:
+    if is_told_alone or outlives:
         del nests["thread"]
     return r.choices(list(nests), list(nests.values()))[0]
 
@@ -143,7 +141,7 @@ def make(seed: str) -> Plan:
     if way == "step" and kind == "endless":
         # a step prints all it kept once run() is back, which takes a minute after an endless one
         kind = "flood"
-    nest = _nest(r, way, cause, kind, unread=unread)
+    nest = _nest(r, way, cause, kind)
     seconds = _seconds(r, way, cause, kind, moment)
     return Plan(
         seed=seed,
