@@ -16,6 +16,8 @@ from bake.ui.run.step_batch import StepBatch
 from bake.ui.run.waiting import Call, call_together
 from tests.utils.interrupt import ctrl_c_once, wait_until
 
+pytestmark = pytest.mark.slow
+
 RUNNERS = pytest.mark.parametrize(
     ("runner_cls", "options"),
     [

@@ -93,6 +93,7 @@ def test_venv_force_overwrites_symlink(
     assert f"{MARKS.ok} .venv  linked to " in result.err
 
 
+@pytest.mark.slow
 def test_venv_force_does_not_remove_real_directory(
     empty_project_folder: Path,
     run_cli: RunCli,

@@ -8,6 +8,8 @@ from bake.manage.tool_pins import TOOL_PINS
 from bake.ui.logger import strip_ansi
 from bake.utils.constants import DEFAULT_FILE_NAME
 
+pytestmark = pytest.mark.slow
+
 
 class TestRunRuffFormat:
     def inner_test_ruff_format(

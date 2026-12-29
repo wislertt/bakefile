@@ -10,6 +10,8 @@ from bake.utils import BakebookError
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.exceptions import PythonNotFoundError
 
+pytestmark = pytest.mark.slow
+
 
 class TestRunUvAdd:
     def inner_test_run_uv_add(self, project_folder: Path):
