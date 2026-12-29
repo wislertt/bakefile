@@ -725,12 +725,13 @@ class MySpace(PythonSpace, QuickTestSpace): ...
 - For pytest, quick is the same unit folder without the tests marked `slow`, and without coverage: `pytest tests/unit/ -m "not slow"`. Mark a slow test with `@pytest.mark.slow`, and register the mark in the pytest settings: `markers = ["slow: left out of the quick run"]`.
 - The quick tests never run beside the full ones: when `unit` is selected too, only the full version runs.
 - A unit step with no quick version runs as it is in a quick run.
+- `bake test --plan` does not show which version runs. `bake -n test` does: it prints each command.
 - The zerv flow's CI runs `bake test --tier unit`, so it runs all unit tests.
 
-`_get_quick_tests(**options)` maps a step's name to its quick version, a function with no arguments. Override it for tests that are not pytest, or to give the quick pytest run your own options, since it does not go through `_pytest_step()`. A name that is no unit step is an error:
+`_get_quick_tests(**options)` maps a step's name to its quick version, a function with no arguments. Override it for tests that are not pytest. A name that is no unit step is an error:
 
 ```python
-from bake.steps.steps import StepFunction
+from bake import StepFunction
 from bakelib import BunSpace, QuickTestSpace
 
 
@@ -739,6 +740,12 @@ class MySpace(BunSpace, QuickTestSpace):
         quick_tests = super()._get_quick_tests(**options)
         return {**quick_tests, "test-script": lambda: self._run_script("test:quick")}
 ```
+
+The quick pytest run is built by `_pytest_step()`, so it keeps the options your override sets, and a `markers=` there is joined with `not slow`. When your override returns a step with a function of its own, there is no quick version. A repo must override `_get_quick_tests()` in these cases:
+
+- **It has `-m` in pytest's `addopts`.** pytest uses only the last `-m`, so `-m "not slow"` replaces yours, and quick can run tests that the full run leaves out, such as ones that reach a real service. Return a version that selects with both, such as `-m "not cloud and not slow"`.
+- **It replaces the `pytest-unit` step** in `_get_test_steps()`. Quick would still run the unit folder with the options of `_pytest_step()`, not what your step runs.
+- **It removes the `pytest-unit` step.** Remove the name from the returned dict too, or every `bake test` exits 2 with `No step named 'pytest-unit'`.
 
 ### Test shortcuts
 

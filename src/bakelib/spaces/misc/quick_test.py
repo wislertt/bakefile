@@ -20,5 +20,7 @@ class QuickTestSpace(BaseSpace):
             if UNIT_TIER in step.tiers:
                 steps.replace(name, tier=(QUICK_TIER, *step.tiers))
         for name, run in self._get_quick_tests(durations=durations).items():
-            steps.replace(name, run_by_tier={QUICK_TIER: run})
+            # replace names a step that is not there
+            own = steps[name].run_by_tier if name in steps else {}
+            steps.replace(name, run_by_tier={**own, QUICK_TIER: run})
         return steps

@@ -10,9 +10,8 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from bake import CmdType, StrOrNoneCompletedProcess, console
+from bake import CmdType, StepFunction, StrOrNoneCompletedProcess, console
 from bake.manage.tool_pins import tool_run_args
-from bake.steps.steps import StepFunction
 from bake.ui.logger import strip_ansi
 from bake.ui.run.uv import run_uv
 from bake.utils.exceptions import BakebookError
@@ -392,13 +391,13 @@ class PythonSpace(BaseSpace):
         path = self._get_test_folders().get("unit")
         if path is None or not self._python_path(path).exists():
             return quick_tests
-        quick = partial(
-            self._test,
-            tests_paths=path,
-            markers="not slow",
-            coverage_report=False,
-            durations=options.get("durations"),
-        )
+        run = self._pytest_step(path, tier="unit", durations=options.get("durations")).run
+        # an override may give the step a function that takes no pytest options
+        if not isinstance(run, partial) or run.func != self._test:
+            return quick_tests
+        own = run.keywords.get("markers")
+        markers = f"({own}) and not slow" if own else "not slow"
+        quick = partial(run, markers=markers, coverage_report=False)
         return {**quick_tests, "pytest-unit": quick}
 
     def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:

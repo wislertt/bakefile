@@ -1,10 +1,11 @@
+from functools import partial
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from bake import Context, context
-from bake.steps.steps import StepFunction
-from bakelib import PythonSpace, QuickTestSpace, TestStep, TestSteps
+from bake import Context, StepFunction, context
+from bakelib import PythonSpace, QuickTestSpace, TestStep, TestSteps, TestTier
 from tests.utils.misc import write_pyproject
 from tests.utils.runs import Run
 from tests.utils.stepped import commands_ran, echo, invoke
@@ -63,6 +64,47 @@ def test_a_project_with_no_unit_folder_has_no_quick_tests(
     assert runs == []
 
 
+class OwnOptionsSpace(QuickLastSpace):
+    own_options: dict[str, Any]
+
+    def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:
+        return super()._pytest_step(tests_paths, tier=tier, **self.own_options, **test_options)
+
+
+@pytest.mark.parametrize(
+    ("own_options", "expected"),
+    [
+        ({"extra_args": "-x"}, f"{QUICK} -x"),
+        ({"coverage_report": True}, QUICK),
+        ({"markers": "not cloud or fake"}, '-m "(not cloud or fake) and not slow"'),
+    ],
+    ids=["extra-args", "coverage", "markers"],
+)
+def test_quick_keeps_the_pytest_options_of_the_repo(
+    own_options: dict[str, Any], expected: str, ctx: Context, runs: list[Run]
+) -> None:
+    result = invoke(OwnOptionsSpace(own_options=own_options), ["test"], ctx)
+
+    assert result.exit_code == 0, result.output
+    assert [run.cmd.removeprefix("nice -n 19 ") for run in runs] == [
+        f"uv run pytest tests/unit/ {expected}"
+    ]
+
+
+class OwnFunctionSpace(QuickLastSpace):
+    def _pytest_step(self, tests_paths: str, *, tier: TestTier, **_: Any) -> TestStep:
+        return TestStep(partial(self.ctx.run, f"own {tests_paths}"), tier=tier, at="test")
+
+
+def test_a_pytest_step_with_its_own_function_runs_as_it_is_in_a_quick_run(
+    ctx: Context, runs: list[Run]
+) -> None:
+    result = invoke(OwnFunctionSpace(), ["test"], ctx)
+
+    assert result.exit_code == 0, result.output
+    assert [run.cmd for run in runs] == ["own tests/unit/"]
+
+
 class OwnTestsSpace(QuickTestSpace):
     quick_name: str = "suite"
 
@@ -75,7 +117,12 @@ class OwnTestsSpace(QuickTestSpace):
                     "build": TestStep(
                         echo(self, "build"), tier=("unit", "integration"), at="prepare"
                     ),
-                    "suite": TestStep(echo(self, "suite"), at="test"),
+                    "suite": TestStep(
+                        echo(self, "suite"),
+                        tier=("unit", "integration"),
+                        at="test",
+                        run_by_tier={"integration": echo(self, "integration-suite")},
+                    ),
                     "slow-suite": TestStep(echo(self, "slow-suite"), tier="e2e", at="test"),
                 }
             )
@@ -98,6 +145,15 @@ def test_a_unit_step_with_no_quick_version_runs_as_it_is_in_a_quick_run(
 
     assert result.exit_code == 0, result.output
     assert commands_ran(result.output) == expected
+
+
+def test_a_quick_version_keeps_the_versions_the_step_has_for_other_tiers(
+    real_ctx: Context,
+) -> None:
+    result = invoke(OwnTestsSpace(), ["test", "--tier", "integration"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == ["build", "integration-suite"]
 
 
 @pytest.mark.parametrize(

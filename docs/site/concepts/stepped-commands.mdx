@@ -146,7 +146,7 @@ TIERS  ● fast  ● medium  ○ slow
 
 ### Two versions of a step
 
-`run_by_tier` gives a step a second function for one of its tiers. With `tier=("quick", "unit")` and `run_by_tier={"quick": quick}`, a run that selects `quick` and not `unit` calls `quick`, and any other run of the step calls `run`. So one run never does both, and `--no-tiers --include <step>` calls `run`. A tier in `run_by_tier` that is not one of the step's own is an error. bakelib's [quick tests](/bakelib/spaces#quick-tests) use it.
+`run_by_tier` gives a step a second function for one of its tiers. With `tier=("quick", "unit")` and `run_by_tier={"quick": quick}`, a run that selects `quick` and not `unit` calls `quick`, and any other run of the step calls `run`. So one run never does both, and `--no-tiers --include <step>` calls `run`. `--plan` does not show which function runs; a dry run (`bake -n <command>`) prints its commands. A tier in `run_by_tier` that is not one of the step's own is an error. bakelib's [quick tests](/bakelib/spaces#quick-tests) use it.
 
 ### Phases
 
