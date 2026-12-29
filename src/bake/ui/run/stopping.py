@@ -16,8 +16,10 @@ from weakref import ref
 
 SLICE = 0.1
 JOIN_LIMIT = 1.0
-# only the main thread notes a signal, which can take it a slice
-NOTE_LIMIT = 2 * SLICE
+# only the main thread notes a signal: by its second look it has noted all from before the first
+NOTE_LOOKS = 2
+# a main thread that waits elsewhere never looks
+NOTE_LIMIT = 5.0
 # with an alarm each millisecond on a busy computer, two were too few
 LEVELS = 8
 # a group kill and a launcher that forwards the signal deliver two for one wish
@@ -133,6 +135,7 @@ class _Recorder:
         self._before: dict[int, Any] = {}
         self._opened_at = 0.0
         self._pid = os.getpid()
+        self.starts: set[Asks] = set()
 
     def know(self, user: "Asks") -> None:
         for known in list(self.known):  # NOSONAR
@@ -174,6 +177,11 @@ class _Recorder:
     def is_open(self) -> bool:
         return bool(self._users)
 
+    def look(self) -> None:
+        if threading.current_thread() is threading.main_thread():
+            for start in list(self.starts):  # NOSONAR
+                start.note_look()
+
     def _put_back(self) -> None:
         for number, old in list(self._before.items()):  # NOSONAR
             if signal.getsignal(number) == self._note:
@@ -203,6 +211,7 @@ class _Recorder:
         self._pid = os.getpid()
         self._users.clear()
         self._notes.clear()
+        self.starts.clear()
         self.live.clear()
         self.go_on()
         temp_files.forget()
@@ -288,6 +297,7 @@ class Asks:
         self._sigint_stops = sigint_stops
         self._given_from = math.inf
         self._repeat_until: float | None = None
+        self._looks_left = NOTE_LOOKS
         self.cause: BaseException | None = None
         self._own: list[Note] = []
         self._pid = os.getpid()
@@ -314,6 +324,7 @@ class Asks:
 
     def close(self) -> None:
         recorder.close(self)
+        recorder.starts.discard(self)
         self._is_open = False
         watcher = self._watcher
         if watcher is not None and watcher.stdin is not None:
@@ -332,7 +343,9 @@ class Asks:
 
     # one that came while the command started may have missed it: a second does less harm than none
     def repeat_ctrl_c(self, pid: int) -> None:
-        self._repeat_until = self._repeat_until or time.monotonic() + NOTE_LIMIT
+        if self._repeat_until is None:
+            self._repeat_until = time.monotonic() + NOTE_LIMIT
+            recorder.starts.add(self)
         if any(
             n == signal.SIGINT and self._given_from < at < self._repeat_until
             for at, n in self._notes()
@@ -341,6 +354,12 @@ class Asks:
             # a command of another user, such as sudo, takes no signal from here
             with suppress(OSError):
                 os.kill(pid, signal.SIGINT)
+
+    def note_look(self) -> None:
+        self._looks_left -= 1
+        if self._looks_left == 0:
+            recorder.starts.discard(self)
+            self._repeat_until = min(self._repeat_until or math.inf, time.monotonic())
 
     def add(self, number: int = NO_SIGNAL) -> None:
         self._own.append((time.monotonic(), number))
@@ -447,6 +466,7 @@ def attend(
             if done.wait(SLICE):
                 starter.join()
                 break
+            recorder.look()
         asks.close()
         return asks.error()
 

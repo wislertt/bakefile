@@ -578,7 +578,7 @@ def test_an_interactive_command_outlives_a_ctrl_c_and_then_raises(tmp_path: Path
         def started(self, pid: int) -> None:
             super().started(pid)
             # one that comes sooner is repeated to the command
-            time.sleep(stopping.NOTE_LIMIT + 0.1)
+            wait_until(lambda: not stopping.recorder.starts)
             os.kill(os.getpid(), signal.SIGINT)
 
     heard = Interrupts()

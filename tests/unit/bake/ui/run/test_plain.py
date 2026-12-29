@@ -536,9 +536,10 @@ def test_a_ctrl_c_just_before_an_interactive_command_starts_is_not_lost() -> Non
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 def test_a_ctrl_c_python_notes_late_still_reaches_an_interactive_command() -> None:
-    # another thread takes the signal, so the main thread notes it when its wait slice ends
+    # another thread takes the signal, so the main thread notes it when its long wait slice ends
     script = (
-        "import os, signal, sys\nfrom bake.ui import run\n"
+        "import os, signal, sys\nfrom bake.ui import run\nfrom bake.ui.run import stopping\n"
+        "stopping.SLICE = 0.6\n"
         "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
         "signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGINT])\n"
         "def interrupt(event, args):\n"
