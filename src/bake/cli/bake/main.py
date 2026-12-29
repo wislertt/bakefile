@@ -150,7 +150,13 @@ def _print_thread_error(
     def show() -> None:
         # never put back: another stopped thread may be about to print
         sys.stderr = unlocked(sys.stderr)
-        hook(args)
+        try:
+            hook(args)
+        except BaseException as error:  # NOSONAR
+            # as Python does; an error raised here would call this hook again, without end
+            with contextlib.suppress(BaseException):
+                sys.stderr.write("Exception in threading.excepthook:\n")
+                sys.excepthook(type(error), error, error.__traceback__)
 
     if has_seen_sigterm() or comes_from_interrupt(args.exc_value):
         print_unless_stuck(show)
@@ -166,9 +172,9 @@ def _thread_errors_leave_when_stuck(older: set[threading.Thread]) -> Generator[N
     try:
         yield
     finally:
-        # a stopped thread prints its error after this
-        is_needed = set(threading.enumerate()) - older
-        if threading.excepthook is hook and not is_needed:
+        # a thread still alive may yet print its error, and a hook set meanwhile may call this one
+        still_alive = set(threading.enumerate()) - older
+        if threading.excepthook is hook and not still_alive:
             threading.excepthook = before
 
 

@@ -19,6 +19,19 @@ if sys.platform == "win32":
 
 BAKEFILE = Path(__file__).parents[3] / "utils" / "bakefiles" / "run_summary.py"
 BAKE = [sys.executable, "-c", "from bake.cli.bake.main import main; main()"]
+# the limit keeps a hook that calls itself again from starting thousands of threads
+COUNTS_THREAD_ERRORS = """
+import atexit, threading
+from bake.cli.bake.main import main
+print_error, calls = threading.excepthook, []
+def count(args):
+    calls.append(args)
+    if len(calls) < 5:
+        print_error(args)
+threading.excepthook = count
+atexit.register(lambda: print("calls", len(calls)))
+main()
+"""
 
 
 @pytest.fixture(autouse=True)
@@ -65,6 +78,24 @@ def test_a_stopped_bake_does_not_wait_for_a_pipe_that_nobody_reads(
 ) -> None:
     with _bake_on_a_full_pipe(command, tmp_path) as (program, _):
         assert program.wait(timeout=30) == code
+
+
+def test_a_thread_error_that_nobody_can_read_is_tried_once(tmp_path: Path) -> None:
+    shutil.copy(BAKEFILE, tmp_path / DEFAULT_FILE_NAME)
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", COUNTS_THREAD_ERRORS, "stop-in-thread", "TERM"],
+            cwd=tmp_path,
+            stdout=subprocess.PIPE,
+            stderr=writer,
+            timeout=30,
+        )
+    finally:
+        os.close(writer)
+
+    assert result.stdout.split()[-2:] == [b"calls", b"1"]
 
 
 def test_a_step_that_caught_a_sigterm_ends_past_a_pipe_that_nobody_reads(tmp_path: Path) -> None:

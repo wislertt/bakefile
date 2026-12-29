@@ -216,6 +216,26 @@ class TestMain:
         assert captured.out == printed
         assert getattr(threading.excepthook, "__name__", None) == "print_error"
 
+    def test_a_hook_that_fails_after_a_stop_is_called_once(
+        self, tmp_path: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = []
+
+        def hook(args: threading.ExceptHookArgs) -> None:
+            calls.append(args.exc_type)
+            if args.exc_type is KeyboardInterrupt:
+                raise ValueError("bug in the hook")
+
+        monkeypatch.setattr(threading, "excepthook", hook)
+        source = SETS_A_HOOK.format(in_module="", in_command="")
+        (tmp_path / DEFAULT_FILE_NAME).write_text(source, encoding="utf-8")
+
+        captured = run_cli(command=CMD_BAKE, dir_path=tmp_path, args=["go"])
+
+        assert calls == [RuntimeError, KeyboardInterrupt]
+        assert captured.err.count("Exception in threading.excepthook:") == 1
+        assert "ValueError: bug in the hook" in captured.err
+
 
 class TestBakeAppCallbackWithObj:
     def test_returns_callable(self) -> None:
