@@ -100,6 +100,13 @@ def _run_chain_commands(
     remaining_args: list[str], prog_name: str, bake_app: typer.Typer, bakefile_path: Path | None
 ) -> None:
     for cmd in remaining_args:
+        if bakefile_path is not None and not bakefile_path.parent.is_dir():
+            console.error(
+                f"`bake {cmd}` did not run: {bakefile_path.parent} no longer exists",
+                soft_wrap=True,
+                **console.VERBATIM,
+            )
+            raise SystemExit(1)
         try:
             with set_argv([prog_name, cmd]):
                 console.cmd(" ".join(sys.argv))

@@ -130,7 +130,8 @@ def reinvoke(
         raise SystemExit(_user_exit_code(returncode))
     if returncode != lazy_imports.EXIT_BAKEFILE_NOT_LOADED:
         # the bakefile loaded, so a task may have run partway: never run it twice
-        _print_broken_env(python, cli_module, bakefile_path)
+        if bakefile_path is None or bakefile_path.parent.is_dir():
+            _print_broken_env(python, cli_module, bakefile_path)
         raise SystemExit(returncode)
     from bake.manage.find_python import resync_script_env
 

@@ -1,4 +1,6 @@
-from contextlib import chdir
+import os
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,23 @@ Docs search via MCP: {DOCS_URL}/mcp"""
 
 class BakefileApp(typer.Typer):
     bakefile_object: BakefileObject
+
+
+@contextmanager
+def chdir(path: Path) -> Generator[None]:
+    previous = Path.cwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        try:
+            os.chdir(previous)
+        except FileNotFoundError:
+            # not raised: the task's own exit code or error is on its way out
+            # VERBATIM: markup and emoji load modules that a deleted environment no longer has
+            console.warning(
+                f"{previous} was deleted while the task ran", soft_wrap=True, **console.VERBATIM
+            )
 
 
 def call_app_with_chdir(
