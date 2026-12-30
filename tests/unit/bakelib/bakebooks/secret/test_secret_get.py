@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 from bake.cli.common.context import context
 from bake.utils.settings import bake_settings
 from bakelib.bakebooks.secret.secret import SecretUtils
-from bakelib.refreshable_cache import FetchFn, NullFetchFn
+from bakelib.refreshable_cache import FetchFn, NullFetchFn, SecretError
 from bakelib.spaces.misc.fnox import FnoxSpace
 from tests.utils.cli import flat
 
@@ -130,20 +130,46 @@ def test_get_of_an_unset_key_with_nothing_to_fetch_names_the_command_that_sets_i
     assert f"Secret '{KEY}' not found. Run `bake secret set {KEY}` to save a value." in output
 
 
-@pytest.mark.parametrize(("value", "cause"), [("", "an empty value"), (None, "no value")])
-def test_get_of_an_empty_fetch_names_the_cause_and_does_not_offer_to_set_the_key(
-    value: str | None, cause: str
-) -> None:
-    class Empty(_Typed):
+def _fetches(value: str | None) -> SecretUtils:
+    class Fetches(_Typed):
         def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
             return (_Remote(KEY, value=value),)
 
-    result = CliRunner().invoke(Empty()._app, ["secret", "get", KEY], obj=context().obj)
+    return Fetches()
 
+
+def _get(bakebook: SecretUtils) -> str:
+    result = CliRunner().invoke(bakebook._app, ["secret", "get", KEY], obj=context().obj)
     assert result.exit_code == 1
-    output = flat(result.stderr)
+    assert result.stdout == ""
+    return flat(result.stderr)
+
+
+EMPTY_IN_REMOTE = (
+    f"Secret '{KEY}' is empty in the remote or, with fnox, in its `default` in fnox.toml. "
+    "Give it a value there, then run the same command again."
+)
+
+
+def test_get_and_get_secret_say_an_empty_fetch_is_empty_in_the_remote() -> None:
+    output = _get(_fetches(""))
+
+    assert EMPTY_IN_REMOTE in output
+    assert "bake secret set" not in output
+    with pytest.raises(SecretError) as caught:
+        _fetches("").get_secret(KEY)
+    assert caught.value.message == EMPTY_IN_REMOTE
+
+
+def test_a_fetch_of_only_spaces_is_kept() -> None:
+    assert _fetches("  ").get_secret(KEY) == "  "
+
+
+def test_get_of_a_fetch_that_returns_none_says_no_value() -> None:
+    output = _get(_fetches(None))
+
     assert (
-        f"Secret '{KEY}' not found: its fetch returned {cause}. "
+        f"Secret '{KEY}' not found: its fetch returned no value. "
         f"Give it a value in the remote, then run `bake secret get {KEY}` again."
     ) in output
-    assert "bake secret set" not in output
+    assert _fetches(None).get_secret(KEY) is None

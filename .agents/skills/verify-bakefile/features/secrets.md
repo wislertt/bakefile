@@ -200,6 +200,57 @@ Preconditions:
 
     The first `refresh` shows `MISSING_KEY` as `failed` and `API_KEY` and `DEFAULTED_KEY` as `refreshed`. On a terminal, a key whose fetch has ended says `fetched` until the saves; in a pipe, the `●` rows of all three print before the first result row. In the second, `API_KEY` and `DEFAULTED_KEY` show a spinner and a clock at once, then both say `interrupted`, the seed secret `FNOX_BWS_ACCESS_TOKEN` says `kept, nothing fetched`, the total ends in `nothing saved`, and `echo` prints `130`.
 
+- **Empty value and no value**, in `fnox/`, after the step above, which left a saved copy of `API_KEY`:
+
+    ```sh
+    cp "$RUN/secrets/stand-in/API_KEY" "$RUN/secrets/stand-in/full"
+    cp fnox.toml "$RUN/secrets/tmp/fnox.toml"
+    before=$(cksum fnox.local.toml)
+    : >"$RUN/secrets/stand-in/API_KEY"
+    WANT="Secret 'API_KEY' is empty in the remote" try 1 bake secret refresh API_KEY
+    WANT="The saved copy stays in use" try 1 bake secret refresh API_KEY
+    sed 's/^API_KEY = .*/API_KEY = { if_missing = "ignore" }/' "$RUN/secrets/tmp/fnox.toml" >fnox.toml
+    WANT="fnox has no value for 'API_KEY'" try 1 bake secret refresh API_KEY
+    same empty-keeps-the-copy "$(cksum fnox.local.toml)" "$before"
+    try 0 bake secret del API_KEY
+    WANT="fnox has no value for 'API_KEY'" try 1 bake secret get API_KEY
+    cp "$RUN/secrets/tmp/fnox.toml" fnox.toml
+    WANT="Secret 'API_KEY' is empty in the remote" try 1 bake secret get API_KEY
+    mv "$RUN/secrets/stand-in/full" "$RUN/secrets/stand-in/API_KEY"
+    ```
+
+    Each error names the cause and what to change. Neither one replaces or drops the saved copy.
+
+- **Failed refresh and expired copy**, in `fnox/`, after the step above. The remote gets a new value first, so an old value can only be the saved copy:
+
+    ```sh
+    try 0 bake secret refresh API_KEY
+    old=$(cat "$RUN/secrets/stand-in/API_KEY")
+    printf %s "$TYPED" >"$RUN/secrets/stand-in/API_KEY"
+    touch "$RUN/secrets/stand-in/offline"
+    WANT="Any saved copy is unchanged." try 1 bake secret refresh API_KEY
+    same failed-refresh-keeps-the-copy "$(bake secret get API_KEY)" "$old"
+    cp bakefile.py "$RUN/secrets/tmp/bakefile.py"
+    lifetime() { printf 'from bakelib.refreshable_cache import registry\n\nregistry.RefreshableCacheRegistry.ttl = %s\n' "$1" | cat - "$RUN/secrets/tmp/bakefile.py" >bakefile.py; }
+    lifetime 3600
+    WANT="Any saved copy is unchanged." try 1 bake secret refresh API_KEY
+    lifetime 0 # every copy has expired, the seed secret's too, so export that one
+    export FNOX_BWS_ACCESS_TOKEN=$NEW_TOKEN
+    WANT="the provider's command failed" try 1 bake secret refresh API_KEY
+    same expired-is-not-kept "$(bake secret refresh API_KEY 2>&1 | grep -cE 'stays in use|kept')" 0
+    WANT="the provider's command failed" try 1 bake secret get API_KEY
+    rm "$RUN/secrets/stand-in/offline"
+    : >"$RUN/secrets/stand-in/API_KEY"
+    WANT="is empty in the remote" try 1 bake secret refresh API_KEY
+    WANT="The saved copy of 'API_KEY' has expired and is no longer used" try 1 bake secret refresh API_KEY
+    same expired-and-empty-is-not-kept "$(bake secret refresh API_KEY 2>&1 | grep -cE 'stays in use|kept')" 0
+    unset FNOX_BWS_ACCESS_TOKEN
+    cp "$RUN/secrets/tmp/bakefile.py" bakefile.py
+    printf %s "$old" >"$RUN/secrets/stand-in/API_KEY"
+    ```
+
+    With an expired copy, a failed fetch still says `Any saved copy is unchanged.`, and `get` does not fall back to the copy.
+
 - **Attacks**, in `attacks/`, one planted project per folder. The two `live` lines are the control: without bake, both planted commands run.
 
     ```sh

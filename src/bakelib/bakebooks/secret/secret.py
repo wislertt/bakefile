@@ -91,6 +91,7 @@ def _total_status(*, failed: bool, planned: bool, done: bool) -> console.LineSta
 MAX_FETCHES_AT_ONCE = 4
 
 STORE_ALSO_FAILED = "The store also failed: "
+COPY_UNCHANGED = "Any saved copy is unchanged."
 
 
 class _RefreshOutcome(StrEnum):
@@ -166,6 +167,7 @@ class _RefreshReport:
     told_advice: set[str] = field(default_factory=set)
     started: float = field(default_factory=time.monotonic)
     ended_keys: set[str] = field(default_factory=set)
+    fetched_keys: set[str] = field(default_factory=set)
     # the key whose save has started and not ended
     saving: str | None = None
     # one of several stores may have taken the value
@@ -204,6 +206,7 @@ class _RefreshReport:
         console.row(key, note, status="planned", name_width=self.name_width, stderr=self.stderr)
 
     def echo_error(self, key: str, error: SecretError, seconds: float | None = None) -> None:
+        fetch_failed = key in self.fetched_keys and self.saving != key
         self._end_key(key)
         if declined := self._as_declined(error):
             self._echo_declined(key, declined)
@@ -212,6 +215,8 @@ class _RefreshReport:
         self.failures[key] = error
         advice = error_details(error)[len(error.reason.splitlines()) :]
         declined_by_name = isinstance(error, FetchDeclinedError)
+        if fetch_failed and not declined_by_name:
+            advice.append(COPY_UNCHANGED)
         echo_failure(
             key,
             _RefreshOutcome.NOT_REFRESHED if declined_by_name else _RefreshOutcome.FAILED,
@@ -247,14 +252,16 @@ class _RefreshReport:
             self.echo_end("nothing saved")
 
     def _echo_declined(self, key: str, error: FetchDeclinedError) -> None:
-        self.counts[_RefreshOutcome.KEPT if error.stored else _RefreshOutcome.NOT_REFRESHED] += 1
-        hints = self._untold((error.hint or "").splitlines())
+        is_kept = error.stored and not error.expired
+        self.counts[_RefreshOutcome.KEPT if is_kept else _RefreshOutcome.NOT_REFRESHED] += 1
+        told = [part for part in (error.advice, error.hint) if part]
+        hints = self._untold("\n".join(told).splitlines())
         causes = "; ".join(error.store_causes)
         details = [f"The store cannot be read. {causes}"] if causes else []
         status: RowStatus = "warned"
-        if error.stored:
+        if is_kept:
             state = "kept, nothing fetched"
-        elif causes:
+        elif causes or error.expired:
             state = _RefreshOutcome.NOT_REFRESHED
         else:
             status, state = "skipped", "not refreshed, nothing saved"
@@ -539,6 +546,10 @@ class SecretUtils(Bakebook):
             if error is e:
                 raise
             raise error from e
+        if value == "":
+            seen = RefreshableCache._warned_causes
+            error = cache_utils.empty_in_remote_error(key, store_causes=seen)
+            raise self._with_store_cause(error, needed)
         if value is None and self.vault().get_cache(key).status().typed:
             causes = self._unreadable_store_causes(needed)
             if causes:
@@ -648,9 +659,8 @@ class SecretUtils(Bakebook):
             if error is None:
                 message, hint = f"Secret '{key}' not found.", None
                 if self.vault().get_cache(key).can_fetch():
-                    returned = "no value" if value is None else "an empty value"
                     message = (
-                        f"Secret '{key}' not found: its fetch returned {returned}. "
+                        f"Secret '{key}' not found: its fetch returned no value. "
                         f"Give it a value in the remote, then run `bake secret get {key}` again."
                     )
                 elif self._saves_secrets():
@@ -878,7 +888,10 @@ class SecretUtils(Bakebook):
                     elif key in calls:
                         error, seconds = self._save_fetched(calls[key], report)
                     else:
-                        attempt = partial(self._refresh_error, key, self.vault().refresh)
+                        refresh = (
+                            self._refresh_one_of_several if len(keys) > 1 else self.vault().refresh
+                        )
+                        attempt = partial(self._refresh_error, key, refresh)
                         error, seconds = self._wait_for_refresh(key, attempt, report)
                 if error is None:
                     report.echo_refreshed(key, seconds)
@@ -888,6 +901,15 @@ class SecretUtils(Bakebook):
             if report.is_bare:
                 report.echo_unfinished(keys, calls, refused)
             raise
+
+    def _refresh_one_of_several(self, key: str) -> None:
+        fetch_fn = self._fetch_fn_of(key)
+        if not isinstance(fetch_fn, UserInputFetchFn):
+            self.vault().refresh(key)
+            return
+        cache = self.vault().get_cache(key)
+        cache.check_refresh()
+        cache._finish_refresh(partial(cache._only_fetch, replace(fetch_fn, can_skip=True)))
 
     def _fetch_together(
         self,
@@ -933,6 +955,7 @@ class SecretUtils(Bakebook):
         self, call: Call[str | None], report: "_RefreshReport"
     ) -> tuple[SecretError | None, float]:
         cache = self.vault().get_cache(call.name)
+        report.fetched_keys.add(call.name)
         try:
             with call.timed():
                 error = self._refresh_error(
@@ -979,26 +1002,28 @@ class SecretUtils(Bakebook):
     ) -> tuple[SecretError | None, float | None]:
         is_typed = isinstance(self._fetch_fn_of(key), NullFetchFn | UserInputFetchFn)
         command = self._fnox_command(key)
-        has_fetched = False
 
         @contextmanager
         def wait_for_fetch() -> Generator[None]:
-            nonlocal has_fetched
-            has_fetched = True
+            report.fetched_keys.add(key)
+            if is_typed:
+                yield
+                return
             animated, width = command is not None, report.name_width
             with waiting(key, command, name_width=width, animated=animated, result_row=False):
                 yield
 
         started = time.monotonic()
         try:
-            with self._while_fetching(key, nullcontext if is_typed else wait_for_fetch):
+            with self._while_fetching(key, wait_for_fetch):
                 error = attempt()
         except Abort:
             raise
         except BaseException:
             report.echo_interrupted(key, time.monotonic() - started)
             raise
-        return error, time.monotonic() - started if has_fetched else None
+        has_waited = key in report.fetched_keys and not is_typed
+        return error, time.monotonic() - started if has_waited else None
 
     def _fetch_fn_of(self, key: str) -> FetchFn[str | None] | None:
         return next((fn for fn in self.get_secret_fetch_fns() if fn.key == key), None)

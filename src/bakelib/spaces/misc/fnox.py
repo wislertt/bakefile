@@ -48,6 +48,7 @@ from bakelib.refreshable_cache.utils import (
     NullFetchFn,
     SecretError,
     UserInputFetchFn,
+    empty_in_remote_error,
     exported_value,
 )
 from bakelib.spaces.base import BaseSpace, OptIn, SetupDevStep, SetupDevSteps
@@ -67,6 +68,7 @@ class _Candidate:
 class _SeedTest:
     error: SecretError | None = None
     seconds: float | None = None
+    empty_key: str | None = None
 
     @property
     def rejection(self) -> ProviderRejectedError | None:
@@ -225,7 +227,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
                 fetch_from_fnox(key, self._read_seeds(), saves=self._saves_secrets())
             )
             if not value:
-                raise SecretError(f"Secret '{key}' not found: fnox returned an empty value.")
+                raise empty_in_remote_error(key)
             return value
         except SecretError as e:
             raise self._with_store_cause(e, self._keys_a_fetch_needs()) from None
@@ -396,7 +398,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
         seeds, test = self._test_seed_secrets(exported)
         for name in seeds:
             self._echo_kept(_KeptSeed(name, "not tested" if test.error else "tested"), test)
-        self._echo_why_not_tested(test)
+        self._echo_test_notes(test)
 
     def _seeds_to_export(self) -> list[str]:
         return [name for name in self.fnox_seed_secrets if not seed_secret_in_env(name)]
@@ -463,7 +465,8 @@ class FnoxSpace(SecretUtils, BaseSpace):
         note = f"{label} will be saved age-encrypted"
         console.row(name, note, status="planned")
         try:
-            return _Candidate(self._report(UserInputFetchFn(name, label=label)()), "pasted")
+            ask = UserInputFetchFn(name, label=label, can_skip=len(self.fnox_seed_secrets) > 1)
+            return _Candidate(self._report(ask()), "pasted")
         except FetchDeclinedError:
             return None
 
@@ -513,7 +516,7 @@ class FnoxSpace(SecretUtils, BaseSpace):
             except SecretError as e:
                 error = e
         self._report(value)
-        return _SeedTest(error, wait.seconds)
+        return _SeedTest(error, wait.seconds, key if not (error or value) else None)
 
     def _refused_seeds_error(
         self, seeds: Mapping[str, _Candidate], error: ProviderRejectedError
@@ -536,13 +539,13 @@ class FnoxSpace(SecretUtils, BaseSpace):
                 kept = self._keep_seed_secret(name, seed, tested=test.error is None)
             except SecretError as e:
                 if any_kept:
-                    self._echo_why_not_tested(test)
+                    self._echo_test_notes(test)
                 _failed(name, "not saved", e)
                 raise
             self._echo_kept(kept, test)
             any_kept = True
         if any_kept:
-            self._echo_why_not_tested(test)
+            self._echo_test_notes(test)
 
     def _echo_kept(self, kept: _KeptSeed, test: _SeedTest) -> None:
         width = self._seed_name_width()
@@ -559,7 +562,13 @@ class FnoxSpace(SecretUtils, BaseSpace):
         why = "\n".join(error_details(test.error.without_hint()))
         echo_warning(rows, annotation=f"{kept.told()}: {why}")
 
-    def _echo_why_not_tested(self, test: _SeedTest) -> None:
+    def _echo_test_notes(self, test: _SeedTest) -> None:
+        if test.empty_key:
+            warning = (
+                f"The test secret '{test.empty_key}' is empty in the remote "
+                "or in its `default` in fnox.toml. Give it a value there."
+            )
+            console.warning(warning, **console.VERBATIM)
         if test.error:
             error = test.error.without_hint()
             # the annotation of each seed already says why

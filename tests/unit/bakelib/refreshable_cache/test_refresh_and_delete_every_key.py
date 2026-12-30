@@ -101,10 +101,16 @@ def test_a_fetch_without_a_value_stores_nothing_and_runs_again(fetched: str | No
         return fetched
 
     book = _book(K=fetch)
-    assert book.get_secret("K") == fetched
+    if fetched is None:
+        assert book.get_secret("K") is None
+        said = "Secret 'K' not found: its fetch returned no value."
+    else:
+        with pytest.raises(SecretError, match="Secret 'K' is empty in the remote"):
+            book.get_secret("K")
+        said = "Secret 'K' is empty in the remote"
     code, output = _run(book, "get", "K")
     assert code == 1
-    assert "Secret 'K' not found: its fetch returned " in output
+    assert said in output
     assert len(fetches) == 2
     assert not book.vault().has_value("K")
     assert keyring.get_password("bakebook", "K") is None
@@ -163,7 +169,7 @@ def test_a_refresh_with_nothing_to_fetch_keeps_the_value_and_says_so(
 
     code, output = _run(book, "refresh", "K")
     assert code == 1
-    kept = ", so any saved value is kept" if stored else ""
+    kept = ", so any saved copy is kept" if stored else ""
     assert f"{MARKS.fail} K not refreshed nothing was fetched{kept}. " in f"{output} "
 
     code, output = _run(book, "refresh")

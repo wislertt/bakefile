@@ -545,7 +545,7 @@ class TestRefresh:
             "refresh-declined", _DecliningFetch(key="refresh-declined"), cached_type=str
         )
         cache.set("stored")
-        with pytest.raises(FetchDeclinedError, match="any saved value is kept"):
+        with pytest.raises(FetchDeclinedError, match="any saved copy is kept"):
             cache.refresh()
         assert cache.get() == "stored"
 
