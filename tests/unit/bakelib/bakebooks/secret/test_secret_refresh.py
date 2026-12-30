@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import keyring
@@ -23,13 +24,15 @@ from bakelib.refreshable_cache import (
     FetchFn,
     FnoxFetchFn,
     KeyringCache,
+    MemoryCache,
     NullFetchFn,
+    RefreshableCache,
     RefreshableCacheRegistry,
     SecretError,
     UserInputFetchFn,
 )
 from tests.utils.bake_group import invoke_in_bake
-from tests.utils.cli import read_terminal, record_terminal
+from tests.utils.cli import flat, read_terminal, record_terminal
 from tests.utils.fake_fnox import FakeFnox
 
 VALUE = "fake-value-7f3a"
@@ -563,3 +566,268 @@ def test_a_dry_run_that_fails_on_a_fnox_key_prints_no_start_row(
     assert _lines(result.stderr)[0] == f"{MARKS.fail} API_KEY  failed"
     assert MARKS.start not in result.stderr
     assert "$ fnox get" not in result.stderr
+
+
+NOTHING_USABLE = {
+    "no-value": ("", "fnox has no value for 'API_KEY'. Check its entry in fnox.toml."),
+    "empty-value": (
+        "\n",
+        "Secret 'API_KEY' is empty in the remote or, with fnox, in its `default` in fnox.toml. "
+        "Give it a value there, then run the same command again.",
+    ),
+}
+nothing_usable = pytest.mark.parametrize(
+    ("answer", "cause"), NOTHING_USABLE.values(), ids=NOTHING_USABLE
+)
+STAYS = "The saved copy stays in use"
+UNCHANGED = "Any saved copy is unchanged."
+DROP = "To drop it now, run `bake secret del API_KEY`."
+
+
+@nothing_usable
+def test_refresh_of_an_empty_answer_fails_names_it_and_keeps_the_saved_copy(
+    answer: str, cause: str, fnox: FakeFnox
+) -> None:
+    book = _book(FnoxFetchFn("API_KEY"))
+    book.vault().set("API_KEY", "fake-old")
+    fnox.remote["API_KEY"] = answer
+
+    result = _refresh(book, "API_KEY")
+
+    output = flat(strip_ansi(result.stderr))
+    assert result.exit_code == 1
+    assert "nothing was fetched, so any saved copy is kept." in output
+    assert cause in output
+    assert (f"{STAYS}. {DROP}" in output) == (answer == "\n")
+    assert book.get_secret("API_KEY") == "fake-old"
+
+
+@nothing_usable
+@pytest.mark.parametrize("mode", ["persistent", "memory"])
+def test_a_bare_refresh_names_the_cause_of_an_empty_answer(
+    mode: str, answer: str, cause: str, fnox: FakeFnox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BAKE_SECRET_CACHE_MODE", mode)
+    fnox.remote["API_KEY"] = answer
+
+    result = _refresh(_book(FnoxFetchFn("API_KEY")))
+
+    output = flat(strip_ansi(result.stderr))
+    assert result.exit_code == 0
+    assert f"API_KEY {NOT_STORED_ROW}" in output
+    assert cause in output
+    assert "bake secret set" not in output
+
+
+def test_a_bare_refresh_keeps_the_saved_copy_of_an_empty_value_and_says_why(
+    fnox: FakeFnox,
+) -> None:
+    book = _book(FnoxFetchFn("API_KEY"))
+    book.vault().set("API_KEY", "fake-old")
+    fnox.remote["API_KEY"] = "\n"
+
+    result = _refresh(book)
+
+    assert result.exit_code == 0
+    output = flat(strip_ansi(result.stderr))
+    assert f"API_KEY {KEPT_ROW}" in output
+    assert NOTHING_USABLE["empty-value"][1] in output
+    assert DROP in output
+
+
+def _book_with_lifetime(seconds: float, *fetch_fns: FetchFn[str | None]) -> _Book:
+    class WithLifetime(_Book):
+        def _build_registry(self) -> RefreshableCacheRegistry[str | None]:
+            registry = super()._build_registry()
+            registry.ttl = seconds
+            return registry
+
+    book = WithLifetime()
+    book._fetch_fns = fetch_fns
+    return book
+
+
+@pytest.mark.parametrize("args", [(), ("API_KEY",)], ids=["bare", "one-key"])
+@pytest.mark.parametrize("expired", [False, True])
+def test_a_copy_with_a_lifetime_is_in_use_only_until_it_expires(
+    expired: bool, args: tuple[str, ...], fnox: FakeFnox
+) -> None:
+    book = _book_with_lifetime(-1 if expired else 3600, FnoxFetchFn("API_KEY"))
+    book.vault().set("API_KEY", "fake-old")
+    fnox.remote["API_KEY"] = "\n"
+
+    output = flat(strip_ansi(_refresh(book, *args).stderr))
+
+    gone = "The saved copy of 'API_KEY' has expired and is no longer used."
+    assert (f"{STAYS} until it expires. {DROP}" in output) == (not expired)
+    assert (STAYS in output) == (not expired)
+    assert (gone in output) == expired
+    assert ("kept" in output) == (not expired)
+    assert "nothing saved" not in output
+    assert NOTHING_USABLE["empty-value"][1] in output
+
+
+def test_a_bare_refresh_counts_a_key_with_an_expired_copy_as_not_refreshed() -> None:
+    book = _book_with_lifetime(-1, NullFetchFn("TYPED"))
+    book.vault().set("TYPED", "fake-old")
+
+    result = _refresh(book)
+
+    assert result.exit_code == 0
+    assert _lines(result.stderr) == [
+        f"{MARKS.warn} TYPED  not refreshed",
+        f"  {MARKS.gutter} The saved copy of 'TYPED' has expired and is no longer used.",
+        "",
+        f"{MARKS.skip} refresh  1 not refreshed  TIME",
+    ]
+
+
+def _raise_value_error() -> str:
+    raise ValueError(VALUE)
+
+
+FAILING = {
+    "fnox-error": FnoxFetchFn("BAD_KEY"),
+    "foreign-error": CallableFetchFn[str | None]("BAD_KEY", fetch=_raise_value_error),
+}
+
+
+@pytest.mark.parametrize("args", [(), ("BAD_KEY",)], ids=["bare", "one-key"])
+@pytest.mark.parametrize("fetch_fn", FAILING.values(), ids=FAILING)
+@pytest.mark.parametrize("lifetime", [None, 3600, -1], ids=["no-lifetime", "in-use", "expired"])
+@pytest.mark.parametrize("mode", ["persistent", "memory"])
+def test_a_failed_fetch_leaves_any_saved_copy_and_reads_no_store_after_it(
+    mode: str,
+    lifetime: float | None,
+    fetch_fn: FetchFn[str | None],
+    args: tuple[str, ...],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fetch_fns = (fetch_fn, FnoxFetchFn("BAD_TOO"))
+    book = _book(*fetch_fns) if lifetime is None else _book_with_lifetime(lifetime, *fetch_fns)
+    book.vault().set("BAD_KEY", "fake-old")
+    saved = keyring.get_password("bakebook", "BAD_KEY")
+    MemoryCache._storage.clear()
+    monkeypatch.setenv("BAKE_SECRET_CACHE_MODE", mode)
+    book = _book(*fetch_fns) if lifetime is None else _book_with_lifetime(lifetime, *fetch_fns)
+    events: list[str] = []
+    read, only_fetch = keyring.get_password, RefreshableCache._only_fetch
+
+    def record_read(namespace: str, key: str) -> str | None:
+        events.append("read")
+        return read(namespace, key)
+
+    def record_fetch(
+        cache: RefreshableCache[str | None], fetch: Callable[[], str | None]
+    ) -> str | None:
+        events.append("fetch")
+        return only_fetch(cache, fetch)
+
+    with monkeypatch.context() as recorded:
+        recorded.setattr(keyring, "get_password", record_read)
+        recorded.setattr(RefreshableCache, "_only_fetch", record_fetch)
+        result = _refresh(book, *args)
+
+    output = flat(strip_ansi(result.stderr))
+    assert result.exit_code == 1
+    assert events[-1] == "fetch"
+    assert f"{MARKS.fail} BAD_KEY failed" in output
+    assert output.count(UNCHANGED) == 1
+    assert STAYS not in output
+    assert saved is not None
+    assert keyring.get_password("bakebook", "BAD_KEY") == saved
+
+
+def test_a_failed_prompt_says_any_saved_copy_is_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(*_: str) -> str:
+        raise SecretError("fake-refusal")
+
+    monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
+    monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", refuse)
+
+    result = _refresh(_book(UserInputFetchFn("TYPED")), "TYPED")
+
+    assert _lines(result.stderr) == [
+        f"{MARKS.fail} TYPED  failed",
+        f"  {MARKS.gutter} fake-refusal",
+        f"  {MARKS.gutter} {UNCHANGED}",
+    ]
+
+
+def test_a_failed_save_does_not_say_any_saved_copy_is_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    book = _book(FnoxFetchFn("API_KEY"))
+    book.vault().set("API_KEY", "fake-old")
+
+    def refuse(*_: str) -> None:
+        raise KeyringError("fake-refusal")
+
+    monkeypatch.setattr(keyring, "set_password", refuse)
+
+    result = _refresh(book, "API_KEY")
+
+    assert result.exit_code == 1
+    assert "fake-refusal" in result.stderr
+    assert UNCHANGED not in result.stderr
+
+
+@nothing_usable
+@pytest.mark.parametrize("args", [(), ("URL",)], ids=["bare", "one-key"])
+def test_refresh_names_the_key_with_no_value_that_a_fetch_function_reads(
+    args: tuple[str, ...], answer: str, cause: str, fnox: FakeFnox
+) -> None:
+    class Nested(_Book):
+        def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
+            url = CallableFetchFn[str | None]("URL", fetch=lambda: self.get_secret("API_KEY"))
+            return (FnoxFetchFn("API_KEY"), url)
+
+    fnox.remote["API_KEY"] = answer
+    book = Nested()
+    book.vault().set("URL", "fake-old")
+
+    result = _refresh(book, *args)
+
+    output = flat(strip_ansi(result.stderr))
+    assert result.exit_code == 1
+    assert f"{MARKS.fail} URL failed" in output
+    assert cause in output
+    assert UNCHANGED in output
+    assert "'URL'" not in output
+
+
+@pytest.mark.parametrize(
+    ("args", "if_empty"),
+    [((), "skip"), (("ONE",), "stop, nothing is saved")],
+    ids=["several-keys", "one-key"],
+)
+def test_the_prompt_says_nothing_is_saved_only_when_no_other_key_follows(
+    args: tuple[str, ...], if_empty: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+
+    def ask(_key: str, text: str) -> str:
+        asked.append(text)
+        return VALUE
+
+    monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
+    monkeypatch.setattr("bakelib.refreshable_cache.utils.ask_hidden", ask)
+    book = _book(UserInputFetchFn("ONE"), UserInputFetchFn("TWO"))
+
+    assert _refresh(book, *args).exit_code == 0
+
+    keys = args or ("ONE", "TWO")
+    assert asked == [f"Paste your {key} (empty to {if_empty})" for key in keys]
+    assert all(book.vault().has_value(key) for key in keys)
+
+
+def test_a_field_a_subclass_adds_to_the_prompt_takes_its_place_by_position() -> None:
+    @dataclass(frozen=True)
+    class Prompt(UserInputFetchFn):
+        team: str = ""
+
+    prompt = Prompt("KEY", "label", "platform")
+
+    assert (prompt.team, prompt.can_skip) == ("platform", False)

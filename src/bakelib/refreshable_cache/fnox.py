@@ -30,6 +30,7 @@ from bakelib.refreshable_cache.cache import (
 from bakelib.refreshable_cache.utils import (
     FetchDeclinedError,
     FetchFn,
+    NoValueError,
     NullFetchFn,
     SecretError,
     exported_value,
@@ -498,8 +499,11 @@ def fetch_from_fnox(
     failure = _fetch_failure(key, result, may_have_a_default, told, saves=saves)
     if failure is not None:
         raise failure
+    # fnox prints nothing for a key with no value, and one newline for an empty value
+    if not result.stdout:
+        raise NoValueError(key)
     # fnox ends the value with one newline of its own
-    return (result.stdout or "").removesuffix("\n")
+    return result.stdout.removesuffix("\n")
 
 
 @dataclass(frozen=True)

@@ -209,6 +209,22 @@ def test_dry_run_in_a_folder_bake_cannot_write_ends_as_the_real_run_does(
 
 
 @posix_only
+@pytest.mark.parametrize("args", [("refresh", KEY), ("refresh",)], ids=" ".join)
+def test_refresh_in_a_folder_bake_cannot_write_says_nothing_of_the_saved_copy(
+    monkeypatch: pytest.MonkeyPatch, locked_folder: Path, fnox: FakeFnox, args: tuple[str, ...]
+) -> None:
+    monkeypatch.setenv("BAKE_FNOX_CACHE_FILE", str(locked_folder / "fnox.local.toml"))
+    fnox.entries[f"bakebook__{KEY}"] = '{"value": "fake-old", "timestamp": 1}'
+    assert FnoxBook().vault().has_value(KEY)
+
+    for dry_run in (True, False):
+        code, _, stderr = _run(FnoxBook(), *args, dry_run=dry_run)
+
+        assert code == 1
+        assert "saved copy" not in flat(stderr)
+
+
+@posix_only
 @pytest.mark.parametrize("args", [("del", KEY), ("del", "--all")], ids=" ".join)
 def test_a_delete_with_an_empty_store_passes_in_a_folder_bake_cannot_write(
     monkeypatch: pytest.MonkeyPatch, locked_folder: Path, args: tuple[str, ...]

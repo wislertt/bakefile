@@ -12,6 +12,7 @@ from bake.utils.settings import bake_settings
 from bakelib import FnoxSpace
 from bakelib.refreshable_cache import MemoryCache, SecretError
 from tests.utils.bake_group import invoke_in_bake
+from tests.utils.cli import flat
 from tests.utils.fake_fnox import AUTH_FAILED, LOST_KEY, FakeFnox
 
 runner = CliRunner()
@@ -140,18 +141,47 @@ def test_resolve_secret_goes_past_the_cache(fnox: FakeFnox) -> None:
 
 
 @pytest.mark.usefixtures("no_prompt")
-@pytest.mark.parametrize("answer", ["", "\n"], ids=["nothing", "newline"])
-def test_resolve_secret_refuses_an_empty_value_as_get_does(fnox: FakeFnox, answer: str) -> None:
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        ("", "fnox has no value for 'API_KEY'. Check its entry in fnox.toml."),
+        (
+            "\n",
+            "Secret 'API_KEY' is empty in the remote or, with fnox, in its `default` in fnox.toml. "
+            "Give it a value there, then run the same command again.",
+        ),
+    ],
+    ids=["no-value", "empty-value"],
+)
+def test_get_get_secret_and_resolve_secret_refuse_an_empty_answer_alike(
+    fnox: FakeFnox, answer: str, message: str
+) -> None:
     _store(SEED, "fake-seed")
     fnox.remote["API_KEY"] = answer
 
     result = _bake("get", "API_KEY")
+    assert (result.exit_code, result.stdout) == (1, "")
+    assert message in flat(strip_ansi(result.stderr))
+    for read in (Book().get_secret, Book().resolve_secret):
+        MemoryCache._storage.clear()
+        with pytest.raises(SecretError) as caught:
+            read("API_KEY")
+        assert caught.value.message == message
+
+
+def test_resolve_secret_of_a_key_with_no_value_adds_the_cause_of_an_unreadable_store(
+    fnox: FakeFnox,
+) -> None:
+    _store(SEED, "fake-seed")
+    fnox.remote["API_KEY"] = ""
+    fnox.credentials = {}
+    fnox.fails["get"] = LOST_KEY[0]
+
     with pytest.raises(SecretError) as caught:
         Book().resolve_secret("API_KEY")
 
-    assert result.exit_code == 1
-    assert "Secret 'API_KEY' not found" in strip_ansi(result.stderr)
-    assert "Secret 'API_KEY' not found" in caught.value.message
+    assert "fnox has no value for 'API_KEY'. Check its entry in fnox.toml." in caught.value.message
+    assert LOST_KEY[0] in caught.value.message
 
 
 @pytest.mark.usefixtures("no_prompt")

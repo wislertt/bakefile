@@ -1418,7 +1418,6 @@ def test_a_warning_fails_the_fetch_of_a_key_with_a_default_only(
 
     if value is not None:
         bws_project.bake_ok("secret", "refresh", **env)
-        # `get` exits 1 for an empty value
         assert strip_ansi(bws_project.bake("secret", "get", KEY, **env).stdout).strip() == value
         return
     error = _error(bws_project.bake("secret", "get", KEY, **env)).replace("│", "")

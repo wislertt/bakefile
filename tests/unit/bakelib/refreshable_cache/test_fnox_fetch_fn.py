@@ -170,7 +170,7 @@ class TestSeedSecretFetchFn:
             registry.refresh_all()
             assert registry.get("FNOX_X_TOKEN") == "stored"
             told = strip_ansi(capsys.readouterr().err)
-            assert "any saved value is kept" in told
+            assert "any saved copy is kept" in told
             assert "To replace it, run `bake secret set FNOX_X_TOKEN`. To test it, run" in told
             assert "asks for a seed secret" not in told
             assert registry.get("OTHER") == "fresh"
@@ -201,8 +201,8 @@ class TestUserInputFetchFn:
         assert UserInputFetchFn(key="DB_PASSWORD")() == "v"
         assert UserInputFetchFn(key="DB_PASSWORD", label="DB pw")() == "v"
         assert prompts == [
-            "Paste your DB_PASSWORD (empty to skip)",
-            "Paste your DB pw (empty to skip)",
+            "Paste your DB_PASSWORD (empty to stop, nothing is saved)",
+            "Paste your DB pw (empty to stop, nothing is saved)",
         ]
 
     def test_empty_input_declines(self, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -20,6 +20,7 @@ from bakelib.refreshable_cache import (
     NullFetchFn,
     SecretError,
 )
+from bakelib.refreshable_cache.utils import NoValueError
 from tests.utils.bake_group import invoke_in_bake
 from tests.utils.cli import flat
 from tests.utils.fake_fnox import AUTH_FAILED, LOST_KEY, FakeFnox
@@ -183,9 +184,21 @@ def test_get_of_an_empty_fetch_gives_the_cause_of_an_unreadable_store(store: Sto
 
     output = _failure(_run(store.book, "get", "API_KEY"))
 
-    assert "'API_KEY' not found" in output
+    assert "'API_KEY' is empty in the remote" in output
     assert output.count(cause) == 1
-    assert store.book.get_secret("API_KEY") == ""
+
+
+def test_a_key_with_no_value_keeps_its_message_beside_an_unreadable_store(store: Store) -> None:
+    cause = store.make_unreadable()
+    store.book._fetch = _raise(NoValueError("API_KEY"))
+
+    output = _failure(_run(store.book, "get", "API_KEY"))
+    with pytest.raises(SecretError) as caught:
+        store.book.get_secret("API_KEY")
+
+    for told in (output, flat(caught.value.message)):
+        assert "fnox has no value for 'API_KEY'. Check its entry in fnox.toml." in told
+        assert told.count(cause) == 1
 
 
 @pytest.mark.parametrize("empty", [None, ""])
@@ -195,8 +208,12 @@ def test_get_secret_of_an_empty_fetch_warns_once_of_an_unreadable_store(
     cause = store.make_unreadable()
     store.book._fetch = lambda: empty
 
-    assert store.book.get_secret("API_KEY") == empty
-    assert store.book.get_secret("API_KEY") == empty
+    for _ in range(2):
+        if empty is None:
+            assert store.book.get_secret("API_KEY") is None
+        else:
+            with pytest.raises(SecretError, match="is empty in the remote"):
+                store.book.get_secret("API_KEY")
 
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -280,7 +297,8 @@ def test_two_keys_that_fail_through_a_stored_seed_share_its_advice(
 
     output = _failure(_run(book, "refresh"))
 
-    assert fnox.envs[-1][SEED] == "fake-seed"
+    fetches = [env for call, env in zip(fnox.calls, fnox.envs, strict=True) if call[2] == "get"]
+    assert [env[SEED] for env in fetches] == ["fake-seed", "fake-seed"]
     assert output.count(AUTH_FAILED) == 2
     advice = f"{SEED} was passed from the store. To replace it, run `bake secret set {SEED}`."
     assert output.count(advice) == 1

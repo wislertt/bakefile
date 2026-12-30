@@ -17,10 +17,12 @@ from bake.ui.run.result import RunError
 from bakelib.refreshable_cache.utils import (
     FetchDeclinedError,
     FetchFn,
+    NoValueError,
     NullFetchFn,
     RefreshNeededError,
     SecretError,
     UserInputFetchFn,
+    empty_in_remote_error,
     empty_value_error,
 )
 
@@ -52,6 +54,7 @@ class EntryStatus:
     stored: bool
     typed: bool
     unreadable_causes: tuple[str, ...]
+    expired: bool = False
 
 
 class _BackendsFailedError(SecretError):
@@ -219,7 +222,10 @@ class RefreshableCache(ABC, Generic[CachedT]):
         except Exception as e:
             entry, causes = None, [self._name_failure(e)]
         status = EntryStatus(
-            stored=entry is not None, typed=self._is_typed(), unreadable_causes=tuple(causes)
+            stored=entry is not None,
+            typed=self._is_typed(),
+            unreadable_causes=tuple(causes),
+            expired=entry is not None and self._is_expired(entry.timestamp),
         )
         return entry, status
 
@@ -327,22 +333,35 @@ class RefreshableCache(ABC, Generic[CachedT]):
         pass
 
     def _fetch_for_refresh(self, fetched: Callable[[], CachedT] | None = None) -> CachedT:
-        hint = None
-        hint_when_stored = None
+        advice = hint = hint_when_stored = None
         try:
             value = self._call_fetch_fn(fetched)
+        except NoValueError as e:
+            if e.key != self._key:
+                raise
+            value, advice = None, e.reason
         except FetchDeclinedError as e:
             value = None
             hint, hint_when_stored = e.hint, e.hint_when_stored
-        if value is None or _is_empty(value):
-            raise self._declined_refresh(hint, hint_when_stored)
-        return value
+        if value is not None and not _is_empty(value):
+            return value
+        if value is not None:
+            advice = empty_in_remote_error(self._key).reason
+            lifetime = "" if self._ttl is None else " until it expires"
+            hint_when_stored = (
+                f"The saved copy stays in use{lifetime}. "
+                f"To drop it now, run `bake secret del {self._key}`."
+            )
+        raise self._declined_refresh(advice, hint, hint_when_stored)
 
     def _declined_refresh(
-        self, hint: str | None, hint_when_stored: str | None
+        self, advice: str | None, hint: str | None, hint_when_stored: str | None
     ) -> FetchDeclinedError:
         status = self.status()
-        if status.stored and hint_when_stored:
+        if status.expired:
+            expired = f"The saved copy of '{self._key}' has expired and is no longer used."
+            hint = f"{expired}\n{hint}" if hint else expired
+        elif status.stored and hint_when_stored:
             hint = hint_when_stored
         if hint is None and not status.stored and not self.can_fetch():
             hint = f"Run `bake secret set {self._key}` to save a value."
@@ -350,13 +369,16 @@ class RefreshableCache(ABC, Generic[CachedT]):
         if causes:
             outcome = f", and the store cannot be read. {'; '.join(causes)}"
         else:
-            outcome = ", so any saved value is kept." if status.stored else "."
+            in_use = status.stored and not status.expired
+            outcome = ", so any saved copy is kept." if in_use else "."
         return FetchDeclinedError(
             self._key,
             f"Secret '{self._key}' not refreshed: nothing was fetched{outcome}",
+            advice=advice,
             hint=None if causes else hint,
             store_causes=causes,
             stored=status.stored,
+            expired=status.expired,
         )
 
     def catch_refresh(self, func: Callable[P, T]) -> Callable[P, T]:

@@ -349,7 +349,7 @@ def test_store_calls_leave_out_the_users_age_key_and_global_config(
 
     def record(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         seen.append(kwargs["env"])
-        return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, 0, "\n", "")
 
     monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", record)
     _cache().delete()
@@ -442,6 +442,7 @@ def test_a_refresh_that_fetches_nothing_says_the_stored_entry_cannot_be_read(
     cache = FnoxCache(key="MY_KEY", namespace="ns", fetch_fn=lambda: "", cached_type=str)
     with pytest.raises(SecretError, match="nothing was fetched, and the store cannot be read") as e:
         cache.refresh()
+    assert "Secret 'MY_KEY' is empty in the remote" in e.value.message
     assert str(store) in e.value.message
 
 

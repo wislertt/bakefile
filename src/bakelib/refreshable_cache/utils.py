@@ -3,7 +3,7 @@ import select
 import sys
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Generic, TypeVar, cast
 
 import typer
@@ -72,24 +72,33 @@ class FetchDeclinedError(SecretError):
         key: str | None = None,
         message: str | None = None,
         *,
+        advice: str | None = None,
         hint: str | None = None,
         hint_when_stored: str | None = None,
         store_causes: Iterable[str] = (),
         stored: bool = False,
+        expired: bool = False,
     ) -> None:
         subject = "Secret" if key is None else f"Secret '{key}'"
         super().__init__(
             message or f"{subject} not set: no value given and none saved.",
+            advice=advice,
             hint=hint,
             store_causes=store_causes,
         )
         self.key = key
         self.hint_when_stored = hint_when_stored
         self.stored = stored
+        self.expired = expired
 
     def without_hint(self) -> "FetchDeclinedError":
         return FetchDeclinedError(
-            self.key, self.reason, store_causes=self.store_causes, stored=self.stored
+            self.key,
+            self.reason,
+            advice=self.advice,
+            store_causes=self.store_causes,
+            stored=self.stored,
+            expired=self.expired,
         )
 
 
@@ -150,6 +159,20 @@ class CallableFetchFn(FetchFn[T_co]):
 def exported_value(name: str) -> str | None:
     value = os.environ.get(name, "")
     return value if value.strip() else None
+
+
+class NoValueError(SecretError):
+    def __init__(self, key: str) -> None:
+        super().__init__(f"fnox has no value for '{key}'. Check its entry in fnox.toml.")
+        self.key = key
+
+
+def empty_in_remote_error(key: str, *, store_causes: Iterable[str] = ()) -> SecretError:
+    return SecretError(
+        f"Secret '{key}' is empty in the remote or, with fnox, in its `default` in fnox.toml. "
+        "Give it a value there, then run the same command again.",
+        store_causes=store_causes,
+    )
 
 
 def empty_value_error(key: str, *, hint: str | None = None) -> SecretError:
@@ -262,6 +285,7 @@ class UserInputFetchFn(FetchFn[str]):
     """
 
     label: str | None = None
+    can_skip: bool = field(default=False, kw_only=True)
 
     def _no_terminal_hint(self) -> str:
         return "run this command in an interactive terminal to set it"
@@ -278,7 +302,8 @@ class UserInputFetchFn(FetchFn[str]):
                 f"{self.key} needs a terminal to prompt for {label}; {self._no_terminal_hint()}"
             )
             raise FetchDeclinedError(self.key)
-        value = ask_hidden(self.key, f"Paste your {label} (empty to skip)")
+        if_empty = "skip" if self.can_skip else "stop, nothing is saved"
+        value = ask_hidden(self.key, f"Paste your {label} (empty to {if_empty})")
         if not value.strip():
             raise FetchDeclinedError(self.key)
         return value

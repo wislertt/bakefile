@@ -273,7 +273,7 @@ def test_a_missing_seed_is_asked_for_tested_and_stored(
     result = _setup_fnox(tmp_path)
 
     assert result.exit_code == 0, result.output
-    assert terminal.asked == ["Paste your Bitwarden token (empty to skip)"]
+    assert terminal.asked == ["Paste your Bitwarden token (empty to stop, nothing is saved)"]
     assert f"{MARKS.ok} {SEED} tested, saved" in _text(result)
     assert [env[SEED] for env in _tested(fnox)] == [GOOD]
     assert _in_file(fnox, tmp_path) == GOOD
@@ -1346,3 +1346,55 @@ def test_a_readable_saved_value_is_taken_only_in_persistent_mode(
 
     assert value == ("fake-saved" if mode == "persistent" else "fake-api")
     assert seeds == ({SEED: OLD} if mode == "persistent" else {})
+
+
+EMPTY_TEST_SECRET = (
+    "The test secret 'API_KEY' is empty in the remote or in its `default` in fnox.toml. "
+    "Give it a value there."
+)
+
+
+@pytest.mark.parametrize(("source", "state"), [("stored", "kept"), ("pasted", "saved")])
+def test_an_empty_test_secret_still_proves_the_seed_and_warns(
+    source: str, state: str, fnox: FakeFnox, terminal: Terminal, tmp_path: Path
+) -> None:
+    fnox.remote["API_KEY"] = "\n"
+    if source == "stored":
+        _store(tmp_path, **{SEED: GOOD})
+    else:
+        terminal.types(GOOD)
+
+    result = _setup_fnox(tmp_path)
+
+    assert result.exit_code == 0, result.output
+    assert f"{MARKS.ok} {SEED} tested, {state}" in _text(result)
+    assert EMPTY_TEST_SECRET in _text(result)
+    assert _in_file(fnox, tmp_path) == GOOD
+
+
+def test_a_test_secret_with_no_value_proves_nothing(
+    fnox: FakeFnox, terminal: Terminal, tmp_path: Path
+) -> None:
+    fnox.remote["API_KEY"] = ""
+    terminal.types(GOOD)
+
+    result = _setup_fnox(tmp_path)
+
+    assert result.exit_code == 0, result.output
+    assert "saved, not tested" in _text(result)
+    assert "fnox has no value for 'API_KEY'. Check its entry in fnox.toml." in _text(result)
+    assert "empty in the remote" not in _text(result)
+
+
+def test_the_prompt_for_one_of_several_seeds_says_empty_skips(
+    terminal: Terminal, tmp_path: Path
+) -> None:
+    terminal.types("", "")
+
+    result = _setup_fnox(tmp_path, TwoSeeds)
+
+    assert result.exit_code == 1
+    assert terminal.asked == [
+        "Paste your Bitwarden token (empty to skip)",
+        "Paste your Other token (empty to skip)",
+    ]
