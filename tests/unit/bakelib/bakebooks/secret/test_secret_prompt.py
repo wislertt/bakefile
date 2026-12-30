@@ -18,6 +18,7 @@ from bakelib.bakebooks.secret.secret import SecretUtils
 from bakelib.refreshable_cache import FetchFn, NullFetchFn, SecretError, UserInputFetchFn
 from bakelib.refreshable_cache.fnox import DeclaredFnoxFetchFn
 from bakelib.refreshable_cache.utils import _read_some, ask_hidden
+from tests.utils.cli import flat
 from tests.utils.fake_fnox import FakeFnox
 
 if sys.platform == "win32":
@@ -173,7 +174,7 @@ def test_set_refuses_a_multi_line_paste_and_leaves_the_shell_none_of_it(
     assert _set(bakebook, terminal) == 1
 
     _assert_nothing_escaped(terminal)
-    message = " ".join(strip_ansi(terminal.screen.decode()).replace("│", " ").split())
+    message = flat(terminal.screen.decode())
     assert PIPE_FORM in message
     assert "saved" not in message
     assert bakebook.get_secret(KEY) == "kept-old"
@@ -305,13 +306,6 @@ def test_get_asks_on_the_terminal_and_gives_a_command_substitution_only_the_valu
     assert b"Paste your demo token" in terminal.screen
 
 
-@pytest.fixture
-def fake_fnox(monkeypatch: pytest.MonkeyPatch) -> FakeFnox:
-    fake = FakeFnox()
-    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake)
-    return fake
-
-
 def _press_ctrl_c(_fd: int) -> bytes:
     raise KeyboardInterrupt
 
@@ -356,7 +350,7 @@ def test_only_ctrl_c_at_the_prompt_is_called_an_interrupt(
     assert len(rows) == is_interrupted
 
 
-@pytest.mark.usefixtures("fake_fnox", "short_wait_after_enter")
+@pytest.mark.usefixtures("short_wait_after_enter")
 @pytest.mark.parametrize(
     ("read", "code"),
     [(_press_ctrl_c, 130), (lambda _fd: b"\x04", 1), (_lose_the_terminal, 1)],
@@ -393,7 +387,7 @@ def test_a_stopped_set_keeps_the_old_value_and_only_ctrl_c_exits_130(
 def test_ctrl_c_at_a_seed_prompt_exits_130_with_one_row_for_each_key(
     terminal: Terminal,
     monkeypatch: pytest.MonkeyPatch,
-    fake_fnox: FakeFnox,
+    fnox: FakeFnox,
     args: tuple[str, ...],
     interrupted: list[str],
 ) -> None:
@@ -406,7 +400,7 @@ def test_ctrl_c_at_a_seed_prompt_exits_130_with_one_row_for_each_key(
 
     terminal.stop()
     assert stopped.value.code == 130
-    assert not any("get" in call for call in fake_fnox.calls)
+    assert not any("get" in call for call in fnox.calls)
     shown = strip_ansi(terminal.screen.decode())
     assert re.findall(rf"{MARKS.fail} (\w+)  interrupted", shown) == interrupted
 

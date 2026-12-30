@@ -8,6 +8,7 @@ from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib.bakebooks.secret.secret import SECRET_GROUP, SecretUtils
 from bakelib.refreshable_cache import FetchDeclinedError, FetchFn, NullFetchFn, SecretError
+from tests.utils.cli import flat
 
 runner = CliRunner()
 
@@ -15,10 +16,6 @@ NAMESPACE = "test-secret"
 KEY_1 = "test-key-1"
 KEY_2 = "test-key-2"
 GROUP_HELP = "Secrets saved on this machine. bake never changes a remote."
-
-
-def _text(output: str) -> str:
-    return " ".join(strip_ansi(output).replace("│", " ").split())
 
 
 class _SecretUtils(SecretUtils):
@@ -45,7 +42,7 @@ class TestSecretUtilsInit:
     def test_group_help_shows_in_cli(self) -> None:
         result = runner.invoke(SecretUtils()._app, ["--help"])
         assert "secret" in result.output
-        assert GROUP_HELP in _text(result.output)
+        assert GROUP_HELP in flat(result.output)
 
     @pytest.mark.parametrize(
         ("command", "text"),
@@ -60,7 +57,7 @@ class TestSecretUtilsInit:
     def test_help_says_what_changes_on_this_machine(
         self, command: tuple[str, ...], text: str
     ) -> None:
-        output = _text(runner.invoke(SecretUtils()._app, ["secret", *command, "--help"]).output)
+        output = flat(runner.invoke(SecretUtils()._app, ["secret", *command, "--help"]).output)
         assert text in output
         assert "cache" not in output
 

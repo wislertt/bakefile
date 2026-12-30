@@ -322,6 +322,10 @@ class RefreshableCache(ABC, Generic[CachedT]):
         # a damaged entry must pass, since a save or a delete repairs it
         pass
 
+    def check_can_write(self, action: StoreAction) -> None:
+        # for a dry run only: the system can refuse this check and still take the real write
+        pass
+
     def _fetch_for_refresh(self, fetched: Callable[[], CachedT] | None = None) -> CachedT:
         hint = None
         hint_when_stored = None
@@ -634,6 +638,9 @@ class ChainedCache(RefreshableCache[CachedT]):
 
     def check_usable(self, action: StoreAction) -> None:
         self._on_every_backend(action, lambda backend: backend.check_usable(action))
+
+    def check_can_write(self, action: StoreAction) -> None:
+        self._on_every_backend(action, lambda backend: backend.check_can_write(action))
 
     def _on_every_backend(
         self, action: StoreAction, act: Callable[[RefreshableCache[CachedT]], None]

@@ -676,6 +676,7 @@ class SecretUtils(Bakebook):
         self._require_tracked_key(key)
         self.vault().get_cache(key).check_usable("save")
         if self.ctx.dry_run:
+            self.vault().get_cache(key).check_can_write("save")
             note = f"would save in {self._store_on_this_machine(key)}"
             console.row(key, note, status="planned", stderr=False)
             return
@@ -731,7 +732,9 @@ class SecretUtils(Bakebook):
         cache = self.vault().get_cache(key)
         deletion = self._deletion(cache.presence())
         cache.check_usable("delete")
-        if not self.ctx.dry_run:
+        if self.ctx.dry_run:
+            cache.check_can_write("delete")
+        else:
             # also when not saved, since an empty entry of an older bake reads as absent
             cache.delete()
         self._echo_deletions({key: deletion}, {}, stderr=not self.ctx.dry_run)
@@ -941,7 +944,7 @@ class SecretUtils(Bakebook):
         return error, call.seconds
 
     def _check_refresh_of(self, keys: list[str], report: "_RefreshReport") -> None:
-        errors = {key: self._refresh_error(key, self.vault().check_refresh) for key in keys}
+        errors = {key: self._refresh_error(key, self._check_dry_refresh) for key in keys}
         # a dry run that fails ends as the real run does
         report.stderr = any(error and report.is_failure(error) for error in errors.values())
         for key, error in errors.items():
@@ -949,6 +952,11 @@ class SecretUtils(Bakebook):
                 report.echo_would_refresh(key, self._store_on_this_machine(key))
                 continue
             report.echo_error(key, error)
+
+    def _check_dry_refresh(self, key: str) -> None:
+        cache = self.vault().get_cache(key)
+        cache.check_refresh()
+        cache.check_can_write("save")
 
     def _refresh_error(self, key: str, refresh: Callable[[str], object]) -> SecretError | None:
         try:

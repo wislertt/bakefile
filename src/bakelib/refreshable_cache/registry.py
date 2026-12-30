@@ -158,7 +158,12 @@ class RefreshableCacheRegistry(Generic[T]):
         self._delete_each(self.delete)
 
     def check_delete_all(self) -> None:
-        self._delete_each(lambda key: self.get_cache(key).check_usable("delete"))
+        self._delete_each(self._check_delete)
+
+    def _check_delete(self, key: str) -> None:
+        cache = self.get_cache(key)
+        cache.check_usable("delete")
+        cache.check_can_write("delete")
 
     def _delete_each(self, delete: Callable[[str], None]) -> None:
         failures: dict[str, SecretError] = {}

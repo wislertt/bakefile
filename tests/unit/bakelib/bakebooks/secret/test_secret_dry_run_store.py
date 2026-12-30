@@ -1,7 +1,9 @@
 import errno
 import re
 import shutil
-from collections.abc import Mapping
+import subprocess
+import sys
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
@@ -172,6 +174,116 @@ def test_get_without_fnox_still_names_the_store_file(
 
     assert code == 1
     assert str(tmp_path / "fnox.local.toml") in "".join(stderr.replace("│", "").split())
+
+
+@pytest.fixture
+def locked_folder(tmp_path: Path) -> Iterator[Path]:
+    folder = tmp_path / "locked"
+    folder.mkdir()
+    shutil.copy(tmp_path / "fnox.local.toml", folder)
+    folder.chmod(0o500)
+    yield folder
+    folder.chmod(0o700)
+
+
+posix_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="chmod does not lock a folder there"
+)
+
+
+@posix_only
+@pytest.mark.parametrize("args", COMMANDS[1:], ids=" ".join)
+@pytest.mark.parametrize("store", ["fnox.local.toml", "new/fnox.local.toml"])
+def test_dry_run_in_a_folder_bake_cannot_write_ends_as_the_real_run_does(
+    monkeypatch: pytest.MonkeyPatch, locked_folder: Path, store: str, args: tuple[str, ...]
+) -> None:
+    monkeypatch.setenv("BAKE_FNOX_CACHE_FILE", str(locked_folder / store))
+
+    dry = _run(FnoxBook(), *args, dry_run=True)
+    real = _run(FnoxBook(), *args, dry_run=False)
+
+    assert dry[0] == real[0] == int(store == "fnox.local.toml" or args[0] != "del"), dry
+    if dry[0]:
+        assert "would" not in "".join(dry[1:]).lower()
+        assert str(locked_folder) in "".join(dry[2].replace("│", "").split())
+
+
+@posix_only
+@pytest.mark.parametrize("args", [("del", KEY), ("del", "--all")], ids=" ".join)
+def test_a_delete_with_an_empty_store_passes_in_a_folder_bake_cannot_write(
+    monkeypatch: pytest.MonkeyPatch, locked_folder: Path, args: tuple[str, ...]
+) -> None:
+    store = locked_folder / "fnox.local.toml"
+    store.write_bytes(b"")
+    monkeypatch.setenv("BAKE_FNOX_CACHE_FILE", str(store))
+
+    dry = _run(FnoxBook(), *args, dry_run=True)
+    real = _run(FnoxBook(), *args, dry_run=False)
+
+    assert (dry[0], real[0]) == (0, 0), (dry, real)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the ACL is one of macOS")
+@pytest.mark.parametrize("args", COMMANDS[1:], ids=" ".join)
+def test_a_real_run_works_in_a_folder_that_refuses_only_new_folders(
+    tmp_path: Path, args: tuple[str, ...]
+) -> None:
+    acl = "everyone deny add_subdirectory"
+    subprocess.run(["/bin/chmod", "+a", acl, str(tmp_path)], check=True)
+
+    code, _, stderr = _run(FnoxBook(), *args, dry_run=False)
+
+    assert code == 0, stderr
+
+
+@posix_only
+@pytest.mark.parametrize("args", COMMANDS[1:], ids=" ".join)
+def test_dry_run_with_a_link_into_a_folder_bake_cannot_write_ends_as_the_real_run_does(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, locked_folder: Path, args: tuple[str, ...]
+) -> None:
+    link = tmp_path / "linked" / "fnox.local.toml"
+    link.parent.mkdir()
+    link.symlink_to(locked_folder / "fnox.local.toml")
+    monkeypatch.setenv("BAKE_FNOX_CACHE_FILE", str(link))
+
+    dry = _run(FnoxBook(), *args, dry_run=True)
+    real = _run(FnoxBook(), *args, dry_run=False)
+
+    assert (dry[0], real[0]) == (1, 1), (dry, real)
+    assert str(locked_folder.resolve()) in "".join(dry[2].replace("│", "").split())
+
+
+@pytest.mark.parametrize("args", COMMANDS[1:], ids=" ".join)
+@pytest.mark.parametrize(("content", "code"), [("*.log\n", 1), ("*.local.toml\n", 0)])
+def test_dry_run_with_a_read_only_gitignore_ends_as_the_real_run_does(
+    tmp_path: Path, content: str, code: int, args: tuple[str, ...]
+) -> None:
+    gitignore = tmp_path / ".gitignore"
+    gitignore.write_text(content, encoding="utf-8")
+    gitignore.chmod(0o400)
+
+    dry = _run(FnoxBook(), *args, dry_run=True)
+    real = _run(FnoxBook(), *args, dry_run=False)
+
+    assert (dry[0], real[0]) == (code, code), (dry, real)
+    if code:
+        assert str(gitignore) in "".join(dry[2].replace("│", "").split())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no write-only file")
+@pytest.mark.parametrize("args", COMMANDS[1:], ids=" ".join)
+def test_dry_run_with_a_gitignore_bake_cannot_read_ends_as_the_real_run_does(
+    tmp_path: Path, args: tuple[str, ...]
+) -> None:
+    gitignore = tmp_path / ".gitignore"
+    gitignore.write_text("*.local.toml\n", encoding="utf-8")
+    gitignore.chmod(0o200)
+
+    dry = _run(FnoxBook(), *args, dry_run=True)
+    real = _run(FnoxBook(), *args, dry_run=False)
+
+    assert (dry[0], real[0]) == (1, 1), (dry, real)
+    assert str(gitignore) in "".join(dry[2].replace("│", "").split())
 
 
 @pytest.fixture

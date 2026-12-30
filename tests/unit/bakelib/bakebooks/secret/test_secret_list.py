@@ -58,13 +58,6 @@ class FnoxBook(FnoxSpace):
 
 
 @pytest.fixture
-def fnox(monkeypatch: pytest.MonkeyPatch) -> FakeFnox:
-    fake = FakeFnox()
-    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake)
-    return fake
-
-
-@pytest.fixture
 def fnox_book(tmp_path: Path) -> FnoxBook:
     return FnoxBook(fnox_age_key_file=tmp_path / "age.txt")
 
@@ -212,7 +205,6 @@ def test_fnox_list_names_the_variable_a_seed_comes_from(
     assert row in _cells(lines)
 
 
-@pytest.mark.usefixtures("fnox")
 def test_fnox_list_of_a_missing_cache_file_is_not_a_failure(
     fnox_book: FnoxBook, tmp_path: Path
 ) -> None:

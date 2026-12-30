@@ -57,13 +57,6 @@ class Store(NamedTuple):
     make_unreadable: Callable[[], str]
 
 
-@pytest.fixture
-def fnox(monkeypatch: pytest.MonkeyPatch) -> FakeFnox:
-    fake = FakeFnox()
-    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake)
-    return fake
-
-
 @pytest.fixture(params=["keyring", "fnox"])
 def store(
     request: pytest.FixtureRequest,

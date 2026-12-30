@@ -6,12 +6,11 @@ import pytest
 from typer.testing import CliRunner
 
 from bake.cli.common.context import context
-from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib.bakebooks.secret.secret import SecretUtils
 from bakelib.refreshable_cache import FetchFn, NullFetchFn
 from bakelib.spaces.misc.fnox import FnoxSpace
-from tests.utils.fake_fnox import FakeFnox
+from tests.utils.cli import flat
 
 KEY = "DEMO_TOKEN"
 
@@ -109,12 +108,11 @@ def test_other_commands_mask_what_they_read_or_fetch_on_stderr(
 
 @pytest.mark.usefixtures("scratch_machine")
 def test_a_stored_seed_is_masked_when_bake_reads_it(
-    github_actions: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    github_actions: bool, capsys: pytest.CaptureFixture[str]
 ) -> None:
     class Seeded(FnoxSpace):
         fnox_seed_secrets: ClassVar[Mapping[str, str]] = {"FNOX_DEMO_SEED": "demo seed"}
 
-    monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", FakeFnox())
     Seeded()._file_cache("FNOX_DEMO_SEED").set("fake-seed")
     capsys.readouterr()
 
@@ -128,7 +126,7 @@ def test_get_of_an_unset_key_with_nothing_to_fetch_names_the_command_that_sets_i
 
     assert result.exit_code == 1
     assert result.stdout == ""
-    output = " ".join(strip_ansi(result.stderr).replace("│", " ").split())
+    output = flat(result.stderr)
     assert f"Secret '{KEY}' not found. Run `bake secret set {KEY}` to save a value." in output
 
 
@@ -143,7 +141,7 @@ def test_get_of_an_empty_fetch_names_the_cause_and_does_not_offer_to_set_the_key
     result = CliRunner().invoke(Empty()._app, ["secret", "get", KEY], obj=context().obj)
 
     assert result.exit_code == 1
-    output = " ".join(strip_ansi(result.stderr).replace("│", " ").split())
+    output = flat(result.stderr)
     assert (
         f"Secret '{KEY}' not found: its fetch returned {cause}. "
         f"Give it a value in the remote, then run `bake secret get {KEY}` again."
