@@ -399,8 +399,8 @@ backend = "npm:mint"
 specifiers = ["latest"]
 
 [[tools."npm:oxfmt"]]
-version = "0.84.0"
-aube = { path = ".mise/locks/npm-oxfmt/0.84.0", digest = "sha256:8a833c19a096554fca4db0b7c520ce1d9127d58c1683f53d32fcdd7acfda7885" }
+version = "0.85.0"
+aube = { path = ".mise/locks/npm-oxfmt/0.85.0", digest = "sha256:67c58bc122656872e808064b6c79fa78f5452f41f780e12ed4d0665257ae933b" }
 backend = "npm:oxfmt"
 specifiers = ["latest"]
 
