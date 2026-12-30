@@ -63,7 +63,7 @@ def test_signals_closer_than_a_quarter_second_are_one_ask(asks: Asks) -> None:
     ("first", "step"),
     [((signal.SIGINT, signal.SIGTERM), 3), ((signal.SIGTERM,), 1), ((signal.SIGINT,), 1)],
 )
-def test_a_sigterm_goes_to_the_last_step_after_one_that_came_with_a_sigint(
+def test_a_sigterm_that_joined_a_sigint_counts_towards_the_last_step(
     first: tuple[int, ...], step: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     now = time.monotonic()
