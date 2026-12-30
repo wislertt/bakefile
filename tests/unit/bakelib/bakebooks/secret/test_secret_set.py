@@ -7,7 +7,7 @@ from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bakelib.bakebooks.secret.secret import SecretUtils
 from bakelib.refreshable_cache import CallableFetchFn, FetchFn, NullFetchFn, UserInputFetchFn
-from tests.utils.cli import record_terminal
+from tests.utils.cli import flat, record_terminal
 
 KEY = "DEMO_TOKEN"
 
@@ -21,10 +21,6 @@ def _set(bakebook: SecretUtils, *args: str, stdin: str | bytes = "") -> Result:
     return CliRunner().invoke(
         bakebook._app, ["secret", "set", *args], input=stdin, obj=context().obj
     )
-
-
-def _text(output: str) -> str:
-    return " ".join(strip_ansi(output).replace("│", " ").split())
 
 
 @pytest.mark.parametrize(
@@ -79,9 +75,9 @@ def test_set_refuses_a_blank_value_and_keeps_the_old_one(
     result = _set(bakebook, KEY, stdin=f"{value}\n")
 
     assert result.exit_code == 1
-    assert "the value is empty" in _text(result.stderr)
+    assert "the value is empty" in flat(result.stderr)
     advice = f"Pipe the value in, as in `some-command | bake secret set {KEY}`, or run this command"
-    assert (advice in _text(result.stderr)) == (not terminal)
+    assert (advice in flat(result.stderr)) == (not terminal)
     assert "saved" not in result.output
     assert bakebook.get_secret(KEY) == "fake-old"
 
@@ -97,7 +93,7 @@ def test_set_refuses_a_closed_stdin(
         bakebook._app(["secret", "set", KEY], obj=context().obj)
 
     assert stopped.value.code == 1
-    assert "the value is empty" in _text(capsys.readouterr().err)
+    assert "the value is empty" in flat(capsys.readouterr().err)
     assert bakebook.get_secret(KEY) == "fake-old"
 
 
@@ -123,7 +119,7 @@ def test_set_refuses_stdin_that_is_not_text_without_showing_it() -> None:
     result = _set(bakebook, KEY, stdin=b"fake-\xff")
 
     assert result.exit_code == 1
-    assert "stdin is not UTF-8 text" in _text(result.stderr)
+    assert "stdin is not UTF-8 text" in flat(result.stderr)
     assert "fake-" not in result.output
     assert bakebook.get_secret(KEY) is None
 
@@ -154,7 +150,7 @@ def test_set_refuses_a_value_on_the_command_line_without_repeating_it(
     result = _set(bakebook, *args, stdin="kept-stdin")
 
     assert result.exit_code == 2
-    message = _text(result.stderr)
+    message = flat(result.stderr)
     assert "`bake secret set KEY`" in message
     assert "`some-command | bake secret set KEY`" in message
     for text in (result.stdout, result.stderr, caplog.text):
@@ -167,7 +163,7 @@ def test_set_without_a_key_exits_2() -> None:
     result = _set(_Typed())
 
     assert result.exit_code == 2
-    assert "Missing argument 'key'" in _text(result.stderr)
+    assert "Missing argument 'key'" in flat(result.stderr)
 
 
 REMOTE_NOTE = (

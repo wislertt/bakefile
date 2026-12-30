@@ -43,6 +43,7 @@ DEFAULT_AGE_KEY_FILE = Path.home() / ".config" / "fnox" / "age.txt"
 #: Per-project cache file: lives next to ``fnox.toml``, gitignored — committed
 #: config holds references only.
 FNOX_LOCAL_FILE = "fnox.local.toml"
+GITIGNORE_FILE = ".gitignore"
 #: Gitignore pattern; covers the cache file and the copy a save writes beside it.
 FNOX_GITIGNORE_LINE = "*.local.toml"
 # fnox finds no provider in a file named `fnox.<anything>.toml`, `fnox.local.toml` aside
@@ -620,6 +621,29 @@ class FnoxCache(RefreshableCache[CachedT]):
         except SecretError as e:
             raise self._store_error("write", e.message) from e
 
+    def check_can_write(self, action: StoreAction) -> None:
+        store = self._cache_file()
+        if action == "delete" and not (self._has_cache_file() and store.stat().st_size):
+            return
+        try:
+            self._refuse_locked_folder(store.parent)
+            self._refuse_locked_gitignore(store.with_name(GITIGNORE_FILE))
+            self._refuse_locked_folder(store.resolve().parent)
+        except OSError as e:
+            raise self._store_error("write", str(e)) from e
+
+    def _refuse_locked_folder(self, folder: Path) -> None:
+        nearest_existing = next(f for f in (folder, *folder.parents) if f.exists())
+        if not os.access(nearest_existing, os.W_OK | os.X_OK):
+            raise self._store_error("write", f"bake cannot write in the folder {nearest_existing}")
+
+    def _refuse_locked_gitignore(self, gitignore: Path) -> None:
+        if not gitignore.exists() or _lists_the_store(gitignore.read_bytes()):
+            return
+        if not os.access(gitignore, os.W_OK):
+            cause = f"bake cannot add `{FNOX_GITIGNORE_LINE}` to {gitignore}"
+            raise self._store_error("write", cause)
+
     @contextmanager
     def _copy_to_swap_in(self, text: str) -> Generator[Path]:
         store = self._cache_file()
@@ -648,7 +672,7 @@ class FnoxCache(RefreshableCache[CachedT]):
             _delete_copy(copy)
 
     def _refuse_links_out(self, store: Path) -> None:
-        root, gitignore = _project_root().resolve(), store.with_name(".gitignore")
+        root, gitignore = _project_root().resolve(), store.with_name(GITIGNORE_FILE)
         # the user's own environment or bakefile may keep the store outside the project
         if not store.parent.resolve().is_relative_to(root):
             return
@@ -953,16 +977,19 @@ def _delete_copy(copy: Path) -> None:
         copy.unlink(missing_ok=True)
 
 
-def _ensure_gitignored(cache_file: Path) -> Path:
-    gitignore = cache_file.parent / ".gitignore"
-    rule = FNOX_GITIGNORE_LINE.encode()
+def _lists_the_store(gitignore: bytes) -> bool:
     # bytes, since git takes a file in any encoding
+    return FNOX_GITIGNORE_LINE.encode() in [line.strip() for line in gitignore.splitlines()]
+
+
+def _ensure_gitignored(cache_file: Path) -> Path:
+    gitignore = cache_file.parent / GITIGNORE_FILE
     content = gitignore.read_bytes() if gitignore.exists() else b""
-    if rule in [line.strip() for line in content.splitlines()]:
+    if _lists_the_store(content):
         return gitignore
     with gitignore.open("ab") as file:
         separator = b"" if not content or content.endswith(b"\n") else b"\n"
-        file.write(separator + rule + b"\n")
+        file.write(separator + FNOX_GITIGNORE_LINE.encode() + b"\n")
     return gitignore
 
 

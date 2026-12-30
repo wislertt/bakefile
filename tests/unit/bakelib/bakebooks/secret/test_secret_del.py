@@ -20,7 +20,7 @@ from bakelib.refreshable_cache import (
 )
 from bakelib.refreshable_cache.fnox import SeedSecretFetchFn
 from tests.utils.bake_group import invoke_in_bake
-from tests.utils.cli import record_terminal
+from tests.utils.cli import flat, record_terminal
 
 TYPED = "DEMO_TYPED"
 FETCHED = "DEMO_FETCHED"
@@ -64,10 +64,6 @@ def _del(bakebook: SecretUtils, *args: str) -> Result:
     return invoke_in_bake(bakebook, ["secret", "del", *args], obj=context().obj)
 
 
-def _text(output: str) -> str:
-    return " ".join(strip_ansi(output).replace("│", " ").split())
-
-
 @pytest.mark.parametrize("args", [(), (TYPED, "--all"), ("--all", TYPED)])
 def test_del_without_one_clear_target_exits_2_and_deletes_nothing(args: tuple[str, ...]) -> None:
     bakebook = _full_book()
@@ -75,8 +71,8 @@ def test_del_without_one_clear_target_exits_2_and_deletes_nothing(args: tuple[st
     result = _del(bakebook, *args)
 
     assert result.exit_code == 2
-    assert "`bake secret del KEY`" in _text(result.stderr)
-    assert "`bake secret del --all`" in _text(result.stderr)
+    assert "`bake secret del KEY`" in flat(result.stderr)
+    assert "`bake secret del --all`" in flat(result.stderr)
     assert result.stdout == ""
     for key in (TYPED, FETCHED):
         assert bakebook.vault().get(key) == "fake-stored"
@@ -312,4 +308,4 @@ def test_a_failed_del_whose_error_has_no_text_shows_the_errors_type(
     result = _del(bakebook, target)
 
     assert result.exit_code == 1
-    assert "KeyringCache: PasswordDeleteError" in _text(result.output)
+    assert "KeyringCache: PasswordDeleteError" in flat(result.output)

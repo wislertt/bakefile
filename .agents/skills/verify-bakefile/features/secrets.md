@@ -163,6 +163,14 @@ Preconditions:
     try 0 bake secret refresh
     same refreshed "$(bake secret get API_KEY)" "$(cat "$RUN/secrets/stand-in/API_KEY")"
     try 2 bake secret set API_KEY "$TYPED"
+    before=$(cksum fnox.local.toml)
+    chmod 500 . # a folder bake cannot write in: a dry run fails as the real run does
+    for args in "set API_KEY" "del API_KEY" "del --all" "refresh API_KEY"; do
+        printf %s "$TYPED" | WANT="bake cannot write in the folder" try 1 sh -c "bake -n secret $args"
+        printf %s "$TYPED" | try 1 sh -c "bake secret $args"
+    done
+    chmod 700 .
+    same read-only-keeps-the-store "$(cksum fnox.local.toml)" "$before"
     bake -vvv secret get API_KEY 2>"$RUN/secrets/tmp/debug-fnox.log" >"$RUN/secrets/stand-in/out"
     git add -A && git commit -qm all && git ls-files
     leaks
