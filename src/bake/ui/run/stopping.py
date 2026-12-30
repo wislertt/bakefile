@@ -403,9 +403,12 @@ class Asks:
         return len(self._all())
 
     def steps_on(self, known: int, last: int) -> int:
-        asks = [numbers for _, numbers in self._all()[known:] if numbers != {ENDING}]
+        every = [numbers for _, numbers in self._all()]
+        asks = [numbers for numbers in every[known:] if numbers != {ENDING}]
+        # after two quick Ctrl-C, an outer program's first SIGTERM can join the SIGINT before it
+        is_joined = any({signal.SIGINT, signal.SIGTERM} <= numbers for numbers in every[:known])
         # at the second SIGTERM, an outer program's stop is about to kill this one
-        is_last = sum(signal.SIGTERM in numbers for numbers in asks) > 1
+        is_last = is_joined + sum(signal.SIGTERM in numbers for numbers in asks) > 1
         return last if is_last else min(len(asks), last)
 
     def first_at(self) -> float | None:

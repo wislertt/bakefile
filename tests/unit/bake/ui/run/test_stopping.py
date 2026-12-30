@@ -7,6 +7,7 @@ import time
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -56,6 +57,27 @@ def test_signals_closer_than_a_quarter_second_are_one_ask(asks: Asks) -> None:
     time.sleep(0.3)
     signal.raise_signal(signal.SIGINT)
     assert asks.count() == 2
+
+
+@pytest.mark.parametrize(
+    ("first", "step"),
+    [((signal.SIGINT, signal.SIGTERM), 3), ((signal.SIGTERM,), 1), ((signal.SIGINT,), 1)],
+)
+def test_a_sigterm_goes_to_the_last_step_after_one_that_came_with_a_sigint(
+    first: tuple[int, ...], step: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = time.monotonic()
+    monkeypatch.setattr(stopping, "time", SimpleNamespace(monotonic=lambda: now))
+    asks = Asks()
+    for number in first:
+        asks.add(number)
+        now += 0.24
+    assert asks.count() == 1
+
+    now += 0.5
+    asks.add(signal.SIGTERM)
+
+    assert asks.steps_on(known=1, last=3) == step
 
 
 def test_two_open_runs_share_one_recorder_until_the_last_closes(asks: Asks) -> None:
