@@ -2583,7 +2583,7 @@ class TwoLegsToNpm(DeploysToNpm):
         return [BuildTarget("ubuntu-latest", "linux"), BuildTarget("macos-latest", "mac")]
 
 
-posix_only = pytest.mark.skipif(sys.platform == "win32", reason="deploy jobs run on Ubuntu")
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="these jobs run on Ubuntu")
 
 
 def _stem(file: str) -> str:
@@ -4224,6 +4224,7 @@ class TestReport:
         assert "_get_ci_report_files() returns" in err
 
 
+@posix_only
 class TestPlaceCoverage:
     @pytest.mark.parametrize(
         "artifacts",
