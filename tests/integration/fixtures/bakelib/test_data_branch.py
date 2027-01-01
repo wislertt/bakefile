@@ -761,6 +761,8 @@ def test_a_push_that_lands_after_its_time_limit_is_found_by_the_named_check(
     hook.parent.mkdir(exist_ok=True)
     hook.write_text("#!/bin/sh\nsleep 10\n", encoding="utf-8", newline="\n")
     hook.chmod(0o755)
+    # Windows can kill the push while it holds its remote-tracking ref's lock, which then stays
+    git(checkout, "config", "--unset", "remote.origin.fetch")
     monkeypatch.setattr(data_branch, "GIT_TIMEOUT_SECONDS", 5)
 
     with pytest.raises(PushOutcomeUnknownError) as raised:
