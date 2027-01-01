@@ -2170,7 +2170,6 @@ RELEASE_CANDIDATE = (
 )
 CD_TEST_PYPI_HEAD = f"{UPLOAD_HEAD}{ALLOW_FAIL}"
 UPLOAD_WHEN_NEEDS = "        needs: [check-trust, build, check-pre-release]\n"
-WHEN_NEEDS = "        needs: [check-trust, build, zerv-versioning, check-pre-release]\n"
 OLD_PUBLISH_TEXT = "name: publish-python-package\non:\n    workflow_call:\n"
 
 
