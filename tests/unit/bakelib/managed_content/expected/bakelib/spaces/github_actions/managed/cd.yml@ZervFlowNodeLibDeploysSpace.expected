@@ -181,6 +181,10 @@ jobs:
                           specs+=("$(jq -r .name <<< "$manifest")@$version")
                           tag=latest
                           if [[ "$version" == *-* ]]; then tag=pre-release; fi
+                          if [ "$tag $GITHUB_EVENT_NAME" = "latest pull_request" ]; then
+                              echo "::error::$version would publish under $tag from a pull_request run"
+                              exit 1
+                          fi
                           # a rerun passes when the version is there from an earlier run
                           npm publish "$tarball" --tag "$tag" --registry https://registry.npmjs.org/ --access public --ignore-scripts 2>&1 | tee "$RUNNER_TEMP/publish.log" ||
                               grep -qF "cannot publish over the previously published versions" "$RUNNER_TEMP/publish.log"

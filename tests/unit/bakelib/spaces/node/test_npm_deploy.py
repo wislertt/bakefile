@@ -313,15 +313,30 @@ def on_a_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("on_a_pull_request")
-def test_refuses_a_latest_publish_to_npm_on_a_pull_request_before_packing(
-    npm: FakeNpm, real_ctx: Context, tmp_path: Path
+def test_refuses_to_upload_a_latest_version_to_npm_on_a_pull_request(
+    npm: FakeNpm, real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    code, output = _deploy(real_ctx, "1.2.3", "npm", "--dry-run")
+    with pytest.raises(typer.Exit):
+        NpmPublisher("npm").publish_phases(
+            real_ctx, [[_tarball(Path("packed"), MAIN, "1.2.3")]], "1.2.3", []
+        )
 
-    assert code == 1
-    assert "latest from a pull_request run" in " ".join(output.split())
-    assert npm.ran("npm", "--version") == []
-    assert not (tmp_path / "packed").exists()
+    captured = capsys.readouterr()
+    assert "latest from a pull_request run" in " ".join((captured.out + captured.err).split())
+    assert npm.ran("npm", "publish") == []
+
+
+# build packs on a pull request too, whose head may be a released commit
+@pytest.mark.usefixtures("on_a_pull_request")
+@pytest.mark.parametrize("extra", [("--tier", "pre-deploy"), ("--dry-run",)])
+def test_a_pull_request_packs_a_latest_version_for_npm(
+    npm: FakeNpm, real_ctx: Context, extra: tuple[str, ...]
+) -> None:
+    _ = npm
+    code, output = _deploy(real_ctx, "1.2.3", "npm", *extra)
+
+    assert code == 0, output
+    assert list(Path("dist/npm").glob("*/*.tgz"))
 
 
 @pytest.mark.usefixtures("on_a_pull_request")

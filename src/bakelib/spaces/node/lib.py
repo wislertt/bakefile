@@ -29,7 +29,6 @@ from .npm import (
     clear_staged,
     npm_retry,
     refuse_build_metadata,
-    refuse_release_on_pull_request,
     require_npm_cli,
     stage_tarballs,
 )
@@ -233,11 +232,6 @@ class NodeLibSpace(BaseLibSpace):
         )
 
     def _npm_pack_steps(self, upload: _Upload) -> dict[str, Step]:
-        def check_version() -> None:
-            refuse_build_metadata(upload.version)
-            if upload.registry == NPM:
-                refuse_release_on_pull_request(upload.version)
-
         def pack() -> None:
             # only npm's upload job takes its tarballs from dist/
             if upload.registry == NPM:
@@ -249,9 +243,9 @@ class NodeLibSpace(BaseLibSpace):
 
         return {
             "npm-version-check": Step(
-                check_version,
+                lambda: refuse_build_metadata(upload.version),
                 at=PRE_DEPLOY_PHASE,
-                help="Refuse + build metadata, which npm drops, and latest from a pull request",
+                help="Refuse + build metadata, which npm drops",
             ),
             "npm-cli-check": Step(
                 lambda: require_npm_cli(self.ctx),

@@ -223,6 +223,10 @@ for phase in "${{phases[@]}}"; do
         specs+=("$(jq -r .name <<< "$manifest")@$version")
         tag={RELEASE_TAG}
         if [[ "$version" == *-* ]]; then tag={PRERELEASE_TAG}; fi
+        if [ "$tag $GITHUB_EVENT_NAME" = "{RELEASE_TAG} {PULL_REQUEST_EVENT}" ]; then
+            echo "::error::$version would publish under $tag from a {PULL_REQUEST_EVENT} run"
+            exit 1
+        fi
 {textwrap.indent(publish, " " * 8)}
     done
 done"""
@@ -279,6 +283,8 @@ done"""
         retry: Retry | None = None,
         dry_run: bool = False,
     ) -> PhaseReport:
+        if self.registry == NPM and not dry_run:
+            refuse_release_on_pull_request(version)
         check_tarballs(ctx, [tarball for phase in phases for tarball in phase])
         report = PhaseReport()
         self._phases_retry = retry or npm_retry()
@@ -384,7 +390,6 @@ __all__ = [
     "dist_tag",
     "npm_retry",
     "refuse_build_metadata",
-    "refuse_release_on_pull_request",
     "require_npm_cli",
     "stage_tarballs",
 ]

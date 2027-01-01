@@ -3556,6 +3556,19 @@ class TestNpmUploadScript:
         assert f'publishConfig has "{next(iter(config))}"' in result.stderr
         assert upload.published() == []
 
+    @pytest.mark.parametrize(("version", "uploads"), [("1.2.3", 0), ("1.2.3-rc.1", 1)])
+    def test_a_pull_request_uploads_nothing_under_latest(
+        self, tmp_path: Path, version: str, uploads: int
+    ) -> None:
+        upload = NpmUpload(tmp_path)
+        upload.pack("01", MAIN, version)
+
+        result = upload.run(GITHUB_EVENT_NAME="pull_request")
+
+        assert (result.returncode == 0) == (uploads == 1)
+        assert ("under latest from a pull_request run" in result.stdout) == (uploads == 0)
+        assert len(upload.published()) == uploads
+
     def test_a_tarball_may_set_access_tag_provenance_and_registry(self, upload: NpmUpload) -> None:
         config = {"access": "public", "tag": "next", "provenance": True, "registry": "https://a.b/"}
         upload.pack("02", MAIN, config=config)
