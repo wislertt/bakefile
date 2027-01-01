@@ -456,6 +456,92 @@ def test_an_import_the_sync_cannot_fix_fails_once_with_one_sync(upgraded_lock: P
     assert [line.startswith(finished) for line in err.splitlines()].count(True) == 1
 
 
+_SHOWS_ITS_ENV = """\
+import sys
+
+from bake import Bakebook, console
+{extra_import}
+
+bakebook = Bakebook()
+
+
+@bakebook.command()
+def env():
+    console.echo(f"env={{sys.prefix}}", soft_wrap=True)
+"""
+
+
+def _nested_project(tmp_path: Path, *, parent_extra: str = "", extra_import: str = "") -> Path:
+    parent = project_with_repo_venv(tmp_path / "parent", {})
+    (parent / "pyproject.toml").write_text(
+        '[project]\nname = "parent"\nversion = "0"\nrequires-python = ">=3.11"\n' + parent_extra
+    )
+    child = parent / "child"
+    # the venv that the sync makes gets this repo's packages from the toolkit, offline
+    _write_toolkit(child, "2", 'added_in_2 = "new"\n')
+    toolkit = child / "toolkit"
+    with (toolkit / "pyproject.toml").open("a") as file:
+        file.write('\n[tool.uv.build-backend]\ndata = { purelib = "purelib" }\n')
+    (toolkit / "purelib").mkdir()
+    (toolkit / "purelib" / "repo.pth").write_text(
+        f"{sysconfig.get_path('purelib')}\n{REPO_ROOT / 'src'}\n"
+    )
+    (child / "pyproject.toml").write_text(
+        '[project]\nname = "child"\nversion = "0"\nrequires-python = ">=3.11"\n'
+        'dependencies = ["toolkit"]\n\n[tool.uv.sources]\ntoolkit = { path = "toolkit" }\n'
+    )
+    # the repo's compiled packages load only on the repo's Python version
+    (child / ".python-version").write_text(f"{sys.version_info.major}.{sys.version_info.minor}\n")
+    (child / "bakefile.py").write_text(_SHOWS_ITS_ENV.format(extra_import=extra_import))
+    run(["uv", "lock"], cwd=child, capture_output=True)
+    return child
+
+
+def _env_of_first_bake(project: Path) -> Path:
+    traced = run_traced([sys.executable, "-m", "bake.cli.bake", "env"], cwd=project)
+
+    assert traced.result.returncode == 0, traced.result.stderr
+    [env] = [
+        line.removeprefix("env=")
+        for line in strip_ansi(traced.result.stdout).splitlines()
+        if line.startswith("env=")
+    ]
+    return Path(env).resolve()
+
+
+@pytest.fixture
+def uv_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in {"UV_OFFLINE": "1", **NO_ACTIVE_VENV}.items():
+        monkeypatch.setenv(name, value)
+
+
+@pytest.mark.usefixtures("uv_offline")
+def test_the_first_bake_in_a_nested_project_runs_on_the_env_its_sync_made(tmp_path: Path) -> None:
+    child = _nested_project(tmp_path, extra_import="from toolkit import added_in_2 as _")
+
+    assert _env_of_first_bake(child) == (child / ".venv").resolve()
+
+
+@pytest.mark.usefixtures("uv_offline")
+def test_the_first_bake_in_a_workspace_member_stays_on_the_shared_env(tmp_path: Path) -> None:
+    child = _nested_project(
+        tmp_path,
+        parent_extra='\n[tool.uv.workspace]\nmembers = ["child"]\n',
+        extra_import="from toolkit import added_in_2 as _",
+    )
+
+    assert _env_of_first_bake(child) == (child.parent / ".venv").resolve()
+    assert not (child / ".venv").exists()
+
+
+@pytest.mark.usefixtures("uv_offline")
+def test_a_nested_project_that_needs_no_sync_stays_on_its_parents_env(tmp_path: Path) -> None:
+    child = _nested_project(tmp_path)
+
+    assert _env_of_first_bake(child) == (child.parent / ".venv").resolve()
+    assert not (child / ".venv").exists()
+
+
 _BAKEFILE_PYPROJECT = """\
 [project]
 name = "bakefile"

@@ -7,7 +7,7 @@
 - `task-project` runs a task of a Project-level `bakefile.py` in fresh, healthy, gutted and stale environments.
 - `task-inline` runs a task of a Bakefile-level `bakefile.py` from its uv script environment.
 - `task-orphaned-env` removes, in the background, the script environments whose folder no longer exists, on any `bake` or `bakefile` run but a dry run.
-- `task-sync-restart` syncs a project environment that misses a package the `bakefile.py` imports, once, then restarts `bake` and runs the task. An import the sync cannot fix fails with exit code `1`.
+- `task-sync-restart` syncs a project environment that misses a package the `bakefile.py` imports, once, then restarts `bake` and runs the task. In a project nested in another, where only the parent has a `.venv`, the restart runs on the `.venv` the sync made, and a uv workspace member stays on the shared one. An import the sync cannot fix fails with exit code `1`.
 - `task-selection` picks the file with `-C`, `--chdir`, `--file-name` and `-g` (the Global `bakefile.py`).
 - `task-exit-codes` passes a failing task's code through. On Ctrl+C `bake` waits for the task to clean up and exits `130`; on SIGTERM it stops the task's command and exits `143`. A SIGTERM also ends a chain (`bake -c`), even when the task caught it. An interrupted step's row shows that same code. Started with SIGINT ignored (`nohup`), `bake` and the command keep ignoring it.
 - `task-nested` runs a `bake` started from a task.
@@ -33,6 +33,7 @@ Preconditions:
 - **Restart after a sync.** In a fresh shell run `. "$RUN/env.sh" && mkdir "$RUN/restart" && cd "$RUN/restart" && uv init --bare --name restart && uv add "bakefile @ $(cat "$RUN/wheel.txt")" iniconfig`. Write a `bakefile.py` there that has `import iniconfig` on its own line, `bakebook = Bakebook()` and a `hello` command that prints `hello`.
     - Missing package: run `uv pip uninstall iniconfig`, then `bake hello > "$RUN/evidence/run-task-restart.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/run-task-restart.log"`. The log holds one finished `uv sync --frozen --inexact --all-groups --all-extras`, one `hello` and `exit=0`.
     - Import the sync cannot fix: change `import iniconfig` to `import missing_package` and run `bake hello`. Exit code `1`, one `uv sync` and one `Failed to load bakebook after dependency sync`. Change the import back.
+    - Nested project: run `mkdir inner && cd inner && uv init --no-workspace --package --name inner && uv add --no-sync "bakefile @ $(cat "$RUN/wheel.txt")"`. Write a `bakefile.py` there that has `import inner` on its own line, `import sys`, `bakebook = Bakebook()` and a `hello` command that prints `sys.prefix`. With no `inner/.venv` yet, `bake hello` runs one `uv sync` and prints the path of `inner/.venv` with exit code `0`. Go back with `cd ..`.
     - Downgrade: run `uv remove --no-sync bakefile && uv add --no-sync "bakefile==0.0.90" && uv pip uninstall iniconfig`, then `bake hello`. It prints `hello` once with exit code `0` and no traceback, and `uv pip list` shows `bakefile` `0.0.90`. Start it with the installed `bake` that `env.sh` puts on `PATH`, never `uv run bake`: the `bake` of the project's own `.venv` hides the fault.
 
 ## Gotchas
