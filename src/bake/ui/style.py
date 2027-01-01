@@ -1,6 +1,8 @@
 BOLD_GREEN = "bold green"
 BOLD_BLUE = "bold blue"
 BLUE = "blue"
+BOLD_CYAN = "bold cyan"
+CYAN = "cyan"
 
 
 def span(message: str, style: str) -> str:

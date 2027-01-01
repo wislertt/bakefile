@@ -45,9 +45,9 @@ jobs:
 
             {% hook install %}
             {% hook after_install %}
-            {% hook hook_tool_run %}
             - name: run-lint
               env:
+                  # without it, arbitre's online checks can hit GitHub's rate limit and fail
                   GITHUB_TOKEN: ${{ github.token }}
               run: bake lint --all-tiers
             {% hook after_test %}

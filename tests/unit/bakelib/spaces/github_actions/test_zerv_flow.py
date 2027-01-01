@@ -54,7 +54,7 @@ from bakelib.spaces.github_actions import (
 from bakelib.spaces.github_actions._deploy_jobs import DOWNLOAD_DIST, SETUP_STEPS
 from bakelib.spaces.node import BunSpace, NodeLibSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
-from bakelib.spaces.rust import RustLibSpace
+from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.spaces.rust.crates import CratesPublisher
 from bakelib.spaces.rust.lib import CRATES_AUTH
 from tests.utils.post_update import PostUpdateProcess
@@ -3086,6 +3086,26 @@ class PythonWithoutSonar(PythonOnFlow):
         return steps
 
 
+class RustOnFlow(ManagedFlow, RustSpace):
+    zerv_flow = ZERV_FLOW
+
+
+class RustWithOwnNightlyStep(RustOnFlow):
+    step_name: ClassVar[str] = "install-nightly-toolchain"
+
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        text = (
+            f"- name: {self.step_name}\n"
+            "  run: rustup toolchain install nightly --component rustfmt --component clippy\n"
+        )
+        step = CiStep("after_install", text, frozenset({"lint"}))
+        return {**super()._get_ci_steps(), self.step_name: step}
+
+
+class RustWithOwnNightlyStepOfAnotherName(RustWithOwnNightlyStep):
+    step_name: ClassVar[str] = "nightly"
+
+
 class PythonAndBunOnFlow(ManagedFlow, PythonSpace, BunSpace):
     zerv_flow = ZERV_FLOW
 
@@ -3478,6 +3498,58 @@ class TestDeployEvents:
 
         assert recorded == _sync(SecurityWithDeploys, tmp_path / "out")[SECURITY_WORKFLOW]
         assert yaml.safe_load(recorded)[True]["push"] is None
+
+
+def _runs(workflow: str) -> dict[str, str]:
+    (job,) = yaml.safe_load(workflow)["jobs"].values()
+    return {step["name"]: step.get("run", "") for step in job["steps"]}
+
+
+class TestNightlyRust:
+    def test_the_lint_job_installs_nightly_with_rustfmt_and_clippy_before_lint(
+        self, tmp_path: Path
+    ) -> None:
+        runs = _runs(_sync(RustOnFlow, tmp_path)[LINT_WORKFLOW])
+
+        assert runs["install-nightly-toolchain"] == (
+            "rustup toolchain install nightly --profile minimal "
+            "--component rustfmt --component clippy --no-self-update"
+        )
+        names = list(runs)
+        assert (
+            names.index("setup-mise")
+            < names.index("install-nightly-toolchain")
+            < names.index("run-lint")
+        )
+
+    def test_no_job_but_lint_installs_nightly(self, tmp_path: Path) -> None:
+        files = _sync(DeploysToPypiAndCrates, tmp_path)
+
+        assert [path for path in sorted(_workflows(files)) if "nightly" in files[path]] == [
+            LINT_WORKFLOW
+        ]
+
+    def test_a_repo_without_rust_installs_no_nightly(self, tmp_path: Path) -> None:
+        files = _sync(PythonAndBunOnFlow, tmp_path)
+
+        assert not [path for path in _workflows(files) if "nightly" in files[path]]
+
+    @pytest.mark.parametrize(
+        ("space_cls", "nightly_steps"),
+        [
+            (RustWithOwnNightlyStep, ["install-nightly-toolchain"]),
+            (RustWithOwnNightlyStepOfAnotherName, ["install-nightly-toolchain", "nightly"]),
+        ],
+    )
+    def test_a_repo_that_already_adds_the_step_keeps_its_own(
+        self, tmp_path: Path, space_cls: type[BaseSpace], nightly_steps: list[str]
+    ) -> None:
+        runs = _runs(_sync(space_cls, tmp_path)[LINT_WORKFLOW])
+
+        assert [name for name, run in runs.items() if "nightly" in run] == nightly_steps
+        assert runs[nightly_steps[-1]] == (
+            "rustup toolchain install nightly --component rustfmt --component clippy"
+        )
 
 
 class TestSharedWorkflows:

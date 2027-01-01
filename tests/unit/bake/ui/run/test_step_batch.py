@@ -14,7 +14,7 @@ import typer
 from bake.ui import console, run
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
-from bake.ui.run import RunError
+from bake.ui.run import RunError, workers
 from bake.ui.run.batch import CliTask, ParallelCliTaskRunner
 from bake.ui.run.step import Window, current_step
 from bake.ui.run.step_batch import StepBatch
@@ -263,7 +263,10 @@ class TestStepBatch:
         assert "late" not in _lines(err)
 
     @pytest.mark.usefixtures("err")
-    def test_a_parallel_run_inside_a_step_does_not_pass_after_ctrl_c(self) -> None:
+    def test_a_parallel_run_inside_a_step_does_not_pass_after_ctrl_c(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(workers, "JOIN_LIMIT", 20.0)
         raised: list[BaseException] = []
 
         def late_tasks() -> None:

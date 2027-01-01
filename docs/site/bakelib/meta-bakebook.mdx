@@ -286,7 +286,7 @@ bakebook = LayersBakebook(sub_bakebooks=["network", "cluster", "apps"])
 
 ### What the help shows
 
-`bake foreach --help` (or `bake foreach` alone) lists what you can run: foreach's own options, then the foreach commands in the Commands panel, then the SubBakebook paths found on disk. Each command's row shows its `help`, or else a summary: the line it runs by default, its SubBakebooks when not all, and `verbose`. For `sub_bakebooks=["services/*", "infra"]` and the table `{"update": ForeachCommand(args=["-f"], verbose=True), "lint": ForeachCommand(help="Lint every SubBakebook"), "build": ForeachCommand(sub_bakebooks=["services/*"])}`:
+`bake foreach --help` (or `bake foreach` alone) lists what you can run: foreach's own options, then the foreach commands under Commands, then the SubBakebook paths found on disk. Each command's row shows its `help`, or else a summary: the line it runs by default, its SubBakebooks when not all, and `verbose`. For `sub_bakebooks=["services/*", "infra"]` and the table `{"update": ForeachCommand(args=["-f"], verbose=True), "lint": ForeachCommand(help="Lint every SubBakebook"), "build": ForeachCommand(sub_bakebooks=["services/*"])}`:
 
 ```text
  Usage: bake foreach [OPTIONS] COMMAND [ARGS]...
@@ -295,19 +295,18 @@ bakebook = LayersBakebook(sub_bakebooks=["network", "cluster", "apps"])
 
  Run every SubBakebook in one Env: ENV=p bake foreach deploy
 
-╭─ Options ──────────────────────────────────────────────────────────╮
-│ ...                                                                │
-╰────────────────────────────────────────────────────────────────────╯
-╭─ Commands ─────────────────────────────────────────────────────────╮
-│ update  update -f; verbose                                         │
-│ lint    Lint every SubBakebook                                     │
-│ build   build; in services/*                                       │
-╰────────────────────────────────────────────────────────────────────╯
-╭─ SubBakebooks ─────────────────────────────────────────────────────╮
-│ services/auth                                                      │
-│ services/billing                                                   │
-│ infra                                                              │
-╰────────────────────────────────────────────────────────────────────╯
+ Options
+   ...
+
+ Commands
+   update  update -f; verbose
+   lint    Lint every SubBakebook
+   build   build; in services/*
+
+ SubBakebooks
+   services/auth
+   services/billing
+   infra
 ```
 
 `bake foreach <command> --help` shows one command: its `help`, then its default arguments, its concurrency when set, its SubBakebooks and whether it is verbose, and the rule that arguments typed after the command replace its default arguments whole, except `--plan` alone:
@@ -328,7 +327,7 @@ bakebook = LayersBakebook(sub_bakebooks=["network", "cluster", "apps"])
 ```
 
 - A command [with options](#foreach-commands-with-options) shows its options in its own help instead of default arguments and the replace rule, and its row in the group help reads `lint [OPTIONS]` in place of a default argument line.
-- An empty table shows `Foreach commands: none declared`, and no Commands panel.
+- An empty table shows `Foreach commands: none declared`, and no Commands section.
 - A SubBakebook entry that matches no bakefile does not fail the help: it shows as `services/* (matches nothing)`, while a run still fails on it.
 - Without rich installed, the same help is plain text, with `Commands:` and `SubBakebooks:` sections.
 

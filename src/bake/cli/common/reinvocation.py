@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, NoReturn
 
 from _bake_launcher.reinvoke import reinvoke
-from _bake_launcher.target_python import CliModule
+from _bake_launcher.target_python import CliModule, find_project_python, find_project_root
 from bake.ui import console
 from bake.utils.exceptions import BakebookError, PythonNotFoundError
 from bake.utils.settings import ENV__BAKE_PROJECT_SYNCED, bake_settings
@@ -77,18 +77,31 @@ def _reinvoke_with_detected_python(
     reinvoke(target_python, cli_module, args=sys.argv[1:], bakefile_path=bakefile_path, cwd=cwd)
 
 
+def _python_after_sync(bakefile_path: Path) -> Path:
+    from bake.manage.find_python import run_uv_captured
+
+    # the sync may have made the project's own .venv, where this process runs on a parent's
+    project_root = find_project_root(bakefile_path)
+    python = find_project_python(project_root, run_uv_captured) if project_root else None
+    return python or Path(sys.executable)
+
+
+def _restart(bakefile_path: Path, reinvoke_with: Callable[[Path], NoReturn]) -> NoReturn:
+    reinvoke_with(_python_after_sync(bakefile_path))
+
+
 def restart_after_sync(
     bakefile_path: Path, *, cli_module: CliModule, cwd: Path
 ) -> Callable[[], NoReturn]:
-    return partial(
+    reinvoke_with = partial(
         reinvoke,
-        Path(sys.executable),
-        cli_module,
+        cli_module=cli_module,
         args=sys.argv[1:],
         bakefile_path=bakefile_path,
         cwd=cwd,
         extra_env={ENV__BAKE_PROJECT_SYNCED: str(bakefile_path.parent.resolve())},
     )
+    return partial(_restart, bakefile_path, reinvoke_with)
 
 
 DetectStatus = Literal["no_bakefile", "no_project_python", "unified", "switch"]

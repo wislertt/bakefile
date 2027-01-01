@@ -151,19 +151,15 @@ class TestTyperExceptionHandlerMarkupModes:
         "bake.cli.common.exception_handler.sys.exit",
         side_effect=_mock_exit_with_system_exit,
     )
-    def test_markup_modes_with_rich(self, _mock_exit, markup_mode):
+    def test_an_error_has_the_same_look_in_each_markup_mode(
+        self, _mock_exit, markup_mode, capsys: pytest.CaptureFixture[str]
+    ):
         with (
-            patch("bake.cli.common.exception_handler.HAS_RICH", True),
-            patch("typer.rich_utils.rich_format_error") as mock_rich,
+            pytest.raises(SystemExit),
+            typer_exception_handler(standalone_mode=True, rich_markup_mode=markup_mode),
         ):
-            exc = ClickException("Test error")
-            with (
-                pytest.raises(SystemExit),
-                typer_exception_handler(standalone_mode=True, rich_markup_mode=markup_mode),
-            ):
-                raise exc
-            if markup_mode is not None:
-                mock_rich.assert_called_once_with(exc)
+            raise ClickException("Test error")
+        assert capsys.readouterr().err == "✗ Test error\n"
 
 
 def _receive_sigterm(*_args: object) -> None:

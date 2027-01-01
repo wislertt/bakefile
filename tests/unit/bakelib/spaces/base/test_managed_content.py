@@ -3091,7 +3091,7 @@ class TestWorkflows:
         assert runs_on
         assert all("(editable)" not in line for line in runs_on)
 
-    def test_lint_workflow_lints_every_tier_and_runs_no_hook_tool_without_one(
+    def test_lint_workflow_lints_every_tier_and_caches_no_hook_tool_without_one(
         self, ctx: Context, project: Path
     ) -> None:
         with ctx:
@@ -3109,17 +3109,18 @@ class TestWorkflows:
         assert written.endswith(f"              run: bake lint --all-tiers\n\n{ADDITIONAL_JOBS}")
         assert "pre-commit" not in written
 
-    def test_lint_workflow_runs_and_caches_the_hook_tool_before_linting_every_tier(
+    def test_lint_workflow_caches_the_hook_tool_and_leaves_its_run_to_bake_lint(
         self, ctx: Context, project: Path
     ) -> None:
         with ctx:
             HookToolWorkflowsSpace().managed_content_sync()
 
         written = (project / LINT_PATH).read_text()
-        hook_run = written.index("              run: SKIP=lint pre-commit run --all-files\n")
-        assert hook_run < written.index("              run: bake lint --all-tiers\n")
-        assert written.index("~/.cache/pre-commit") < hook_run
+        lint_run = written.index("              run: bake lint --all-tiers\n")
+        assert written.index("~/.cache/pre-commit") < lint_run
         assert "hashFiles('.pre-commit-config.yaml')" in written
+        assert "run-pre-commit" not in written
+        assert "pre-commit run" not in written
 
     def test_build_workflow_builds_each_leg_and_uploads_its_dist(
         self, ctx: Context, project: Path

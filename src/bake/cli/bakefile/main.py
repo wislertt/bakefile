@@ -13,6 +13,7 @@ from bake.cli.common.app import (
     rich_markup_mode,
     show_help_if_no_command,
 )
+from bake.cli.common.cli_group import CliGroup
 from bake.cli.common.context import Context
 from bake.cli.common.obj import BakefileObject, get_args, load_bakefile_object
 from bake.cli.common.params import (
@@ -106,6 +107,7 @@ def _print_using_bakefile(obj: BakefileObject, subcommand: str | None) -> None:
 
 def create_bakefile_app(bakefile_obj: BakefileObject) -> BakefileApp:
     bakefile_app = BakefileApp(
+        cls=CliGroup,
         help=f"Manage bakefile.py. Use {style.code('bake')} to run tasks.",
         epilog=AGENT_DOCS_EPILOG,
         add_completion=add_completion,

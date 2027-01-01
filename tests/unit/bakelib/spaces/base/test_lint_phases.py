@@ -11,6 +11,7 @@ from bakelib import (
     LintSteps,
     MintlifySpace,
     NpmSpace,
+    PreCommitSpace,
     PythonSpace,
     RustSpace,
 )
@@ -114,6 +115,8 @@ FAST_PRE_FORMAT = ("pre-format", "fast", "batch")
 FAST_FORMAT = ("format", "fast", "alone")
 FAST_CHECK = ("check", "fast", "batch")
 SLOW_CHECK = ("check", "slow", "batch")
+# alone: git hooks write files
+HOOKS_STEP = {"pre-commit": ("format", "slow", "alone")}
 BASE_STEPS = {
     "expired-migrations": FAST_PRE_FORMAT,
     "pending-migrations": FAST_PRE_FORMAT,
@@ -163,7 +166,8 @@ AUDITED_SPACES = [
         {**BASE_STEPS, "arbitre": FAST_CHECK, "arbitre-online": SLOW_CHECK},
     ),
     (MintlifySpace, {**BASE_STEPS, "docs-check": SLOW_CHECK}),
-    (ConfiguredDvcSpace, {**MANAGED_STEPS, "dvc-check": SLOW_CHECK}),
+    (PreCommitSpace, {**BASE_STEPS, **LONE_CHECK, **HOOKS_STEP}),
+    (ConfiguredDvcSpace, {**MANAGED_STEPS, **HOOKS_STEP, "dvc-check": SLOW_CHECK}),
 ]
 AUDITED = pytest.mark.parametrize(
     ("space", "expected"),

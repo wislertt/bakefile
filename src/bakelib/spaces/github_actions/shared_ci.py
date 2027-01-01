@@ -15,16 +15,13 @@ class SharedWorkflow(NamedTuple):
     path: str
     template: ManagedFile
     takes_test_matrix: bool = False
-    runs_hook_tool: bool = False
 
 
 SHARED_WORKFLOWS: dict[CiWorkflow, SharedWorkflow] = {
     "test": SharedWorkflow(
         ".github/workflows/test.yml", ManagedFile(__package__, "test.yml"), takes_test_matrix=True
     ),
-    "lint": SharedWorkflow(
-        ".github/workflows/lint.yml", ManagedFile(__package__, "lint.yml"), runs_hook_tool=True
-    ),
+    "lint": SharedWorkflow(".github/workflows/lint.yml", ManagedFile(__package__, "lint.yml")),
 }
 BUILD = SharedWorkflow(".github/workflows/build.yml", ManagedFile(__package__, "build.yml"))
 
@@ -62,11 +59,6 @@ def permissions_key(permissions: Mapping[str, Grant]) -> str:
     return "permissions:\n" + as_lines(lines)
 
 
-class HookToolRun(NamedTuple):
-    hook_tool: str
-    command: str
-
-
 @dataclass(frozen=True)
 class StackCi:
     install_commands: list[str]
@@ -74,7 +66,6 @@ class StackCi:
     steps: Mapping[str, CiStep]
     test_matrix: Mapping[str, str]
     test_inputs: Mapping[str, str]
-    hook_tool_run: HookToolRun | None = None
 
 
 def install_step(commands: list[str]) -> str:
@@ -121,10 +112,6 @@ def _fill(
         managed_file = managed_file.insert("install", install)
     if permissions := permissions_key(needs.permissions):
         managed_file = managed_file.insert("job_permissions", permissions)
-    if shared.runs_hook_tool and stack.hook_tool_run is not None:
-        tool, command = stack.hook_tool_run
-        run = f"- name: run-{tool}\n  run: {command}\n\n"
-        managed_file = managed_file.insert("hook_tool_run", run)
     inputs: dict[str, str] = {}
     if shared.takes_test_matrix:
         if stack.test_matrix:

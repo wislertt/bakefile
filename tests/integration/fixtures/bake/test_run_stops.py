@@ -43,6 +43,17 @@ while True:
     time.sleep(10)
 """
 
+# not a shell: bash 3.2, the `sh` of macOS, can drop a Ctrl-C while it starts a child
+OUTLIVES_CTRL_C = """
+import os, pathlib, signal, sys, time
+signal.signal(signal.SIGINT, lambda *_: pathlib.Path("caught").touch())
+pathlib.Path("command").write_text(f"{os.getpid()}\\n")
+while not os.path.exists("go"):
+    time.sleep(0.05)
+pathlib.Path("finished").touch()
+sys.exit(int(sys.argv[1]))
+"""
+
 
 def _pid(program: Program, name: str) -> int:
     file = program.here / name
@@ -253,7 +264,7 @@ def test_a_timeout_of_an_interactive_command_stops_only_the_command(tmp_path: Pa
 
 @pytest.mark.parametrize("code", [0, 3])
 def test_ctrl_c_belongs_to_an_interactive_command(code: int, tmp_path: Path) -> None:
-    cmd = f"trap 'touch caught' INT; echo $$ > command; {UNTIL_GO}; touch finished; exit {code}"
+    cmd = [sys.executable, "-c", OUTLIVES_CTRL_C, str(code)]
 
     with playing(tmp_path, "interactive", {"stop": (cmd, {})}, terminal=True) as program:
         pid = _pid(program, "command")

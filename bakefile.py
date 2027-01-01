@@ -273,7 +273,7 @@ class MyBakebook(
             ),
         ] = None,
         rounds: Annotated[
-            int, typer.Option("--rounds", "-n", min=0, help="Timed rounds per build")
+            int, typer.Option("--rounds", "-n", ge=0, help="Timed rounds per build")
         ] = 15,
         build_a: Annotated[str, typer.Option("--build-a", "-a", help="First build")] = "release",
         build_b: Annotated[str, typer.Option("--build-b", "-b", help="Second build")] = "checkout",

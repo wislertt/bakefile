@@ -13,7 +13,7 @@ from bake._typer_compat import (
     PacifyFlushWrapper,
     echo,
 )
-from bake.ui import console
+from bake.cli.common.cli_group import print_cli_error
 
 
 @contextmanager
@@ -34,14 +34,7 @@ def typer_exception_handler(  # noqa: complexipy
         except ClickException as e:
             if not standalone_mode:
                 raise
-            if HAS_RICH and rich_markup_mode is not None:
-                import typer.rich_utils
-
-                with console.guarded_stderr():
-                    typer.rich_utils.rich_format_error(e)
-            else:
-                with console.guarded_stderr():
-                    e.show()
+            print_cli_error(e)
             sys.exit(e.exit_code)
         except OSError as e:
             if e.errno == errno.EPIPE:

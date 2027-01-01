@@ -82,7 +82,7 @@ ConcurrencyOption = Annotated[
     typer.Option(
         "--concurrency",
         "-c",
-        min=0,
+        ge=0,
         help="Parallel steps run at once: 0 is one per CPU, 1 runs them in order",
     ),
 ]

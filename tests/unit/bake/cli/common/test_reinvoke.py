@@ -119,6 +119,24 @@ def test_a_restart_after_a_sync_names_the_real_project_folder(
     assert subprocess_mock[0].env[ENV__BAKE_PROJECT_SYNCED] == str(project.resolve())
 
 
+def test_a_restart_after_a_sync_runs_on_the_venv_the_sync_made(
+    subprocess_mock: list[SubprocessCall], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VIRTUAL_ENV", "")
+    child = tmp_path / "child"
+    child.mkdir()
+    (child / "pyproject.toml").write_text('[project]\nname = "child"\nversion = "0"\n')
+    venv.create(tmp_path / ".venv", with_pip=False)
+
+    restart = restart_after_sync(child / "bakefile.py", cli_module="bake.cli.bake", cwd=child)
+    venv.create(child / ".venv", with_pip=False)
+    with pytest.raises(SystemExit):
+        restart()
+
+    [restarted] = subprocess_mock
+    assert Path(restarted.args[0]).parent.parent.resolve() == (child / ".venv").resolve()
+
+
 def test_bake_restarts_once_it_has_synced_a_missing_dependency(
     subprocess_mock: list[SubprocessCall], tmp_path: Path
 ) -> None:

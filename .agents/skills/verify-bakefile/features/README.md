@@ -63,6 +63,7 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 | [Lint](./lint.md)                       | `lint-example`       | e2e (`examples/test_python_package.py`, by `check-setup-dev`)            |
 |                                         | `lint-downstream`    | drive                                                                    |
 |                                         | `lint-fix-rerun`     | drive                                                                    |
+|                                         | `lint-pre-commit`    | drive                                                                    |
 |                                         | `lint-release-age`   | drive                                                                    |
 | [Test](./test.md)                       | `test-example`       | e2e (`examples/test_python_package.py`, by `check-setup-dev`)            |
 |                                         | `test-downstream`    | drive                                                                    |

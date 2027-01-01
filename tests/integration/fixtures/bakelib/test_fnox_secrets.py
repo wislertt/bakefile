@@ -1278,15 +1278,13 @@ def _assert_fetches_without_showing(project: FnoxProject, command: str, **env: s
 
 def test_the_command_to_see_why_runs_as_told(bws_project: FnoxProject) -> None:
     bws_project.bake_ok("secret", "set", BWS_SEED, stdin=GOOD_SEED)
-    # bake shows the error in a panel only with colours on
-    panel_at_80 = {"NO_COLOR": "", "FORCE_COLOR": "1", "COLUMNS": "80"}
-    failed = bws_project.bake("secret", "get", KEY, BWS_FAILS_WITH="any words", **panel_at_80)
+    colours_at_80 = {"NO_COLOR": "", "FORCE_COLOR": "1", "COLUMNS": "80"}
+    failed = bws_project.bake("secret", "get", KEY, BWS_FAILS_WITH="any words", **colours_at_80)
     _error(failed)
     command = f'{BWS_SEED}="$(bake secret get {BWS_SEED})" fnox get {KEY} >/dev/null'
-    *panel, last_line = strip_ansi(failed.stderr).splitlines()
+    *told, last_line = strip_ansi(failed.stderr).splitlines()
     assert last_line == command
-    assert panel[-1].startswith("╰")
-    assert BWS_SEED + "=" not in "".join(panel)
+    assert BWS_SEED + "=" not in "".join(told)
 
     _assert_fetches_without_showing(bws_project, command)
 

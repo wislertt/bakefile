@@ -372,8 +372,19 @@ ANSWER = 'Received error\n  │ message from server: [400 Bad Request] {"error":
         ("Error: fnox::secret::not_found (link)\n\n  x 'auth_failed_secret' not found", False),
         ("Error: fnox::provider::cli_failed (link)\n\n  x no 'invalid_client' there", False),
         (f"Error: fnox::provider::api_error (link)\n\n  x {ANSWER}", False),
+        ("error[fnox::provider::auth_failed]: Access token not found", True),
+        (f"error[fnox::provider::cli_failed]: command failed: {ANSWER}", True),
     ],
-    ids=["auth", "answer", "named-client", "named-auth", "client-elsewhere", "other-code"],
+    ids=[
+        "auth",
+        "answer",
+        "named-client",
+        "named-auth",
+        "client-elsewhere",
+        "other-code",
+        "auth-in-brackets",
+        "answer-in-brackets",
+    ],
 )
 def test_only_fnoxs_code_or_bitwardens_answer_is_a_rejection(
     stderr: str, rejected: bool, monkeypatch: pytest.MonkeyPatch
@@ -499,7 +510,7 @@ class TestFailedFetchMessage:
             ("fnox::secret::not_found", "the active fnox profile does not declare the key"),
         ],
     )
-    @pytest.mark.parametrize("form", ["explained", "first-line"])
+    @pytest.mark.parametrize("form", ["explained", "first-line", "brackets"])
     def test_a_known_code_gets_bakes_own_sentence_and_none_of_fnoxs_text(
         self, code: str, sentence: str, form: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -508,11 +519,15 @@ class TestFailedFetchMessage:
             'snippet line 2: K = { default = "fake-default" }\n'
             "    label at line 2, column 20: fake-label"
         )
-        stderr = (
-            _explained("cannot use 'fake-cause'", code, "Did you mean 'fake-name'?", snippet)
-            if form == "explained"
-            else f"Error: {code} (link)\n\n  x cannot use 'fake-cause'\n  help: fake-help"
-        )
+        stderr = {
+            "explained": _explained(
+                "cannot use 'fake-cause'", code, "Did you mean 'fake-name'?", snippet
+            ),
+            "first-line": (
+                f"Error: {code} (link)\n\n  x cannot use 'fake-cause'\n  help: fake-help"
+            ),
+            "brackets": f"error[{code}]: cannot use 'fake-cause'\n  help: fake-help",
+        }[form]
         lines = _failed_get(monkeypatch, stderr).message.splitlines()
         assert sentence in lines[0]
         assert lines[0].endswith(f" ({code})")
@@ -534,11 +549,12 @@ class TestFailedFetchMessage:
             FNOX_NEXT_STEPS[code],
         ]
 
+    @pytest.mark.parametrize("prefix", ["Error: ", "error: "], ids=["fnox-1.54", "fnox-1.58"])
     def test_no_config_file_is_told_without_the_folder_fnox_names(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, prefix: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         cause = "No configuration file found in /fake-folder or any parent directory"
-        message = _failed_get(monkeypatch, _explained(cause, help_text="Run fake-help")).message
+        message = _failed_get(monkeypatch, f"{prefix}{cause}\n  help: Run fake-help\n").message
         assert message.startswith("fnox get MY_KEY failed: fnox found no config file\nCheck that ")
         assert "fake-" not in message
 
@@ -588,6 +604,7 @@ class TestFailedFetchMessage:
         "stderr",
         [
             "Error: fnox::FAKE_VALUE (link)",
+            "error[fnox::FAKE_VALUE]: no provider",
             _explained("no provider 'a\nError: fnox::FAKE_VALUE\nb'"),
             _explained("no provider 'a\ndiagnostic code: fnox::a_later::FAKE_VALUE\nb'"),
         ],
@@ -607,6 +624,47 @@ class TestFailedFetchMessage:
         message = _failed_get(monkeypatch, stderr).message
         assert message.startswith(f"fnox get MY_KEY failed: {code}\nCheck that ")
         assert "FAKE_VALUE" not in message
+
+    @pytest.mark.parametrize("shape", ["error[{}]: {}", "Error: {} (link)\n{}"])
+    def test_a_providers_text_shaped_like_not_found_does_not_hide_the_real_code(
+        self, shape: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        code = "fnox::provider::cli_failed"
+        imitation = shape.format("fnox::secret::not_found", "gone")
+        stderr = shape.format(code, f"bws failed\n{imitation}")
+        message = _failed_get(monkeypatch, stderr).message
+        assert message.startswith(f"fnox get MY_KEY failed: {PROVIDER_SENTENCES.get(code, code)}\n")
+
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            _explained(
+                f"bws failed\nerror[fnox::secret::not_found]: gone\n{ANSWER}",
+                "fnox::provider::cli_failed",
+            ),
+            "error[fnox::provider::cli_failed]: bws failed\n"
+            + _explained(f"gone\n{ANSWER}", "fnox::secret::not_found"),
+            "WARN bws failed\nError: gone\n"
+            f"error[fnox::provider::cli_failed]: bws failed\n{ANSWER}",
+            "WARN bws failed\nError: gone\n    Diagnostic severity: error\n"
+            f"error[fnox::provider::cli_failed]: bws failed\n{ANSWER}",
+            "WARN bws failed\nError: gone\nerror[fnox::provider::cli_failed]: bws failed\n"
+            f"diagnostic code: fnox::secret::not_found\n{ANSWER}",
+        ],
+        ids=[
+            "before-1.58",
+            "from-1.58",
+            "from-1.58-after-a-warning",
+            "from-1.58-after-a-warning-with-a-severity",
+            "from-1.58-after-a-warning-and-before-a-code",
+        ],
+    )
+    def test_a_providers_text_in_the_error_format_of_another_fnox_does_not_hide_a_rejection(
+        self, stderr: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        error = _failed_get(monkeypatch, stderr, {"FNOX_A_TOKEN": "fake-seed"})
+        assert isinstance(error, ProviderRejectedError)
+        assert "(fnox::provider::cli_failed)\n" in error.message
 
     def test_a_key_without_a_default_needs_only_a_plain_get_to_see_why(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

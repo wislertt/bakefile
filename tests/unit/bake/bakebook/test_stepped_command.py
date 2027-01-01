@@ -110,8 +110,8 @@ def test_shared_flags_reach_the_run(real_ctx: Context) -> None:
 def test_help_lists_the_method_parameters_then_the_shared_options(real_ctx: Context) -> None:
     result = invoke(ShipBakebook(), ["--help"], real_ctx)
 
-    # a flag's own row starts the box line; wrapped help text is indented past it
-    flags = [line.split()[1] for line in result.output.splitlines() if line.startswith("│ --")]
+    # a flag's own row has the section's indent; wrapped help text is indented past it
+    flags = [line.split()[0] for line in result.output.splitlines() if line.startswith("   --")]
     assert flags[:12] == [
         "--target",
         "--fast",
@@ -126,7 +126,7 @@ def test_help_lists_the_method_parameters_then_the_shared_options(real_ctx: Cont
         "--concurrency",
         "--verbose",
     ]
-    words = " ".join(result.output.replace("│", " ").split())
+    words = " ".join(result.output.split())
     assert "--plan <bool> Print every step in run order and run nothing" in words
 
 
