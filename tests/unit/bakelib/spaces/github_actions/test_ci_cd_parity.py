@@ -34,6 +34,7 @@ NOT_CHECKS = frozenset(
         "deploy-crates",
         "check-deploy-crates",
         "deploy-npm",
+        "check-deploy-npm",
         "deploy-local-npm",
     }
 )

@@ -1,0 +1,229 @@
+# managed by bakefile; run `bake mc view <path>` to see what you may edit
+name: cd
+
+on:
+    push:
+        branches:
+            - main
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: cd-caller-${{ github.ref }}
+    cancel-in-progress: false
+    queue: max # every merge's run waits its turn, so none drops its checks
+
+jobs:
+    # ====================================================
+    # Versioning
+    # ====================================================
+    check-trust:
+        name: check-trust
+        runs-on: ubuntu-26.04
+        timeout-minutes: 5
+        permissions: {} # it reads only the event
+        outputs:
+            trusted: ${{ steps.check-trust.outputs.trusted }}
+        steps:
+            - name: check-trust
+              id: check-trust
+              env:
+                  TRUSTED: ${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
+              shell: bash
+              run: echo "trusted=$TRUSTED" >> "$GITHUB_OUTPUT"
+
+    semantic-release:
+        name: semantic-release
+        needs: check-trust
+        if: ${{ needs.check-trust.outputs.trusted == 'true' }}
+        permissions:
+            contents: write # push the release tag and the GitHub release
+            issues: write # comment on the issues a release resolves
+            pull-requests: write # comment on the pull requests a release includes
+        uses: wislertt/zerv/.github/workflows/shared-semantic-release.yml@774110f8337166058e7a917473d37eb64404ceee # v1.0.10
+        with:
+            allowed_workflow_dispatch_branches: '["main"]'
+            fail_on_invalid_workflow_dispatch_ref: true
+
+    zerv-versioning:
+        name: zerv-versioning
+        needs: semantic-release
+        if: ${{ needs.semantic-release.outputs.new_release_version != '' }}
+        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@774110f8337166058e7a917473d37eb64404ceee # v1.0.10
+
+    create-version-prefix-tags:
+        name: create-version-prefix-tags
+        needs: [check-trust, semantic-release, zerv-versioning]
+        if: ${{ needs.semantic-release.outputs.new_release_published == 'true' && needs.check-trust.outputs.trusted == 'true' }}
+        permissions:
+            contents: write # push the version prefix tags
+        uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@774110f8337166058e7a917473d37eb64404ceee # v1.0.10
+        with:
+            tags: >-
+                [
+                  "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major }}",
+                  "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major_minor }}"
+                ]
+
+    # additional jobs
+
+    # ====================================================
+    # Checks
+    # ====================================================
+    test:
+        uses: $/.github/workflows/test.yml
+
+    lint:
+        uses: $/.github/workflows/lint.yml
+
+    # additional jobs
+
+    # ====================================================
+    # Deployment without environment
+    # ====================================================
+    build:
+        needs: zerv-versioning
+        uses: $/.github/workflows/build.yml
+        with:
+            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
+
+    deploy-npm:
+        name: deploy-npm
+        needs: [check-trust, build]
+        if: ${{ needs.check-trust.outputs.trusted == 'true' }}
+        runs-on: ubuntu-26.04
+        timeout-minutes: 25
+        # it may upload, so it runs no project code: no checkout, no install, no cache
+        environment: npm
+        permissions:
+            id-token: write # upload by trusted publishing
+        outputs:
+            uploaded: ${{ steps.set-uploaded.outputs.uploaded }}
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - name: download-dist
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  artifact-ids: ${{ needs.build.outputs.dist_artifact_ids }}
+                  path: ${{ runner.temp }}/dist/dist-default/
+
+            - name: check-dist
+              env:
+                  ARTIFACT_IDS: ${{ needs.build.outputs.dist_artifact_ids }}
+                  DOWNLOADED: ${{ runner.temp }}/dist
+              run: |
+                  # download-artifact only warns when one of several artifacts is missing
+                  shopt -s nullglob
+                  read -ra ids <<< "${ARTIFACT_IDS//,/ }"
+                  folders=("$DOWNLOADED"/dist-*/)
+                  if [ "${#ids[@]}" -ne 1 ] || [ "${#folders[@]}" -ne 1 ]; then
+                      echo "::error::legs: 1, artifact IDs: ${#ids[@]}, downloads: ${#folders[@]}"
+                      exit 1
+                  fi
+                  mkdir -p dist
+                  for folder in "${folders[@]}"; do
+                      cp -R "$folder." dist/
+                  done
+
+            - name: publish
+              run: |
+                  shopt -s nullglob
+                  phases=(./dist/npm/*/)
+                  if [ "${#phases[@]}" -eq 0 ]; then
+                      echo "::error::build packed no tarball in dist/npm/"
+                      exit 1
+                  fi
+                  specs=()
+                  waited=0
+                  for phase in "${phases[@]}"; do
+                      # a package needs those of the phase before, which npm serves minutes after their upload
+                      for spec in "${specs[@]}"; do
+                          until [ -n "$(npm view "$spec" version --prefer-online --registry https://registry.npmjs.org/)" ]; do
+                              if [ "$waited" -ge 600 ]; then
+                                  echo "::error::npm does not serve $spec yet; rerun this job once it does"
+                                  exit 1
+                              fi
+                              sleep 10
+                              waited=$((waited + 10))
+                          done
+                      done
+                      specs=()
+                      for tarball in "$phase"*.tgz; do
+                          manifest=$(tar -xzOf "$tarball" package/package.json)
+                          version=$(jq -r .version <<< "$manifest")
+                          specs+=("$(jq -r .name <<< "$manifest")@$version")
+                          tag=latest
+                          if [[ "$version" == *-* ]]; then tag=pre-release; fi
+                          # a rerun passes when the version is there from an earlier run
+                          npm publish "$tarball" --tag "$tag" --registry https://registry.npmjs.org/ --access public --ignore-scripts 2>&1 | tee "$RUNNER_TEMP/publish.log" ||
+                              grep -qF "cannot publish over the previously published versions" "$RUNNER_TEMP/publish.log"
+                      done
+                  done
+
+            - name: set-uploaded
+              id: set-uploaded
+              run: echo "uploaded=true" >> "$GITHUB_OUTPUT"
+
+    check-deploy-npm:
+        name: check-deploy-npm
+        needs: [check-trust, build, zerv-versioning, deploy-npm]
+        if: ${{ !cancelled() && needs.deploy-npm.outputs.uploaded == 'true' && needs.check-trust.outputs.trusted == 'true' }}
+        runs-on: ubuntu-26.04
+        timeout-minutes: 25
+        permissions:
+            contents: read
+        env:
+            REGISTRY: npm
+            VERSION: ${{ fromJson(needs.zerv-versioning.outputs.versions).semver }}
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - name: checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: true # the deploy may use git on origin
+
+            - name: setup-mise
+              uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+              with:
+                  cache: false # a publishing job restores no cache
+
+            - name: setup-path
+              run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+            - name: download-dist
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  artifact-ids: ${{ needs.build.outputs.dist_artifact_ids }}
+                  path: ${{ runner.temp }}/dist/dist-default/
+
+            - name: check-dist
+              env:
+                  ARTIFACT_IDS: ${{ needs.build.outputs.dist_artifact_ids }}
+                  DOWNLOADED: ${{ runner.temp }}/dist
+              run: |
+                  # download-artifact only warns when one of several artifacts is missing
+                  shopt -s nullglob
+                  read -ra ids <<< "${ARTIFACT_IDS//,/ }"
+                  folders=("$DOWNLOADED"/dist-*/)
+                  if [ "${#ids[@]}" -ne 1 ] || [ "${#folders[@]}" -ne 1 ]; then
+                      echo "::error::legs: 1, artifact IDs: ${#ids[@]}, downloads: ${#folders[@]}"
+                      exit 1
+                  fi
+                  mkdir -p dist
+                  for folder in "${folders[@]}"; do
+                      cp -R "$folder." dist/
+                  done
+
+            - name: post-deploy
+              run: bake deploy --registry "$REGISTRY" --version "$VERSION" --tier post-deploy
+
+            - name: check-deploy
+              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"
+
+    # additional jobs

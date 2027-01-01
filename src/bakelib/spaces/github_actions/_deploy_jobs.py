@@ -420,8 +420,8 @@ def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsCon
 def _publish_script(publisher: "Publisher") -> str:
     command = publisher.publish_command or ""
     if publisher.already_exists_message is None:
-        return command
-    return (
+        return publisher.publish_script(command)
+    return publisher.publish_script(
         "# a rerun passes when the version is there from an earlier run\n"
         f'{command} 2>&1 | tee "$RUNNER_TEMP/publish.log" ||\n'
         f'    grep -qF "{publisher.already_exists_message}" "$RUNNER_TEMP/publish.log"'

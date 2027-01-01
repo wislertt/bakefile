@@ -1,11 +1,13 @@
 import copy
 import hashlib
+import io
 import json
 import os
 import re
 import shlex
 import subprocess
 import sys
+import tarfile
 import tomllib
 from contextlib import nullcontext
 from dataclasses import replace
@@ -2301,12 +2303,19 @@ class DryRunsCratesOnLabel(PicksRustLib):
         return [DeployJob("ci", "crates", when="pre-release-label", dry_run=True)]
 
 
-class DryRunsNpmOnLabel(NodeLibSpace, PicksShippedPythonLib):
+class BringsReusableNpm(NodeLibSpace):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        jobs = super()._get_registry_jobs()
+        npm = replace(jobs["npm"], dist="by-target", publish_step=None, reusable=True)
+        return {**jobs, "npm": npm}
+
+
+class DryRunsNpmOnLabel(BringsReusableNpm, PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [DeployJob("ci", "npm", when="pre-release-label", dry_run=True)]
 
 
-class AllowsNpmToFail(NodeLibSpace, PicksShippedPythonLib):
+class AllowsNpmToFail(BringsReusableNpm, PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [DeployJob("cd", "npm", allow_fail=True)]
 
@@ -2449,7 +2458,22 @@ class DeploysToAnUnknownRegistry(PicksShippedPythonLib):
         return [DeployJob("cd", "npm")]
 
 
-class DeploysToNpmRegistries(NodeLibSpace, PicksShippedPythonLib):
+class SplitsNpm(NodeLibSpace, PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "npm")]
+
+
+class SplitsPypiCratesAndNpm(NodeLibSpace, PicksRustPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "pypi"), DeployJob("cd", "crates"), DeployJob("cd", "npm")]
+
+
+class DryRunsSplitNpm(NodeLibSpace, PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("ci", "npm", when="pre-release-label", dry_run=True)]
+
+
+class DeploysToNpmRegistries(BringsReusableNpm, PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [
             DeployJob("cd", "local-npm"),
@@ -3427,7 +3451,197 @@ def _job_scripts(job: dict) -> list[str]:
     return [step["run"] for step in job["steps"] if "run" in step]
 
 
+NPM_PUBLISH = (
+    'npm publish "$tarball" --tag "$tag" --registry https://registry.npmjs.org/ '
+    "--access public --ignore-scripts"
+)
+# it stores what it is sent in $FAKE_NPM, and shows a version only after $LAG lookups
+FAKE_NPM = """\
+#!/bin/bash
+echo "$*" >> "$FAKE_NPM/calls"
+case "$1" in
+    view)
+        known="$FAKE_NPM/${2//\\//_}"
+        if [ ! -e "$known" ]; then echo "npm error code E404" >&2; exit 1; fi
+        echo x >> "$known.lookups"
+        if [ "$(wc -l < "$known.lookups")" -gt "${LAG:-0}" ]; then echo "${2##*@}"; fi
+        ;;
+    publish)
+        spec=$(tar -xzOf "$2" package/package.json | jq -r '.name + "@" + .version')
+        if [ "$spec" = "${REFUSED:-}" ]; then echo "npm error code ENEEDAUTH" >&2; exit 1; fi
+        known="$FAKE_NPM/${spec//\\//_}"
+        if [ -e "$known" ]; then
+            echo "npm error You cannot publish over the previously published versions: 1." >&2
+            exit 1
+        fi
+        touch "$known"
+        ;;
+esac
+"""
+LINUX, MAC, MAIN = "@demo/cli-linux", "@demo/cli-mac", "demo-cli"
+
+
+class NpmUpload:
+    def __init__(self, tmp_path: Path) -> None:
+        self.tmp_path = tmp_path
+        self.script = _step(
+            yaml.safe_load(_sync(SplitsNpm, tmp_path / "repo")[CD])["jobs"]["deploy-npm"], "publish"
+        )["run"]
+        self.served = tmp_path / "served"
+        self.served.mkdir()
+        fakes = tmp_path / "bin"
+        fakes.mkdir()
+        for name, text in {"npm": FAKE_NPM, "sleep": "#!/bin/sh\n"}.items():
+            (fakes / name).write_text(text)
+            (fakes / name).chmod(0o755)
+        self.path = f"{fakes}:{os.environ['PATH']}"
+
+    def pack(self, phase: str, name: str, version: str = "1.2.3") -> None:
+        folder = self.tmp_path / "job" / "dist" / "npm" / phase
+        folder.mkdir(parents=True, exist_ok=True)
+        text = json.dumps({"name": name, "version": version}).encode()
+        file = f"{name.lstrip('@').replace('/', '-')}-{version}.tgz"
+        with tarfile.open(folder / file, "w:gz") as tar:
+            info = tarfile.TarInfo("package/package.json")
+            info.size = len(text)
+            tar.addfile(info, io.BytesIO(text))
+
+    def run(self, **env: str) -> subprocess.CompletedProcess[str]:
+        job = self.tmp_path / "job"
+        job.mkdir(exist_ok=True)
+        (self.served / "calls").unlink(missing_ok=True)
+        # GitHub runs `shell: bash` with these options
+        return subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", self.script],
+            cwd=job,
+            env={
+                "PATH": self.path,
+                "RUNNER_TEMP": str(self.tmp_path),
+                "FAKE_NPM": str(self.served),
+                **env,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def calls(self, command: str) -> list[list[str]]:
+        lines = (self.served / "calls").read_text().splitlines()
+        return [line.split() for line in lines if line.startswith(f"{command} ")]
+
+    def published(self) -> list[str]:
+        return [Path(call[1]).name for call in self.calls("publish")]
+
+
+@posix_only
+class TestNpmUploadScript:
+    @pytest.fixture
+    def upload(self, tmp_path: Path) -> NpmUpload:
+        upload = NpmUpload(tmp_path)
+        upload.pack("01", LINUX)
+        upload.pack("01", MAC)
+        upload.pack("02", MAIN)
+        return upload
+
+    def test_the_main_package_waits_until_npm_serves_its_platform_packages(
+        self, upload: NpmUpload
+    ) -> None:
+        result = upload.run(LAG="2")
+
+        assert result.returncode == 0, result.stderr
+        calls = [line.split()[:2] for line in (upload.served / "calls").read_text().splitlines()]
+        assert calls == [
+            ["publish", "./dist/npm/01/demo-cli-linux-1.2.3.tgz"],
+            ["publish", "./dist/npm/01/demo-cli-mac-1.2.3.tgz"],
+            *[["view", f"{LINUX}@1.2.3"]] * 3,
+            *[["view", f"{MAC}@1.2.3"]] * 3,
+            ["publish", "./dist/npm/02/demo-cli-1.2.3.tgz"],
+        ]
+
+    def test_a_rerun_publishes_only_what_the_first_run_left_out(self, upload: NpmUpload) -> None:
+        first = upload.run(REFUSED=f"{MAC}@1.2.3")
+
+        assert first.returncode != 0
+        assert "ENEEDAUTH" in first.stdout
+        assert upload.published() == ["demo-cli-linux-1.2.3.tgz", "demo-cli-mac-1.2.3.tgz"]
+
+        rerun = upload.run()
+
+        assert rerun.returncode == 0, rerun.stderr
+        served = {path.name for path in upload.served.iterdir() if path.name.endswith("@1.2.3")}
+        assert served == {"@demo_cli-linux@1.2.3", "@demo_cli-mac@1.2.3", "demo-cli@1.2.3"}
+
+    def test_a_platform_package_npm_never_serves_keeps_the_main_one_back(
+        self, upload: NpmUpload
+    ) -> None:
+        result = upload.run(LAG="1000")
+
+        assert result.returncode == 1
+        assert f"::error::npm does not serve {LINUX}@1.2.3" in result.stdout
+        assert "demo-cli-1.2.3.tgz" not in upload.published()
+
+    @pytest.mark.parametrize(
+        ("version", "tag"), [("1.2.3", "latest"), ("1.2.3-rc.1", "pre-release")]
+    )
+    def test_the_version_in_the_tarball_picks_the_dist_tag(
+        self, tmp_path: Path, version: str, tag: str
+    ) -> None:
+        upload = NpmUpload(tmp_path)
+        upload.pack("01", MAIN, version)
+
+        assert upload.run().returncode == 0
+        (publish,) = upload.calls("publish")
+        assert publish[2:4] == ["--tag", tag]
+
+    def test_an_upload_with_no_tarball_fails(self, tmp_path: Path) -> None:
+        result = NpmUpload(tmp_path).run()
+
+        assert result.returncode == 1
+        assert "::error::" in result.stdout
+
+
 class TestSplitDeployJobs:
+    @pytest.mark.parametrize("space", [SplitsNpm, SplitsPypiCratesAndNpm])
+    def test_the_npm_upload_job_runs_the_runner_s_npm_alone(
+        self, tmp_path: Path, space: type[BaseSpace]
+    ) -> None:
+        files = _sync(space, tmp_path)
+        jobs = yaml.safe_load(files[CD])["jobs"]
+
+        job = jobs["deploy-npm"]
+        assert job["permissions"] == {"id-token": "write"}
+        assert job["environment"] == "npm"
+        assert [step["name"] for step in job["steps"]] == [
+            "download-dist",
+            "check-dist",
+            "publish",
+            "set-uploaded",
+        ]
+        assert f"{NPM_PUBLISH} 2>&1" in _step(job, "publish")["run"]
+        assert not [run for run in _job_scripts(job) if re.search(r"\b(bake|mise|uv|cd)\b", run)]
+        assert "id-token" not in jobs["check-deploy-npm"]["permissions"]
+        assert DEPLOY_NPM_WORKFLOW not in files
+
+    def test_each_build_leg_packs_its_own_npm_tarballs(self, tmp_path: Path) -> None:
+        (build,) = yaml.safe_load(_sync(SplitsPypiCratesAndNpm, tmp_path)[BUILD_WORKFLOW])[
+            "jobs"
+        ].values()
+
+        assert _step(build, "pre-deploy-npm") == {
+            "name": "pre-deploy-npm",
+            "env": {"VERSION": "${{ inputs.version }}"},
+            "run": 'bake deploy --registry npm --version "$VERSION" --tier pre-deploy',
+        }
+
+    def test_an_npm_dry_run_is_one_job_with_no_write_grant(self, tmp_path: Path) -> None:
+        jobs = yaml.safe_load(_sync(DryRunsSplitNpm, tmp_path)[CI])["jobs"]
+
+        assert jobs["deploy-npm"]["permissions"] == {"contents": "read"}
+        assert _step(jobs["deploy-npm"], "deploy")["run"] == (
+            'bake deploy --registry "$REGISTRY" --version "$VERSION" --dry-run'
+        )
+        assert "check-deploy-npm" not in jobs
+
     @pytest.mark.parametrize("path", [CI, CD])
     @pytest.mark.parametrize("registry", ["pypi", "test-pypi"])
     def test_the_job_that_may_upload_runs_no_project_code_and_restores_no_cache(

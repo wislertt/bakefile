@@ -404,18 +404,84 @@ def test_a_tarball_holding_another_version_fails_before_publishing(
     assert npm.ran("npm", "publish") == []
 
 
+def _pack(ctx: Context, bakebook: NodeLibSpace, registry: str = "npm") -> tuple[int, str]:
+    args = ["deploy", "--registry", registry, "--version", "1.2.3", "--tier", "pre-deploy"]
+    result = invoke(bakebook, args, ctx)
+    return result.exit_code, strip_ansi(result.output)
+
+
+def _in_dist() -> list[str]:
+    return sorted(path.as_posix() for path in Path("dist").rglob("*.tgz"))
+
+
+def test_the_pre_deploy_tier_puts_each_phase_s_tarballs_in_a_folder_of_dist(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    stale = _tarball(Path("dist/npm/01"), "@demo/cli-gone", "1.2.2")
+
+    code, output = _pack(real_ctx, DemoNodeLibSpace())
+
+    assert code == 0, output
+    assert not stale.exists()
+    assert _in_dist() == [
+        "dist/npm/01/demo-cli-darwin-arm64-1.2.3.tgz",
+        "dist/npm/01/demo-cli-linux-x64-1.2.3.tgz",
+        "dist/npm/02/demo-cli-1.2.3.tgz",
+    ]
+    assert npm.attempts == []
+
+
+def test_a_build_leg_without_a_platform_package_keeps_the_main_one_in_its_phase(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    _ = npm
+
+    class MainOnlySpace(DemoNodeLibSpace):
+        def _npm_publish_phases(self, version: str) -> list[list[Path]]:
+            return [[], [_tarball(Path("packed"), MAIN, version)]]
+
+    code, output = _pack(real_ctx, MainOnlySpace())
+
+    assert code == 0, output
+    assert _in_dist() == ["dist/npm/02/demo-cli-1.2.3.tgz"]
+
+
+def test_a_rehearsal_leaves_dist_as_the_build_made_it(npm: FakeNpm, real_ctx: Context) -> None:
+    _ = npm
+    code, output = _pack(real_ctx, DemoNodeLibSpace(), "local-npm")
+
+    assert code == 0, output
+    assert _in_dist() == []
+
+
+def test_a_tarball_holding_another_version_never_leaves_the_build(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    _ = npm
+
+    class OldTarballSpace(DemoNodeLibSpace):
+        def _npm_publish_phases(self, version: str) -> list[list[Path]]:
+            _ = version
+            return [[_tarball(Path("packed"), MAIN, "1.2.2")]]
+
+    code, output = _pack(real_ctx, OldTarballSpace())
+
+    assert code == 1
+    assert f"holds {MAIN}@1.2.2, not version 1.2.3" in " ".join(output.split())
+    assert _in_dist() == []
+
+
 def test_a_free_port_is_one_the_os_hands_out() -> None:
     assert 0 < verdaccio_module._free_port() < 65536
 
 
-def test_npm_uploads_by_trusted_publishing_in_a_reusable_job() -> None:
+def test_npm_uploads_by_trusted_publishing_from_a_job_of_its_own() -> None:
     jobs = DemoNodeLibSpace()._get_registry_jobs()
 
     assert jobs["npm"].permissions["id-token"].access == "write"
-    assert jobs["npm"].reusable is True
-    assert jobs["npm"].dist == "by-target"
+    assert jobs["npm"].publish_step == "npm-publish"
+    assert jobs["local-npm"].publish_step is None
     assert jobs["local-npm"].permissions == {}
-    assert jobs["local-npm"].reusable is False
     assert jobs["local-npm"].dist == "by-target"
 
 
@@ -581,7 +647,8 @@ def test_every_publish_is_public_on_the_npm_registry(npm: FakeNpm, real_ctx: Con
     publishes = npm.ran("npm", "publish")
     assert len(publishes) == 3
     for cmd in publishes:
-        assert cmd[5:] == ["--registry", "https://registry.npmjs.org/", "--access", "public"]
+        registry_args = ["--registry", "https://registry.npmjs.org/", "--access", "public"]
+        assert cmd[5:] == [*registry_args, "--ignore-scripts"]
 
 
 def _ran_in_order(npm: FakeNpm) -> list[str]:
