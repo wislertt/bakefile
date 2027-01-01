@@ -15,7 +15,13 @@ from tests.utils.shipped_workflows import (
 
 # a workflow_run run's own pull_request is absent, so its gate reads the triggering run's repo
 WORKFLOW_RUN_OWN_REPO = "github.event.workflow_run.head_repository.full_name == github.repository"
-BAKE_DEPLOY = re.compile(r"\bbake deploy(?![\w-])")
+# build's exact pre-deploy line only checks what build made, so it runs on a fork's pull request too
+BAKE_DEPLOY = re.compile(
+    r'^(?!bake deploy --registry [\w-]+ --version "\$VERSION" --tier pre-deploy$)'
+    r".*\bbake deploy(?![\w-])",
+    re.MULTILINE,
+)
+PRE_DEPLOY = 'bake deploy --registry pypi --version "$VERSION" --tier pre-deploy'
 # minting an OIDC token writes nothing, and a fork's run gets none
 NOT_A_WRITE = frozenset({"id-token"})
 
@@ -37,7 +43,12 @@ def _writes(job: dict, workflow: dict) -> list[str]:
 
 def _deploys(job: dict, deploying_workflows: set[str]) -> bool:
     called = LOCAL_WORKFLOW.match(str(job.get("uses", "")))
-    return _runs_bake_deploy(job) or (called is not None and called["name"] in deploying_workflows)
+    # the upload job of a split Registry runs no bake, so its environment marks it
+    return (
+        _runs_bake_deploy(job)
+        or "environment" in job
+        or (called is not None and called["name"] in deploying_workflows)
+    )
 
 
 # the output is worth a gate only while check-trust sets it from the own-repo condition alone
@@ -166,6 +177,8 @@ class TestForkRule:
             "create-version-prefix-tags",
             "deploy-pypi",
             "deploy-test-pypi",
+            "check-deploy-pypi",
+            "check-deploy-test-pypi",
             "deploy-crates",
             "deploy-report",
         } <= jobs
@@ -175,6 +188,11 @@ class TestForkRule:
         ("job", "reason"),
         [
             ({"steps": [{"run": "bake deploy --registry pypi"}]}, "deploys"),
+            ({"steps": [{"run": "bake deploy --tier post-deploy"}]}, "deploys"),
+            ({"steps": [{"run": "bake deploy --tier deploy --tier pre-deploy"}]}, "deploys"),
+            ({"steps": [{"run": "bake deploy --include uv-publish --tier pre-deploy"}]}, "deploys"),
+            ({"steps": [{"run": f"bake deploy && {PRE_DEPLOY}"}]}, "deploys"),
+            ({"environment": "pypi", "steps": [{"run": "uv publish"}]}, "deploys"),
             ({"permissions": {"contents": "write"}, "steps": []}, "holds contents: write"),
             ({"permissions": "write-all", "steps": []}, "holds write-all"),
             ({"uses": "./.github/workflows/deploy-crates.yml"}, "deploys"),
@@ -275,6 +293,11 @@ class TestForkRule:
         workflows = {"ci.yml": {"on": triggers, "jobs": {"test": {"steps": [{"run": "x"}]}}}}
 
         assert fork_rule_problems(workflows) == ["ci.yml: triggers on pull_request_target"]
+
+    def test_a_job_that_runs_only_the_pre_deploy_tier_needs_no_gate(self) -> None:
+        workflows = {"build.yml": {"jobs": {"build": {"steps": [{"run": PRE_DEPLOY}]}}}}
+
+        assert fork_rule_problems(workflows) == []
 
     def test_a_job_with_only_an_oidc_token_and_no_deploy_needs_no_gate(self) -> None:
         workflows = {

@@ -8,8 +8,9 @@ from functools import partial
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import Path
-from typing import ClassVar, Literal, get_args
+from typing import TYPE_CHECKING, ClassVar, Literal, get_args
 
+from bake import Step, Steps
 from bake.utils.exceptions import ContextNotAvailableError
 from bakelib.managed_content import (
     ManagedContent,
@@ -17,13 +18,21 @@ from bakelib.managed_content import (
     ManagedFile,
     exit_on_error,
 )
-from bakelib.spaces.base.deployable import DEFAULT_UNIT, _DeployableSpace, deploy_unit
+from bakelib.spaces.base.deployable import (
+    DEFAULT_UNIT,
+    DEPLOY_PHASE,
+    POST_DEPLOY_PHASE,
+    PRE_DEPLOY_PHASE,
+    _DeployableSpace,
+    deploy_unit,
+)
 from bakelib.spaces.base.steps import (
     CHECK_TRUST_JOB,
     OWN_REPO,
     BuildTarget,
     CiWorkflow,
     DeployJob,
+    RegistryJob,
 )
 from bakelib.spaces.github_settings import GitHubLabel
 from bakelib.spaces.github_settings._declarations import (
@@ -41,6 +50,8 @@ from ._deploy_jobs import (
     deploy_jobs,
     deploy_workflow,
     downloading_dist,
+    is_split,
+    pre_deploy_step,
     workflow_path,
 )
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
@@ -54,6 +65,9 @@ from .shared_ci import (
     permissions_key,
 )
 from .space import GitHubActionsSpace
+
+if TYPE_CHECKING:
+    from bakelib.spaces.lib import Publisher
 
 CI = ".github/workflows/ci.yml"
 CD = ".github/workflows/cd.yml"
@@ -327,6 +341,25 @@ def _caller_job(job: ZervFlowJob, needs: CallerNeeds) -> ZervFlowJob:
     return ZervFlowJob(job.name, text, job.labels)
 
 
+def _package(declared: object) -> str:
+    return declared.__module__.partition(".")[0]
+
+
+def _skipped_override(
+    registry_job: RegistryJob, publisher: "Publisher", steps: Steps[Step]
+) -> str | None:
+    if publisher._upload_command(token=False, check=False) != publisher.publish_command:
+        return "own _upload_command"
+    step = steps.get(registry_job.publish_step or "")
+    # the RegistryJob's publisher and publish step ship together, so another package's replaced it
+    if step is None or _package(step.run) != _package(registry_job.publisher):
+        return f"own step {registry_job.publish_step!r}"
+    for span in steps.context_spans():
+        if step.at in span.phases:
+            return f"context {span.name!r}"
+    return None
+
+
 def _is_caller(job: ZervFlowJob, caller: ZervFlowJob) -> bool:
     return (job.name, job.text) == (caller.name, caller.text)
 
@@ -505,6 +538,16 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         event_unit = self._deploy_job_unit()
         deploys_of = by_workflow(deploys)
         cd_builds = bool(downloading_dist(deploys_of["cd"], registry_jobs))
+        # an unknown Registry is left for deploy_jobs to reject
+        publish_commands = {
+            deploy.registry: self._publish_command(deploy.registry, registry_jobs[deploy.registry])
+            for deploy in deploys
+            if deploy.registry in registry_jobs and is_split(deploy, registry_jobs[deploy.registry])
+        }
+        for registry in publish_commands:
+            jobs.workflows[BUILD.path] = jobs.workflows[BUILD.path].insert(
+                "pre_deploy", pre_deploy_step(registry, registry_jobs[registry])
+            )
         for name, workflow_deploys in deploys_of.items():
             workflow: ZervFlowWorkflow = getattr(jobs, name)
             declared = {job.name for section in _sections_of(workflow) for job in section.jobs}
@@ -520,6 +563,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                     declared,
                     install_commands,
                     registry_jobs,
+                    publish_commands,
                     build_always=name == "ci" and build_always,
                     event_unit=event_unit,
                 )
@@ -533,6 +577,41 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                         install_commands,
                         event_unit=event_unit,
                     )
+
+    def _publish_command(self, registry: str, registry_job: RegistryJob) -> str:
+        from bakelib.spaces.lib import BaseLibSpace
+
+        publish_step = registry_job.publish_step
+        if (
+            not isinstance(self, BaseLibSpace)
+            or (command := (publisher := self.get_publisher(registry)).publish_command) is None
+        ):
+            raise ManagedContentError(
+                f"registry {registry!r}: its RegistryJob has publish_step={publish_step!r}, so "
+                f"get_publisher({registry!r}) must return a Publisher with a publish_command"
+            )
+        # any version: it only shows the steps that bake deploy --version adds
+        steps = self._get_deploy_steps(version="0.0.0", registry=registry)
+        if others := [
+            name
+            for name, step in steps.items()
+            if step.tiers == (DEPLOY_PHASE,) and name != publish_step
+        ]:
+            raise ManagedContentError(
+                f"registry {registry!r}: no job would run deploy step {', '.join(others)}, since "
+                f"deploy-{registry} runs only the publish command of {publish_step!r}; give it "
+                f'at="{PRE_DEPLOY_PHASE}" or at="{POST_DEPLOY_PHASE}", or set publish_step=None '
+                f"on the RegistryJob to deploy from one job"
+            )
+        if registry_job.publisher and (
+            override := _skipped_override(registry_job, publisher, steps)
+        ):
+            raise ManagedContentError(
+                f"registry {registry!r}: deploy-{registry} would skip this repo's {override}, "
+                f"since it runs only publish_command; override publish_command on its Publisher "
+                f"instead, or set publish_step=None on the RegistryJob to deploy from one job"
+            )
+        return command
 
     def _deploy_job_unit(self) -> str | None:
         if not self._records_deploy_events():

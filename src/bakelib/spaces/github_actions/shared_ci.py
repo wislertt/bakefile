@@ -105,11 +105,11 @@ class CallerNeeds:
                 self.permissions[scope] = Grant(held.access, (*held.reasons, wanted.why))
 
 
-def permissions_key(permissions: Mapping[str, Grant]) -> str:
+def permissions_key(permissions: Mapping[str, Grant], *, checkout: bool = True) -> str:
     if not permissions:
         return ""
     # a job's permissions key replaces the workflow's, so the job grants checkout's read again
-    lines = [] if "contents" in permissions else ["    contents: read"]
+    lines = ["    contents: read"] if checkout and "contents" not in permissions else []
     lines += [
         f"    {scope}: {grant.access} # {'; '.join(grant.reasons)}"
         for scope, grant in permissions.items()
