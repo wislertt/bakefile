@@ -442,7 +442,7 @@ The [recommended ways](#recommended-ways) avoid some of these cases.
 - **Four nested cases can leave a command running.** All need a program that uses `run()`, started by another `run()`:
     - the inner program runs, in a worker thread, a command that ignores SIGINT. A thread cannot catch the SIGTERM that follows, so the inner program can die before it has stopped its command
     - the stop arrives in the split second in which the inner program starts a worker thread, before its `run()` listens. The command can then start after the stop, and run on until it ends by itself. This needs an inner program that is not a bake command, or a bake command that catches the Ctrl-C and returns as if nothing happened
-    - the programs are three deep, the command ignores both SIGINT and SIGTERM, and Ctrl-C is pressed twice
+    - the programs are three deep, the command ignores SIGINT, and Ctrl-C is pressed twice
     - the Ctrl-C arrives while the inner program still imports its modules, and the command ignores both SIGINT and SIGTERM. Python can drop a Ctrl-C there, so the inner program starts its command and is killed before it has stopped it. In a bake command, most of bake's own imports are safe from this. What is left is the imports of the `bakefile.py`, and on Python 3.15 also the parts of bake that load on first use
 - **The exact exit code when two signals arrive within milliseconds.**
 - **Two Ctrl-C presses within 0.25 seconds** count as one. On a stalled computer, so can two that are further apart. Press again.
