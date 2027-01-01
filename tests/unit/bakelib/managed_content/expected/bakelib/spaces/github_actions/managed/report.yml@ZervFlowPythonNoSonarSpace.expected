@@ -79,6 +79,7 @@ jobs:
               with:
                   directory: ${{ runner.temp }}/coverage
                   fail_ci_if_error: true
+                  plugins: noop
                   use_oidc: true
                   verbose: true
                   version: v11.4.0 # the default, latest, would run any new release beside the token

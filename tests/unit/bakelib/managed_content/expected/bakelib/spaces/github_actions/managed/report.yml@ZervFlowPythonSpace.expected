@@ -79,6 +79,7 @@ jobs:
               with:
                   directory: ${{ runner.temp }}/coverage
                   fail_ci_if_error: true
+                  plugins: noop
                   use_oidc: true
                   verbose: true
                   version: v11.4.0 # the default, latest, would run any new release beside the token
@@ -90,8 +91,10 @@ jobs:
             - name: sonarqube-scan
               uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
               with:
+                  # Clippy would compile the project, so its build.rs would run beside the id-token
                   args: >-
                       -Dsonar.organization=${{ steps.sonarqube-auth.outputs.organization }}
                       -Dsonar.projectKey=${{ steps.sonarqube-auth.outputs.project-key }}
+                      -Dsonar.rust.clippy.enabled=false
 
     # additional jobs

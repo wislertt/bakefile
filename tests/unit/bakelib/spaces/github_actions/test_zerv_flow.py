@@ -3774,9 +3774,7 @@ class TestSharedWorkflows:
             in files[TEST_WORKFLOW]
         )
         assert (
-            "                      -Dsonar.projectKey="
-            "${{ steps.sonarqube-auth.outputs.project-key }}\n"
-            "\n    # additional jobs\n"
+            "                      -Dsonar.rust.clippy.enabled=false\n\n    # additional jobs\n"
         ) in files[REPORT_WORKFLOW]
 
     def test_an_after_test_step_that_ends_on_its_pin_is_refused_naming_the_steps_block(
@@ -4125,6 +4123,17 @@ class TestReport:
             "coverage-${{ runner.os == 'Linux' && 'target' || strategy.job-index }}"
         )
         assert save["path"] == "web/junit/unit.xml\nweb/lcov.info\n"
+
+    def test_the_scan_compiles_no_rust_beside_the_id_token(self, tmp_path: Path) -> None:
+        steps = _steps(_sync(PythonOnFlow, tmp_path), REPORT_WORKFLOW, "report")
+
+        args = steps["sonarqube-scan"]["with"]["args"].split()
+        assert "-Dsonar.rust.clippy.enabled=false" in args
+
+    def test_codecov_runs_no_plugin_over_the_downloads(self, tmp_path: Path) -> None:
+        steps = _steps(_sync(PythonOnFlow, tmp_path), REPORT_WORKFLOW, "report")
+
+        assert steps["upload-coverage-reports-to-codecov"]["with"]["plugins"] == "noop"
 
     def test_codecov_reads_every_run_s_coverage_with_a_fixed_cli(self, tmp_path: Path) -> None:
         steps = _steps(_sync(PythonOnFlow, tmp_path), REPORT_WORKFLOW, "report")
