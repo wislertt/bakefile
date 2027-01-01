@@ -9,15 +9,18 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import nullcontext
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from textwrap import indent
 from typing import ClassVar, Literal
 from unittest.mock import patch
+from urllib.parse import unquote
 
 import pytest
 import typer
@@ -65,6 +68,7 @@ from bakelib.spaces.github_actions import (
 from bakelib.spaces.github_actions._deploy_jobs import DOWNLOAD_DIST, SETUP_STEPS
 from bakelib.spaces.lib import Publisher
 from bakelib.spaces.node import BunSpace, NodeLibSpace, NpmPublisher
+from bakelib.spaces.node import npm as npm_module
 from bakelib.spaces.node.npm import NPM_ARGS, PhaseReport
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.python.lib import SETUP_UV
@@ -3419,16 +3423,17 @@ class NpmUpload:
         *,
         config: Mapping[str, object] | None = None,
         config_in: str = "package/package.json",
+        manifests: Mapping[str, Mapping[str, object]] | None = None,
     ) -> Path:
         folder = self.tmp_path / "job" / "dist" / "npm" / phase
         folder.mkdir(parents=True, exist_ok=True)
         plain = {"name": name, "version": version}
-        manifests = {"package/package.json": plain}
+        packed = {"package/package.json": plain, **(manifests or {})}
         if config is not None:
-            manifests[config_in] = {**plain, "publishConfig": config}
+            packed[config_in] = {**plain, "publishConfig": config}
         tarball = folder / f"{name.lstrip('@').replace('/', '-')}-{version}.tgz"
         with tarfile.open(tarball, "w:gz") as tar:
-            for path, manifest in manifests.items():
+            for path, manifest in packed.items():
                 text = json.dumps(manifest).encode()
                 info = tarfile.TarInfo(path)
                 info.size = len(text)
@@ -3461,8 +3466,38 @@ class NpmUpload:
         return [Path(call[1]).name for call in self.calls("publish")]
 
 
+# a package it lacks is a 404, and None a 403, since npm retries a 5xx for too long
+@pytest.fixture
+def npm_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, dict[str, object] | None]]:
+    packages: dict[str, dict[str, object] | None] = {}
+
+    class Registry(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            name = unquote(self.path[1:])
+            found = packages.get(name)
+            busy = found is not None and found.pop("busy", False)
+            missing_or_refused = 404 if name not in packages else 403
+            self.send_response(503 if busy else missing_or_refused if found is None else 200)
+            self.end_headers()
+            self.wfile.write(json.dumps(found or {}).encode())
+
+        def log_message(self, format: str, *args: object) -> None:
+            _ = format, args
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Registry) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setattr(npm_module, "NPM_REGISTRY", f"http://127.0.0.1:{server.server_port}/")
+        yield packages
+        server.shutdown()
+
+
+def _on_npm(latest: str, *versions: str) -> dict[str, object]:
+    return {"dist-tags": {"latest": latest}, "versions": {version: {} for version in versions}}
+
+
 @posix_only
 @pytest.mark.skipif(REAL_NPM is None, reason="reads each tarball through npm's own reader")
+@pytest.mark.usefixtures("npm_registry")
 class TestNpmUploadScript:
     @pytest.fixture
     def upload(self, tmp_path: Path) -> NpmUpload:
@@ -3522,6 +3557,82 @@ class TestNpmUploadScript:
         (publish,) = upload.calls("publish")
         assert publish[2:4] == ["--tag", tag]
 
+    def test_a_rerun_of_a_release_older_than_latest_uploads_nothing(
+        self, upload: NpmUpload, npm_registry: dict[str, dict[str, object] | None]
+    ) -> None:
+        npm_registry[MAIN] = _on_npm("1.2.4", "1.2.2", "1.2.4")
+
+        result = upload.run()
+
+        assert result.returncode == 1
+        assert f"{MAIN}@1.2.3 is older than {MAIN}@1.2.4, the latest on npm" in result.stderr
+        assert upload.published() == []
+
+    @pytest.mark.parametrize(
+        ("version", "on_npm"),
+        [
+            pytest.param("1.2.3", _on_npm("1.2.2", "1.2.2"), id="next-version"),
+            pytest.param("1.2.3", _on_npm("1.2.3", "1.2.3"), id="rerun-of-the-newest"),
+            pytest.param("1.2.3", _on_npm("1.2.4", "1.2.3", "1.2.4"), id="rerun-of-a-whole-older"),
+            pytest.param("1.2.3", _on_npm("2.0.0-rc.1", "2.0.0-rc.1"), id="only-pre-releases"),
+            pytest.param("1.2.3-rc.1", _on_npm("1.2.4", "1.2.4"), id="older-pre-release"),
+        ],
+    )
+    def test_a_version_that_moves_no_latest_back_uploads(
+        self,
+        tmp_path: Path,
+        npm_registry: dict[str, dict[str, object] | None],
+        version: str,
+        on_npm: dict[str, object],
+    ) -> None:
+        upload = NpmUpload(tmp_path)
+        upload.pack("01", MAIN, version)
+        npm_registry[MAIN] = on_npm
+
+        result = upload.run()
+
+        assert result.returncode == 0, result.stderr
+        assert len(upload.published()) == 1
+
+    def test_a_failed_lookup_of_latest_uploads_nothing(
+        self, upload: NpmUpload, npm_registry: dict[str, dict[str, object] | None]
+    ) -> None:
+        npm_registry[MAIN] = None
+
+        assert upload.run().returncode != 0
+        assert upload.published() == []
+
+    def test_a_lookup_that_fails_once_is_tried_again(
+        self, upload: NpmUpload, npm_registry: dict[str, dict[str, object] | None]
+    ) -> None:
+        npm_registry[MAIN] = {"busy": True, **_on_npm("1.2.2", "1.2.2")}
+
+        result = upload.run()
+
+        assert result.returncode == 0, result.stderr
+        assert len(upload.published()) == 3
+
+    @pytest.mark.parametrize(("dry_run", "refused"), [(False, True), (True, False)])
+    def test_bake_deploy_refuses_to_upload_a_release_older_than_latest_too(
+        self,
+        upload: NpmUpload,
+        npm_registry: dict[str, dict[str, object] | None],
+        real_ctx: Context,
+        monkeypatch: pytest.MonkeyPatch,
+        dry_run: bool,
+        refused: bool,
+    ) -> None:
+        for name, value in upload.env().items():
+            monkeypatch.setenv(name, value)
+        npm_registry[MAIN] = _on_npm("1.2.4", "1.2.4")
+
+        with pytest.raises(typer.Exit) if refused else nullcontext():
+            NpmPublisher("npm").publish_phases(
+                real_ctx, [[upload.pack("02", MAIN)]], "1.2.3", NPM_ARGS, dry_run=dry_run
+            )
+
+        assert upload.published() == []
+
     @pytest.mark.parametrize("version", ["11.5.0", "10.9.2", "9.99.99", ""])
     def test_an_npm_too_old_for_trusted_publishing_uploads_nothing(
         self, upload: NpmUpload, version: str
@@ -3555,6 +3666,35 @@ class TestNpmUploadScript:
         assert result.returncode == 1
         assert f'publishConfig has "{next(iter(config))}"' in result.stderr
         assert upload.published() == []
+
+    # npm runs the scripts of a git repo that a name or version names
+    @pytest.mark.parametrize(
+        ("name", "version", "npm_reads"),
+        [
+            pytest.param(LINUX, "github:demo/evil#1", {}, id="git-version"),
+            pytest.param("github:demo/evil#", "1.2.3", {}, id="git-name"),
+            pytest.param(LINUX, "latest", {}, id="tag-version"),
+            pytest.param(
+                LINUX, "github:demo/evil#1", {"name": LINUX, "version": "1.2.3"}, id="two"
+            ),
+            pytest.param(LINUX, "1.2.3-rc.1", {"name": LINUX, "version": "1.2.3"}, id="two-tags"),
+        ],
+    )
+    def test_a_tarball_with_no_plain_name_and_version_reaches_no_npm_command(
+        self, tmp_path: Path, name: str, version: str, npm_reads: dict[str, object]
+    ) -> None:
+        upload = NpmUpload(tmp_path)
+        manifests = {"package/package.json": {"name": name, "version": version}}
+        if npm_reads:
+            manifests["other/package.json"] = npm_reads
+        upload.pack("01", LINUX, manifests=manifests)
+        upload.pack("02", MAIN)
+
+        result = upload.run()
+
+        assert result.returncode == 1
+        assert "demo-cli-linux-1.2.3.tgz" in result.stderr
+        assert not (upload.served / "calls").exists()
 
     @pytest.mark.parametrize(("version", "uploads"), [("1.2.3", 0), ("1.2.3-rc.1", 1)])
     def test_a_pull_request_uploads_nothing_under_latest(

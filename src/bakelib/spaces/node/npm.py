@@ -45,19 +45,46 @@ ALREADY_EXISTS = "cannot publish over the previously published versions"
 CHECK_TARBALLS = """\
 npm_cli=$(npm exec -c "node -p process.env.npm_execpath")
 node -e '
-const [npm, ...tarballs] = process.argv.slice(1);
+const [npm, registry, ...tarballs] = process.argv.slice(1);
 // a tarball can hold several package.json files, and only npm knows which one it reads
-const pacote = require("module").createRequire(npm)("pacote");
+const npmRequire = require("module").createRequire(npm);
+const pacote = npmRequire("pacote");
+const semver = npmRequire("semver");
+const { execFileSync } = require("child_process");
 const allowed = ["access", "provenance", "registry", "tag"];
+const refuse = (...reason) => {
+    console.error("error:", ...reason);
+    process.exit(1);
+};
+const noPackage = (error) => {
+    if (error.code !== "E404") throw error;
+    return {};
+};
 (async () => {
     for (const tarball of tarballs) {
         const options = { fullMetadata: true, fullReadJson: true };
-        const { publishConfig } = await pacote.manifest(tarball, options);
+        // it throws on a name or version that npm view could take for a git repo and run
+        const manifest = await pacote
+            .manifest(tarball, options)
+            .catch((error) => refuse(tarball, error.message));
+        const { name, version, publishConfig } = manifest;
+        const spec = name + "@" + version;
         const refused = Object.keys(publishConfig || {}).filter((key) => !allowed.includes(key));
-        if (refused.length === 0) continue;
         const keys = refused.map((key) => JSON.stringify(key)).join(", ");
-        console.error("error:", tarball, "publishConfig has", keys, "but may set only", allowed);
-        process.exit(1);
+        if (keys) refuse(tarball, "publishConfig has", keys, "but may set only", allowed);
+        // the name and version that npm view gets come from this file
+        const read = execFileSync("tar", ["-xzOf", tarball, "package/package.json"]);
+        const packed = JSON.parse(read);
+        if (packed.name !== name || packed.version !== version)
+            refuse(tarball, "is", spec, "to npm, but not in its package/package.json");
+        // npm skips its own guard of latest when --tag is set or its lookup fails
+        if (!registry || semver.prerelease(version)) continue;
+        const lookup = { registry, preferOnline: true, retry: 2 };
+        const found = await pacote.packument(name, lookup).catch(noPackage);
+        const latest = (found["dist-tags"] || {}).latest;
+        if (!latest || semver.prerelease(latest) || found.versions[version]) continue;
+        if (semver.gt(latest, version))
+            refuse(spec, "is older than", name + "@" + latest + ", the latest on npm");
     }
 })();
 ' "$npm_cli" """
@@ -149,10 +176,10 @@ def clear_staged(ctx: "Context") -> None:
     remove_tree(NPM_DIR, dry_run=ctx.dry_run)
 
 
-def check_tarballs(ctx: "Context", tarballs: Sequence[Path]) -> None:
+def check_tarballs(ctx: "Context", tarballs: Sequence[Path], *, latest_on: str = "") -> None:
     if tarballs:
-        paths = shlex.join(tarball.resolve().as_posix() for tarball in tarballs)
-        ctx.run(CHECK_TARBALLS + paths, echo=False)
+        paths = [tarball.resolve().as_posix() for tarball in tarballs]
+        ctx.run(CHECK_TARBALLS + shlex.join([latest_on, *paths]), echo=False)
 
 
 def publish_args(tarball: str, tag: str, npm_args: Sequence[str]) -> list[str]:
@@ -201,7 +228,7 @@ if [ "${{#phases[@]}}" -eq 0 ]; then
     echo "::error::build packed no tarball in {NPM_DIR}/"
     exit 1
 fi
-{CHECK_TARBALLS}./{NPM_DIR}/*/*.tgz
+{CHECK_TARBALLS}{NPM_REGISTRY} ./{NPM_DIR}/*/*.tgz
 specs=()
 waited=0
 for phase in "${{phases[@]}}"; do
@@ -283,9 +310,14 @@ done"""
         retry: Retry | None = None,
         dry_run: bool = False,
     ) -> PhaseReport:
-        if self.registry == NPM and not dry_run:
+        uploads_to_npm = self.registry == NPM and not dry_run
+        if uploads_to_npm:
             refuse_release_on_pull_request(version)
-        check_tarballs(ctx, [tarball for phase in phases for tarball in phase])
+        check_tarballs(
+            ctx,
+            [tarball for phase in phases for tarball in phase],
+            latest_on=NPM_REGISTRY if uploads_to_npm else "",
+        )
         report = PhaseReport()
         self._phases_retry = retry or npm_retry()
         try:
