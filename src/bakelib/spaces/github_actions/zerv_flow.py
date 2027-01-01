@@ -49,11 +49,9 @@ from ._deploy_jobs import (
     VERSIONING_JOB,
     by_workflow,
     deploy_jobs,
-    deploy_workflow,
     downloading_dist,
     is_split,
     pre_deploy_step,
-    workflow_path,
 )
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
 from .shared_ci import (
@@ -351,6 +349,10 @@ def _skipped_override(
 ) -> str | None:
     if publisher._upload_command(check=False) != publisher.publish_command:
         return "own _upload_command"
+    for method in ("publish_phases", "wait_until_served"):
+        declared = getattr(registry_job.publisher, method, None)
+        if getattr(type(publisher), method, None) is not declared:
+            return f"own {method}"
     step = steps.get(registry_job.publish_step or "")
     # the RegistryJob's publisher and publish step ship together, so another package's replaced it
     if step is None or _package(step.run) != _package(registry_job.publisher):
@@ -570,15 +572,6 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                     event_unit=event_unit,
                 )
             ]
-            for deploy in workflow_deploys:
-                registry_job = registry_jobs[deploy.registry]
-                if registry_job.reusable:
-                    jobs.workflows[workflow_path(deploy.registry)] = deploy_workflow(
-                        deploy.registry,
-                        registry_job,
-                        install_commands,
-                        event_unit=event_unit,
-                    )
 
     def _split_publisher(self, registry: str, registry_job: RegistryJob) -> "Publisher":
         from bakelib.spaces.lib import BaseLibSpace

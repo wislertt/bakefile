@@ -50,6 +50,10 @@ class Publisher(ABC):
     def publish_command(self) -> str | None:
         return None
 
+    # the upload job's script, for a Registry that runs its publish line once per file
+    def publish_script(self, publish: str) -> str:
+        return publish
+
     @abstractmethod
     def _upload_command(self, *, check: bool) -> str: ...
 

@@ -52,7 +52,7 @@ from bakelib.spaces.github_settings import (
     ZervFlowGitHubSettingsSpace,
 )
 from bakelib.spaces.misc import RenovateSpace
-from bakelib.spaces.node import BunSpace, NpmSpace
+from bakelib.spaces.node import BunSpace, NodeLibSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.utils.gitignore import Upstream
@@ -152,11 +152,20 @@ class ZervFlowRustPythonLibSpace(ManagedFlow, PythonLibSpace, RustSpace):
         return ZERV_BUILD_TARGETS
 
 
-class ZervFlowRustPythonLibDeploysSpace(ManagedFlow, PythonLibSpace, RustLibSpace):
+class ZervFlowNodeLibDeploysSpace(ManagedFlow, NodeLibSpace):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
     def _get_deploy_jobs(self) -> list[DeployJob]:
-        return [DeployJob("cd", "pypi"), DeployJob("cd", "crates")]
+        return [DeployJob("cd", "npm")]
+
+
+class ZervFlowRustPythonNodeLibDeploysSpace(
+    ManagedFlow, PythonLibSpace, RustLibSpace, NodeLibSpace
+):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "pypi"), DeployJob("cd", "crates"), DeployJob("cd", "npm")]
 
 
 class ZervFlowPythonBunSpace(ManagedFlow, PythonSpace, BunSpace):
@@ -350,7 +359,8 @@ SUITE = TemplateSuite(
         ZervFlowNpmSpace,
         ZervFlowRustSpace,
         ZervFlowRustLibDeploysSpace,
-        ZervFlowRustPythonLibDeploysSpace,
+        ZervFlowNodeLibDeploysSpace,
+        ZervFlowRustPythonNodeLibDeploysSpace,
         ZervFlowRustPythonLibSpace,
         ZervFlowPythonBunSpace,
         ZervFlowPythonPreCommitSpace,
