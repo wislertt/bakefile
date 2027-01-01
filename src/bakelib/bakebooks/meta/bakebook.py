@@ -656,7 +656,7 @@ class MetaBakebook(Bakebook, CleanExcludesHook, SubDeployUnitsHook):
             typer.Option(
                 "--concurrency",
                 "-c",
-                min=0,
+                ge=0,
                 help="SubBakebooks run at once: 0 is one per CPU, 1 runs them in order",
             ),
         ] = None,

@@ -32,7 +32,7 @@ dependencies = [
   "python-dotenv>=1.2.1",
   "pyyaml>=6.0.3",
   "rich>=14.2.0",
-  "typer>=0.26.1",
+  "typer>=0.33.0",
   "typing-extensions>=4.12.0",
   "uv>=0.9.20"
 ]
@@ -51,8 +51,7 @@ locked = [
   "python-dotenv==1.2.5",
   "pyyaml==6.0.5",
   "rich==15.0.0",
-  # TODO: drop the hold with the fix for typer 0.35.0, which breaks the ty check
-  "typer==0.30.3", # hold
+  "typer==0.35.0",
   "typing-extensions==4.16.0",
   "uv==0.14.0"
 ]
