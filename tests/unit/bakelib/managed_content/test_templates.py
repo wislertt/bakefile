@@ -179,7 +179,7 @@ class ZervFlowOidcStepSpace(ManagedFlow):
         step = CiStep(
             "after_test",
             OIDC_STEP,
-            workflows=frozenset({"test"}),
+            workflows=frozenset({"report"}),
             permissions={"id-token": TokenPermission("write", "request an OIDC token")},
         )
         return {**super()._get_ci_steps(), "request-oidc-token": step}
@@ -378,6 +378,7 @@ QUICK_RENDERS = {
     "cd.yml@ZervFlowPythonLibSpace->.github/workflows/cd.yml",
     "ci.yml@ZervFlowPythonLibSpace->.github/workflows/ci.yml",
     "lint.yml@ZervFlowPythonLibSpace->.github/workflows/lint.yml",
+    "report.yml@ZervFlowPythonLibSpace->.github/workflows/report.yml",
     "test.yml@ZervFlowPythonLibSpace->.github/workflows/test.yml",
     "deploy-report.yml@ZervFlowDeployReportSpace->.github/workflows/deploy-report.yml",
     "github-settings.yml@ZervFlowGitHubSettingsSpace->.github/settings.yml",
@@ -466,6 +467,7 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
         "deploy-report.yml",
         "lint.yml",
         "regressed-in.yml",
+        "report.yml",
         "security.yml",
         "semantic-pull-request.yml",
         "test.yml",

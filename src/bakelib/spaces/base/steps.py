@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     import zerv
 
 CiHook = Literal["before_tools", "install", "after_install", "after_test"]
-CiWorkflow = Literal["test", "lint", "build"]
+CiWorkflow = Literal["test", "lint", "build", "report"]
 DeployWorkflow = Literal["ci", "cd"]
 DeployWhen = Literal["pre-release-label", "release-candidate"]
 TokenAccess = Literal["read", "write"]
@@ -37,6 +37,8 @@ OWN_REPO = (
 CHECK_TRUST_JOB = "check-trust"
 # the output of the job that reads OWN_REPO, so the jobs that write share one decision
 TRUSTED = f"needs.{CHECK_TRUST_JOB}.outputs.trusted == 'true'"
+# where report.yml downloads what the test runs saved, outside the checkout
+COVERAGE_DOWNLOADS = "${{ runner.temp }}/coverage"
 
 
 @dataclass(frozen=True)

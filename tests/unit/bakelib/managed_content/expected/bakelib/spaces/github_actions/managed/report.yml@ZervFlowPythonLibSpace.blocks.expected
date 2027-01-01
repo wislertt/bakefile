@@ -1,0 +1,10 @@
+workflow_keys
+report_runs_on
+report_timeout
+pin_report_actions_checkout
+pin_report_actions_download_artifact
+pin_report_codecov_codecov_action
+pin_report_sonarsource_sonarqube_auth_action
+pin_report_sonarsource_sonarqube_scan_action
+report_steps
+jobs

@@ -73,12 +73,17 @@ jobs:
     # Checks
     # ====================================================
     test:
-        permissions:
-            contents: read
-            id-token: write # request an OIDC token
         uses: $/.github/workflows/test.yml
 
     lint:
         uses: $/.github/workflows/lint.yml
+
+    report:
+        permissions:
+            contents: read
+            id-token: write # request an OIDC token
+        needs: [check-trust, test]
+        if: ${{ needs.check-trust.outputs.trusted == 'true' }}
+        uses: $/.github/workflows/report.yml
 
     # additional jobs

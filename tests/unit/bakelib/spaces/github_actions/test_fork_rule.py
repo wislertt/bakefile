@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import pytest
 
 from bakelib.spaces.base.steps import OWN_REPO, TRUSTED
-from bakelib.spaces.python.space import CODECOV, SONARQUBE_SCAN
 from tests.utils.shipped_workflows import (
     LOCAL_WORKFLOW,
     shipped_workflows,
@@ -18,7 +17,7 @@ from tests.utils.shipped_workflows import (
 WORKFLOW_RUN_OWN_REPO = "github.event.workflow_run.head_repository.full_name == github.repository"
 # the pre-deploy tier only checks what build made, so it runs on a fork's pull request too
 BAKE_DEPLOY = re.compile(r"\bbake deploy(?![\w-])(?!.*--tier pre-deploy$)", re.MULTILINE)
-# minting an OIDC token writes nothing, and a fork's run gets none, so the test job keeps it
+# minting an OIDC token writes nothing, and a fork's run gets none
 NOT_A_WRITE = frozenset({"id-token"})
 
 
@@ -314,7 +313,3 @@ class TestOwnRepoGate:
 
     def test_a_pull_request_from_a_fork_does_not(self) -> None:
         assert not _passes(OWN_REPO, "pull_request", _pull_request("mallory/widgets"))
-
-    def test_the_coverage_and_sonar_steps_use_the_gate(self) -> None:
-        assert f"&& {OWN_REPO} }}}}" in CODECOV
-        assert SONARQUBE_SCAN.count(f"&& {OWN_REPO} }}}}") == 2
