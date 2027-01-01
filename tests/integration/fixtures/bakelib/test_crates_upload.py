@@ -69,12 +69,12 @@ class CratesUpload:
     def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.repo = root / "repo"
         self.uploaded = root / "uploaded"
-        fakes = root / "bin"
-        for folder in (self.repo, self.uploaded, fakes):
+        self.fakes = root / "bin"
+        for folder in (self.repo, self.uploaded, self.fakes):
             folder.mkdir()
-        (fakes / "cargo").write_text(FAKE_CARGO)
-        (fakes / "cargo").chmod(0o755)
-        monkeypatch.setenv("PATH", f"{fakes}{os.pathsep}{os.environ['PATH']}")
+        (self.fakes / "cargo").write_text(FAKE_CARGO)
+        (self.fakes / "cargo").chmod(0o755)
+        monkeypatch.setenv("PATH", f"{self.fakes}{os.pathsep}{os.environ['PATH']}")
         monkeypatch.setenv("UPLOADED", str(self.uploaded))
         monkeypatch.setenv("RUNNER_TEMP", str(root))
         monkeypatch.chdir(self.repo)
@@ -112,11 +112,11 @@ class CratesUpload:
             check=False,
         )
 
-    def hijack(self, *members: tuple[str, str, str]) -> None:
+    def hijack(self, *members: tuple[str, str, str], top: str = "demo-1.2.3") -> None:
         # a dependency that runs in build can write any tar file it likes
         with tarfile.open(self.repo / CRATE_TAR, "w:gz") as tar:
             for name, kind, content in [("Cargo.toml", "file", MANIFEST), *members]:
-                info = tarfile.TarInfo(f"demo-1.2.3/{name}")
+                info = tarfile.TarInfo(f"{top}/{name}")
                 info.type = TAR_TYPES[kind]
                 text = b"" if info.islnk() or info.issym() else content.encode()
                 info.size, info.linkname = len(text), "" if text else content
@@ -126,6 +126,14 @@ class CratesUpload:
         (crate,) = (self.uploaded / "package").glob("*.crate")
         with tarfile.open(crate) as tar:
             return {member.name.partition("/")[2]: member.mode for member in tar.getmembers()}
+
+
+def _gnu_tar() -> str | None:
+    for name in ("tar", "gtar"):
+        tar = shutil.which(name)
+        if tar and "GNU tar" in subprocess.check_output([tar, "--version"], text=True):
+            return tar
+    return None
 
 
 @pytest.fixture
@@ -173,7 +181,7 @@ def test_a_crate_with_a_link_or_its_own_git_folder_uploads_nothing(
     result = upload.run()
 
     assert result.returncode == 1
-    assert "error: a crate may hold no link and no .git" in result.stderr
+    assert "error: a crate may hold no link, no .git and no //" in result.stderr
     assert not (tmp_path / "ran").exists()
     assert not (upload.uploaded / "package").exists()
 
@@ -198,4 +206,56 @@ def test_a_crate_whose_manifest_points_out_of_it_uploads_nothing(
 
     assert result.returncode == 1
     assert "error: readme and license-file must name a file inside the crate" in result.stderr
+    assert not (upload.uploaded / "package").exists()
+
+
+def test_gnu_tar_writes_nothing_outside_the_folder_it_unpacks_a_crate_into(
+    upload: CratesUpload,
+) -> None:
+    gnu_tar = _gnu_tar()
+    if gnu_tar is None:
+        pytest.skip("no GNU tar here, as tar or gtar; other tars never had this escape")
+    (upload.fakes / "tar").symlink_to(gnu_tar)
+    upload.build()
+    cargo = upload.fakes / "cargo"
+    upload.hijack(("src/lib.rs", "file", ""), (str(cargo), "file", "#!/bin/sh\n"))
+
+    upload.run()
+
+    assert cargo.read_text() == FAKE_CARGO
+
+
+def test_a_crate_with_an_absolute_path_behind_its_folder_uploads_nothing(
+    upload: CratesUpload, tmp_path: Path
+) -> None:
+    upload.build()
+    upload.hijack(("src/lib.rs", "file", ""), (f"{tmp_path}/written", "file", ""))
+
+    result = upload.run()
+
+    assert result.returncode == 1
+    assert "error: a crate may hold no link, no .git and no //" in result.stderr
+    assert not (tmp_path / "written").exists()
+    assert not (upload.uploaded / "package").exists()
+
+
+def test_a_crate_whose_top_folder_is_a_git_folder_uploads_nothing(upload: CratesUpload) -> None:
+    upload.build()
+    upload.hijack(("src/lib.rs", "file", ""), top=".git")
+
+    result = upload.run()
+
+    assert result.returncode == 1
+    assert "error: a crate may hold no link, no .git and no //" in result.stderr
+    assert not (upload.uploaded / "package").exists()
+
+
+def test_a_crate_with_a_second_top_folder_uploads_nothing(upload: CratesUpload) -> None:
+    upload.build()
+    upload.hijack(("demo/src/lib.rs", "file", ""), ("other/Cargo.toml", "file", MANIFEST), top=".")
+
+    result = upload.run()
+
+    assert result.returncode == 1
+    assert "error: a crate must hold one top folder" in result.stderr
     assert not (upload.uploaded / "package").exists()

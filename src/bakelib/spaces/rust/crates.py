@@ -16,13 +16,19 @@ CRATE_TAR = f"{CRATE_DIR}/crate.tar.gz"
 UNPACK_CRATE = f"""\
 set -e
 # a dependency that ran in build may have made this crate, and cargo uploads any file it points at
-if tar -tvzf {CRATE_TAR} | grep -iE '^[^d-]|/\\.git(/|$)' >&2; then
-    echo "error: a crate may hold no link and no .git" >&2
+if tar -tvzf {CRATE_TAR} | grep -iE '^[^d-]|[/ ]\\.git(/|$)|//' >&2; then
+    echo "error: a crate may hold no link, no .git and no // in a name" >&2
     exit 1
 fi
-crate=$(mktemp -d)
-trap 'rm -rf "$crate"' EXIT
-tar -xzf {CRATE_TAR} -C "$crate" --strip-components 1
+unpacked=$(mktemp -d)
+trap 'rm -rf "$unpacked"' EXIT
+# no --strip-components: GNU tar would turn `demo//etc/x` into the absolute path /etc/x
+tar -xzf {CRATE_TAR} -C "$unpacked"
+crate="$unpacked/$(ls -A "$unpacked")"
+if [ ! -d "$crate" ]; then
+    echo "error: a crate must hold one top folder and nothing beside it" >&2
+    exit 1
+fi
 manifest=$(cargo metadata --no-deps --format-version 1 --manifest-path "$crate/Cargo.toml")
 if printf '%s' "$manifest" |
     grep -oE '"(readme|license_file)":"(/|([^"\\\\]|\\\\.)*\\.\\.)' >&2; then
