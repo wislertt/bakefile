@@ -73,8 +73,9 @@ CODECOV = f"""\
       fail_ci_if_error: true
       plugins: noop
       use_oidc: true
+      # the default, latest, would run any new release beside the token
+      version: {{% editable report_codecov_version %}}v11.4.0{{% endeditable %}}
       verbose: true
-      version: v11.4.0 # the default, latest, would run any new release beside the token
 """
 SONARQUBE_SCAN = """\
 - name: sonarqube-auth

@@ -246,7 +246,25 @@ RELEASED_LABEL = GitHubLabel(
 SEMANTIC_RELEASE_LABEL = GitHubLabel(
     "semantic-release", "ededed", "Added by semantic-release to its failed release issue"
 )
-(_CHECK_TRUST,) = read_zerv_flow_jobs(JOBS_DIR / "check-trust.yml")
+# not in a jobs file, since oxfmt reads those and editable blocks are no YAML
+_CHECK_TRUST = ZervFlowJob(
+    CHECK_TRUST_JOB,
+    """\
+name: check-trust
+runs-on: {% editable check_trust_runs_on %}ubuntu-26.04{% endeditable %}
+timeout-minutes: {% editable check_trust_timeout %}5{% endeditable %}
+permissions: {} # it reads only the event
+outputs:
+    trusted: ${{ steps.check-trust.outputs.trusted }}
+steps:
+    - name: check-trust
+      id: check-trust
+      env:
+          TRUSTED: ${{ {{ bakefile.own_repo }} }}
+      shell: bash
+      run: echo "trusted=$TRUSTED" >> "$GITHUB_OUTPUT"
+""",
+)
 ZERV_CI_VERSIONING = _with_labels(
     read_zerv_flow_jobs(JOBS_DIR / "ci-versioning.yml"), "check-pre-release", PRE_RELEASE_LABEL
 )

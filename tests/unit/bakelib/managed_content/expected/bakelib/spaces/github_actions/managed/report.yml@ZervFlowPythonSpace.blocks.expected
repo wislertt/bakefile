@@ -4,6 +4,7 @@ report_timeout
 pin_report_actions_checkout
 pin_report_actions_download_artifact
 pin_report_codecov_codecov_action
+report_codecov_version
 pin_report_sonarsource_sonarqube_auth_action
 pin_report_sonarsource_sonarqube_scan_action
 report_steps

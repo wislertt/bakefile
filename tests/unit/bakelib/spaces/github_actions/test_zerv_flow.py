@@ -4860,6 +4860,25 @@ class TestReport:
 
         assert "report" not in yaml.safe_load(files[CI])["jobs"]
 
+    def test_a_repo_keeps_its_own_codecov_cli_version(self, tmp_path: Path) -> None:
+        _sync(PythonOnFlow, tmp_path)
+        workflow = tmp_path / REPORT_WORKFLOW
+        text, edits = re.subn(r"(?<= version: )v[\d.]+", "v99.0.0", workflow.read_text())
+        workflow.write_text(text)
+
+        steps = _steps(_sync(PythonOnFlow, tmp_path), REPORT_WORKFLOW, "report")
+
+        assert edits == 1
+        assert steps["upload-coverage-reports-to-codecov"]["with"]["version"] == "v99.0.0"
+
+    def test_a_repo_keeps_its_own_check_trust_runner_and_timeout(self, tmp_path: Path) -> None:
+        _sync(PythonOnFlow, tmp_path)
+        workflow = tmp_path / CI
+        own = CHECK_TRUST.replace("ubuntu-26.04", "own-runner").replace("minutes: 5", "minutes: 9")
+        workflow.write_text(workflow.read_text().replace(CHECK_TRUST, own))
+
+        assert own in _sync(PythonOnFlow, tmp_path)[CI]
+
     def test_report_runs_no_code_of_the_project(self, tmp_path: Path) -> None:
         files = _sync(PythonOnFlow, tmp_path)
         steps = _steps(files, REPORT_WORKFLOW, "report")

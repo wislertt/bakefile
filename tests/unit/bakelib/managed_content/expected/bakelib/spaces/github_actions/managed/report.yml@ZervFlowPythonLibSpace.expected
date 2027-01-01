@@ -81,8 +81,9 @@ jobs:
                   fail_ci_if_error: true
                   plugins: noop
                   use_oidc: true
+                  # the default, latest, would run any new release beside the token
+                  version: v11.4.0
                   verbose: true
-                  version: v11.4.0 # the default, latest, would run any new release beside the token
 
             - name: sonarqube-auth
               id: sonarqube-auth
