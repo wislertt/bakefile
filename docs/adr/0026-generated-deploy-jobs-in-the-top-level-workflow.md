@@ -26,6 +26,7 @@ A deploy that is itself code, such as a GitHub release, Terraform or a service, 
 - A project's own deploy step runs before the upload (in `build`) or after it (in the check job), never beside the token.
 - A hijacked dependency in `build` can still change the files that ship. No split covers that.
 - The check job holds `contents: write` when it records events, so a hijacked dependency there can forge events, push a ref no ruleset protects, and replace release files. Rulesets and GitHub's immutable releases bound this. A separate record job becomes worth it when release files cannot be made immutable, or when events start an automatic action.
+- A published crate has no `.cargo_vcs_info.json`, and its `Cargo.toml.orig` is the manifest cargo normalized. The upload job packs the unpacked crate again, and cargo refuses a folder that holds either file.
 - `deployed` is recorded some minutes after the upload, by the check job.
 - Who can push a branch can write a job that names the environment. The environments have no branch rule or reviewer.
 
