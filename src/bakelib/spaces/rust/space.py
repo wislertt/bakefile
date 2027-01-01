@@ -384,12 +384,9 @@ class RustSpace(BaseSpace):
         self._rust_run(INSTALL_STABLE)
 
     def _get_ci_cache_paths(self) -> set[str]:
-        return super()._get_ci_cache_paths() | self._cargo_cache_paths()
-
-    def _cargo_cache_paths(self) -> set[str]:
         # cargo builds a workspace into target/ beside its Cargo.lock
         lock_dir = Path(find_up(self.rust_project_dir, CARGO_LOCK)).parent.as_posix()
-        return {
+        return super()._get_ci_cache_paths() | {
             "~/.cargo/registry/index",
             "~/.cargo/registry/cache",
             "~/.cargo/git/db",
@@ -397,30 +394,9 @@ class RustSpace(BaseSpace):
         }
 
     def _get_ci_steps(self) -> dict[str, CiStep]:
-        paths = "".join(f"          {path}\n" for path in sorted(self._cargo_cache_paths()))
-        lock = find_up(self.rust_project_dir, CARGO_LOCK)
-        cache = (
-            "- name: cache-cargo\n"
-            "  env:\n"
-            "      CACHE_KEY_PREFIX: cargo-${{ github.workflow }}-${{ github.job }}-"
-            "${{ runner.os }}-${{ matrix.target }}\n"
-            f"      CACHE_KEY_DEPS: ${{{{ hashFiles('{lock}') }}}}\n"
-            "  uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n"
-            "  with:\n"
-            "      path: |\n"
-            f"{paths}"
-            "      key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-"
-            "${{ github.run_id }}-${{ github.run_attempt }}\n"
-            "      restore-keys: |\n"
-            "          ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-"
-            "${{ github.run_id }}-\n"
-            "          ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-\n"
-            "          ${{ env.CACHE_KEY_PREFIX }}-\n"
-        )
         return {
             **super()._get_ci_steps(),
             "verify-rust-toolchain": CiStep("install", VERIFY_RUST_TOOLCHAIN, BUILD_ONLY),
-            "cache-cargo": CiStep("install", cache, BUILD_ONLY),
             "install-nightly-toolchain": CiStep("after_install", INSTALL_NIGHTLY, LINT_ONLY),
         }
 

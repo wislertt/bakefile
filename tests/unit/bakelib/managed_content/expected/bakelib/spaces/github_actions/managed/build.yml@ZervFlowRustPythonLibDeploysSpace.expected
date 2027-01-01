@@ -1,0 +1,109 @@
+# managed by bakefile; run `bake mc view <path>` to see what you may edit
+name: build
+
+on:
+    workflow_call:
+        inputs:
+            version:
+                required: true
+                type: string
+                description: "PEP440 version string"
+            targets:
+                required: false
+                type: string
+                description: "JSON list of build legs, each with an os and an optional target"
+                default: |
+                    [
+                        {"os": "ubuntu-26.04"}
+                    ]
+            python_version:
+                required: false
+                type: string
+                description: "Python version; the repository's .python-version when empty"
+        outputs:
+            dist_artifact_ids:
+                value: ${{ jobs.build.outputs.dist_0 }}
+                description: "Comma-separated IDs of the dist artifacts, one per build leg"
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    build:
+        name: build
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(inputs.targets) }}
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 30
+        # the legs share these outputs and the last to set one wins, so each sets its own
+        outputs:
+            dist_0: ${{ strategy.job-index == 0 && steps.upload-dist.outputs.artifact-id || '' }}
+        steps:
+            - name: checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: set-python-version
+              if: ${{ inputs.python_version != '' }}
+              env:
+                  PYTHON_VERSION: ${{ inputs.python_version }}
+              run: echo "$PYTHON_VERSION" > .python-version
+
+            - name: setup-mise
+              uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+              with:
+                  cache: false # what it builds gets published, so it restores no cache
+
+            - name: verify-rust-toolchain
+              # rustup on Windows may leave a toolchain with no cargo (rust-lang/rustup#3104)
+              run: |
+                  if ! cargo --version &>/dev/null; then
+                      TOOLCHAIN=$(rustup show active-toolchain | head -1 | cut -d' ' -f1)
+                      rustup toolchain uninstall "$TOOLCHAIN" || true
+                      rustup toolchain install "$TOOLCHAIN" --no-self-update
+                  fi
+                  cargo --version
+
+            - name: install-dependencies
+              run: uv sync --all-extras --all-groups --frozen
+
+            - name: setup-path
+              run: |
+                  if [ "$RUNNER_OS" == "Windows" ]; then
+                      echo "$GITHUB_WORKSPACE/.venv/Scripts" >> "$GITHUB_PATH"
+                  else
+                      echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+                  fi
+
+            - name: build
+              env:
+                  VERSION: ${{ inputs.version }}
+              run: bake build --version "$VERSION"
+
+            - name: pre-deploy-pypi
+              env:
+                  VERSION: ${{ inputs.version }}
+              run: bake deploy --registry pypi --version "$VERSION" --tier pre-deploy
+
+            - name: pre-deploy-crates
+              if: ${{ strategy.job-index == 0 }}
+              env:
+                  VERSION: ${{ inputs.version }}
+              run: bake deploy --registry crates --version "$VERSION" --tier pre-deploy
+
+            - name: upload-dist
+              id: upload-dist
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: dist-${{ matrix.target || 'default' }}
+                  path: dist/
+                  if-no-files-found: error
+
+    # additional jobs

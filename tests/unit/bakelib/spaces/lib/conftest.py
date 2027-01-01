@@ -7,6 +7,7 @@ import pytest
 from bake import Context
 from bakelib.spaces.lib import registry
 from bakelib.spaces.lib.registry import RegistryRelease
+from tests.utils.cargo import write_packed_crate
 from tests.utils.misc import write_pyproject
 
 
@@ -46,6 +47,8 @@ def fake_registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeRegist
 
     def run(self: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         _ = self, kwargs
+        if str(cmd).startswith("cargo package --no-verify"):
+            write_packed_crate()
         return subprocess.CompletedProcess(cmd, 0, stdout="demo 0.1.0", stderr="")
 
     monkeypatch.setattr(Context, "run", run)

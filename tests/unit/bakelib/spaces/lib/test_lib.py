@@ -18,8 +18,8 @@ from tests.utils.stepped import invoke
 class MinimalTestPublisher(Publisher):
     valid_registries: tuple[str, ...] = ("test-pypi", "pypi", "crates")
 
-    def _upload_command(self, *, token: bool, check: bool) -> str:
-        _ = token, check
+    def _upload_command(self, *, check: bool) -> str:
+        _ = check
         return "upload"
 
     def _token_env(self, token: str) -> dict[str, str]:
@@ -150,7 +150,7 @@ class RustWithInternal(InternalRegistry, RustLibSpace): ...
     ("space", "own_steps"),
     [
         (PythonWithInternal(), ("dist-has-version", "uv-publish")),
-        (RustWithInternal(), ("clean-package", "cargo-publish")),
+        (RustWithInternal(), ("stage-crate", "verify-crate", "cargo-publish")),
     ],
     ids=["python", "rust"],
 )

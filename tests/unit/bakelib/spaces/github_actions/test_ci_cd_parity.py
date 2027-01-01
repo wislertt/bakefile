@@ -32,6 +32,7 @@ NOT_CHECKS = frozenset(
         "check-deploy-pypi",
         "check-deploy-test-pypi",
         "deploy-crates",
+        "check-deploy-crates",
         "deploy-npm",
         "deploy-local-npm",
     }

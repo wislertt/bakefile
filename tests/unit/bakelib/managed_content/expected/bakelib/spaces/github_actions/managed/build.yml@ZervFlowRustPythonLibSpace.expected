@@ -85,23 +85,6 @@ jobs:
                   fi
                   cargo --version
 
-            - name: cache-cargo
-              env:
-                  CACHE_KEY_PREFIX: cargo-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}-${{ matrix.target }}
-                  CACHE_KEY_DEPS: ${{ hashFiles('Cargo.lock') }}
-              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: |
-                      target
-                      ~/.cargo/git/db
-                      ~/.cargo/registry/cache
-                      ~/.cargo/registry/index
-                  key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-${{ github.run_attempt }}
-                  restore-keys: |
-                      ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-
-                      ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-
-                      ${{ env.CACHE_KEY_PREFIX }}-
-
             - name: install-dependencies
               run: uv sync --all-extras --all-groups --frozen
 

@@ -291,10 +291,10 @@ def test_the_crate_version_is_restored_before_the_registry_wait(
 @pytest.mark.parametrize(
     ("args", "steps"),
     [
-        ([], ["clean-package", "cargo-publish", "registry-has-version"]),
-        (["-f"], ["clean-package", "cargo-publish"]),
-        (["--tier", "pre-deploy"], []),
-        (["--tier", "deploy"], ["clean-package", "cargo-publish"]),
+        ([], ["stage-crate", "verify-crate", "cargo-publish", "registry-has-version"]),
+        (["-f"], ["stage-crate", "verify-crate", "cargo-publish"]),
+        (["--tier", "pre-deploy"], ["stage-crate", "verify-crate"]),
+        (["--tier", "deploy"], ["cargo-publish"]),
         (["--tier", "post-deploy"], ["registry-has-version"]),
     ],
 )
@@ -311,6 +311,5 @@ def test_each_tier_of_a_crate_deploy_runs_its_steps(
     result = deploy(RustLibSpace(), mock_ctx, "--version", "1.2.3", *args)
 
     assert result.exit_code == 0, result.output
-    names = ["clean-package", "cargo-publish", "registry-has-version"]
+    names = ["stage-crate", "verify-crate", "cargo-publish", "registry-has-version"]
     assert [name for name in names if f"● {name}" in output(result)] == steps
-    assert ("Nothing to run" in result.output) is (not steps)

@@ -111,8 +111,7 @@ class NpmPublisher(Publisher):
     _phases_retry: Retry | None = None
 
     # required by Publisher, never called: NodeLibSpace uploads through publish_phases
-    def _upload_command(self, *, token: bool, check: bool) -> str:  # pragma: no cover
-        _ = token
+    def _upload_command(self, *, check: bool) -> str:  # pragma: no cover
         return "npm publish --dry-run" if check else "npm publish"
 
     def _token_env(self, token: str) -> dict[str, str]:  # pragma: no cover

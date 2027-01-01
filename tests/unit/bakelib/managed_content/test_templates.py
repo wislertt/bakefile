@@ -152,6 +152,13 @@ class ZervFlowRustPythonLibSpace(ManagedFlow, PythonLibSpace, RustSpace):
         return ZERV_BUILD_TARGETS
 
 
+class ZervFlowRustPythonLibDeploysSpace(ManagedFlow, PythonLibSpace, RustLibSpace):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "pypi"), DeployJob("cd", "crates")]
+
+
 class ZervFlowPythonBunSpace(ManagedFlow, PythonSpace, BunSpace):
     zerv_flow = ZERV_FLOW
 
@@ -343,6 +350,7 @@ SUITE = TemplateSuite(
         ZervFlowNpmSpace,
         ZervFlowRustSpace,
         ZervFlowRustLibDeploysSpace,
+        ZervFlowRustPythonLibDeploysSpace,
         ZervFlowRustPythonLibSpace,
         ZervFlowPythonBunSpace,
         ZervFlowPythonPreCommitSpace,
@@ -397,7 +405,6 @@ QUICK_BLOCK_NAMES = {
     "oxfmt-config.ts->oxfmt.config.ts",
     "worktreeinclude->.worktreeinclude",
     "ci.yml@ZervFlowMinimalSpace->.github/workflows/ci.yml",
-    "deploy-crates.yml->.github/workflows/deploy-crates.yml",
     "regressed-in.yml@ZervFlowPythonLibBothDeployEventsSpaces->.github/workflows/regressed-in.yml",
     "releaserc.mjs->.releaserc.mjs",
     "security.yml->.github/workflows/security.yml",
@@ -463,7 +470,6 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
         "cd.yml",
         "ci.yml",
         "build.yml",
-        "deploy-crates.yml",
         "deploy-report.yml",
         "lint.yml",
         "regressed-in.yml",

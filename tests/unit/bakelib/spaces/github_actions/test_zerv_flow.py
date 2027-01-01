@@ -56,10 +56,11 @@ from bakelib.spaces.github_actions import (
     ZervFlowWorkflow,
     read_zerv_flow_jobs,
 )
-from bakelib.spaces.github_actions._deploy_jobs import DOWNLOAD_DIST, SETUP_STEPS, SETUP_UV
+from bakelib.spaces.github_actions._deploy_jobs import DOWNLOAD_DIST, SETUP_STEPS
 from bakelib.spaces.lib import Publisher
 from bakelib.spaces.node import BunSpace, NodeLibSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
+from bakelib.spaces.python.lib import SETUP_UV
 from bakelib.spaces.python.pypi import PyPIPublisher
 from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.spaces.rust.crates import CratesPublisher
@@ -76,7 +77,6 @@ REPORT_WORKFLOW = ".github/workflows/report.yml"
 DOCS_WORKFLOW = ".github/workflows/docs.yml"
 PUBLISH_WORKFLOW = ".github/workflows/publish.yml"
 BUILD_WORKFLOW = ".github/workflows/build.yml"
-DEPLOY_CRATES_WORKFLOW = ".github/workflows/deploy-crates.yml"
 DEPLOY_NPM_WORKFLOW = ".github/workflows/deploy-npm.yml"
 OLD_PRE_COMMIT_WORKFLOW = ".github/workflows/pre-commit.yml"
 OLD_PRE_COMMIT_TEXT = "name: pre-commit\non:\n    workflow_call:\n"
@@ -1885,6 +1885,7 @@ ALIASED = "steps: *deploy-steps"
 DEPLOY_NEEDS = "        needs: [check-trust, build, zerv-versioning]\n"
 DEPLOY_HEAD = f"{DEPLOY_NEEDS}{TRUSTED_IF}"
 UPLOAD_HEAD = f"        needs: [check-trust, build]\n{TRUSTED_IF}"
+SEMVER_VERSION = "${{ fromJson(needs.zerv-versioning.outputs.versions).semver }}"
 PEP440_VERSION = "${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}"
 ALLOW_FAIL = (
     "        # allow_fail: a failed job shows red without failing the workflow\n"
@@ -1900,10 +1901,44 @@ PUBLISH_COMMANDS = {
         "uv publish --publish-url https://test.pypi.org/legacy/ "
         "--check-url https://test.pypi.org/simple/"
     ),
+    "crates": (
+        "cargo publish --no-verify --locked --allow-dirty --manifest-path dist/crate/Cargo.toml"
+    ),
 }
 
 
+CRATES_ACTION_PIN = _shipped_pin("rust-lang/crates-io-auth-action", CRATES_AUTH)
+UV_SETUP = f"""\
+            - name: setup-uv
+              uses: astral-sh/setup-uv@{SETUP_UV_PIN}
+              with:
+                  version: latest-known
+                  require-checksums: true
+                  enable-cache: false # a publishing job restores no cache
+"""
+CRATES_IO_AUTH = f"""\
+            - name: crates-io-auth
+              id: crates-io-auth
+              uses: rust-lang/crates-io-auth-action@{CRATES_ACTION_PIN}
+"""
+PUBLISH_PYPI = """\
+              run: |
+                  {command}
+"""
+PUBLISH_CRATE = """\
+              env:
+                  CARGO_REGISTRY_TOKEN: ${{{{ steps.crates-io-auth.outputs.token }}}}
+              run: |
+                  # a rerun passes when the version is there from an earlier run
+                  {command} 2>&1 | tee "$RUNNER_TEMP/publish.log" ||
+                      grep -qF "already exists on crates.io" "$RUNNER_TEMP/publish.log"
+"""
+
+
 def _rendered_upload(registry: str, head: str) -> str:
+    setup, publish = (
+        (CRATES_IO_AUTH, PUBLISH_CRATE) if registry == "crates" else (UV_SETUP, PUBLISH_PYPI)
+    )
     return f"""\
     deploy-{registry}:
         name: deploy-{registry}
@@ -1920,25 +1955,20 @@ def _rendered_upload(registry: str, head: str) -> str:
                 shell: bash
         steps:
 {_download_steps(BUILD_ARTIFACT_IDS, MERGED_FOLDER, MERGE_DIST)}
-            - name: setup-uv
-              uses: astral-sh/setup-uv@{SETUP_UV_PIN}
-              with:
-                  version: latest-known
-                  require-checksums: true
-                  enable-cache: false # a publishing job restores no cache
-
+{setup}
             - name: publish
-              run: |
-                  {PUBLISH_COMMANDS[registry]}
-
+{publish.format(command=PUBLISH_COMMANDS[registry])}
             - name: set-uploaded
               id: set-uploaded
               run: echo "uploaded=true" >> "$GITHUB_OUTPUT"
 """
 
 
-def _rendered_deploy(registry: str, head: str = UPLOAD_HEAD, *, steps_key: str) -> str:
-    steps = f"        {steps_key}\n" + ("" if steps_key == ALIASED else CHECK_DEPLOY_STEPS)
+def _rendered_deploy(
+    registry: str, head: str = UPLOAD_HEAD, *, steps_key: str, check: str = CHECK_DEPLOY_STEPS
+) -> str:
+    steps = f"        {steps_key}\n" + ("" if steps_key == ALIASED else check)
+    version = SEMVER_VERSION if registry == "crates" else PEP440_VERSION
     uploaded = f"!cancelled() && needs.deploy-{registry}.outputs.uploaded == 'true' && {TRUSTED}"
     return (
         f"{_rendered_upload(registry, head)}\n"
@@ -1953,7 +1983,7 @@ def _rendered_deploy(registry: str, head: str = UPLOAD_HEAD, *, steps_key: str) 
         "            contents: read\n"
         "        env:\n"
         f"            REGISTRY: {registry}\n"
-        f"            VERSION: {PEP440_VERSION}\n"
+        f"            VERSION: {version}\n"
         "        defaults:\n"
         "            run:\n"
         "                shell: bash\n"
@@ -2139,86 +2169,6 @@ CD_TEST_PYPI_HEAD = f"{UPLOAD_HEAD}{ALLOW_FAIL}"
 UPLOAD_WHEN_NEEDS = "        needs: [check-trust, build, check-pre-release]\n"
 WHEN_NEEDS = "        needs: [check-trust, build, zerv-versioning, check-pre-release]\n"
 OLD_PUBLISH_TEXT = "name: publish-python-package\non:\n    workflow_call:\n"
-CRATES_CALLER = f"""\
-    deploy-crates:
-        name: deploy-crates
-        needs: [check-trust, zerv-versioning]
-{TRUSTED_IF}        permissions:
-            contents: read
-            id-token: write # upload by trusted publishing
-        uses: $/.github/workflows/deploy-crates.yml
-        with:
-            version: ${{{{ fromJson(needs.zerv-versioning.outputs.versions).semver }}}}
-"""
-CRATES_ACTION_PIN = _shipped_pin("rust-lang/crates-io-auth-action", CRATES_AUTH)
-CRATES_DEPLOY_RUN = (
-    '              run: bake deploy --registry "$REGISTRY" --version "$VERSION" '
-    '${DRY_RUN:+"$DRY_RUN"}\n'
-)
-CRATES_CHECK_RUN = (
-    '              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"\n'
-)
-DEPLOY_CRATES = f"""\
-# managed by bakefile; run `bake mc view <path>` to see what you may edit
-# the caller grants the permissions: asking for more here fails a dry-run caller that grants less
-# arbitre ignore=excessive-permissions
-name: deploy-crates
-
-on:
-    workflow_call:
-        inputs:
-            version:
-                required: true
-                type: string
-                description: "semver version to deploy"
-            dry_run:
-                required: false
-                type: boolean
-                default: false
-                description: "Check the deploy and upload nothing"
-
-defaults:
-    run:
-        shell: bash
-
-jobs:
-    deploy-crates:
-        name: deploy-crates
-        if: ${{{{ {OWN_REPO} }}}}
-        runs-on: ubuntu-26.04
-        timeout-minutes: 15
-        env:
-            REGISTRY: crates
-            VERSION: ${{{{ inputs.version }}}}
-            DRY_RUN: ${{{{ inputs.dry_run && '--dry-run' || '' }}}}
-        steps:
-            - name: checkout
-              uses: actions/checkout@{CHECKOUT_PIN}
-              with:
-                  persist-credentials: true # the deploy may use git on origin
-
-            - name: setup-mise
-              uses: jdx/mise-action@{MISE_PIN}
-              with:
-                  cache: false # a publishing job restores no cache
-
-            - name: setup-path
-              run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
-
-            - name: crates-io-auth
-              if: ${{{{ !inputs.dry_run }}}}
-              id: crates-io-auth
-              uses: rust-lang/crates-io-auth-action@{CRATES_ACTION_PIN}
-
-            - name: deploy
-              env:
-                  BAKE_PUBLISH_TOKEN: ${{{{ steps.crates-io-auth.outputs.token }}}}
-{CRATES_DEPLOY_RUN}
-            - name: check-deploy
-              if: ${{{{ !inputs.dry_run }}}}
-{CRATES_CHECK_RUN}
-    # additional jobs
-"""
 
 
 def _without_ci_versioning() -> ZervFlowJobs:
@@ -2309,6 +2259,16 @@ class DeploysToCrates(PicksRustLib):
         return [DeployJob("cd", "crates")]
 
 
+class DeploysToCratesAndDryRunsInCi(PicksRustLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "crates"), DeployJob("ci", "crates", dry_run=True)]
+
+
+class TwoLegsToCrates(DeploysToCrates):
+    def _get_build_targets(self) -> list[BuildTarget]:
+        return [BuildTarget("ubuntu-latest", "linux"), BuildTarget("macos-latest", "mac")]
+
+
 class DeploysPypiAndCratesWithoutBuildWorkflow(PythonLibSpace, RustLibSpace, ManagedFlow):
     zerv_flow = ZERV_FLOW
 
@@ -2334,7 +2294,7 @@ class DeploysToCratesAfterPypi(PicksRustPythonLib):
         return [DeployJob("cd", "pypi"), DeployJob("cd", "crates", after=("pypi",))]
 
 
-class BuildsOnEveryCiRunAndDeploysToCrates(PicksRustPythonLib):
+class BuildsOnEveryCiRunAndDeploysToCrates(PicksRustLib):
     ci_build = "always"
 
     def _get_deploy_jobs(self) -> list[DeployJob]:
@@ -2351,9 +2311,14 @@ class DryRunsCratesOnLabel(PicksRustLib):
         return [DeployJob("ci", "crates", when="pre-release-label", dry_run=True)]
 
 
-class AllowsCratesToFail(PicksRustLib):
+class DryRunsNpmOnLabel(NodeLibSpace, PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
-        return [DeployJob("cd", "crates", allow_fail=True)]
+        return [DeployJob("ci", "npm", when="pre-release-label", dry_run=True)]
+
+
+class AllowsNpmToFail(NodeLibSpace, PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "npm", allow_fail=True)]
 
 
 class DeploysToAnUppercaseRegistry(PicksShippedPythonLib):
@@ -2528,10 +2493,13 @@ class DeploysWithOwnPublishCommand(PicksShippedPythonLib):
         return TwoLinePublisher(registry)
 
 
+class NoCommandPublisher(PyPIPublisher):
+    publish_command = None
+
+
 class DeploysWithoutPublishCommand(PicksShippedPythonLib):
     def get_publisher(self, registry: str) -> Publisher:
-        _ = registry
-        return CratesPublisher("crates")
+        return NoCommandPublisher(registry)
 
 
 class SplitsWithoutALibrary(PythonSpace, ManagedFlow):
@@ -2578,8 +2546,8 @@ class RemovesPublishStep(PicksShippedPythonLib):
 
 
 class OwnUploadPublisher(PyPIPublisher):
-    def _upload_command(self, *, token: bool, check: bool) -> str:
-        return f"{super()._upload_command(token=token, check=check)} --no-attestations"
+    def _upload_command(self, *, check: bool) -> str:
+        return f"{super()._upload_command(check=check)} --no-attestations"
 
 
 class OverridesUploadCommand(PicksShippedPythonLib):
@@ -2612,7 +2580,7 @@ class SplitsPypiWith(PicksShippedPythonLib):
         return {**jobs, "pypi": replace(jobs["pypi"], **self.changes)}
 
 
-class SplitsWithToken(SplitsPypiWith):
+class DeploysPypiWithToken(SplitsPypiWith):
     changes: ClassVar[dict] = {"token": "${{ secrets.PYPI_TOKEN }}"}
 
 
@@ -2626,9 +2594,6 @@ class SplitsWithoutDist(SplitsPypiWith):
 
 class SplitsWithoutPublisher(SplitsPypiWith):
     changes: ClassVar[dict] = {"publisher": None}
-
-
-SEMVER_VERSION = "${{ fromJson(needs.zerv-versioning.outputs.versions).semver }}"
 
 
 def _local_npm_deploy(head: str) -> str:
@@ -2850,7 +2815,7 @@ class TestDeployJobs:
 
     @pytest.mark.parametrize(
         "bakebook",
-        [BakefileDeploys, CiDeployOnEveryPr, DeploysToNpmRegistries, DryRunsCratesOnLabel],
+        [BakefileDeploys, CiDeployOnEveryPr, DeploysToNpmRegistries, DryRunsNpmOnLabel],
     )
     def test_no_ci_job_tags_or_uploads_on_a_manual_run(
         self, bakebook: type[BaseSpace], tmp_path: Path
@@ -2985,13 +2950,12 @@ class TestDeployJobs:
         assert "job 'build' is written in the editable block" in err
         assert way_out in err
 
-    def test_a_kind_without_build_yml_skips_the_deploys_that_download_dist(
+    def test_a_kind_without_build_yml_skips_the_deploys_that_upload_what_bake_build_makes(
         self, tmp_path: Path
     ) -> None:
         text = _sync(DeploysPypiAndCratesWithoutBuildWorkflow, tmp_path)[CD]
 
         assert "deploy-pypi" not in text
-        assert "\n    build:\n" not in text
         assert "    deploy-crates:\n" in text
 
     def test_only_a_library_deploys_by_default(self, tmp_path: Path) -> None:
@@ -3214,44 +3178,53 @@ class TestDeployJobs:
 
         assert "cd deploys to 'pypi' twice" in err
 
-    def test_a_crates_deploy_calls_its_generated_reusable_workflow_and_builds_nothing(
+    def test_a_crates_only_repo_deploys_with_the_build_workflow_its_kind_lacks(
         self, tmp_path: Path
     ) -> None:
         files = _sync(DeploysToCrates, tmp_path)
 
-        assert files[CD].endswith(f"\n{DEPLOY_BANNER}{CRATES_CALLER}\n{MORE_JOBS}")
-        assert "    build:\n" not in files[CD]
-        assert files[DEPLOY_CRATES_WORKFLOW] == DEPLOY_CRATES
+        install = (
+            "            - name: install-dependencies\n"
+            "              run: uv sync --all-extras --all-groups --frozen\n\n"
+        )
+        check = CHECK_DEPLOY_STEPS.replace(install, "")
+        crates = _rendered_deploy("crates", steps_key="steps:", check=check)
+        assert files[CD].endswith(f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n{crates}\n{MORE_JOBS}")
+        assert "    build:\n" in files[BUILD_WORKFLOW]
+        assert ".github/workflows/deploy-crates.yml" not in files
 
-    def test_the_crates_workflow_s_runner_timeout_pins_and_own_steps_are_editable(
+    def test_a_reusable_workflow_s_runner_timeout_pins_and_own_steps_are_editable(
         self, tmp_path: Path
     ) -> None:
-        _sync(DeploysToCrates, tmp_path)
-        workflow = tmp_path / DEPLOY_CRATES_WORKFLOW
+        _sync(DeploysToNpmRegistries, tmp_path)
+        workflow = tmp_path / DEPLOY_NPM_WORKFLOW
         own_step = "            - name: notify\n              run: echo done\n"
+        check_run = (
+            '              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"\n'
+        )
         bumped = "0123456789abcdef0123456789abcdef01234567 # v7.0.2"
         text = workflow.read_text()
         text = text.replace("runs-on: ubuntu-26.04\n", "runs-on: macos-latest\n")
-        text = text.replace("timeout-minutes: 15\n", "timeout-minutes: 20\n")
+        text = text.replace("timeout-minutes: 25\n", "timeout-minutes: 20\n")
         text = text.replace(CHECKOUT_PIN, bumped)
-        text = text.replace(CRATES_CHECK_RUN, f"{CRATES_CHECK_RUN}{own_step}")
+        text = text.replace(check_run, f"{check_run}{own_step}")
         workflow.write_text(text)
 
-        text = _sync(DeploysToCrates, tmp_path)[DEPLOY_CRATES_WORKFLOW]
+        text = _sync(DeploysToNpmRegistries, tmp_path)[DEPLOY_NPM_WORKFLOW]
 
-        assert f"{CRATES_CHECK_RUN}{own_step}" in text
-        assert _lock(tmp_path, DEPLOY_CRATES_WORKFLOW) == {
-            "template": "bakelib.spaces.github_actions:deploy-crates.yml",
-            "hash": _lock(tmp_path, DEPLOY_CRATES_WORKFLOW)["hash"],
+        assert f"{check_run}{own_step}" in text
+        assert _lock(tmp_path, DEPLOY_NPM_WORKFLOW) == {
+            "template": "bakelib.spaces.github_actions:deploy-npm.yml",
+            "hash": _lock(tmp_path, DEPLOY_NPM_WORKFLOW)["hash"],
             "editable": {
-                "deploy_crates_runs_on": "macos-latest",
-                "deploy_crates_timeout": "20",
-                "pin_deploy_crates_actions_checkout": bumped,
-                "deploy_crates_steps": own_step,
+                "deploy_npm_runs_on": "macos-latest",
+                "deploy_npm_timeout": "20",
+                "pin_deploy_npm_actions_checkout": bumped,
+                "deploy_npm_steps": own_step,
             },
         }
 
-    def test_pypi_and_crates_in_one_workflow_build_for_pypi_and_call_crates(
+    def test_pypi_and_crates_in_one_workflow_share_one_build_and_the_check_steps(
         self, tmp_path: Path
     ) -> None:
         files = _sync(DeploysToPypiAndCrates, tmp_path)
@@ -3260,29 +3233,24 @@ class TestDeployJobs:
             f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n"
             f"{_rendered_deploy('pypi', steps_key=ANCHORED)}\n"
             f"{_rendered_deploy('test-pypi', steps_key=ALIASED)}\n"
-            f"{CRATES_CALLER}\n{MORE_JOBS}"
+            f"{_rendered_deploy('crates', steps_key=ALIASED)}\n{MORE_JOBS}"
         )
-        assert DEPLOY_CRATES_WORKFLOW in files
 
-    def test_a_crates_caller_with_after_needs_the_earlier_deploy(self, tmp_path: Path) -> None:
+    def test_a_crates_deploy_with_after_needs_the_earlier_deploy(self, tmp_path: Path) -> None:
         text = _sync(DeploysToCratesAfterPypi, tmp_path)[CD]
 
         assert (
             "    deploy-crates:\n"
             "        name: deploy-crates\n"
-            "        needs: [check-trust, zerv-versioning, check-deploy-pypi]\n"
+            "        needs: [check-trust, build, check-deploy-pypi]\n"
         ) in text
 
-    def test_an_always_on_ci_build_stays_when_ci_deploys_only_to_crates(
+    def test_an_always_on_ci_build_needs_no_build_kind_when_crates_deploys(
         self, tmp_path: Path
     ) -> None:
         text = _sync(BuildsOnEveryCiRunAndDeploysToCrates, tmp_path)[CI]
 
-        needs = "        needs: [check-trust, zerv-versioning]\n"
-        caller = CRATES_CALLER.replace(
-            f"{needs}{TRUSTED_IF}", f"{needs}        if: ${{{{ {NOT_BY_HAND} && {TRUSTED} }}}}\n"
-        )
-        assert f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n{caller}" in text
+        assert f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n    deploy-crates:\n" in text
 
     def test_each_distinct_step_list_gets_its_own_anchor_steps_block_and_pins(
         self, tmp_path: Path
@@ -3329,31 +3297,54 @@ class TestDeployJobs:
         assert "id-token" not in text.split("    deploy-pypi:\n")[1]
         assert "check-deploy" not in text
 
-    def test_a_reusable_dry_run_caller_passes_dry_run_with_no_write_grant(
+    def test_a_crates_dry_run_packs_the_crate_itself_so_needs_no_build(
         self, tmp_path: Path
     ) -> None:
         files = _sync(DryRunsCratesOnLabel, tmp_path)
 
+        job = yaml.safe_load(files[CI])["jobs"]["deploy-crates"]
+        assert job["needs"] == ["check-trust", "zerv-versioning", "check-pre-release"]
+        assert job["permissions"] == {"contents": "read"}
+        assert [step["name"] for step in job["steps"]][-1] == "deploy"
+        assert "download-dist" not in [step["name"] for step in job["steps"]]
+        assert _step(job, "deploy") == {
+            "name": "deploy",
+            "run": 'bake deploy --registry "$REGISTRY" --version "$VERSION" --dry-run',
+        }
+        assert BUILD_WORKFLOW not in files
+
+    def test_a_crates_dry_run_in_ci_leaves_the_build_of_the_upload_in_cd(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(DeploysToCratesAndDryRunsInCi, tmp_path)
+
+        cd = yaml.safe_load(files[CD])["jobs"]
+        assert cd["deploy-crates"]["needs"] == ["check-trust", "build"]
+        dry_run = yaml.safe_load(files[CI])["jobs"]["deploy-crates"]
+        assert "build" not in dry_run["needs"]
+        assert _step(dry_run, "deploy")["run"].endswith("--dry-run")
+        (build,) = yaml.safe_load(files[BUILD_WORKFLOW])["jobs"].values()
+        assert _step(build, "pre-deploy-crates")
+
+    def test_a_reusable_dry_run_caller_passes_dry_run_with_no_write_grant(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(DryRunsNpmOnLabel, tmp_path)
+
         assert (
-            "    deploy-crates:\n"
-            "        name: deploy-crates\n"
-            "        needs: [check-trust, zerv-versioning, check-pre-release]\n"
-            f"        if: {DRY_RUN_LABEL}\n"
-            "        permissions:\n"
-            "            contents: read\n"
-            "        uses: $/.github/workflows/deploy-crates.yml\n"
-            "        with:\n"
-            "            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).semver }}\n"
-            "            dry_run: true\n"
+            _npm_caller(f"{WHEN_NEEDS}        if: {DRY_RUN_LABEL}\n").replace(
+                "            id-token: write # upload by trusted publishing\n", ""
+            )
+            + "            dry_run: true\n"
         ) in files[CI]
-        assert files[DEPLOY_CRATES_WORKFLOW] == DEPLOY_CRATES
+        assert files[DEPLOY_NPM_WORKFLOW] == DEPLOY_NPM
 
     def test_allow_fail_on_a_reusable_deploy_fails(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = sync_error(AllowsCratesToFail, tmp_path, capsys)
+        err = sync_error(AllowsNpmToFail, tmp_path, capsys)
 
-        assert "_get_deploy_jobs(): DeployJob(workflow='cd', registry='crates'" in err
+        assert "_get_deploy_jobs(): DeployJob(workflow='cd', registry='npm'" in err
         assert "takes no continue-on-error" in err
 
     def test_a_registry_that_is_not_a_lowercase_name_fails(
@@ -3503,6 +3494,102 @@ class TestSplitDeployJobs:
             f"&& {TRUSTED} }}}}"
         )
 
+    @pytest.mark.parametrize("space", [DeploysToCrates, DeploysToPypiAndCrates])
+    def test_the_crate_upload_job_runs_cargo_alone_outside_the_crate_s_folder(
+        self, tmp_path: Path, space: type[BaseSpace]
+    ) -> None:
+        jobs = yaml.safe_load(_sync(space, tmp_path)[CD])["jobs"]
+
+        job = jobs["deploy-crates"]
+        assert job["permissions"] == {"id-token": "write"}
+        assert job["environment"] == "crates"
+        actions = [step["uses"].split("@")[0] for step in job["steps"] if "uses" in step]
+        assert actions == ["actions/download-artifact", "rust-lang/crates-io-auth-action"]
+        assert not [step for step in job["steps"] if "working-directory" in step]
+        assert not [run for run in _job_scripts(job) if re.search(r"\b(bake|mise|uv|cd)\b", run)]
+        assert "crates-io-auth" not in str(jobs["check-deploy-crates"])
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="the job runs on Linux")
+    @pytest.mark.parametrize(
+        ("stderr", "exit_code", "passes"),
+        [
+            ("Uploaded demo v1.2.3", 0, True),
+            ("error: crate demo@1.2.3 already exists on crates.io index", 101, True),
+            ("error: status 403 Forbidden", 101, False),
+        ],
+    )
+    def test_a_rerun_passes_only_when_the_version_is_there_already(
+        self, tmp_path: Path, stderr: str, exit_code: int, passes: bool
+    ) -> None:
+        job = yaml.safe_load(_sync(DeploysToCrates, tmp_path)[CD])["jobs"]["deploy-crates"]
+        cargo = tmp_path / "bin" / "cargo"
+        cargo.parent.mkdir()
+        cargo.write_text(f'#!/bin/sh\necho "{stderr}" >&2\nexit {exit_code}\n')
+        cargo.chmod(0o755)
+
+        # GitHub runs `shell: bash` with these options
+        result = subprocess.run(
+            [
+                "bash",
+                "--noprofile",
+                "--norc",
+                "-eo",
+                "pipefail",
+                "-c",
+                _step(job, "publish")["run"],
+            ],
+            env={"PATH": f"{cargo.parent}:/usr/bin:/bin", "RUNNER_TEMP": str(tmp_path)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        assert (result.returncode == 0) is passes
+        assert stderr in result.stdout
+
+    def test_one_build_leg_packs_the_crate_and_each_checks_its_own_wheels(
+        self, tmp_path: Path
+    ) -> None:
+        (build,) = yaml.safe_load(_sync(DeploysToPypiAndCrates, tmp_path)[BUILD_WORKFLOW])[
+            "jobs"
+        ].values()
+
+        assert _step(build, "pre-deploy-crates") == {
+            "name": "pre-deploy-crates",
+            "if": "${{ strategy.job-index == 0 }}",
+            "env": {"VERSION": "${{ inputs.version }}"},
+            "run": 'bake deploy --registry crates --version "$VERSION" --tier pre-deploy',
+        }
+        assert "if" not in _step(build, "pre-deploy-pypi")
+
+    @posix_only
+    def test_only_the_leg_that_packs_the_crate_uploads_a_dist_when_nothing_else_fills_one(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(TwoLegsToCrates, tmp_path)
+        workflow = yaml.safe_load(files[BUILD_WORKFLOW])
+        (build,) = workflow["jobs"].values()
+        job = yaml.safe_load(files[CD])["jobs"]["deploy-crates"]
+
+        assert '"target": "mac"' in files[BUILD_WORKFLOW]
+        assert _step(build, "upload-dist")["if"] == "${{ strategy.job-index == 0 }}"
+        assert list(build["outputs"]) == ["dist_0"]
+        result = _run_check_dist(job, tmp_path, ids="1", downloaded=["linux"])
+        assert result.returncode == 0, result.stdout
+
+    def test_the_upload_job_hands_the_registry_s_token_to_the_publish_command(
+        self, tmp_path: Path
+    ) -> None:
+        job = yaml.safe_load(_sync(DeploysPypiWithToken, tmp_path)[CD])["jobs"]["deploy-pypi"]
+
+        assert _step(job, "publish")["env"] == {"UV_PUBLISH_TOKEN": "${{ secrets.PYPI_TOKEN }}"}
+
+    def test_the_build_of_what_gets_published_restores_no_cache(self, tmp_path: Path) -> None:
+        text = _sync(DeploysToPypiAndCrates, tmp_path)[BUILD_WORKFLOW]
+
+        assert "actions/cache" not in text
+        assert "cache: false" in text
+
     def test_each_tier_of_a_deploy_runs_in_one_job(self, tmp_path: Path) -> None:
         files = _sync(RecordsBakefileDeploys, tmp_path)
         jobs = yaml.safe_load(files[CD])["jobs"]
@@ -3623,9 +3710,7 @@ class TestSplitDeployJobs:
         assert f"registry 'pypi': deploy-pypi would skip this repo's {override}" in error
         assert "override publish_command on its Publisher instead" in error
 
-    @pytest.mark.parametrize(
-        "space", [SplitsWithToken, SplitsReusable, SplitsWithoutDist, SplitsWithoutPublisher]
-    )
+    @pytest.mark.parametrize("space", [SplitsReusable, SplitsWithoutDist, SplitsWithoutPublisher])
     def test_a_registry_job_that_cannot_split_fails_naming_the_way_out(
         self, tmp_path: Path, capsys: pytest.CaptureFixture, space: type[BaseSpace]
     ) -> None:
@@ -3957,14 +4042,14 @@ class TestDeployEvents:
         assert set(recorded["jobs"]) == set(plain["jobs"])
 
     def test_a_reusable_deploy_workflow_s_caller_grants_the_push(self, tmp_path: Path) -> None:
-        files = _sync(RecordsCratesDeploys, tmp_path)
-        workflow = yaml.safe_load(files[DEPLOY_CRATES_WORKFLOW])
+        files = _sync(RecordsNpmDeploys, tmp_path)
+        workflow = yaml.safe_load(files[DEPLOY_NPM_WORKFLOW])
         cd = yaml.safe_load(files[CD])
 
         (job,) = workflow["jobs"].values()
         assert "permissions" not in job
-        assert cd["jobs"]["deploy-crates"]["permissions"]["contents"] == "write"
-        assert cd["jobs"]["deploy-crates"]["permissions"]["pull-requests"] == "read"
+        assert cd["jobs"]["deploy-npm"]["permissions"]["contents"] == "write"
+        assert cd["jobs"]["deploy-npm"]["permissions"]["pull-requests"] == "read"
         assert _step(job, "deploy")["env"]["GH_TOKEN"] == "${{ github.token }}"
         assert _step(job, "checkout")["with"] == FULL_HISTORY_CHECKOUT
         assert "record-event" not in cd["jobs"]
@@ -4016,11 +4101,9 @@ class TestDeployEvents:
     def test_a_repo_turns_recording_off_for_one_registry(self, tmp_path: Path) -> None:
         files = _sync(RecordsNoCratesDeploys, tmp_path)
 
-        caller = yaml.safe_load(files[CD])["jobs"]["deploy-crates"]
-        (job,) = yaml.safe_load(files[DEPLOY_CRATES_WORKFLOW])["jobs"].values()
-        assert caller["permissions"]["contents"] == "read"
-        assert "pull-requests" not in caller["permissions"]
-        assert "GH_TOKEN" not in _step(job, "deploy")["env"]
+        job = yaml.safe_load(files[CD])["jobs"]["check-deploy-crates"]
+        assert job["permissions"] == {"contents": "read"}
+        assert "env" not in _step(job, "post-deploy")
         assert DEPLOY_REPORT_WORKFLOW in files
 
     @pytest.mark.parametrize("path", [REGRESSED_IN_WORKFLOW, DEPLOY_REPORT_WORKFLOW])

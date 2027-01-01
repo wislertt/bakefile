@@ -78,6 +78,7 @@ jobs:
             {% hook pre_deploy %}
             - name: upload-dist
               id: upload-dist
+              {{ bakefile.build_upload_if }}
               uses: actions/upload-artifact@{% editable pin_build_actions_upload_artifact %}cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2{% endeditable %}
               with:
                   name: dist-${{ matrix.target || 'default' }}
