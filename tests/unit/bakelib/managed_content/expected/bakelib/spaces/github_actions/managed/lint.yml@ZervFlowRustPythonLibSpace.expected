@@ -49,6 +49,11 @@ jobs:
             - name: install-dependencies
               run: uv sync --all-extras --all-groups --frozen
 
+            - name: install-nightly-toolchain
+              run: >-
+                  rustup toolchain install nightly --profile minimal
+                  --component rustfmt --component clippy --no-self-update
+
             - name: setup-path
               run: |
                   if [ "$RUNNER_OS" == "Windows" ]; then
@@ -59,6 +64,7 @@ jobs:
 
             - name: run-lint
               env:
+                  # without it, arbitre's online checks can hit GitHub's rate limit and fail
                   GITHUB_TOKEN: ${{ github.token }}
               run: bake lint --all-tiers
 

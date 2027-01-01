@@ -30,7 +30,7 @@ hash = "sha256:6a46c525b46a0ca5cbb2842602aecc9f8d981b7893b539a98968a5c52d4a2d39"
 
 [managed-content.".github/workflows/lint.yml"]
 template = "bakelib.spaces.github_actions:lint.yml"
-hash = "sha256:4e99addf792505ca6481dabf7ab1c51467a4b5e82a13558fbe77c0a93c22a9f2"
+hash = "sha256:882d0e318d8fe9072f73fc4358311b019054973532dbb1609d20b976e3742947"
 
 [managed-content.".github/workflows/regressed-in.yml"]
 template = "bakelib.spaces.github_actions:regressed-in.yml"

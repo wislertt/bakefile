@@ -380,6 +380,8 @@ Only bakelib's own `test.yml`, `lint.yml` and `build.yml` are filled; a kind who
 
 `lint.yml` always runs `bake lint --all-tiers`, so it runs every lint tier, a tier your bakebook adds included. When your bakebook lists a hook tool, its [lint step](/bakelib/spaces#lint-steps) runs the git hooks in that same command, so `lint.yml` has no step for them, and the hook tool may add its own cache step.
 
+`RustSpace` formats and lints with `cargo +nightly`, so it adds the step `install-nightly-toolchain` to `lint.yml`, after the install steps: it installs nightly with rustfmt and clippy. No other generated job uses nightly. If your bakebook already adds a step under that name in `_get_ci_steps()`, yours replaces it, so you can delete yours. Under another name both steps run, and the second finds nightly installed.
+
 **Your own kind.** Write a kind when no shipped one fits, in your bakebook or in a company library, from the exported jobs and your own:
 
 ```python

@@ -47,6 +47,7 @@ RUST_TOOLCHAIN = "rust-toolchain.toml"
 LEGACY_RUST_TOOLCHAIN = "rust-toolchain"
 TARGET = "target"
 BUILD_ONLY: frozenset[CiWorkflow] = frozenset({"build"})
+LINT_ONLY: frozenset[CiWorkflow] = frozenset({"lint"})
 VERIFY_RUST_TOOLCHAIN = """\
 - name: verify-rust-toolchain
   # rustup on Windows may leave a toolchain with no cargo (rust-lang/rustup#3104)
@@ -57,6 +58,14 @@ VERIFY_RUST_TOOLCHAIN = """\
           rustup toolchain install "$TOOLCHAIN" --no-self-update
       fi
       cargo --version
+"""
+
+# rustup's own install on first use of +nightly leaves out rustfmt and clippy
+INSTALL_NIGHTLY = """\
+- name: install-nightly-toolchain
+  run: >-
+      rustup toolchain install nightly --profile minimal
+      --component rustfmt --component clippy --no-self-update
 """
 
 INSTALL_STABLE = "rustup toolchain install stable --no-update --no-self-update"
@@ -412,6 +421,7 @@ class RustSpace(BaseSpace):
             **super()._get_ci_steps(),
             "verify-rust-toolchain": CiStep("install", VERIFY_RUST_TOOLCHAIN, BUILD_ONLY),
             "cache-cargo": CiStep("install", cache, BUILD_ONLY),
+            "install-nightly-toolchain": CiStep("after_install", INSTALL_NIGHTLY, LINT_ONLY),
         }
 
     def _get_ci_cache_key_files(self) -> set[str]:
