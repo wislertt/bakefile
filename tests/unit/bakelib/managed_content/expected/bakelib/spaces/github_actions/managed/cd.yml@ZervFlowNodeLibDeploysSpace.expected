@@ -131,6 +131,11 @@ jobs:
 
             - name: publish
               run: |
+                  npm_version=$(npm --version)
+                  if ! printf '%s\n' 11.5.1 "$npm_version" | sort -V -C; then
+                      echo "::error::npm $npm_version is older than 11.5.1; trusted publishing needs it"
+                      exit 1
+                  fi
                   shopt -s nullglob
                   phases=(./dist/npm/*/)
                   if [ "${#phases[@]}" -eq 0 ]; then
@@ -191,7 +196,7 @@ jobs:
             - name: setup-mise
               uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
               with:
-                  cache: false # a publishing job restores no cache
+                  cache: false # no cache beside a token that may hold contents: write
 
             - name: setup-path
               run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"

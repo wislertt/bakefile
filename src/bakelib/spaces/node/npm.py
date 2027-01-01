@@ -1,6 +1,7 @@
 import json
 import shlex
 import shutil
+import string
 import subprocess
 import tarfile
 import textwrap
@@ -36,7 +37,7 @@ MIN_NPM_CLI_TEXT = ".".join(map(str, MIN_NPM_CLI))
 PULL_REQUEST_EVENT = "pull_request"
 # the npm error code of a package that has no such name: an answer, not a failed lookup
 NOT_FOUND = "E404"
-# npm serves an upload minutes later; one deploy's waits share this, inside its 25-minute job
+# npm serves an upload minutes later; the waits of one job share this
 NPM_RETRY_SECONDS = 10
 NPM_RETRY_LIMIT_SECONDS = 600
 ALREADY_EXISTS = "cannot publish over the previously published versions"
@@ -108,6 +109,13 @@ def package_at(tarball: Path, version: str) -> str:
 def stage_tarballs(phases: Sequence[Sequence[Path]], version: str) -> list[list[Path]]:
     staged: list[list[Path]] = []
     for number, phase in enumerate(phases, 1):
+        if not phase:
+            console.error(
+                f"Publish phase {number} of {len(phases)} holds no tarball, so npm would miss its "
+                "packages. Return at least one per phase from _npm_publish_phases.",
+                markup=False,
+            )
+            raise typer.Exit(1)
         folder = Path(NPM_DIR, f"{number:02}")
         staged.append([])
         for tarball in phase:
@@ -148,7 +156,7 @@ class NpmPublisher(Publisher):
     already_exists_message: ClassVar[str | None] = ALREADY_EXISTS
     _phases_retry: Retry | None = None
 
-    # publish_script sets both variables for each tarball
+    # publish_script and _publish_tarball set both variables for each tarball
     @property
     def publish_command(self) -> str:
         return " ".join(publish_args('"$tarball"', '"$tag"', NPM_ARGS))
@@ -156,6 +164,11 @@ class NpmPublisher(Publisher):
     # npm runs beside dist/, since it reads .npmrc and package.json from its working folder
     def publish_script(self, publish: str) -> str:
         return f"""\
+npm_version=$(npm --version)
+if ! printf '%s\\n' {MIN_NPM_CLI_TEXT} "$npm_version" | sort -V -C; then
+    echo "::error::npm $npm_version is older than {MIN_NPM_CLI_TEXT}; trusted publishing needs it"
+    exit 1
+fi
 shopt -s nullglob
 phases=(./{NPM_DIR}/*/)
 if [ "${{#phases[@]}}" -eq 0 ]; then
@@ -268,14 +281,20 @@ done"""
         spec = f"{name}@{version}"
         tag = dist_tag(version)
         # without ./ or an absolute path npm reads a tarball path as a GitHub shorthand
-        command = publish_args(tarball.resolve().as_posix(), tag, npm_args)
+        variables = {"tarball": tarball.resolve().as_posix(), "tag": tag}
+        # a rehearsal has Verdaccio's arguments, which publish_command cannot know
+        command = (
+            self.publish_command
+            if self.registry == NPM
+            else shlex.join(publish_args(*variables.values(), npm_args))
+        )
         if dry_run:
             console.info(f"Would publish {spec} under {tag}", markup=False)
-            console.text(f"  {shlex.join(command)}")
+            console.text(f"  {string.Template(command).safe_substitute(variables)}")
             report.planned.append(spec)
             return name
         if not self.has_version(ctx, name, version, npm_args):
-            result = ctx.run(command, check=False, capture_output=True, stream=True)
+            result = ctx.run(command, env=variables, check=False, capture_output=True, stream=True)
             if result.returncode == 0:
                 console.success(f"Uploaded {spec} under {tag}", markup=False)
                 report.uploaded.append(spec)

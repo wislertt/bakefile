@@ -78,7 +78,6 @@ class RegistryJob:
     auth: str = ""
     token: str | None = None
     env: Mapping[str, str] = field(default_factory=dict)
-    reusable: bool = False
     records_events: bool = True
     timeout_minutes: int = 15
     # the deploy step a job of its own runs as the Publisher's publish_command; None for one job
