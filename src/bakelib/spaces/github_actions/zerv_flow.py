@@ -571,6 +571,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         key_files = sorted(self._get_ci_cache_key_files())
         targets = self._get_build_targets()
         has_target = any(leg.target for leg in targets)
+        legs = range(len(targets))
         return {
             **super()._get_managed_values(fetch),
             "release_branch": self.release_branch,
@@ -584,6 +585,19 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             "build_targets": build_targets_json(targets),
             "build_target_env": "TARGET: ${{ matrix.target }}" if has_target else "",
             "build_target_option": ' --target "$TARGET"' if has_target else "",
+            "build_leg_count": str(len(targets)),
+            "build_leg_outputs": "\n".join(
+                f"dist_{leg}: ${{{{ strategy.job-index == {leg} "
+                f"&& steps.upload-dist.outputs.artifact-id || '' }}}}"
+                for leg in legs
+            ),
+            "build_artifact_ids": ",".join(
+                f"${{{{ jobs.build.outputs.dist_{leg} }}}}" for leg in legs
+            ),
+            # download-artifact makes no folder for an artifact it downloads alone
+            "dist_leg_folder": (
+                f"dist-{targets[0].target or 'default'}/" if len(targets) == 1 else ""
+            ),
         }
 
     def _flow(self) -> _Flow:
