@@ -4,7 +4,7 @@ A bakebook that lists `RootDeployEventsSpace` and `UnitDeployEventsSpace` pushes
 
 ## Sub-features
 
-- `de-adopt` puts `RootDeployEventsSpace` and `UnitDeployEventsSpace` in leetcode-py's bases. Then `bake mc sync` writes `deploy-report.yml` and `regressed-in.yml`, gives the deploy jobs of `ci.yml` and `cd.yml` `contents: write`, leaves `security.yml` unchanged, and `bake lint` passes after it. No `record-deploy-events.yml` and no `upload-deploy-event` step.
+- `de-adopt` puts `RootDeployEventsSpace` and `UnitDeployEventsSpace` in leetcode-py's bases. Then `bake mc sync` writes `deploy-report.yml` and `regressed-in.yml`, gives the `check-deploy-<registry>` jobs of `ci.yml` and `cd.yml` `contents: write`, and the `deploy-<registry>` jobs that upload only `id-token: write`, leaves `security.yml` unchanged, and `bake lint` passes after it. No `record-deploy-events.yml` and no `upload-deploy-event` step.
 - `de-capture` makes `bake deploy` push a `deployed` event and `bake check-deploy` a `check-failed` or `check-passed` one, with `source` `github-actions` under the fake CI, `ci` under `CI=true` alone and `local` otherwise. Under `-n` and under `--dry-run`, nothing is pushed.
 - `de-pending` covers a refused local push: the event waits in `.git/bake/deploy-events/` and the next deploy or check pushes it.
 - `de-report` covers `bake deploy-report [--month YYYY-MM] [--prune]`, which reports known events, a failed-then-fixed release included, and pushes only with `--prune`.

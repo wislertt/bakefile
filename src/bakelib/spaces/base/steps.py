@@ -79,6 +79,8 @@ class RegistryJob:
     reusable: bool = False
     records_events: bool = True
     timeout_minutes: int = 15
+    # the deploy step a job of its own runs as the Publisher's publish_command; None for one job
+    publish_step: str | None = None
 
 
 @dataclass(frozen=True)

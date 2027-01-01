@@ -17,9 +17,11 @@ from bakelib.utils.dry_run import remove_tree
 from .pypi import DIST, PyPIPublisher
 from .space import PythonSpace
 
+PUBLISH_STEP = "uv-publish"
 TRUSTED_PUBLISHING = RegistryJob(
     {"id-token": TokenPermission("write", "upload by trusted publishing")},
     publisher=PyPIPublisher,
+    publish_step=PUBLISH_STEP,
 )
 NO_WHEEL = f"{DIST}/ has no wheel. Run 'bake build' first."
 DISTRIBUTIONS = (".whl", ".tar.gz")
@@ -138,7 +140,7 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
             )
         steps.add(
             {
-                "uv-publish": Step(
+                PUBLISH_STEP: Step(
                     lambda: self._upload_dist(registry, token, check=dry_run),
                     help=f"Upload {DIST}/ to the Registry",
                 )

@@ -11,12 +11,20 @@ from bake import Context, Step, SteppedOptions, Steps
 from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib import PythonLibSpace, params
-from bakelib.spaces.lib import registry
+from bakelib.spaces.lib import Publisher, registry
 from bakelib.spaces.lib.registry import RegistryRelease
+from bakelib.spaces.python.pypi import PyPIPublisher
 from tests.utils.misc import write_pyproject
 from tests.utils.stepped import invoke
 
 FLOW_VERSION = "1.3.0a2"
+PYPI_PUBLISH = (
+    "uv publish --publish-url https://upload.pypi.org/legacy/ --check-url https://pypi.org/simple/"
+)
+TEST_PYPI_PUBLISH = (
+    "uv publish --publish-url https://test.pypi.org/legacy/ "
+    "--check-url https://test.pypi.org/simple/"
+)
 
 
 class Uv:
@@ -92,7 +100,7 @@ def test_build_cleans_dist_and_builds_at_the_version(real_ctx: Context, uv: Uv) 
 
 @pytest.mark.parametrize(
     ("registry", "expected"),
-    [("pypi", "uv publish"), ("test-pypi", "uv publish --index test-pypi")],
+    [("pypi", PYPI_PUBLISH), ("test-pypi", TEST_PYPI_PUBLISH)],
 )
 def test_deploy_uploads_dist_without_building(
     real_ctx: Context, uv: Uv, registry: str, expected: str
@@ -103,6 +111,31 @@ def test_deploy_uploads_dist_without_building(
 
     assert result.exit_code == 0, result.output
     assert uv.ran == [expected]
+
+
+class MirrorPublisher(PyPIPublisher):
+    @property
+    def publish_command(self) -> str:
+        return "uv publish --publish-url https://pypi.example.com/legacy/"
+
+
+class DeploysToMirror(PythonLibSpace):
+    def get_publisher(self, registry: str) -> Publisher:
+        return MirrorPublisher(registry)
+
+
+@pytest.mark.parametrize(
+    ("args", "option"), [(["--token", "t"], ""), (["--dry-run"], " --dry-run")]
+)
+def test_deploy_runs_the_publish_command_a_repo_overrides(
+    real_ctx: Context, uv: Uv, args: list[str], option: str
+) -> None:
+    built()
+
+    result = invoke(DeploysToMirror(), ["deploy", "--registry", "pypi", *args], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert uv.ran == [f"uv publish --publish-url https://pypi.example.com/legacy/{option}"]
 
 
 def test_deploy_with_a_version_uploads_a_dist_at_that_version(real_ctx: Context, uv: Uv) -> None:
@@ -116,7 +149,7 @@ def test_deploy_with_a_version_uploads_a_dist_at_that_version(real_ctx: Context,
     )
 
     assert result.exit_code == 0, result.output
-    assert uv.ran == ["uv publish"]
+    assert uv.ran == [PYPI_PUBLISH]
     assert uv.looked_up == [("pypi", "demo", "1.2.3")]
 
 
@@ -135,7 +168,7 @@ def test_deploy_with_a_pre_release_version_matches_the_pep_440_dist(
     )
 
     assert result.exit_code == 0, result.output
-    assert uv.ran == ["uv publish"]
+    assert uv.ran == [PYPI_PUBLISH]
     assert uv.looked_up == [("pypi", "demo", "1.2.3b1")]
 
 
@@ -196,7 +229,12 @@ def test_a_dry_run_deploy_with_a_version_builds_at_that_version(real_ctx: Contex
     )
 
     assert result.exit_code == 0, result.output
-    assert uv.ran == ["uv version 1.2.3", "uv build", "uv version 0.1.0", "uv publish --dry-run"]
+    assert uv.ran == [
+        "uv version 1.2.3",
+        "uv build",
+        "uv version 0.1.0",
+        f"{PYPI_PUBLISH} --dry-run",
+    ]
 
 
 def test_deploy_on_an_empty_dist_says_to_build_first(real_ctx: Context, uv: Uv) -> None:
@@ -229,8 +267,8 @@ def in_ci(monkeypatch: pytest.MonkeyPatch, log_console: None) -> None:
 @pytest.mark.parametrize(
     ("registry", "expected"),
     [
-        ("pypi", "uv publish --trusted-publishing always"),
-        ("test-pypi", "uv publish --trusted-publishing always --index test-pypi"),
+        ("pypi", PYPI_PUBLISH),
+        ("test-pypi", TEST_PYPI_PUBLISH),
     ],
 )
 def test_deploy_without_a_token_in_ci_uploads_by_trusted_publishing(
@@ -277,16 +315,16 @@ def test_deploy_uploads_with_bake_publish_token(
     result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert uv.ran == ["uv publish"]
+    assert uv.ran == [PYPI_PUBLISH]
     assert uv.publish_envs == [{"UV_PUBLISH_TOKEN": "from-env"}]
 
 
 @pytest.mark.parametrize(
     ("args", "expected"),
     [
-        ([], "uv publish --trusted-publishing always"),
-        (["--token", "t"], "uv publish"),
-        (["--dry-run"], "uv publish --dry-run"),
+        ([], PYPI_PUBLISH),
+        (["--token", "t"], PYPI_PUBLISH),
+        (["--dry-run"], f"{PYPI_PUBLISH} --dry-run"),
     ],
 )
 def test_a_dry_run_deploy_only_prints_with_or_without_a_token(
@@ -314,7 +352,7 @@ def test_a_dry_run_deploy_reads_no_token(
     result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi", *args], mock_ctx)
 
     assert result.exit_code == 0, result.output
-    assert uv.printed == ["uv publish"]
+    assert uv.printed == [PYPI_PUBLISH]
     assert uv.printed_envs == [{}]
 
 
@@ -352,17 +390,18 @@ def test_an_auth_failure_also_prints_what_the_upload_wrote_to_stdout(
     assert "│ Uploading demo-1.2.3-py3-none-any.whl" in strip_ansi(result.output)
 
 
-@pytest.mark.parametrize("registry", ["pypi", "test-pypi"])
+@pytest.mark.parametrize(
+    ("registry", "publish"), [("pypi", PYPI_PUBLISH), ("test-pypi", TEST_PYPI_PUBLISH)]
+)
 def test_deploy_dry_run_runs_the_registry_check_without_a_token(
-    real_ctx: Context, uv: Uv, registry: str
+    real_ctx: Context, uv: Uv, registry: str, publish: str
 ) -> None:
     built()
 
     result = invoke(PythonLibSpace(), ["deploy", "--registry", registry, "--dry-run"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    index = " --index test-pypi" if registry == "test-pypi" else ""
-    assert uv.ran == [f"uv publish --dry-run{index}"]
+    assert uv.ran == [f"{publish} --dry-run"]
     assert uv.publish_envs == [{}]
 
 
@@ -371,7 +410,12 @@ def test_deploy_dry_run_on_an_empty_dist_builds_first(real_ctx: Context, uv: Uv)
     result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi", "--dry-run"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert uv.ran == ["uv version 1.3.0a2", "uv build", "uv version 0.1.0", "uv publish --dry-run"]
+    assert uv.ran == [
+        "uv version 1.3.0a2",
+        "uv build",
+        "uv version 0.1.0",
+        f"{PYPI_PUBLISH} --dry-run",
+    ]
 
 
 def test_deploy_dry_run_with_a_wheel_in_dist_does_not_build(real_ctx: Context, uv: Uv) -> None:
@@ -380,7 +424,7 @@ def test_deploy_dry_run_with_a_wheel_in_dist_does_not_build(real_ctx: Context, u
     result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi", "--dry-run"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert uv.ran == ["uv publish --dry-run"]
+    assert uv.ran == [f"{PYPI_PUBLISH} --dry-run"]
 
 
 def test_deploy_dry_run_has_no_short_form(real_ctx: Context, uv: Uv) -> None:
@@ -401,7 +445,12 @@ def test_bd_dry_run_builds_then_runs_the_registry_check(real_ctx: Context, uv: U
     )
 
     assert result.exit_code == 0, result.output
-    assert uv.ran == ["uv version 1.2.3", "uv build", "uv version 0.1.0", "uv publish --dry-run"]
+    assert uv.ran == [
+        "uv version 1.2.3",
+        "uv build",
+        "uv version 0.1.0",
+        f"{PYPI_PUBLISH} --dry-run",
+    ]
 
 
 def test_deploy_counts_a_file_that_already_exists_as_success(real_ctx: Context, uv: Uv) -> None:
@@ -440,7 +489,7 @@ def test_bd_builds_then_uploads_at_the_version_it_resolves_once(real_ctx: Contex
     result = invoke(PythonLibSpace(), ["bd", "--registry", "pypi", "--token", "t"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert uv.ran == ["uv version 1.3.0a2", "uv build", "uv version 0.1.0", "uv publish"]
+    assert uv.ran == ["uv version 1.3.0a2", "uv build", "uv version 0.1.0", PYPI_PUBLISH]
 
 
 def test_bd_plan_shows_build_then_deploy(real_ctx: Context, uv: Uv) -> None:
@@ -470,7 +519,7 @@ def test_publish_is_a_deprecated_alias_of_bd(real_ctx: Context, uv: Uv) -> None:
     assert "'bake publish' is deprecated: run 'bake bd', which takes the same options." in (
         " ".join(strip_ansi(result.output).split())
     )
-    assert uv.ran == ["uv version 1.2.3", "uv build", "uv version 0.1.0", "uv publish"]
+    assert uv.ran == ["uv version 1.2.3", "uv build", "uv version 0.1.0", PYPI_PUBLISH]
 
 
 @pytest.mark.usefixtures("uv")

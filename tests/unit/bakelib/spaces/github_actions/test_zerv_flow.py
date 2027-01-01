@@ -16,6 +16,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
+from bake import Step, Steps
 from bake._typer_compat import get_current_context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
@@ -54,9 +55,11 @@ from bakelib.spaces.github_actions import (
     ZervFlowWorkflow,
     read_zerv_flow_jobs,
 )
-from bakelib.spaces.github_actions._deploy_jobs import DOWNLOAD_DIST, SETUP_STEPS
+from bakelib.spaces.github_actions._deploy_jobs import DOWNLOAD_DIST, SETUP_STEPS, SETUP_UV
+from bakelib.spaces.lib import Publisher
 from bakelib.spaces.node import BunSpace, NodeLibSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
+from bakelib.spaces.python.pypi import PyPIPublisher
 from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.spaces.rust.crates import CratesPublisher
 from bakelib.spaces.rust.lib import CRATES_AUTH
@@ -1806,6 +1809,7 @@ FULL_HISTORY_CHECKOUT = {"fetch-depth": 0, "filter": "blob:none", "persist-crede
 MISE_PIN = _shipped_pin("jdx/mise-action", SETUP_STEPS)
 DOWNLOAD_PIN = _shipped_pin("actions/download-artifact", DOWNLOAD_DIST)
 BUILD_ARTIFACT_IDS = "${{ needs.build.outputs.dist_artifact_ids }}"
+SETUP_UV_PIN = _shipped_pin("astral-sh/setup-uv", SETUP_UV)
 MERGED_FOLDER = "${{ runner.temp }}/dist"
 MERGE_DIST = """\
                   mkdir -p dist
@@ -1840,7 +1844,7 @@ downloads: ${{#folders[@]}}"
 {merge}"""
 
 
-DEPLOY_STEPS = f"""\
+CHECK_DEPLOY_STEPS = f"""\
             - name: checkout
               uses: actions/checkout@{CHECKOUT_PIN}
               with:
@@ -1858,8 +1862,8 @@ DEPLOY_STEPS = f"""\
               run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
 
 {_download_steps(BUILD_ARTIFACT_IDS, MERGED_FOLDER, MERGE_DIST)}
-            - name: deploy
-              run: bake deploy --registry "$REGISTRY"
+            - name: post-deploy
+              run: bake deploy --registry "$REGISTRY" --version "$VERSION" --tier post-deploy
 
             - name: check-deploy
               run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"
@@ -1872,20 +1876,73 @@ ALIASED = "steps: *deploy-steps"
 
 DEPLOY_NEEDS = "        needs: [check-trust, build, zerv-versioning]\n"
 DEPLOY_HEAD = f"{DEPLOY_NEEDS}{TRUSTED_IF}"
+UPLOAD_HEAD = f"        needs: [check-trust, build]\n{TRUSTED_IF}"
 PEP440_VERSION = "${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}"
+ALLOW_FAIL = (
+    "        # allow_fail: a failed job shows red without failing the workflow\n"
+    "        # arbitre ignore=continue-on-error\n"
+    "        continue-on-error: true\n"
+)
+PUBLISH_COMMANDS = {
+    "pypi": (
+        "uv publish --publish-url https://upload.pypi.org/legacy/ "
+        "--check-url https://pypi.org/simple/"
+    ),
+    "test-pypi": (
+        "uv publish --publish-url https://test.pypi.org/legacy/ "
+        "--check-url https://test.pypi.org/simple/"
+    ),
+}
 
 
-def _rendered_deploy(registry: str, head: str = DEPLOY_HEAD, *, steps_key: str) -> str:
-    steps = f"        {steps_key}\n" + ("" if steps_key == ALIASED else DEPLOY_STEPS)
+def _rendered_upload(registry: str, head: str) -> str:
+    return f"""\
+    deploy-{registry}:
+        name: deploy-{registry}
+{head}        runs-on: ubuntu-26.04
+        timeout-minutes: 15
+        # it may upload, so it runs no project code: no checkout, no install, no cache
+        environment: {registry}
+        permissions:
+            id-token: write # upload by trusted publishing
+        outputs:
+            uploaded: ${{{{ steps.set-uploaded.outputs.uploaded }}}}
+        defaults:
+            run:
+                shell: bash
+        steps:
+{_download_steps(BUILD_ARTIFACT_IDS, MERGED_FOLDER, MERGE_DIST)}
+            - name: setup-uv
+              uses: astral-sh/setup-uv@{SETUP_UV_PIN}
+              with:
+                  version: latest-known
+                  require-checksums: true
+                  enable-cache: false # a publishing job restores no cache
+
+            - name: publish
+              run: |
+                  {PUBLISH_COMMANDS[registry]}
+
+            - name: set-uploaded
+              id: set-uploaded
+              run: echo "uploaded=true" >> "$GITHUB_OUTPUT"
+"""
+
+
+def _rendered_deploy(registry: str, head: str = UPLOAD_HEAD, *, steps_key: str) -> str:
+    steps = f"        {steps_key}\n" + ("" if steps_key == ALIASED else CHECK_DEPLOY_STEPS)
+    uploaded = f"!cancelled() && needs.deploy-{registry}.outputs.uploaded == 'true' && {TRUSTED}"
     return (
-        f"    deploy-{registry}:\n"
-        f"        name: deploy-{registry}\n"
-        f"{head}"
+        f"{_rendered_upload(registry, head)}\n"
+        f"    check-deploy-{registry}:\n"
+        f"        name: check-deploy-{registry}\n"
+        f"        needs: [check-trust, build, zerv-versioning, deploy-{registry}]\n"
+        f"        if: ${{{{ {uploaded} }}}}\n"
+        f"{ALLOW_FAIL if head.endswith(ALLOW_FAIL) else ''}"
         "        runs-on: ubuntu-26.04\n"
         "        timeout-minutes: 15\n"
         "        permissions:\n"
         "            contents: read\n"
-        "            id-token: write # upload by trusted publishing\n"
         "        env:\n"
         f"            REGISTRY: {registry}\n"
         f"            VERSION: {PEP440_VERSION}\n"
@@ -2058,12 +2115,8 @@ PRE_RELEASE_LABEL = (
 RELEASE_CANDIDATE = (
     f"${{{{ {NOT_BY_HAND} && needs.check-pre-release.outputs.is_valid == 'true' && {TRUSTED} }}}}"
 )
-ALLOW_FAIL = (
-    "        # allow_fail: a failed upload shows red without failing the workflow\n"
-    "        # arbitre ignore=continue-on-error\n"
-    "        continue-on-error: true\n"
-)
-CD_TEST_PYPI_HEAD = f"{DEPLOY_HEAD}{ALLOW_FAIL}"
+CD_TEST_PYPI_HEAD = f"{UPLOAD_HEAD}{ALLOW_FAIL}"
+UPLOAD_WHEN_NEEDS = "        needs: [check-trust, build, check-pre-release]\n"
 WHEN_NEEDS = "        needs: [check-trust, build, zerv-versioning, check-pre-release]\n"
 OLD_PUBLISH_TEXT = "name: publish-python-package\non:\n    workflow_call:\n"
 CRATES_CALLER = f"""\
@@ -2431,6 +2484,93 @@ class DeploysToNpmRegistries(NodeLibSpace, PicksShippedPythonLib):
         ]
 
 
+class DeploysPypiFromOneJob(PicksShippedPythonLib):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        jobs = super()._get_registry_jobs()
+        return {**jobs, "pypi": replace(jobs["pypi"], publish_step=None)}
+
+
+class DeploysPypiWithAuthAndEnv(PicksShippedPythonLib):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        jobs = super()._get_registry_jobs()
+        pypi = replace(jobs["pypi"], auth=NPM_AUTH, env={"UV_HTTP_TIMEOUT": '"60"'})
+        return {**jobs, "pypi": pypi}
+
+
+class TwoLinePublisher(PyPIPublisher):
+    @property
+    def publish_command(self) -> str:
+        return "uv publish --dry-run\nuv publish"
+
+
+class DeploysWithOwnPublishCommand(PicksShippedPythonLib):
+    def get_publisher(self, registry: str) -> Publisher:
+        return TwoLinePublisher(registry)
+
+
+class DeploysWithoutPublishCommand(PicksShippedPythonLib):
+    def get_publisher(self, registry: str) -> Publisher:
+        _ = registry
+        return CratesPublisher("crates")
+
+
+class SplitsWithoutALibrary(PythonSpace, ManagedFlow):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        split = RegistryJob({}, publisher=CheckedVersion, publish_step="upload")
+        return {**super()._get_registry_jobs(), "checked": split}
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "checked")]
+
+
+class DeploysWithOwnStep(PicksShippedPythonLib):
+    own_step: ClassVar[Step] = Step(lambda: None)
+
+    def _get_deploy_steps(self, **options) -> Steps[Step]:
+        return super()._get_deploy_steps(**options).add({"announce": self.own_step})
+
+
+class DeploysWithOwnPreStep(DeploysWithOwnStep):
+    own_step = Step(lambda: None, at="pre-deploy")
+
+
+class DeploysWithOwnPostStep(DeploysWithOwnStep):
+    own_step = Step(lambda: None, at="post-deploy")
+
+
+class DeploysWithOwnStepInTwoTiers(DeploysWithOwnStep):
+    own_step = Step(lambda: None, tier=("deploy", "post-deploy"))
+
+
+class DeploysWithOwnStepFromOneJob(DeploysWithOwnStep, DeploysPypiFromOneJob): ...
+
+
+class SplitsPypiWith(PicksShippedPythonLib):
+    changes: ClassVar[dict] = {}
+
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        jobs = super()._get_registry_jobs()
+        return {**jobs, "pypi": replace(jobs["pypi"], **self.changes)}
+
+
+class SplitsWithToken(SplitsPypiWith):
+    changes: ClassVar[dict] = {"token": "${{ secrets.PYPI_TOKEN }}"}
+
+
+class SplitsReusable(SplitsPypiWith):
+    changes: ClassVar[dict] = {"reusable": True}
+
+
+class SplitsWithoutDist(SplitsPypiWith):
+    changes: ClassVar[dict] = {"dist": None}
+
+
+class SplitsWithoutPublisher(SplitsPypiWith):
+    changes: ClassVar[dict] = {"publisher": None}
+
+
 SEMVER_VERSION = "${{ fromJson(needs.zerv-versioning.outputs.versions).semver }}"
 
 
@@ -2642,8 +2782,8 @@ class TestDeployJobs:
             f"{_rendered_deploy('test-pypi', CD_TEST_PYPI_HEAD, steps_key=ALIASED)}"
             f"\n{MORE_JOBS}"
         )
-        test_pypi_head = f"{WHEN_NEEDS}        if: {PRE_RELEASE_LABEL}\n{ALLOW_FAIL}"
-        pypi_head = f"{WHEN_NEEDS}        if: {RELEASE_CANDIDATE}\n"
+        test_pypi_head = f"{UPLOAD_WHEN_NEEDS}        if: {PRE_RELEASE_LABEL}\n{ALLOW_FAIL}"
+        pypi_head = f"{UPLOAD_WHEN_NEEDS}        if: {RELEASE_CANDIDATE}\n"
         assert files[CI].endswith(
             f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n"
             f"{_rendered_deploy('test-pypi', test_pypi_head, steps_key=ANCHORED)}\n"
@@ -2666,11 +2806,17 @@ class TestDeployJobs:
             for name, job in ci["jobs"].items()
             if name.startswith("tag-")
             or "write" in job.get("permissions", {}).values()
-            or (name.startswith("deploy-") and not job.get("with", {}).get("dry_run"))
+            or (
+                name.startswith(("deploy-", "check-deploy-"))
+                and not job.get("with", {}).get("dry_run")
+            )
         }
         coverage_upload_job = "test"
         writes.pop(coverage_upload_job, None)
         assert "tag-pre-release" in writes
+        for name in [name for name in writes if name.startswith("check-deploy-")]:
+            uploaded = f"needs.{name.removeprefix('check-')}.outputs.uploaded == 'true'"
+            assert uploaded in writes.pop(name)["if"]
         assert all(NOT_BY_HAND in job.get("if", "") for job in writes.values()), writes
 
     def test_every_label_check_reads_no_labels_without_a_pull_request(self, tmp_path: Path) -> None:
@@ -2880,7 +3026,8 @@ class TestDeployJobs:
         assert result.returncode == 1
         assert "::error::legs: " in result.stdout
         names = [step["name"] for step in job["steps"]]
-        assert names.index("check-dist") < names.index("deploy")
+        deploy = "publish" if "publish" in names else "deploy"
+        assert names.index("check-dist") < names.index(deploy)
 
     def test_a_space_brings_a_registry_s_deploy_job_through_the_hook(self, tmp_path: Path) -> None:
         text = _sync(DeploysToNpm, tmp_path)[CD]
@@ -2958,11 +3105,11 @@ class TestDeployJobs:
     def test_a_deploy_job_runs_after_the_registries_it_names(self, tmp_path: Path) -> None:
         text = _sync(DeploysTestPypiAfterPypi, tmp_path)[CD]
 
-        assert f"    deploy-pypi:\n        name: deploy-pypi\n{DEPLOY_NEEDS}" in text
+        assert f"    deploy-pypi:\n        name: deploy-pypi\n{UPLOAD_HEAD}" in text
         assert (
             "    deploy-test-pypi:\n"
             "        name: deploy-test-pypi\n"
-            "        needs: [check-trust, build, zerv-versioning, deploy-pypi]\n"
+            "        needs: [check-trust, build, check-deploy-pypi]\n"
         ) in text
 
     def test_after_naming_a_registry_not_deployed_earlier_fails(
@@ -3066,7 +3213,7 @@ class TestDeployJobs:
         assert (
             "    deploy-crates:\n"
             "        name: deploy-crates\n"
-            "        needs: [check-trust, zerv-versioning, deploy-pypi]\n"
+            "        needs: [check-trust, zerv-versioning, check-deploy-pypi]\n"
         ) in text
 
     def test_an_always_on_ci_build_stays_when_ci_deploys_only_to_crates(
@@ -3251,6 +3398,181 @@ class TestDeployJobs:
         )
 
 
+def _job_scripts(job: dict) -> list[str]:
+    return [step["run"] for step in job["steps"] if "run" in step]
+
+
+class TestSplitDeployJobs:
+    @pytest.mark.parametrize("path", [CI, CD])
+    @pytest.mark.parametrize("registry", ["pypi", "test-pypi"])
+    def test_the_job_that_may_upload_runs_no_project_code_and_restores_no_cache(
+        self, tmp_path: Path, registry: str, path: str
+    ) -> None:
+        job = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[path])["jobs"][
+            f"deploy-{registry}"
+        ]
+
+        assert job["permissions"] == {"id-token": "write"}
+        assert job["environment"] == registry
+        actions = [step["uses"].split("@")[0] for step in job["steps"] if "uses" in step]
+        assert actions == ["actions/download-artifact", "astral-sh/setup-uv"]
+        assert _step(job, "setup-uv")["with"]["enable-cache"] is False
+        assert _step(job, "publish")["run"].splitlines() == [PUBLISH_COMMANDS[registry]]
+        assert not [run for run in _job_scripts(job) if re.search(r"\b(bake|mise|uv sync)\b", run)]
+
+    @pytest.mark.parametrize("path", [CI, CD])
+    def test_no_other_deploy_or_build_job_holds_the_id_token(
+        self, tmp_path: Path, path: str
+    ) -> None:
+        jobs = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[path])["jobs"]
+
+        coverage_upload_job = "test"
+        holders = {name for name, job in jobs.items() if "id-token" in job.get("permissions", {})}
+        assert holders - {coverage_upload_job} == {"deploy-pypi", "deploy-test-pypi"}
+
+    @pytest.mark.parametrize("registry", ["pypi", "test-pypi"])
+    def test_only_a_finished_upload_lets_the_check_job_record_the_deploy(
+        self, tmp_path: Path, registry: str
+    ) -> None:
+        jobs = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[CD])["jobs"]
+
+        upload, check = jobs[f"deploy-{registry}"], jobs[f"check-deploy-{registry}"]
+        last = upload["steps"][-1]
+        assert last["run"] == 'echo "uploaded=true" >> "$GITHUB_OUTPUT"'
+        assert upload["outputs"] == {"uploaded": f"${{{{ steps.{last['id']}.outputs.uploaded }}}}"}
+        assert not [step for step in upload["steps"] if "if" in step or "continue-on-error" in step]
+        assert check["if"] == (
+            f"${{{{ !cancelled() && needs.deploy-{registry}.outputs.uploaded == 'true' "
+            f"&& {TRUSTED} }}}}"
+        )
+
+    def test_each_tier_of_a_deploy_runs_in_one_job(self, tmp_path: Path) -> None:
+        files = _sync(RecordsBakefileDeploys, tmp_path)
+        jobs = yaml.safe_load(files[CD])["jobs"]
+        (build,) = yaml.safe_load(files[BUILD_WORKFLOW])["jobs"].values()
+
+        deploys = {
+            name: [run for run in _job_scripts(job) if run.startswith("bake deploy")]
+            for name, job in {**jobs, "build": build}.items()
+            if "steps" in job
+        }
+        post_deploy = 'bake deploy --registry "$REGISTRY" --version "$VERSION" --tier post-deploy'
+        assert {name: runs for name, runs in deploys.items() if runs} == {
+            "build": [
+                'bake deploy --registry pypi --version "$VERSION" --tier pre-deploy',
+                'bake deploy --registry test-pypi --version "$VERSION" --tier pre-deploy',
+            ],
+            "check-deploy-pypi": [post_deploy],
+            "check-deploy-test-pypi": [post_deploy],
+        }
+
+    def test_build_checks_the_files_before_it_hands_them_over(self, tmp_path: Path) -> None:
+        (build,) = yaml.safe_load(_sync(PicksShippedPythonLib, tmp_path)[BUILD_WORKFLOW])[
+            "jobs"
+        ].values()
+
+        names = [step["name"] for step in build["steps"]]
+        start = names.index("build")
+        assert names[start : start + 3] == ["build", "pre-deploy-pypi", "upload-dist"]
+        assert _step(build, "pre-deploy-pypi")["env"] == {"VERSION": "${{ inputs.version }}"}
+
+    @pytest.mark.parametrize(
+        "space", [NoDeploys, DeploysToNpm, DryRunsPypiOnLabel, DeploysPypiFromOneJob]
+    )
+    def test_build_runs_no_pre_deploy_for_a_registry_one_job_deploys(
+        self, tmp_path: Path, space: type[BaseSpace]
+    ) -> None:
+        assert "pre-deploy" not in _sync(space, tmp_path)[BUILD_WORKFLOW]
+
+    def test_publish_step_none_deploys_from_one_job(self, tmp_path: Path) -> None:
+        jobs = yaml.safe_load(_sync(DeploysPypiFromOneJob, tmp_path)[CD])["jobs"]
+
+        job = jobs["deploy-pypi"]
+        assert "check-deploy-pypi" not in jobs
+        assert "environment" not in job
+        assert _step(job, "deploy")["run"] == 'bake deploy --registry "$REGISTRY"'
+
+    def test_the_upload_job_runs_the_publish_command_a_repo_overrides(self, tmp_path: Path) -> None:
+        text = _sync(DeploysWithOwnPublishCommand, tmp_path)[CD]
+
+        assert (
+            "            - name: publish\n"
+            "              run: |\n"
+            "                  uv publish --dry-run\n"
+            "                  uv publish\n"
+            "\n"
+        ) in text
+
+    def test_the_upload_job_takes_the_auth_step_and_env_of_its_registry(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(DeploysPypiWithAuthAndEnv, tmp_path)
+        jobs = yaml.safe_load(files[CD])["jobs"]
+        (build,) = yaml.safe_load(files[BUILD_WORKFLOW])["jobs"].values()
+
+        upload, check = jobs["deploy-pypi"], jobs["check-deploy-pypi"]
+        names = [step["name"] for step in upload["steps"]]
+        assert names[-3:] == ["npm-auth", "publish", "set-uploaded"]
+        assert "npm-auth" not in [step["name"] for step in check["steps"]]
+        env = {"UV_HTTP_TIMEOUT": "60"}
+        assert _step(upload, "publish")["env"] == env
+        assert _step(check, "post-deploy")["env"] == env
+        assert _step(check, "check-deploy")["env"] == env
+        assert _step(build, "pre-deploy-pypi")["env"] == {**env, "VERSION": "${{ inputs.version }}"}
+
+    def test_a_deploy_step_no_job_would_run_fails_naming_it_and_the_ways_out(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        error = " ".join(sync_error(DeploysWithOwnStep, tmp_path, capsys).split())
+
+        assert "registry 'pypi': no job would run deploy step announce" in error
+        assert "deploy-pypi runs only the publish command of 'uv-publish'" in error
+        assert 'give it at="pre-deploy" or at="post-deploy", or set publish_step=None' in error
+
+    @pytest.mark.parametrize(
+        "space",
+        [
+            DeploysWithOwnPreStep,
+            DeploysWithOwnPostStep,
+            DeploysWithOwnStepInTwoTiers,
+            DeploysWithOwnStepFromOneJob,
+        ],
+    )
+    def test_an_own_deploy_step_some_job_runs_syncs(
+        self, tmp_path: Path, space: type[BaseSpace]
+    ) -> None:
+        assert "    deploy-pypi:\n" in _sync(space, tmp_path)[CD]
+
+    @pytest.mark.parametrize(
+        "space", [SplitsWithToken, SplitsReusable, SplitsWithoutDist, SplitsWithoutPublisher]
+    )
+    def test_a_registry_job_that_cannot_split_fails_naming_the_way_out(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, space: type[BaseSpace]
+    ) -> None:
+        error = " ".join(sync_error(space, tmp_path, capsys).split())
+
+        assert "registry='pypi'" in error
+        assert "a RegistryJob with publish_step='uv-publish'" in error
+        assert "set publish_step=None to deploy from one job" in error
+
+    @pytest.mark.parametrize(
+        ("space", "registry"),
+        [(DeploysWithoutPublishCommand, "pypi"), (SplitsWithoutALibrary, "checked")],
+    )
+    def test_a_split_registry_with_no_publish_command_fails_naming_it(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        space: type[BaseSpace],
+        registry: str,
+    ) -> None:
+        error = " ".join(sync_error(space, tmp_path, capsys).split())
+
+        assert f"get_publisher('{registry}') must return a Publisher with a publish_command" in (
+            error
+        )
+
+
 BARE_TEST = f"\n{CHECKS_BANNER}    test:\n        uses: $/.github/workflows/test.yml\n\n"
 LINT_DOCS = """\
 - name: lint-docs
@@ -3356,6 +3678,9 @@ class StepEndingOnItsPinAfterInstall(StepEndingOnItsPin):
 class RecordsBakefileDeploys(RootDeployEventsSpace, BakefileDeploys): ...
 
 
+class RecordsOneJobPypi(RootDeployEventsSpace, DeploysPypiFromOneJob): ...
+
+
 class RecordsCratesDeploys(RootDeployEventsSpace, DeploysToCrates): ...
 
 
@@ -3425,8 +3750,9 @@ DEPLOY_REPORT_WORKFLOW = ".github/workflows/deploy-report.yml"
 EVENTS_WHY = "deploy and check-deploy push their deploy events to the storage branch"
 
 
-def _deploy_jobs_of(workflow: dict) -> dict[str, dict]:
-    return {name: job for name, job in workflow["jobs"].items() if name.startswith("deploy-")}
+def _check_deploy_jobs_of(workflow: dict) -> dict[str, dict]:
+    jobs = workflow["jobs"].items()
+    return {name: job for name, job in jobs if name.startswith("check-deploy-")}
 
 
 def _step(job: dict, name: str) -> dict:
@@ -3471,7 +3797,7 @@ class TestDeployEvents:
         text = _sync(RecordsBakefileDeploys, tmp_path)[path]
         workflow = yaml.safe_load(text)
 
-        jobs = _deploy_jobs_of(workflow)
+        jobs = _check_deploy_jobs_of(workflow)
         assert len(jobs) == 2
         for job in jobs.values():
             assert job["permissions"]["contents"] == "write"
@@ -3485,9 +3811,9 @@ class TestDeployEvents:
     ) -> None:
         workflow = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[path])
 
-        for job in _deploy_jobs_of(workflow).values():
+        for job in _check_deploy_jobs_of(workflow).values():
             assert job["permissions"]["pull-requests"] == "read"
-            assert _step(job, "deploy")["env"]["GH_TOKEN"] == "${{ github.token }}"
+            assert _step(job, "post-deploy")["env"]["GH_TOKEN"] == "${{ github.token }}"
             assert "GH_TOKEN" not in _step(job, "check-deploy").get("env", {})
 
     def test_an_invalid_unit_fails_the_sync_naming_the_fix(
@@ -3534,11 +3860,11 @@ class TestDeployEvents:
     ) -> None:
         workflow = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[path])
 
-        for job in _deploy_jobs_of(workflow).values():
+        for job in _check_deploy_jobs_of(workflow).values():
             assert _step(job, "checkout")["with"] == FULL_HISTORY_CHECKOUT
 
     def test_a_deploy_job_passes_the_version_so_its_event_names_it(self, tmp_path: Path) -> None:
-        cd = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[CD])
+        cd = yaml.safe_load(_sync(RecordsOneJobPypi, tmp_path)[CD])
 
         deploy = _step(cd["jobs"]["deploy-pypi"], "deploy")
         assert deploy["run"] == 'bake deploy --registry "$REGISTRY" --version "$VERSION"'

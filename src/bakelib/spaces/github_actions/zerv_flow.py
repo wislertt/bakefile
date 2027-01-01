@@ -17,7 +17,14 @@ from bakelib.managed_content import (
     ManagedFile,
     exit_on_error,
 )
-from bakelib.spaces.base.deployable import DEFAULT_UNIT, _DeployableSpace, deploy_unit
+from bakelib.spaces.base.deployable import (
+    DEFAULT_UNIT,
+    DEPLOY_PHASE,
+    POST_DEPLOY_PHASE,
+    PRE_DEPLOY_PHASE,
+    _DeployableSpace,
+    deploy_unit,
+)
 from bakelib.spaces.base.steps import (
     CHECK_TRUST_JOB,
     OWN_REPO,
@@ -41,6 +48,8 @@ from ._deploy_jobs import (
     deploy_jobs,
     deploy_workflow,
     downloading_dist,
+    is_split,
+    pre_deploy_step,
     workflow_path,
 )
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
@@ -500,6 +509,18 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         event_unit = self._deploy_job_unit()
         deploys_of = by_workflow(deploys)
         cd_builds = bool(downloading_dist(deploys_of["cd"], registry_jobs))
+        # an unknown Registry is left for deploy_jobs to reject
+        publish_commands = {
+            deploy.registry: self._publish_command(
+                deploy.registry, registry_jobs[deploy.registry].publish_step
+            )
+            for deploy in deploys
+            if deploy.registry in registry_jobs and is_split(deploy, registry_jobs[deploy.registry])
+        }
+        for registry in publish_commands:
+            jobs.workflows[BUILD.path] = jobs.workflows[BUILD.path].insert(
+                "pre_deploy", pre_deploy_step(registry, registry_jobs[registry])
+            )
         for name, workflow_deploys in deploys_of.items():
             workflow: ZervFlowWorkflow = getattr(jobs, name)
             declared = {job.name for section in _sections_of(workflow) for job in section.jobs}
@@ -515,6 +536,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                     declared,
                     install_commands,
                     registry_jobs,
+                    publish_commands,
                     build_always=name == "ci" and build_always,
                     event_unit=event_unit,
                 )
@@ -528,6 +550,32 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                         install_commands,
                         event_unit=event_unit,
                     )
+
+    def _publish_command(self, registry: str, publish_step: str | None) -> str:
+        from bakelib.spaces.lib import BaseLibSpace
+
+        if (
+            not isinstance(self, BaseLibSpace)
+            or (command := self.get_publisher(registry).publish_command) is None
+        ):
+            raise ManagedContentError(
+                f"registry {registry!r}: its RegistryJob has publish_step={publish_step!r}, so "
+                f"get_publisher({registry!r}) must return a Publisher with a publish_command"
+            )
+        # any version: it only shows the steps that bake deploy --version adds
+        steps = self._get_deploy_steps(version="0.0.0", registry=registry)
+        if others := [
+            name
+            for name, step in steps.items()
+            if step.tiers == (DEPLOY_PHASE,) and name != publish_step
+        ]:
+            raise ManagedContentError(
+                f"registry {registry!r}: no job would run deploy step {', '.join(others)}, since "
+                f"deploy-{registry} runs only the publish command of {publish_step!r}; give it "
+                f'at="{PRE_DEPLOY_PHASE}" or at="{POST_DEPLOY_PHASE}", or set publish_step=None '
+                f"on the RegistryJob to deploy from one job"
+            )
+        return command
 
     def _deploy_job_unit(self) -> str | None:
         if not self._records_deploy_events():
