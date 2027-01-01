@@ -1671,8 +1671,8 @@ class TestKinds:
     ) -> None:
         files = _sync(PicksPythonLib, tmp_path)
 
-        assert files[CI].endswith(TEST_AND_LINT)
-        assert files[CD].endswith(TEST_AND_LINT + DEPLOY_DOCS)
+        assert files[CI].endswith(OWN_TEST_AND_LINT)
+        assert files[CD].endswith(OWN_TEST_AND_LINT + DEPLOY_DOCS)
         assert _versioning_jobs(files[CI]).startswith(f"{CHECK_TRUST}\n    check-pre-release:\n")
         assert _versioning_jobs(files[CD]).startswith(f"{CHECK_TRUST}\n    semantic-release:\n")
         assert {TEST_WORKFLOW, LINT_WORKFLOW, DOCS_WORKFLOW} <= _workflows(files)
@@ -1776,7 +1776,7 @@ class TestKinds:
     ) -> None:
         text = _sync(ClearsPickedVersioning, tmp_path)[CI]
 
-        assert f"jobs:\n{VERSIONING_BANNER}{MORE_JOBS}{TEST_AND_LINT}" in text
+        assert f"jobs:\n{VERSIONING_BANNER}{CHECK_TRUST}\n{MORE_JOBS}{OWN_TEST_AND_LINT}" in text
 
 
 TAKE_OVER = (
@@ -1796,6 +1796,7 @@ SHIPPED_REPORT = (
     f"{TRUSTED_IF}"
     "        uses: $/.github/workflows/report.yml\n"
 )
+OWN_TEST_AND_LINT = TEST_AND_LINT.removesuffix(MORE_JOBS) + f"{SHIPPED_REPORT}\n{MORE_JOBS}"
 SHIPPED_LINT = "    lint:\n        uses: $/.github/workflows/lint.yml\n"
 SHIPPED_TEST_AND_LINT = (
     f"\n{CHECKS_BANNER}{SHIPPED_TEST}\n{SHIPPED_LINT}\n{SHIPPED_REPORT}\n{MORE_JOBS}"
