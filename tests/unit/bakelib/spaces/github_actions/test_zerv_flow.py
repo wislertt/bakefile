@@ -28,7 +28,7 @@ from bakelib.spaces.base import (
     RegistryJob,
     TokenPermission,
 )
-from bakelib.spaces.base.steps import OWN_REPO, CiHook
+from bakelib.spaces.base.steps import OWN_REPO, TRUSTED, CiHook
 from bakelib.spaces.deploy_events import RootDeployEventsSpace, UnitDeployEventsSpace
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
@@ -74,7 +74,23 @@ OLD_PRE_COMMIT_TEXT = "name: pre-commit\non:\n    workflow_call:\n"
 SEMANTIC_PR_WORKFLOW = ".github/workflows/semantic-pull-request.yml"
 RULE = "    # ====================================================\n"
 MORE_JOBS = "    # additional jobs\n"
-OWN_REPO_IF = f"        if: ${{{{ {OWN_REPO} }}}}\n"
+TRUSTED_IF = f"        if: ${{{{ {TRUSTED} }}}}\n"
+CHECK_TRUST = f"""\
+    check-trust:
+        name: check-trust
+        runs-on: ubuntu-26.04
+        timeout-minutes: 5
+        permissions: {{}} # it reads only the event
+        outputs:
+            trusted: ${{{{ steps.check-trust.outputs.trusted }}}}
+        steps:
+            - name: check-trust
+              id: check-trust
+              env:
+                  TRUSTED: ${{{{ {OWN_REPO} }}}}
+              shell: bash
+              run: echo "trusted=$TRUSTED" >> "$GITHUB_OUTPUT"
+"""
 
 
 def _zerv_pin() -> str:
@@ -390,6 +406,21 @@ class ClearedVersioning(FlowOnly):
         return jobs
 
 
+class DeclaresCheckTrust(FlowOnly):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.extra.jobs.append(ZervFlowJob("check-trust", "uses: company/trust.yml@v1\n"))
+        return jobs
+
+
+SHARED_JOBS = ZervFlowJobs(ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING))
+
+
+class ReturnsSharedJobs(FlowOnly):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        return SHARED_JOBS
+
+
 class ClashesWithVersioning(FlowOnly):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
@@ -649,6 +680,43 @@ class TestDeclaringJobs:
         assert [path.name for path in tmp_path.iterdir()] == ["pyproject.toml"]
 
 
+class TestCheckTrust:
+    def test_the_flow_adds_it_only_to_a_workflow_with_a_job_that_reads_it(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(CompanyVersioning, tmp_path)
+
+        assert "check-trust" not in files[CI]
+        assert files[CD].count(CHECK_TRUST) == 1
+
+    def test_a_hook_that_returns_a_shared_value_syncs_twice_unchanged(self, tmp_path: Path) -> None:
+        first = _sync(ReturnsSharedJobs, tmp_path)
+
+        assert first[CI].count(CHECK_TRUST) == 1
+        assert _sync(ReturnsSharedJobs, tmp_path) == first
+
+    def test_a_written_check_trust_job_stays_where_the_flow_adds_none(self, tmp_path: Path) -> None:
+        _sync(CompanyVersioning, tmp_path)
+        written = "    check-trust:\n        uses: a.yml\n"
+        path = tmp_path / CI
+        path.write_text(path.read_text() + written)
+
+        assert _sync(CompanyVersioning, tmp_path)[CI].endswith(written)
+
+    def test_a_written_check_trust_job_fails_with_the_way_out(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _sync(FlowOnly, tmp_path)
+        path = tmp_path / CI
+        path.write_text(path.read_text() + "    check-trust:\n        uses: a.yml\n")
+        capsys.readouterr()
+
+        err = sync_error(FlowOnly, tmp_path, capsys, records_edits=True)
+
+        assert "job 'check-trust' is written in the editable block 'versioning'" in err
+        assert "(delete the written job)" in err
+
+
 def _versioning_jobs(text: str) -> str:
     return text.split(VERSIONING_BANNER, 1)[1].split(f"\n{MORE_JOBS}", 1)[0]
 
@@ -657,7 +725,7 @@ class TestVersioning:
     def test_ci_defaults_to_the_pre_release_set(self, tmp_path: Path) -> None:
         block = _versioning_jobs(_sync(FlowOnly, tmp_path)[CI])
 
-        assert block.startswith("    check-pre-release:\n")
+        assert block.startswith(f"{CHECK_TRUST}\n    check-pre-release:\n")
         assert "\n    zerv-versioning:\n" in block
         assert "\n    tag-pre-release:\n" in block
         assert "'standard-base-prerelease-post-dev'" in block
@@ -694,7 +762,7 @@ class TestVersioning:
         block = _versioning_jobs(cd)
 
         assert _sync(CompanyVersioning, tmp_path / "company")[CD] == cd
-        assert block.startswith("    semantic-release:\n")
+        assert block.startswith(f"{CHECK_TRUST}\n    semantic-release:\n")
         assert block.index("\n    zerv-versioning:\n") < block.index(
             "\n    create-version-prefix-tags:\n"
         )
@@ -707,9 +775,9 @@ class TestVersioning:
         assert (
             "    create-version-prefix-tags:\n"
             "        name: create-version-prefix-tags\n"
-            "        needs: [semantic-release, zerv-versioning]\n"
+            "        needs: [check-trust, semantic-release, zerv-versioning]\n"
             "        if: ${{ needs.semantic-release.outputs.new_release_published == 'true' "
-            f"&& {OWN_REPO} }}}}\n"
+            f"&& {TRUSTED} }}}}\n"
         ) in block
 
     def test_every_cd_versioning_job_has_a_name(self, tmp_path: Path) -> None:
@@ -754,6 +822,7 @@ class TestVersioning:
         ("space_cls", "job", "section"),
         [
             (ClashesWithVersioning, "tag-pre-release", "extra"),
+            (DeclaresCheckTrust, "check-trust", "extra"),
             (ClashesWithCompanyVersioning, "affected-projects", "deploy_without_env"),
             (ClashesWithCdVersioning, "semantic-release", "checks"),
         ],
@@ -1590,8 +1659,8 @@ class TestKinds:
 
         assert files[CI].endswith(TEST_AND_LINT)
         assert files[CD].endswith(TEST_AND_LINT + DEPLOY_DOCS)
-        assert _versioning_jobs(files[CI]).startswith("    check-pre-release:\n")
-        assert _versioning_jobs(files[CD]).startswith("    semantic-release:\n")
+        assert _versioning_jobs(files[CI]).startswith(f"{CHECK_TRUST}\n    check-pre-release:\n")
+        assert _versioning_jobs(files[CD]).startswith(f"{CHECK_TRUST}\n    semantic-release:\n")
         assert {TEST_WORKFLOW, LINT_WORKFLOW, DOCS_WORKFLOW} <= _workflows(files)
 
     def test_the_base_value_is_what_a_space_that_sets_nothing_gets(self, tmp_path: Path) -> None:
@@ -1769,8 +1838,8 @@ ANCHORED = "steps: &deploy-steps"
 ALIASED = "steps: *deploy-steps"
 
 
-DEPLOY_NEEDS = "        needs: [build, zerv-versioning]\n"
-DEPLOY_HEAD = f"{DEPLOY_NEEDS}{OWN_REPO_IF}"
+DEPLOY_NEEDS = "        needs: [check-trust, build, zerv-versioning]\n"
+DEPLOY_HEAD = f"{DEPLOY_NEEDS}{TRUSTED_IF}"
 PEP440_VERSION = "${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}"
 
 
@@ -1844,8 +1913,8 @@ class TestShippedPythonKinds:
 
         assert files[CI].endswith(SHIPPED_TEST_AND_LINT)
         assert files[CD].endswith(SHIPPED_TEST_AND_LINT)
-        assert _versioning_jobs(files[CI]).startswith("    check-pre-release:\n")
-        assert _versioning_jobs(files[CD]).startswith("    semantic-release:\n")
+        assert _versioning_jobs(files[CI]).startswith(f"{CHECK_TRUST}\n    check-pre-release:\n")
+        assert _versioning_jobs(files[CD]).startswith(f"{CHECK_TRUST}\n    semantic-release:\n")
         assert _workflows(files) == FLOW_WORKFLOWS | {TEST_WORKFLOW, LINT_WORKFLOW}
         assert f"name: test\n{CALLED}" in files[TEST_WORKFLOW]
         assert f"name: lint\n{CALLED}" in files[LINT_WORKFLOW]
@@ -1950,12 +2019,12 @@ class TestShippedPythonKinds:
 
 
 NOT_BY_HAND = "github.event_name != 'workflow_dispatch'"
-DRY_RUN_LABEL = f"${{{{ needs.check-pre-release.outputs.has_label == 'true' && {OWN_REPO} }}}}"
+DRY_RUN_LABEL = f"${{{{ needs.check-pre-release.outputs.has_label == 'true' && {TRUSTED} }}}}"
 PRE_RELEASE_LABEL = (
-    f"${{{{ {NOT_BY_HAND} && needs.check-pre-release.outputs.has_label == 'true' && {OWN_REPO} }}}}"
+    f"${{{{ {NOT_BY_HAND} && needs.check-pre-release.outputs.has_label == 'true' && {TRUSTED} }}}}"
 )
 RELEASE_CANDIDATE = (
-    f"${{{{ {NOT_BY_HAND} && needs.check-pre-release.outputs.is_valid == 'true' && {OWN_REPO} }}}}"
+    f"${{{{ {NOT_BY_HAND} && needs.check-pre-release.outputs.is_valid == 'true' && {TRUSTED} }}}}"
 )
 ALLOW_FAIL = (
     "        # allow_fail: a failed upload shows red without failing the workflow\n"
@@ -1963,13 +2032,13 @@ ALLOW_FAIL = (
     "        continue-on-error: true\n"
 )
 CD_TEST_PYPI_HEAD = f"{DEPLOY_HEAD}{ALLOW_FAIL}"
-WHEN_NEEDS = "        needs: [build, zerv-versioning, check-pre-release]\n"
+WHEN_NEEDS = "        needs: [check-trust, build, zerv-versioning, check-pre-release]\n"
 OLD_PUBLISH_TEXT = "name: publish-python-package\non:\n    workflow_call:\n"
 CRATES_CALLER = f"""\
     deploy-crates:
         name: deploy-crates
-        needs: zerv-versioning
-{OWN_REPO_IF}        permissions:
+        needs: [check-trust, zerv-versioning]
+{TRUSTED_IF}        permissions:
             contents: read
             id-token: write # upload by trusted publishing
         uses: $/.github/workflows/deploy-crates.yml
@@ -2473,7 +2542,7 @@ class TestDeployJobs:
         self, tmp_path: Path
     ) -> None:
         files = _sync(DeploysToNpmRegistries, tmp_path)
-        local_npm_head = f"{DEPLOY_NEEDS}        if: ${{{{ {NOT_BY_HAND} && {OWN_REPO} }}}}\n"
+        local_npm_head = f"{DEPLOY_NEEDS}        if: ${{{{ {NOT_BY_HAND} && {TRUSTED} }}}}\n"
         npm_head = f"{WHEN_NEEDS}        if: {RELEASE_CANDIDATE}\n"
 
         assert files[CI].endswith(
@@ -2663,14 +2732,14 @@ class TestDeployJobs:
         _sync(BakefileDeploys, tmp_path)
         workflow = tmp_path / CD
         own_step = "            - name: notify\n              run: echo done\n"
-        text = workflow.read_text()
+        before, text = workflow.read_text().split("    deploy-pypi:\n")
         text = text.replace("runs-on: ubuntu-26.04\n", "runs-on: macos-latest\n", 1)
         text = text.replace("timeout-minutes: 15\n", "timeout-minutes: 30\n", 1)
         check_run = (
             '              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"\n'
         )
         text = text.replace(check_run, f"{check_run}{own_step}")
-        workflow.write_text(text)
+        workflow.write_text(f"{before}    deploy-pypi:\n{text}")
 
         text = _sync(BakefileDeploys, tmp_path)[CD]
 
@@ -2699,8 +2768,8 @@ class TestDeployJobs:
         assert (
             "    deploy-npm:\n"
             "        name: deploy-npm\n"
-            "        needs: [build, zerv-versioning]\n"
-            f"{OWN_REPO_IF}"
+            "        needs: [check-trust, build, zerv-versioning]\n"
+            f"{TRUSTED_IF}"
             "        runs-on: ubuntu-26.04\n"
             "        timeout-minutes: 15\n"
             "        permissions:\n"
@@ -2735,8 +2804,8 @@ class TestDeployJobs:
         text = _sync(DeploysToInlineCrates, tmp_path)[CD]
 
         assert (
-            "        needs: zerv-versioning\n"
-            f"{OWN_REPO_IF}"
+            "        needs: [check-trust, zerv-versioning]\n"
+            f"{TRUSTED_IF}"
             "        runs-on: ubuntu-26.04\n"
             "        timeout-minutes: 15\n"
             "        permissions:\n"
@@ -2774,7 +2843,7 @@ class TestDeployJobs:
         assert (
             "    deploy-test-pypi:\n"
             "        name: deploy-test-pypi\n"
-            "        needs: [build, zerv-versioning, deploy-pypi]\n"
+            "        needs: [check-trust, build, zerv-versioning, deploy-pypi]\n"
         ) in text
 
     def test_after_naming_a_registry_not_deployed_earlier_fails(
@@ -2878,7 +2947,7 @@ class TestDeployJobs:
         assert (
             "    deploy-crates:\n"
             "        name: deploy-crates\n"
-            "        needs: [zerv-versioning, deploy-pypi]\n"
+            "        needs: [check-trust, zerv-versioning, deploy-pypi]\n"
         ) in text
 
     def test_an_always_on_ci_build_stays_when_ci_deploys_only_to_crates(
@@ -2886,9 +2955,9 @@ class TestDeployJobs:
     ) -> None:
         text = _sync(BuildsOnEveryCiRunAndDeploysToCrates, tmp_path)[CI]
 
-        needs = "        needs: zerv-versioning\n"
+        needs = "        needs: [check-trust, zerv-versioning]\n"
         caller = CRATES_CALLER.replace(
-            f"{needs}{OWN_REPO_IF}", f"{needs}        if: ${{{{ {NOT_BY_HAND} && {OWN_REPO} }}}}\n"
+            f"{needs}{TRUSTED_IF}", f"{needs}        if: ${{{{ {NOT_BY_HAND} && {TRUSTED} }}}}\n"
         )
         assert f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n{caller}" in text
 
@@ -2924,7 +2993,7 @@ class TestDeployJobs:
         assert (
             "    deploy-pypi:\n"
             "        name: deploy-pypi\n"
-            "        needs: [build, check-pre-release]\n"
+            "        needs: [check-trust, build, check-pre-release]\n"
             f"        if: {DRY_RUN_LABEL}\n"
             "        runs-on: ubuntu-26.04\n"
             "        timeout-minutes: 15\n"
@@ -2945,7 +3014,7 @@ class TestDeployJobs:
         assert (
             "    deploy-crates:\n"
             "        name: deploy-crates\n"
-            "        needs: [zerv-versioning, check-pre-release]\n"
+            "        needs: [check-trust, zerv-versioning, check-pre-release]\n"
             f"        if: {DRY_RUN_LABEL}\n"
             "        permissions:\n"
             "            contents: read\n"
@@ -3002,7 +3071,8 @@ class TestDeployJobs:
         text = _sync(DeploysToChecked, tmp_path)[CD]
 
         assert (
-            "    deploy-checked:\n        name: deploy-checked\n        needs: zerv-versioning\n"
+            "    deploy-checked:\n        name: deploy-checked\n"
+            "        needs: [check-trust, zerv-versioning]\n"
         ) in text
         assert f"            VERSION: {PEP440_VERSION}\n" in text
         assert (
@@ -3267,8 +3337,11 @@ class TestMergeWithNothingToRelease:
     ) -> None:
         files = _sync(DeploysPlainWithVersioning, tmp_path)
 
-        assert yaml.safe_load(files[CD])["jobs"]["deploy-plain"]["needs"] == "zerv-versioning"
-        assert "needs" not in yaml.safe_load(files[CI])["jobs"]["deploy-plain"]
+        assert yaml.safe_load(files[CD])["jobs"]["deploy-plain"]["needs"] == [
+            "check-trust",
+            "zerv-versioning",
+        ]
+        assert yaml.safe_load(files[CI])["jobs"]["deploy-plain"]["needs"] == "check-trust"
 
 
 class TestDeployEvents:

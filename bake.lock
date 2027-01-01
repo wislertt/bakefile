@@ -16,12 +16,12 @@ hash = "sha256:70792d2fb6fb412f7b2c15f7e6bd8b7db3a64a447f2cac280c2148cb1c29a31a"
 
 [managed-content.".github/workflows/cd.yml"]
 template = "bakelib.spaces.github_actions:cd.yml"
-hash = "sha256:ade856a8954f2ae05d6e1eb668d16cbfdb5555ff197008be26ac46599c3daa2f"
+hash = "sha256:0a76b39e1599d0116732aa250be59340646bcb7098c9de65da515ecdb959d90a"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 
 [managed-content.".github/workflows/ci.yml"]
 template = "bakelib.spaces.github_actions:ci.yml"
-hash = "sha256:e2139fb27f66268e858a321c051fc4e18bc984e74fba5959ea1ca23336c29638"
+hash = "sha256:548cdf94758d7a3523fa3ea8c3356c912c34aea5ce694f803dc8f1e5330286d5"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 
 [managed-content.".github/workflows/deploy-report.yml"]

@@ -23,8 +23,8 @@ zerv-versioning:
 
 tag-pre-release:
     name: tag-pre-release
-    needs: [zerv-versioning, check-pre-release]
-    if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.is_valid == 'true' && {{ bakefile.own_repo }} }}
+    needs: [check-trust, zerv-versioning, check-pre-release]
+    if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.is_valid == 'true' && needs.check-trust.outputs.trusted == 'true' }}
     permissions:
         contents: write # push the pre-release tag
     uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@774110f8337166058e7a917473d37eb64404ceee # v1.0.10

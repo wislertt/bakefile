@@ -18,7 +18,13 @@ from bakelib.managed_content import (
     exit_on_error,
 )
 from bakelib.spaces.base.deployable import DEFAULT_UNIT, _DeployableSpace, deploy_unit
-from bakelib.spaces.base.steps import OWN_REPO, BuildTarget, CiWorkflow, DeployJob
+from bakelib.spaces.base.steps import (
+    CHECK_TRUST_JOB,
+    OWN_REPO,
+    BuildTarget,
+    CiWorkflow,
+    DeployJob,
+)
 from bakelib.spaces.github_settings import GitHubLabel
 from bakelib.spaces.github_settings._declarations import (
     _GitHubDeclarationsSpace,
@@ -226,6 +232,7 @@ RELEASED_LABEL = GitHubLabel(
 SEMANTIC_RELEASE_LABEL = GitHubLabel(
     "semantic-release", "ededed", "Added by semantic-release to its failed release issue"
 )
+(_CHECK_TRUST,) = read_zerv_flow_jobs(JOBS_DIR / "check-trust.yml")
 ZERV_CI_VERSIONING = _with_labels(
     read_zerv_flow_jobs(JOBS_DIR / "ci-versioning.yml"), "check-pre-release", PRE_RELEASE_LABEL
 )
@@ -317,6 +324,19 @@ def _caller_job(job: ZervFlowJob, needs: CallerNeeds) -> ZervFlowJob:
         )
         text += f"{TAKE_OVER_SECRETS}secrets:\n{passed}"
     return ZervFlowJob(job.name, text, job.labels)
+
+
+def _with_check_trust(jobs: ZervFlowJobs) -> ZervFlowJobs:
+    # a copy, since a repo's hook may return a value it shares
+    jobs = copy.deepcopy(jobs)
+    for workflow in (jobs.ci, jobs.cd):
+        if any(
+            f"needs.{CHECK_TRUST_JOB}." in job.text
+            for section in _sections_of(workflow)
+            for job in section.jobs
+        ):
+            workflow.versioning.jobs.insert(0, _CHECK_TRUST)
+    return jobs
 
 
 def _declared_jobs(workflow_name: str, workflow: ZervFlowWorkflow) -> dict[str, str]:
@@ -590,24 +610,24 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         running = _FLOW_OF_SYNC.get()
         if running is not None and running[0] is self:
             return running[1]
-        jobs = self._get_zerv_flow_jobs()
+        # after the hook, so a repo that replaces jobs there cannot drop it
+        jobs = _with_check_trust(self._get_zerv_flow_jobs())
         declared = {name: _declared_jobs(name, getattr(jobs, name)) for name in WORKFLOW_PATHS}
         return _Flow(jobs, declared)
 
     def _generated_way_out(self, workflow: str, jobs: ZervFlowJobs) -> dict[str, str]:
-        generated = any(
-            job.name == BUILD_JOB and f"uses: $/{BUILD.path}\n" in job.text
-            for section in _sections_of(getattr(jobs, workflow))
-            for job in section.jobs
-        )
-        if not generated:
-            return {}
+        declared = [
+            job for section in _sections_of(getattr(jobs, workflow)) for job in section.jobs
+        ]
         way_out = "delete the written job"
-        deploys = [deploy for deploy in self._get_deploy_jobs() if deploy.workflow == workflow]
-        # with-deploys still renders build for a ci deploy that downloads dist
-        if workflow == "ci" and not downloading_dist(deploys, self._get_registry_jobs()):
-            way_out += ', or set `ci_build = "with-deploys"`'
-        return {BUILD_JOB: way_out}
+        ways_out = {CHECK_TRUST_JOB: way_out} if _CHECK_TRUST in declared else {}
+        if any(job.name == BUILD_JOB and f"uses: $/{BUILD.path}\n" in job.text for job in declared):
+            deploys = [deploy for deploy in self._get_deploy_jobs() if deploy.workflow == workflow]
+            # with-deploys still renders build for a ci deploy that downloads dist
+            if workflow == "ci" and not downloading_dist(deploys, self._get_registry_jobs()):
+                way_out += ', or set `ci_build = "with-deploys"`'
+            ways_out[BUILD_JOB] = way_out
+        return ways_out
 
     def _declared_zerv_flow_jobs(self, workflow: str) -> Mapping[str, str]:
         return self._flow().declared[workflow]

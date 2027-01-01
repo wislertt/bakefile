@@ -16,9 +16,10 @@ from tests.utils.shipped_workflows import (
     workflow_name,
 )
 
-# jobs that version, tag, release, deploy or read labels: ci and cd differ here by design
+# jobs that gate, version, tag, release, deploy or read labels: ci and cd differ here by design
 NOT_CHECKS = frozenset(
     {
+        "check-trust",
         "check-pre-release",
         "zerv-versioning",
         "tag-pre-release",

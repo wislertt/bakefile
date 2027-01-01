@@ -34,6 +34,9 @@ OWN_REPO = (
     "(!github.event.pull_request "
     "|| github.event.pull_request.head.repo.full_name == github.repository)"
 )
+CHECK_TRUST_JOB = "check-trust"
+# the output of the job that reads OWN_REPO, so the jobs that write share one decision
+TRUSTED = f"needs.{CHECK_TRUST_JOB}.outputs.trusted == 'true'"
 
 
 @dataclass(frozen=True)
