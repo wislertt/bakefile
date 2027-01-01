@@ -1,5 +1,8 @@
 import re
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Generator
+from pathlib import Path
+from types import ModuleType
 
 import pytest
 import typer
@@ -9,7 +12,12 @@ from rich.text import Text
 from typer.testing import CliRunner, Result
 
 from bake import Bakebook, command
-from bake._typer_compat import MarkupMode, TyperCommand
+from bake._typer_compat import (
+    MarkupMode,
+    TyperCommand,
+    give_help_bake_look,
+    print_help_section,
+)
 from bake.cli.bakefile.main import create_bakefile_app
 from bake.cli.common.debug_command import DebugCommandGroup
 from bake.cli.common.obj import BakefileObject
@@ -71,6 +79,21 @@ def terminal(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(stream, "_force_terminal", True)
 
 
+@pytest.fixture
+def rename_in_typer(monkeypatch: pytest.MonkeyPatch) -> Generator[Callable[[str], None]]:
+    def rename(name: str) -> None:
+        source = Path(typer.rich_utils.__file__).read_text(encoding="utf-8")
+        later = ModuleType("typer.rich_utils")
+        later.__package__ = "typer"
+        exec(re.sub(rf"\b{name}\b", f"{name}_renamed", source), vars(later))
+        monkeypatch.setitem(sys.modules, "typer.rich_utils", later)
+        monkeypatch.setattr(typer, "rich_utils", later)
+
+    give_help_bake_look.cache_clear()
+    yield rename
+    give_help_bake_look.cache_clear()
+
+
 def _style_of(words: str, shown: str) -> str:
     text = Text.from_ansi(shown)
     start = text.plain.index(words)
@@ -118,6 +141,30 @@ def test_piped_help_is_plain_text_without_a_box(args: list[str]) -> None:
     assert "\n Options\n" in result.stdout
     assert "\x1b" not in result.stdout
     assert not BOX.search(result.stdout)
+
+
+@pytest.mark.parametrize("name", ["OptionHighlighter", "STYLE_SWITCH"])
+def test_help_keeps_typers_own_look_when_typer_renames_a_name_bake_sets(
+    name: str, rename_in_typer: Callable[[str], None]
+) -> None:
+    rename_in_typer(name)
+
+    result = _invoke(_bake(), "deploy", "--help")
+
+    assert result.exit_code == 0, repr(result.exception)
+    assert "Usage: bake deploy [OPTIONS] {env}" in result.stdout
+    assert BOX.search(result.stdout)
+
+
+def test_a_help_section_prints_when_typer_renames_its_console(
+    rename_in_typer: Callable[[str], None], capsys: pytest.CaptureFixture
+) -> None:
+    rename_in_typer("_get_rich_console")
+
+    print_help_section("SubBakebooks", ["apps/api", "apps/web"])
+
+    lines = [line.strip() for line in capsys.readouterr().out.splitlines()]
+    assert [line for line in lines if line] == ["SubBakebooks", "apps/api", "apps/web"]
 
 
 @pytest.mark.usefixtures("terminal")

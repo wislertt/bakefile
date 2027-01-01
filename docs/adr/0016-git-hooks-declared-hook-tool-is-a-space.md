@@ -6,15 +6,15 @@ Spaces declare git hooks through `_get_git_hooks()` as an id, a command and the 
 
 ## The hook tool runs inside `bake lint`
 
-`lint.yml` ran the hook tool on all files as its own step before `bake lint --all-tiers`, so a local `--all-tiers` run could pass while CI failed, on trailing whitespace for one. The hook-tool Space now adds the run as a lint step, and CI runs only `bake lint --all-tiers`.
+The hook-tool Space adds a lint step that runs the hook tool on all files, and CI runs only `bake lint --all-tiers`. With a CI step of its own for the hook tool, a local `--all-tiers` run could pass while CI failed, on trailing whitespace for one.
 
-- **Tier: `slow`.** So `--slow` and `--all-tiers` run it. A plain `bake lint` does not: a commit already runs the hooks, and a first run downloads them.
-- **No CI command.** `_get_hook_tool_ci_command()` is removed. The Space adds its step in `_get_lint_steps()`, as every Space does, and a bakebook with no hook tool has no such step.
+- **Tier: `slow`**, so a plain `bake lint` leaves it out: a commit already runs the hooks, and a first run downloads them.
+- **Added in `_get_lint_steps()`**, as every Space adds a lint step, so a bakebook with no hook tool has no such step and no Space declares a command for CI.
 - **Named after the tool**, `pre-commit` for `PreCommitSpace`, as the other lint steps are.
 - **Alone in the `format` phase**, since hooks write files. It comes after `uv-lock`, because a hook that calls `uv run` would update a stale `uv.lock` before that step could report it.
-- **A hook that changes a file fails the run**, locally and in CI, and the step says to run the same command again.
-- **It never calls itself.** The config's `lint` hook runs `bake lint`, so the step adds `lint` to the user's own `SKIP`. Inside a hook, where pre-commit sets `PRE_COMMIT`, the step is skipped with that reason.
-- **Hooks get no `GITHUB_TOKEN`.** CI gives the token to `bake lint`, and the step removes it from the hook tool's environment, so third-party hooks keep the access they had as a separate CI step.
+- **A hook that changes a file fails the run**, locally and in CI, as a built-in `format` step does.
+- **It never calls itself.** The config's `lint` hook runs `bake lint`, so the step skips that hook, and inside a hook the step itself is skipped.
+- **Hooks get no `GITHUB_TOKEN`.** CI gives the token to `bake lint`, and the step removes it from the hook tool's environment, so third-party hooks get no access to it.
 
 ## Considered Options
 

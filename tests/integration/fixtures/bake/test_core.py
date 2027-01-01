@@ -195,8 +195,9 @@ time.sleep(0.5)
 
 
 def test_a_program_that_exits_after_a_ctrl_c_leaves_a_cleanup_its_time(start: Start) -> None:
+    # no sleep in the loop: bash 3.2, the `sh` of macOS, can drop a Ctrl-C while it starts a child
     source = """
-text = "trap 'sleep 1 && echo cleaned; exit' INT; echo ready; while :; do sleep 0.05; done"
+text = "trap 'sleep 1 && echo cleaned; exit' INT; echo ready; while :; do :; done"
 threading.excepthook = print
 threading.Thread(target=run, args=(text,), kwargs=dict(show=True), daemon=True).start()
 try:

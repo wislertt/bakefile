@@ -61,11 +61,16 @@ def uses_rich_help(markup_mode: MarkupMode) -> bool:
 # typer has no option for the look of its help: it reads these names each time it prints one
 @cache
 def give_help_bake_look() -> None:
-    from typer import rich_utils
+    # pre-3.15-lazy
+    try:
+        from typer import rich_utils
+        from typer.rich_utils import OptionHighlighter
+    except ImportError:
+        return
 
-    class HelpHighlighter(rich_utils.OptionHighlighter):
+    class HelpHighlighter(OptionHighlighter):
         highlights: ClassVar = [
-            *rich_utils.OptionHighlighter.highlights,
+            *OptionHighlighter.highlights,
             r"^Usage: [^\[<{A-Z]*(?P<types>[\[<{A-Z](?s:.*))",
         ]
 
@@ -87,11 +92,15 @@ def give_help_bake_look() -> None:
         "highlighter": HelpHighlighter(),
         "Panel": _help_section,
     }
+    # a later typer may rename one: then help keeps typer's whole look, not a mix
+    if not all(hasattr(rich_utils, name) for name in look):
+        return
     for name, value in look.items():
         setattr(rich_utils, name, value)
 
 
 def _help_section(content: "RenderableType", *, title: str, **_panel_options: Any) -> "Group":
+    # pre-3.15-lazy
     from rich.console import Group
     from rich.padding import Padding
     from rich.text import Text
@@ -101,10 +110,17 @@ def _help_section(content: "RenderableType", *, title: str, **_panel_options: An
 
 
 def print_help_section(title: str, lines: list[str]) -> None:
+    # pre-3.15-lazy
+    from rich.console import Console
     from rich.text import Text
-    from typer import rich_utils
 
     from bake.ui.look import defuse_commands
 
+    try:
+        from typer.rich_utils import _get_rich_console
+    except ImportError:
+        console = Console()
+    else:
+        console = _get_rich_console()
     section = _help_section(defuse_commands(Text("\n".join(lines))), title=title)
-    rich_utils._get_rich_console().print(section)
+    console.print(section)

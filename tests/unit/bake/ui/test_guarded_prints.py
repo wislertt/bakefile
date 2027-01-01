@@ -20,7 +20,7 @@ ALLOWED = {
     ),
     "_bake_launcher/output.py::console.print(line)": "defused in GitHub Actions, just before",
     "_bake_launcher/output.py::sys.stderr.write(line + '\\n')": "never runs in GitHub Actions",
-    "bake/_typer_compat.py::rich_utils._get_rich_console().print(section)": "text already defused",
+    "bake/_typer_compat.py::console.print(section)": "text already defused",
     "bake/cli/bakefile/env.py::console.echo(_format_shell_value(value))": (
         "a value a script reads, so it stays exact"
     ),

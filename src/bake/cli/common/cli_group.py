@@ -34,7 +34,7 @@ class CliGroup(TyperGroup):
             return super().invoke(ctx)
 
     def show_error(self, error: ClickException) -> None:
-        show_error(error)
+        print_cli_error(error)
 
     @contextmanager
     def _shows_errors(self) -> Generator[None]:
@@ -60,7 +60,7 @@ def _format_help(
     kind.format_help(command, ctx, formatter)
 
 
-def show_error(error: ClickException) -> None:
+def print_cli_error(error: ClickException) -> None:
     message = error.format_message()
     if isinstance(error, NoArgsIsHelpError):
         # holds the help as plain text, or nothing when rich already printed it
