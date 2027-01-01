@@ -125,7 +125,7 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
 - **The check job** runs once the upload succeeded, and has no publish token. It checks out, installs, downloads the same files, and runs `bake deploy --tier post-deploy` and `bake check-deploy`, so a release that the Registry does not serve turns the run red.
 - **Trusted publishers.** On each Registry, register each workflow that deploys to it (`ci.yml`, `cd.yml`), with the Registry's name as the environment: `pypi`, `test-pypi`, `crates` or `npm`. An entry that names no environment also accepts the token of other jobs, such as `report`. GitHub creates a missing environment on the first run.
 - **Your own deploy steps** run in one of the two jobs with no publish token: `at="pre-deploy"` in `build`, on every leg and on every pull request that builds, a fork's too, or `at="post-deploy"` in the check job. Sync refuses a step in the `deploy` phase of these Registries other than the upload itself, since no job would run it.
-- **Your own upload.** Override `publish_command` on the `Publisher`, and both `bake deploy` and CI run it. CI does not run an override of `_upload_dist`, `_upload` or `upload()`. When one command is not enough, set `publish_step=None` on the `RegistryJob` (below).
+- **Your own upload.** Override `publish_command` on the `Publisher`, and both `bake deploy` and CI run it. CI does not run an override of `_upload_dist`, `_upload` or `upload()`, and sync refuses one of `_upload_command`, or of npm's `publish_phases` or `wait_until_served`. When one command is not enough, set `publish_step=None` on the `RegistryJob` (below).
 - **One job instead of three.** A Registry with `publish_step=None`, such as `local-npm`, and every `dry_run` entry render a single `deploy-<registry>` job. It checks out, sets up mise with its cache off, installs, runs the whole `bake deploy --registry <registry>` and then `bake check-deploy`, all with the job's rights. Use it for a deploy that is itself code, such as a GitHub release.
 - Each Registry appears once per workflow, since its job is named after it; sync fails on a repeat.
 - `RustLibSpace` brings `crates`. `build` packs the crate into `dist/crate/` and builds it there, on the first leg only, and `deploy-crates` uploads that folder with the runner's own cargo and a token from `rust-lang/crates-io-auth-action` ([Libraries](/bakelib/spaces#libraries)). List `DeployJob("cd", "crates")` to get it; `RustLibSpace` adds no deploy job of its own.
@@ -165,7 +165,7 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
 - `token`: an expression for the publish token, such as the auth step's output. Only the upload step gets it: as the variable the Publisher's tool reads, or as `BAKE_PUBLISH_TOKEN` in a one-job Registry.
 - `env`: more env on the deploy and check-deploy steps.
 - `records_events`: `False` for a Registry whose uploads reach no user, as `NodeLibSpace` sets on `local-npm`. `bake deploy` and `bake check-deploy` then record no [deploy event](/bakelib/spaces#deploy-events) for it, and its job gets none of the permissions, history or token that recording needs. Defaults to `True`.
-- `timeout_minutes`: the default of the job's `deploy_<registry>_timeout` block. Defaults to 15; `NodeLibSpace` sets 25 on `npm`, whose waits alone may take 13.
+- `timeout_minutes`: the default of the `deploy_<registry>_timeout` block, and of `check_deploy_<registry>_timeout`. Defaults to 15; `NodeLibSpace` sets 25 on `npm`, whose waits alone may take 13.
 
 A custom Registry needs only the hook. This one renders one job:
 
@@ -728,7 +728,7 @@ A file bake wrote that no Space produces any more is deleted with its lock entry
 - **Your own upload.** `_upload_command` takes no `token` any more: override `publish_command` instead. For a deploy that one command cannot do, set `publish_step=None` to keep one job.
 - **`deploy-crates.yml` and `deploy-npm.yml`** are gone, and `RegistryJob` has no `reusable`. Sync deletes the unchanged files and keeps one you edited as your own. Delete it, and every job that calls it, and set your edits again in the new blocks.
 - **crates.** The crate's files are packed in `build` and uploaded from there. A crate that holds a dotfile fails `build`: add it to `exclude` in `Cargo.toml`, or rename it when the crate needs it.
-- **npm.** `_npm_publish_phases` now runs in each leg of `build`, before any other leg's files are there, and no longer reads `artifacts/` for `npm`. Pack only what the leg can, and [at least one tarball per phase](/bakelib/spaces#npm-libraries).
+- **npm.** `_npm_publish_phases` now runs in each leg of `build`, before any other leg's files are there, and no longer reads `artifacts/` for `npm`. Pack only what the leg can, and [at least one tarball per phase](/bakelib/spaces#npm-libraries). Sync refuses an override of `publish_phases` or `wait_until_served` on the Publisher: override `publish_command`, or set `publish_step=None`.
 - **Build legs.** With a PyPI deploy, a leg that builds no wheel, such as one for the sdist only, now fails `build`. Build the sdist in a leg that builds a wheel too.
 - **A `build.yml` of your own** must run `bake deploy --registry <registry> --version "$VERSION" --tier pre-deploy` after `bake build` for each crates or npm upload, since those steps make the files. Run it for PyPI too, to check them.
 
