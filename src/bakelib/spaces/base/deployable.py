@@ -20,7 +20,6 @@ NO_CHECKS_STEP = "no-checks"
 PRE_DEPLOY_PHASE = "pre-deploy"
 DEPLOY_PHASE = "deploy"
 POST_DEPLOY_PHASE = "post-deploy"
-# the tiers too, so a CI job runs one phase with --tier
 DEPLOY_PHASES = (PRE_DEPLOY_PHASE, DEPLOY_PHASE, POST_DEPLOY_PHASE)
 DEFAULT_ENV = "default"
 DEFAULT_UNIT = "default"

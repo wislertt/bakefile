@@ -35,9 +35,8 @@ OWN_REPO = (
     "|| github.event.pull_request.head.repo.full_name == github.repository)"
 )
 CHECK_TRUST_JOB = "check-trust"
-# the output of the job that reads OWN_REPO, so the jobs that write share one decision
 TRUSTED = f"needs.{CHECK_TRUST_JOB}.outputs.trusted == 'true'"
-# where report.yml downloads what the test runs saved, outside the checkout
+# outside the checkout, so a file a test run picked overwrites none of the project's
 COVERAGE_DOWNLOADS = "${{ runner.temp }}/coverage"
 
 
@@ -80,9 +79,7 @@ class RegistryJob:
     env: Mapping[str, str] = field(default_factory=dict)
     records_events: bool = True
     timeout_minutes: int = 15
-    # the deploy step a job of its own runs as the Publisher's publish_command; None for one job
     publish_step: str | None = None
-    # the steps that install what publish_command runs, for a tool the runner lacks
     upload_setup: str = ""
     # pre-deploy makes the files to upload, the same on every build leg, so one leg makes them
     built_by_pre_deploy: bool = False

@@ -534,7 +534,7 @@ def _with_steps(
     install: str,
     event_unit: str | None,
 ) -> dict[str, str]:
-    # per Registry, its `steps:` key and text; a later job with the same list aliases it
+    # a later job with the same list aliases it
     def steps_of(deploy: DeployJob, block: str) -> str:
         return _inline_steps(deploy, registry_jobs[deploy.registry], install, block, event_unit)
 

@@ -8,7 +8,7 @@ bakelib therefore renders three jobs per Registry into `ci.yml` and `cd.yml`, an
 2. `deploy-<registry>` holds the publish token. It downloads the files and runs the Registry tool's publish command, with no checkout, install, cache or bake.
 3. `check-deploy-<registry>` runs the project's code again, without the token. It waits for the Registry, checks the release and records the deploy event.
 
-These rules hold the split up:
+The split is safe only while these rules hold:
 
 - **`check-trust` gates every writing job.** One job with no permissions decides whether a run may write, so a fork's pull request never does, and the rule stands in one place.
 - **`report` is apart from `test`.** Codecov and SonarQube need an OIDC token, and tests run the project's code. `report` reads the test results as data.

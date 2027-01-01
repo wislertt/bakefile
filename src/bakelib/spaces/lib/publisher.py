@@ -45,7 +45,6 @@ class Publisher(ABC):
             raise typer.Exit(1)
         self.registry = registry
 
-    # what a split Registry's upload job runs, and bake deploy too
     @property
     def publish_command(self) -> str | None:
         return None
