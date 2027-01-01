@@ -134,7 +134,7 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
                         # deploy too: a job that only uploads may hold another dist/
                         tier=(PRE_DEPLOY_PHASE, DEPLOY_PHASE),
                         at=PRE_DEPLOY_PHASE,
-                        help=f"Check that every file in {DIST}/ has the version",
+                        help=f"Check that {DIST}/ has a wheel and every file has the version",
                     )
                 }
             )
@@ -196,9 +196,9 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
         self.build(version)
 
     def _check_dist_version(self, version: str) -> None:
-        # a dry run's build only printed, so dist/ may hold nothing yet
-        if self.ctx.dry_run or not Path(DIST).is_dir():
+        if self.ctx.dry_run:
             return
+        self._check_wheel()
         others = sorted(
             path.name for path in _distributions() if _distribution_version(path) != version
         )
@@ -210,9 +210,12 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
             )
             raise typer.Exit(1)
 
-    def _upload_dist(self, registry: str, token: str | None, *, check: bool) -> None:
+    def _check_wheel(self) -> None:
         # a dry run's build only printed, so dist/ may hold nothing yet
         if not self.ctx.dry_run and not any(Path(DIST).glob("*.whl")):
             console.error(NO_WHEEL, markup=False)
             raise typer.Exit(1)
+
+    def _upload_dist(self, registry: str, token: str | None, *, check: bool) -> None:
+        self._check_wheel()
         self._upload(registry, token, check=check)

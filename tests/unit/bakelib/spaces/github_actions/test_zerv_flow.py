@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import sys
 import tomllib
+from contextlib import nullcontext
 from dataclasses import replace
 from importlib import resources
 from pathlib import Path
@@ -2566,6 +2567,43 @@ class DeploysWithOwnStepInTwoTiers(DeploysWithOwnStep):
 class DeploysWithOwnStepFromOneJob(DeploysWithOwnStep, DeploysPypiFromOneJob): ...
 
 
+class ReplacesPublishStep(PicksShippedPythonLib):
+    def _get_deploy_steps(self, **options) -> Steps[Step]:
+        return super()._get_deploy_steps(**options).replace("uv-publish", run=lambda: None)
+
+
+class RemovesPublishStep(PicksShippedPythonLib):
+    def _get_deploy_steps(self, **options) -> Steps[Step]:
+        return super()._get_deploy_steps(**options).remove("uv-publish")
+
+
+class OwnUploadPublisher(PyPIPublisher):
+    def _upload_command(self, *, token: bool, check: bool) -> str:
+        return f"{super()._upload_command(token=token, check=check)} --no-attestations"
+
+
+class OverridesUploadCommand(PicksShippedPythonLib):
+    def get_publisher(self, registry: str) -> Publisher:
+        return OwnUploadPublisher(registry)
+
+
+class AddsDeployContext(PicksShippedPythonLib):
+    context_phases: ClassVar[tuple[str, ...]] = ()
+
+    def _get_deploy_steps(self, **options) -> Steps[Step]:
+        steps = super()._get_deploy_steps(**options)
+        return steps.add_context("signing", nullcontext, phases=self.context_phases)
+
+
+class AddsPreDeployContext(AddsDeployContext):
+    context_phases = ("pre-deploy",)
+
+
+class RenamesPublishHelp(PicksShippedPythonLib):
+    def _get_deploy_steps(self, **options) -> Steps[Step]:
+        return super()._get_deploy_steps(**options).replace("uv-publish", help="Upload")
+
+
 class SplitsPypiWith(PicksShippedPythonLib):
     changes: ClassVar[dict] = {}
 
@@ -3555,12 +3593,35 @@ class TestSplitDeployJobs:
             DeploysWithOwnPostStep,
             DeploysWithOwnStepInTwoTiers,
             DeploysWithOwnStepFromOneJob,
+            AddsPreDeployContext,
+            RenamesPublishHelp,
         ],
     )
     def test_an_own_deploy_step_some_job_runs_syncs(
         self, tmp_path: Path, space: type[BaseSpace]
     ) -> None:
         assert "    deploy-pypi:\n" in _sync(space, tmp_path)[CD]
+
+    @pytest.mark.parametrize(
+        ("space", "override"),
+        [
+            (ReplacesPublishStep, "own step 'uv-publish'"),
+            (RemovesPublishStep, "own step 'uv-publish'"),
+            (OverridesUploadCommand, "own _upload_command"),
+            (AddsDeployContext, "context 'signing'"),
+        ],
+    )
+    def test_an_override_the_upload_job_would_miss_fails_naming_publish_command(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        space: type[BaseSpace],
+        override: str,
+    ) -> None:
+        error = " ".join(sync_error(space, tmp_path, capsys).split())
+
+        assert f"registry 'pypi': deploy-pypi would skip this repo's {override}" in error
+        assert "override publish_command on its Publisher instead" in error
 
     @pytest.mark.parametrize(
         "space", [SplitsWithToken, SplitsReusable, SplitsWithoutDist, SplitsWithoutPublisher]

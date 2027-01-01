@@ -193,6 +193,24 @@ def test_deploy_with_a_version_fails_on_a_dist_at_another_version(
     assert uv.ran == []
 
 
+@pytest.mark.parametrize("tier", ["pre-deploy", "deploy"])
+def test_deploy_with_a_version_fails_on_a_dist_with_no_wheel(
+    real_ctx: Context, uv: Uv, tier: str
+) -> None:
+    Path("dist").mkdir()
+    Path("dist/demo-1.2.3.tar.gz").write_text("sdist")
+
+    result = invoke(
+        PythonLibSpace(),
+        ["deploy", "--version", "1.2.3", "--registry", "pypi", "--token", "t", "--tier", tier],
+        real_ctx,
+    )
+
+    assert result.exit_code == 1
+    assert "dist/ has no wheel. Run 'bake build' first." in strip_ansi(result.output)
+    assert uv.ran == []
+
+
 def test_a_dry_run_deploy_with_a_version_checks_no_dist_since_its_build_only_printed(
     mock_ctx: Context, uv: Uv, log_console: None
 ) -> None:
