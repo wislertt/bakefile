@@ -3440,14 +3440,14 @@ class TestSplitDeployJobs:
         assert not [run for run in _job_scripts(job) if re.search(r"\b(bake|mise|uv sync)\b", run)]
 
     @pytest.mark.parametrize("path", [CI, CD])
-    def test_no_other_deploy_or_build_job_holds_the_id_token(
+    def test_only_the_upload_and_report_jobs_hold_the_id_token(
         self, tmp_path: Path, path: str
     ) -> None:
         jobs = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[path])["jobs"]
 
-        coverage_upload_job = "test"
+        coverage_upload_job = "report"
         holders = {name for name, job in jobs.items() if "id-token" in job.get("permissions", {})}
-        assert holders - {coverage_upload_job} == {"deploy-pypi", "deploy-test-pypi"}
+        assert holders == {coverage_upload_job, "deploy-pypi", "deploy-test-pypi"}
 
     @pytest.mark.parametrize("registry", ["pypi", "test-pypi"])
     def test_only_a_finished_upload_lets_the_check_job_record_the_deploy(
