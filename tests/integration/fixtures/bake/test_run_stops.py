@@ -119,21 +119,32 @@ def test_a_timeout_leaves_nothing_running(way: str, tmp_path: Path) -> None:
 def test_an_exception_at_any_moment_leaves_nothing_running(
     way: str, setup: str, raised: str, tmp_path: Path
 ) -> None:
-    moments = [0.0005, 0.002, 0.004, 0.008, 0.015, 0.03, 0.06, 2]
+    moments = [0.0005, 0.002, 0.004, 0.008, 0.015, 0.03, 0.06, 60]
     calls: dict[str, Call] = {}
     for number, moment in enumerate(moments):
         (tmp_path / str(number)).mkdir()
         calls[f"alarm after {moment}"] = (GROUP, {"cwd": str(number)})
 
-    program = play(tmp_path, way, calls, env={"WAYS_SETUP": setup})
+    last = [tmp_path / str(len(moments) - 1) / name for name in ("command", "helper")]
 
+    def last_has_started() -> bool:
+        return all(file.exists() and file.read_text().endswith("\n") for file in last)
+
+    with playing(tmp_path, way, calls, env={"WAYS_SETUP": setup}) as program:
+        ended = program.process.poll
+        wait_until(lambda: last_has_started() or ended() is not None, timeout=90)
+        # the last call's own alarm is only the limit for a command that never starts
+        if last_has_started():
+            program.process.send_signal(signal.SIGALRM)
+        program.end()
+
+    # where the last alarm landed tells what was slow
+    assert last_has_started(), program.outcome(f"alarm after {moments[-1]}").held
     assert [program.outcome(name).raised[0] for name in calls] == [raised] * len(moments)
     assert all(program.outcome(name).handlers_are_back for name in calls)
     # an early alarm may find nothing started, or a file still empty
     texts = [file.read_text() for name in ("command", "helper") for file in tmp_path.rglob(name)]
     pids = [int(text) for text in texts if text]
-    # the last alarm leaves time for both: where it landed tells what was slow
-    assert len(pids) >= 2, program.outcome(f"alarm after {moments[-1]}").held
     assert wait_until(lambda: not any(map(_is_running, pids)), timeout=2)
 
 
