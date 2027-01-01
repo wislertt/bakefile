@@ -2444,6 +2444,13 @@ class DeploysTestPypiAfterPypi(PicksShippedPythonLib):
         ]
 
 
+class DeploysInAChain(BringsPlainRegistry, PicksRustPythonLib):
+    deploys: ClassVar[list[DeployJob]] = []
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return self.deploys
+
+
 class DeploysAfterALaterRegistry(PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [DeployJob("cd", "test-pypi", after=("pypi",)), DeployJob("cd", "pypi")]
@@ -3515,6 +3522,109 @@ class TestNpmUploadScript:
 
         assert result.returncode == 1
         assert "::error::" in result.stdout
+
+
+MAY_FAIL = DeployJob("cd", "test-pypi", allow_fail=True)
+
+
+# which deploy jobs GitHub runs: one is skipped when any job before it did not succeed, unless its
+# `if` has a status function
+def _ran(
+    deploys: list[DeployJob],
+    project: Path,
+    *,
+    failed: str = "",
+    cancelled: bool = False,
+    trusted: bool = True,
+) -> set[str]:
+    space = type("Chain", (DeploysInAChain,), {"deploys": deploys})
+    jobs = yaml.safe_load(_sync(space, project)[CD])["jobs"]
+    passed = {name: True for name in jobs if not re.match(r"(check-)?deploy-|build$", name)}
+    ancestors: dict[str, set[str]] = {}
+    ran = set()
+
+    def value(name: str, key: str) -> str:
+        assert name in needs, f"{name} is not in the needs of the job"
+        if key == "outputs.trusted":
+            return str(trusted).lower()
+        if key == "outputs.uploaded":
+            return str(passed[name]).lower()
+        assert key == "result"
+        assert "continue-on-error" not in jobs[name], "GitHub documents no result for it"
+        return "success" if passed[name] else "failure"
+
+    for name, job in jobs.items():
+        if name in passed:
+            continue
+        needs = [job["needs"]] if isinstance(job["needs"], str) else job["needs"]
+        ancestors[name] = {*needs, *(far for near in needs for far in ancestors.get(near, ()))}
+        condition = job.get("if", "true").removeprefix("${{").removesuffix("}}").strip()
+        runs = "cancelled()" in condition or (
+            not cancelled and all(passed[before] for before in ancestors[name])
+        )
+        for term in condition.split(" && "):
+            if match := re.fullmatch(r"needs\.([\w-]+)\.([\w.]+) == '(\w+)'", term):
+                runs = runs and value(match[1], match[2]) == match[3]
+            else:
+                assert term in ("true", "!cancelled()")
+                runs = runs and not (term == "!cancelled()" and cancelled)
+        passed[name] = runs and name != failed
+        if runs:
+            ran.add(name)
+    return ran
+
+
+class TestAfterARegistryThatMayFail:
+    PYPI = DeployJob("cd", "pypi", after=("test-pypi",))
+
+    @pytest.mark.parametrize("failed", ["", "deploy-test-pypi", "check-deploy-test-pypi"])
+    @pytest.mark.parametrize(
+        "last",
+        [
+            DeployJob("cd", "crates", after=("pypi",)),
+            DeployJob("cd", "crates", after=("test-pypi", "pypi")),
+            DeployJob("cd", "crates", after=("pypi",), dry_run=True),
+            DeployJob("cd", "plain", after=("pypi",)),
+            DeployJob("cd", "plain", after=("test-pypi",)),
+        ],
+    )
+    def test_the_rest_of_the_chain_runs_whether_it_passed_or_failed(
+        self, tmp_path: Path, last: DeployJob, failed: str
+    ) -> None:
+        ran = _ran([MAY_FAIL, self.PYPI, last], tmp_path, failed=failed)
+
+        assert {"deploy-pypi", "check-deploy-pypi", f"deploy-{last.registry}"} <= ran
+
+    @pytest.mark.parametrize("registry", ["crates", "plain"])
+    @pytest.mark.parametrize("failed", ["deploy-pypi", "check-deploy-pypi"])
+    def test_a_registry_that_may_not_fail_still_stops_the_chain(
+        self, tmp_path: Path, failed: str, registry: str
+    ) -> None:
+        last = DeployJob("cd", registry, after=("test-pypi", "pypi"))
+
+        assert f"deploy-{registry}" not in _ran(
+            [MAY_FAIL, self.PYPI, last], tmp_path, failed=failed
+        )
+
+    def test_a_one_job_registry_that_may_fail_holds_nothing_back(self, tmp_path: Path) -> None:
+        deploys = [
+            DeployJob("cd", "plain", allow_fail=True),
+            DeployJob("cd", "pypi", after=("plain",)),
+        ]
+
+        ran = _ran(deploys, tmp_path, failed="deploy-plain")
+
+        assert {"deploy-pypi", "check-deploy-pypi"} <= ran
+
+    @pytest.mark.parametrize("registry", ["pypi", "crates", "plain"])
+    def test_a_cancelled_an_untrusted_or_an_unbuilt_run_deploys_nothing(
+        self, tmp_path: Path, registry: str
+    ) -> None:
+        deploys = [MAY_FAIL, DeployJob("cd", registry, after=("test-pypi",))]
+
+        assert _ran(deploys, tmp_path / "a", failed="build") == {"build"}
+        assert _ran(deploys, tmp_path / "b", trusted=False) == {"build"}
+        assert _ran(deploys, tmp_path / "c", cancelled=True) == set()
 
 
 class TestSplitDeployJobs:

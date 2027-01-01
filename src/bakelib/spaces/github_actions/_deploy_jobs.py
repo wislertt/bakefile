@@ -411,11 +411,40 @@ def _job_needs(deploy: DeployJob, registry_job: RegistryJob, *, versioned_cd: bo
     return [CHECK_TRUST_JOB, *needs]
 
 
+# a Registry a later one can name in `after`
+class _Deployed(NamedTuple):
+    last_job: str
+    allow_fail: bool
+    # it, or one it waited for, may fail without failing the run
+    may_be_skipped: bool
+    needs_build: bool
+
+
+def _deployed(
+    last_job: str, deploy: DeployJob, registry_job: RegistryJob, after: list[_Deployed]
+) -> _Deployed:
+    return _Deployed(
+        last_job,
+        deploy.allow_fail,
+        deploy.allow_fail or any(before.may_be_skipped for before in after),
+        bool(registry_job.dist) or any(before.needs_build for before in after),
+    )
+
+
 def _gates(
-    deploy: DeployJob, registry_job: RegistryJob, after: list[str], *, versioned_cd: bool
+    deploy: DeployJob, registry_job: RegistryJob, after: list[_Deployed], *, versioned_cd: bool
 ) -> str:
-    gates = _needs([*_job_needs(deploy, registry_job, versioned_cd=versioned_cd), *after])
-    conditions = [NOT_A_MANUAL_RUN] if deploy.workflow == "ci" and not deploy.dry_run else []
+    needs = _job_needs(deploy, registry_job, versioned_cd=versioned_cd)
+    conditions = []
+    # GitHub skips a job after a skipped one unless its `if` has a status function like cancelled()
+    if any(before.may_be_skipped for before in after):
+        if BUILD_JOB not in needs and any(before.needs_build for before in after):
+            needs.append(BUILD_JOB)
+        must_pass = [job for job in needs if job != CHECK_TRUST_JOB]
+        must_pass += [before.last_job for before in after if not before.allow_fail]
+        conditions = ["!cancelled()", *(f"needs.{job}.result == 'success'" for job in must_pass)]
+    gates = _needs([*needs, *(before.last_job for before in after)])
+    conditions += [NOT_A_MANUAL_RUN] if deploy.workflow == "ci" and not deploy.dry_run else []
     conditions += [WHEN_CONDITIONS[deploy.when]] if deploy.when else []
     gates += f"if: ${{{{ {' && '.join([*conditions, TRUSTED])} }}}}\n"
     return gates + (ALLOW_FAIL if deploy.allow_fail else "")
@@ -569,10 +598,10 @@ def deploy_jobs(
     install = install_step(install_commands)
     steps = _with_steps(registry_jobs, deploys, install, event_unit)
     versioned_cd = workflow == "cd" and VERSIONING_JOB in declared
-    last_jobs: dict[str, str] = {}
+    deployed: dict[str, _Deployed] = {}
     for deploy in deploys:
         registry_job = registry_jobs[deploy.registry]
-        after = [last_jobs[registry] for registry in deploy.after]
+        after = [deployed[registry] for registry in deploy.after]
         gates = _gates(deploy, registry_job, after, versioned_cd=versioned_cd)
         names = _job_names(deploy.registry)
         if is_split(deploy, registry_job):
@@ -583,5 +612,5 @@ def deploy_jobs(
         else:
             text = _head(names, deploy, registry_job, gates, event_unit) + steps[deploy.registry]
         jobs.append((names[0], text))
-        last_jobs[deploy.registry] = names[0]
+        deployed[deploy.registry] = _deployed(names[0], deploy, registry_job, after)
     return jobs
