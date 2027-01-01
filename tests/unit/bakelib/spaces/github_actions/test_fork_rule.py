@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from bakelib.spaces.base.steps import OWN_REPO
+from bakelib.spaces.base.steps import OWN_REPO, TRUSTED
 from bakelib.spaces.python.space import CODECOV, SONARQUBE_SCAN
 from tests.utils.shipped_workflows import (
     LOCAL_WORKFLOW,
@@ -41,10 +41,32 @@ def _deploys(job: dict, deploying_workflows: set[str]) -> bool:
     return _runs_bake_deploy(job) or (called is not None and called["name"] in deploying_workflows)
 
 
+# the output is worth a gate only while check-trust sets it from the own-repo condition alone
+def _decides_trust(job: dict) -> bool:
+    return job.get("outputs") == {"trusted": "${{ steps.check-trust.outputs.trusted }}"} and job[
+        "steps"
+    ] == [
+        {
+            "name": "check-trust",
+            "id": "check-trust",
+            "env": {"TRUSTED": f"${{{{ {OWN_REPO} }}}}"},
+            "shell": "bash",
+            "run": 'echo "trusted=$TRUSTED" >> "$GITHUB_OUTPUT"',
+        }
+    ]
+
+
+def _reads_check_trust(job: dict, workflow: dict) -> bool:
+    needs = job.get("needs") or []
+    needed = [needs] if isinstance(needs, str) else needs
+    return "check-trust" in needed and _decides_trust(workflow["jobs"].get("check-trust", {}))
+
+
 # a gate guards the job only as the whole condition or a top-level && conjunct
 def _is_gated(job: dict, workflow: dict) -> bool:
     gates = {unwrap(OWN_REPO)}
     gates |= {WORKFLOW_RUN_OWN_REPO} if "workflow_run" in triggers_of(workflow) else set()
+    gates |= {TRUSTED} if _reads_check_trust(job, workflow) else set()
     condition = unwrap(str(job.get("if", "")).strip().removeprefix("${{").removesuffix("}}"))
     if condition in gates:
         return True
@@ -113,6 +135,22 @@ class TestForkRule:
 
         assert any(key.startswith(".github/") for key in workflows)
         assert fork_rule_problems(workflows) == []
+
+    def test_every_generated_writing_job_of_ci_and_cd_reads_check_trust(self) -> None:
+        workflows = {
+            key: workflow
+            for key, workflow in shipped_workflows().items()
+            if workflow_name(key) in {"ci.yml", "cd.yml"}
+        }
+        inline = [
+            f"{key}: {name}"
+            for key, workflow in workflows.items()
+            for name, job in workflow["jobs"].items()
+            if OWN_REPO in str(job.get("if", ""))
+        ]
+
+        assert workflows
+        assert inline == []
 
     def test_the_walk_sees_the_jobs_the_rule_covers(self) -> None:
         workflows = shipped_workflows()
@@ -195,6 +233,40 @@ class TestForkRule:
         }
 
         assert fork_rule_problems(workflows) == []
+
+    @pytest.mark.parametrize(
+        ("needs", "trusted", "problems"),
+        [
+            ("check-trust", OWN_REPO, []),
+            (["build", "check-trust"], OWN_REPO, []),
+            ("build", OWN_REPO, ["ci.yml: job publish deploys with no own-repo gate"]),
+            ("check-trust", "true", ["ci.yml: job publish deploys with no own-repo gate"]),
+        ],
+    )
+    def test_the_check_trust_output_gates_a_job_that_needs_the_real_check(
+        self, needs: str | list[str], trusted: str, problems: list[str]
+    ) -> None:
+        check_trust = {
+            "outputs": {"trusted": "${{ steps.check-trust.outputs.trusted }}"},
+            "steps": [
+                {
+                    "name": "check-trust",
+                    "id": "check-trust",
+                    "env": {"TRUSTED": f"${{{{ {trusted} }}}}"},
+                    "shell": "bash",
+                    "run": 'echo "trusted=$TRUSTED" >> "$GITHUB_OUTPUT"',
+                }
+            ],
+        }
+        publish = {
+            "needs": needs,
+            "if": f"${{{{ github.ref_name == 'main' && {TRUSTED} }}}}",
+            "steps": [{"run": "bake deploy"}],
+        }
+
+        workflows = {"ci.yml": {"jobs": {"check-trust": check_trust, "publish": publish}}}
+
+        assert fork_rule_problems(workflows) == problems
 
     @pytest.mark.parametrize(
         "triggers",

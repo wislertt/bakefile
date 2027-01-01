@@ -17,6 +17,10 @@ on:
                 required: false
                 type: string
                 description: "Python version; the repository's .python-version when empty"
+        outputs:
+            dist_artifact_ids:
+                value: {{ bakefile.build_artifact_ids }}
+                description: "Comma-separated IDs of the dist artifacts, one per build leg"
 
 {% editable workflow_keys %}
 permissions:
@@ -36,6 +40,9 @@ jobs:
                 include: ${{ fromJSON(inputs.targets) }}
         runs-on: {% editable build_runs_on %}${{ matrix.os }}{% endeditable %}
         timeout-minutes: {% editable build_timeout %}30{% endeditable %}
+        # the legs share these outputs and the last to set one wins, so each sets its own
+        outputs:
+            {{ bakefile.build_leg_outputs }}
         steps:
             - name: checkout
               uses: actions/checkout@{% editable pin_build_actions_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
@@ -50,6 +57,8 @@ jobs:
 
             - name: setup-mise
               uses: jdx/mise-action@{% editable pin_build_jdx_mise_action %}52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0{% endeditable %}
+              with:
+                  cache: false # what it builds gets published, so it restores no cache
 
             {% hook install %}
             - name: setup-path
@@ -67,6 +76,7 @@ jobs:
               run: bake build --version "$VERSION"{{ bakefile.build_target_option }}
 
             - name: upload-dist
+              id: upload-dist
               uses: actions/upload-artifact@{% editable pin_build_actions_upload_artifact %}cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2{% endeditable %}
               with:
                   name: dist-${{ matrix.target || 'default' }}
