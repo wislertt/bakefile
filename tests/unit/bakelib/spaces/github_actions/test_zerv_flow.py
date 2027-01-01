@@ -5,10 +5,12 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
 import tomllib
+from collections.abc import Mapping
 from contextlib import nullcontext
 from dataclasses import replace
 from importlib import resources
@@ -18,9 +20,10 @@ from typing import ClassVar, Literal
 from unittest.mock import patch
 
 import pytest
+import typer
 import yaml
 
-from bake import Step, Steps
+from bake import Context, Step, Steps
 from bake._typer_compat import get_current_context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
@@ -62,7 +65,7 @@ from bakelib.spaces.github_actions import (
 from bakelib.spaces.github_actions._deploy_jobs import DOWNLOAD_DIST, SETUP_STEPS
 from bakelib.spaces.lib import Publisher
 from bakelib.spaces.node import BunSpace, NodeLibSpace, NpmPublisher
-from bakelib.spaces.node.npm import PhaseReport
+from bakelib.spaces.node.npm import NPM_ARGS, PhaseReport
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.python.lib import SETUP_UV
 from bakelib.spaces.python.pypi import PyPIPublisher
@@ -3368,6 +3371,7 @@ NPM_PUBLISH = (
 FAKE_NPM = """\
 #!/bin/bash
 if [ "$1" = --version ]; then echo "${NPM_CLI-11.5.1}"; exit 0; fi
+if [ "$1" = exec ]; then exec "$REAL_NPM" "$@"; fi
 echo "$*" >> "$FAKE_NPM/calls"
 case "$1" in
     view)
@@ -3388,6 +3392,7 @@ case "$1" in
         ;;
 esac
 """
+REAL_NPM = shutil.which("npm")
 LINUX, MAC, MAIN = "@demo/cli-linux", "@demo/cli-mac", "demo-cli"
 
 
@@ -3406,15 +3411,32 @@ class NpmUpload:
             (fakes / name).chmod(0o755)
         self.path = f"{fakes}:{os.environ['PATH']}"
 
-    def pack(self, phase: str, name: str, version: str = "1.2.3") -> None:
+    def pack(
+        self,
+        phase: str,
+        name: str,
+        version: str = "1.2.3",
+        *,
+        config: Mapping[str, object] | None = None,
+        config_in: str = "package/package.json",
+    ) -> Path:
         folder = self.tmp_path / "job" / "dist" / "npm" / phase
         folder.mkdir(parents=True, exist_ok=True)
-        text = json.dumps({"name": name, "version": version}).encode()
-        file = f"{name.lstrip('@').replace('/', '-')}-{version}.tgz"
-        with tarfile.open(folder / file, "w:gz") as tar:
-            info = tarfile.TarInfo("package/package.json")
-            info.size = len(text)
-            tar.addfile(info, io.BytesIO(text))
+        plain = {"name": name, "version": version}
+        manifests = {"package/package.json": plain}
+        if config is not None:
+            manifests[config_in] = {**plain, "publishConfig": config}
+        tarball = folder / f"{name.lstrip('@').replace('/', '-')}-{version}.tgz"
+        with tarfile.open(tarball, "w:gz") as tar:
+            for path, manifest in manifests.items():
+                text = json.dumps(manifest).encode()
+                info = tarfile.TarInfo(path)
+                info.size = len(text)
+                tar.addfile(info, io.BytesIO(text))
+        return tarball
+
+    def env(self) -> dict[str, str]:
+        return {"PATH": self.path, "FAKE_NPM": str(self.served), "REAL_NPM": str(REAL_NPM)}
 
     def run(self, **env: str) -> subprocess.CompletedProcess[str]:
         job = self.tmp_path / "job"
@@ -3424,19 +3446,15 @@ class NpmUpload:
         return subprocess.run(
             ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", self.script],
             cwd=job,
-            env={
-                "PATH": self.path,
-                "RUNNER_TEMP": str(self.tmp_path),
-                "FAKE_NPM": str(self.served),
-                **env,
-            },
+            env={**self.env(), "RUNNER_TEMP": str(self.tmp_path), **env},
             capture_output=True,
             text=True,
             check=False,
         )
 
     def calls(self, command: str) -> list[list[str]]:
-        lines = (self.served / "calls").read_text().splitlines()
+        calls = self.served / "calls"
+        lines = calls.read_text().splitlines() if calls.exists() else []
         return [line.split() for line in lines if line.startswith(f"{command} ")]
 
     def published(self) -> list[str]:
@@ -3444,6 +3462,7 @@ class NpmUpload:
 
 
 @posix_only
+@pytest.mark.skipif(REAL_NPM is None, reason="reads each tarball through npm's own reader")
 class TestNpmUploadScript:
     @pytest.fixture
     def upload(self, tmp_path: Path) -> NpmUpload:
@@ -3517,6 +3536,56 @@ class TestNpmUploadScript:
     def test_an_npm_newer_than_the_minimum_uploads(self, upload: NpmUpload, version: str) -> None:
         assert upload.run(NPM_CLI=version).returncode == 0
         assert len(upload.published()) == 3
+
+    # each way a tarball can hold the package.json that npm reads; npm applies its publishConfig
+    @pytest.mark.parametrize(
+        "config_in", ["package/package.json", "other/package.json", "package/./package.json"]
+    )
+    @pytest.mark.parametrize(
+        "config",
+        [{"https-proxy": "http://127.0.0.1:9/"}, {"@demo:registry": "http://127.0.0.1:9/"}],
+    )
+    def test_a_tarball_that_configures_npm_uploads_nothing(
+        self, upload: NpmUpload, config: Mapping[str, object], config_in: str
+    ) -> None:
+        upload.pack("02", MAIN, config={"access": "public", **config}, config_in=config_in)
+
+        result = upload.run()
+
+        assert result.returncode == 1
+        assert f'publishConfig has "{next(iter(config))}"' in result.stderr
+        assert upload.published() == []
+
+    def test_a_tarball_may_set_access_tag_provenance_and_registry(self, upload: NpmUpload) -> None:
+        config = {"access": "public", "tag": "next", "provenance": True, "registry": "https://a.b/"}
+        upload.pack("02", MAIN, config=config)
+
+        result = upload.run()
+
+        assert result.returncode == 0, result.stderr
+        assert len(upload.published()) == 3
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_bake_deploy_refuses_a_tarball_that_configures_npm_too(
+        self,
+        upload: NpmUpload,
+        real_ctx: Context,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture,
+        dry_run: bool,
+    ) -> None:
+        for name, value in upload.env().items():
+            monkeypatch.setenv(name, value)
+        first = upload.pack("01", LINUX)
+        last = upload.pack("02", MAIN, config={"https-proxy": "http://127.0.0.1:9/"})
+
+        with pytest.raises(typer.Exit):
+            NpmPublisher("npm").publish_phases(
+                real_ctx, [[first], [last]], "1.2.3", NPM_ARGS, dry_run=dry_run
+            )
+
+        assert 'publishConfig has "https-proxy"' in capfd.readouterr().err
+        assert upload.published() == []
 
     def test_an_upload_with_no_tarball_fails(self, tmp_path: Path) -> None:
         result = NpmUpload(tmp_path).run()

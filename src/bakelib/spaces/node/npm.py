@@ -41,6 +41,26 @@ NOT_FOUND = "E404"
 NPM_RETRY_SECONDS = 10
 NPM_RETRY_LIMIT_SECONDS = 600
 ALREADY_EXISTS = "cannot publish over the previously published versions"
+# npm publish takes each publishConfig key as its config, so https-proxy could send the token away
+CHECK_TARBALLS = """\
+npm_cli=$(npm exec -c "node -p process.env.npm_execpath")
+node -e '
+const [npm, ...tarballs] = process.argv.slice(1);
+// a tarball can hold several package.json files, and only npm knows which one it reads
+const pacote = require("module").createRequire(npm)("pacote");
+const allowed = ["access", "provenance", "registry", "tag"];
+(async () => {
+    for (const tarball of tarballs) {
+        const options = { fullMetadata: true, fullReadJson: true };
+        const { publishConfig } = await pacote.manifest(tarball, options);
+        const refused = Object.keys(publishConfig || {}).filter((key) => !allowed.includes(key));
+        if (refused.length === 0) continue;
+        const keys = refused.map((key) => JSON.stringify(key)).join(", ");
+        console.error("error:", tarball, "publishConfig has", keys, "but may set only", allowed);
+        process.exit(1);
+    }
+})();
+' "$npm_cli" """
 
 
 def dist_tag(version: str) -> str:
@@ -129,6 +149,12 @@ def clear_staged(ctx: "Context") -> None:
     remove_tree(NPM_DIR, dry_run=ctx.dry_run)
 
 
+def check_tarballs(ctx: "Context", tarballs: Sequence[Path]) -> None:
+    if tarballs:
+        paths = shlex.join(tarball.resolve().as_posix() for tarball in tarballs)
+        ctx.run(CHECK_TARBALLS + paths, echo=False)
+
+
 def publish_args(tarball: str, tag: str, npm_args: Sequence[str]) -> list[str]:
     return ["npm", "publish", tarball, "--tag", tag, *npm_args, "--ignore-scripts"]
 
@@ -175,6 +201,7 @@ if [ "${{#phases[@]}}" -eq 0 ]; then
     echo "::error::build packed no tarball in {NPM_DIR}/"
     exit 1
 fi
+{CHECK_TARBALLS}./{NPM_DIR}/*/*.tgz
 specs=()
 waited=0
 for phase in "${{phases[@]}}"; do
@@ -252,6 +279,7 @@ done"""
         retry: Retry | None = None,
         dry_run: bool = False,
     ) -> PhaseReport:
+        check_tarballs(ctx, [tarball for phase in phases for tarball in phase])
         report = PhaseReport()
         self._phases_retry = retry or npm_retry()
         try:

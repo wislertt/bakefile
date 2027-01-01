@@ -670,6 +670,7 @@ def test_local_npm_rehearses_every_publish_phase_on_a_throwaway_verdaccio(
         "npm --version",
         "docker run",
         "npm ping",
+        "npm_cli=$(npm exec",
         "npm publish",
         "npm publish",
         "npm publish",
