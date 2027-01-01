@@ -2314,23 +2314,6 @@ class DryRunsCratesOnLabel(PicksRustLib):
         return [DeployJob("ci", "crates", when="pre-release-label", dry_run=True)]
 
 
-class BringsReusableNpm(NodeLibSpace):
-    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
-        jobs = super()._get_registry_jobs()
-        npm = replace(jobs["npm"], dist="by-target", publish_step=None, reusable=True)
-        return {**jobs, "npm": npm}
-
-
-class DryRunsNpmOnLabel(BringsReusableNpm, PicksShippedPythonLib):
-    def _get_deploy_jobs(self) -> list[DeployJob]:
-        return [DeployJob("ci", "npm", when="pre-release-label", dry_run=True)]
-
-
-class AllowsNpmToFail(BringsReusableNpm, PicksShippedPythonLib):
-    def _get_deploy_jobs(self) -> list[DeployJob]:
-        return [DeployJob("cd", "npm", allow_fail=True)]
-
-
 class DeploysToAnUppercaseRegistry(PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [DeployJob("cd", "PyPI")]
@@ -2496,7 +2479,7 @@ class TwoLegsToCratesAndNpm(NodeLibSpace, TwoLegsToCrates):
         return [DeployJob("cd", "crates"), DeployJob("cd", "npm")]
 
 
-class DeploysToNpmRegistries(BringsReusableNpm, PicksShippedPythonLib):
+class DeploysToNpmRegistries(NodeLibSpace, PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [
             DeployJob("cd", "local-npm"),
@@ -2643,10 +2626,6 @@ class DeploysPypiWithToken(SplitsPypiWith):
     changes: ClassVar[dict] = {"token": "${{ secrets.PYPI_TOKEN }}"}
 
 
-class SplitsReusable(SplitsPypiWith):
-    changes: ClassVar[dict] = {"reusable": True}
-
-
 class SplitsWithoutDist(SplitsPypiWith):
     changes: ClassVar[dict] = {"dist": None}
 
@@ -2692,86 +2671,6 @@ def _local_npm_deploy(head: str) -> str:
 
             - name: check-deploy
               run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"
-"""
-
-
-def _npm_caller(head: str) -> str:
-    return f"""\
-    deploy-npm:
-        name: deploy-npm
-{head}        permissions:
-            contents: read
-            id-token: write # upload by trusted publishing
-        uses: $/.github/workflows/deploy-npm.yml
-        with:
-            version: {SEMVER_VERSION}
-            dist_artifact_ids: {BUILD_ARTIFACT_IDS}
-"""
-
-
-DEPLOY_NPM = f"""\
-# managed by bakefile; run `bake mc view <path>` to see what you may edit
-# the caller grants the permissions: asking for more here fails a dry-run caller that grants less
-# arbitre ignore=excessive-permissions
-name: deploy-npm
-
-on:
-    workflow_call:
-        inputs:
-            version:
-                required: true
-                type: string
-                description: "semver version to deploy"
-            dist_artifact_ids:
-                required: true
-                type: string
-                description: "IDs of the artifacts to deploy, as build.yml outputs them"
-            dry_run:
-                required: false
-                type: boolean
-                default: false
-                description: "Check the deploy and upload nothing"
-
-defaults:
-    run:
-        shell: bash
-
-jobs:
-    deploy-npm:
-        name: deploy-npm
-        if: ${{{{ {OWN_REPO} }}}}
-        runs-on: ubuntu-26.04
-        timeout-minutes: 25
-        env:
-            REGISTRY: npm
-            VERSION: ${{{{ inputs.version }}}}
-            DRY_RUN: ${{{{ inputs.dry_run && '--dry-run' || '' }}}}
-        steps:
-            - name: checkout
-              uses: actions/checkout@{CHECKOUT_PIN}
-              with:
-                  persist-credentials: true # the deploy may use git on origin
-
-            - name: setup-mise
-              uses: jdx/mise-action@{MISE_PIN}
-              with:
-                  cache: false # no cache beside a token that may hold contents: write
-
-            - name: install-dependencies
-              run: uv sync --all-extras --all-groups --frozen
-
-            - name: setup-path
-              run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
-
-{_download_steps("${{ inputs.dist_artifact_ids }}", "artifacts")}
-            - name: deploy
-              run: bake deploy --registry "$REGISTRY" --version "$VERSION" ${{DRY_RUN:+"$DRY_RUN"}}
-
-            - name: check-deploy
-              if: ${{{{ !inputs.dry_run }}}}
-              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"
-
-    # additional jobs
 """
 
 
@@ -2831,26 +2730,24 @@ def _run_check_dist(
 
 
 class TestDeployJobs:
-    def test_npm_and_local_npm_deploy_from_cd_after_one_build(self, tmp_path: Path) -> None:
+    def test_local_npm_deploys_from_cd_after_the_build(self, tmp_path: Path) -> None:
         files = _sync(DeploysToNpmRegistries, tmp_path)
 
-        assert files[CD].endswith(
-            f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n"
-            f"{_local_npm_deploy(DEPLOY_HEAD)}\n"
-            f"{_npm_caller(DEPLOY_HEAD)}\n{MORE_JOBS}"
-        )
-        assert files[DEPLOY_NPM_WORKFLOW] == DEPLOY_NPM
+        assert (
+            f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n{_local_npm_deploy(DEPLOY_HEAD)}\n    deploy-npm:\n"
+        ) in files[CD]
 
     def test_ci_rehearses_on_local_npm_and_uploads_a_release_candidate_to_npm(
         self, tmp_path: Path
     ) -> None:
         files = _sync(DeploysToNpmRegistries, tmp_path)
         local_npm_head = f"{DEPLOY_NEEDS}        if: ${{{{ {NOT_BY_HAND} && {TRUSTED} }}}}\n"
-        npm_head = f"{WHEN_NEEDS}        if: {RELEASE_CANDIDATE}\n"
+        npm_head = f"{UPLOAD_WHEN_NEEDS}        if: {RELEASE_CANDIDATE}\n"
 
-        assert files[CI].endswith(
-            f"{_local_npm_deploy(local_npm_head)}\n{_npm_caller(npm_head)}\n{MORE_JOBS}"
-        )
+        assert (
+            f"{_local_npm_deploy(local_npm_head)}\n"
+            f"    deploy-npm:\n        name: deploy-npm\n{npm_head}"
+        ) in files[CI]
 
     def test_bakefile_s_list_builds_once_per_workflow_and_deploys_in_parallel(
         self, tmp_path: Path
@@ -2874,7 +2771,7 @@ class TestDeployJobs:
 
     @pytest.mark.parametrize(
         "bakebook",
-        [BakefileDeploys, CiDeployOnEveryPr, DeploysToNpmRegistries, DryRunsNpmOnLabel],
+        [BakefileDeploys, CiDeployOnEveryPr, DeploysToNpmRegistries],
     )
     def test_no_ci_job_tags_or_uploads_on_a_manual_run(
         self, bakebook: type[BaseSpace], tmp_path: Path
@@ -2885,12 +2782,8 @@ class TestDeployJobs:
         writes = {
             name: job
             for name, job in ci["jobs"].items()
-            if name.startswith("tag-")
+            if name.startswith(("tag-", "deploy-", "check-deploy-"))
             or "write" in job.get("permissions", {}).values()
-            or (
-                name.startswith(("deploy-", "check-deploy-"))
-                and not job.get("with", {}).get("dry_run")
-            )
         }
         # its rights reach Codecov and SonarQube alone, and they report a manual run too
         writes.pop("report", None)
@@ -3252,37 +3145,6 @@ class TestDeployJobs:
         assert "    build:\n" in files[BUILD_WORKFLOW]
         assert ".github/workflows/deploy-crates.yml" not in files
 
-    def test_a_reusable_workflow_s_runner_timeout_pins_and_own_steps_are_editable(
-        self, tmp_path: Path
-    ) -> None:
-        _sync(DeploysToNpmRegistries, tmp_path)
-        workflow = tmp_path / DEPLOY_NPM_WORKFLOW
-        own_step = "            - name: notify\n              run: echo done\n"
-        check_run = (
-            '              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"\n'
-        )
-        bumped = "0123456789abcdef0123456789abcdef01234567 # v7.0.2"
-        text = workflow.read_text()
-        text = text.replace("runs-on: ubuntu-26.04\n", "runs-on: macos-latest\n")
-        text = text.replace("timeout-minutes: 25\n", "timeout-minutes: 20\n")
-        text = text.replace(CHECKOUT_PIN, bumped)
-        text = text.replace(check_run, f"{check_run}{own_step}")
-        workflow.write_text(text)
-
-        text = _sync(DeploysToNpmRegistries, tmp_path)[DEPLOY_NPM_WORKFLOW]
-
-        assert f"{check_run}{own_step}" in text
-        assert _lock(tmp_path, DEPLOY_NPM_WORKFLOW) == {
-            "template": "bakelib.spaces.github_actions:deploy-npm.yml",
-            "hash": _lock(tmp_path, DEPLOY_NPM_WORKFLOW)["hash"],
-            "editable": {
-                "deploy_npm_runs_on": "macos-latest",
-                "deploy_npm_timeout": "20",
-                "pin_deploy_npm_actions_checkout": bumped,
-                "deploy_npm_steps": own_step,
-            },
-        }
-
     def test_pypi_and_crates_in_one_workflow_share_one_build_and_the_check_steps(
         self, tmp_path: Path
     ) -> None:
@@ -3384,27 +3246,6 @@ class TestDeployJobs:
         assert _step(dry_run, "deploy")["run"].endswith("--dry-run")
         (build,) = yaml.safe_load(files[BUILD_WORKFLOW])["jobs"].values()
         assert _step(build, "pre-deploy-crates")
-
-    def test_a_reusable_dry_run_caller_passes_dry_run_with_no_write_grant(
-        self, tmp_path: Path
-    ) -> None:
-        files = _sync(DryRunsNpmOnLabel, tmp_path)
-
-        assert (
-            _npm_caller(f"{WHEN_NEEDS}        if: {DRY_RUN_LABEL}\n").replace(
-                "            id-token: write # upload by trusted publishing\n", ""
-            )
-            + "            dry_run: true\n"
-        ) in files[CI]
-        assert files[DEPLOY_NPM_WORKFLOW] == DEPLOY_NPM
-
-    def test_allow_fail_on_a_reusable_deploy_fails(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        err = sync_error(AllowsNpmToFail, tmp_path, capsys)
-
-        assert "_get_deploy_jobs(): DeployJob(workflow='cd', registry='npm'" in err
-        assert "takes no continue-on-error" in err
 
     def test_a_registry_that_is_not_a_lowercase_name_fails(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -4019,7 +3860,7 @@ class TestSplitDeployJobs:
 
         assert f"registry 'npm': deploy-npm would skip this repo's {override}" in error
 
-    @pytest.mark.parametrize("space", [SplitsReusable, SplitsWithoutDist, SplitsWithoutPublisher])
+    @pytest.mark.parametrize("space", [SplitsWithoutDist, SplitsWithoutPublisher])
     def test_a_registry_job_that_cannot_split_fails_naming_the_way_out(
         self, tmp_path: Path, capsys: pytest.CaptureFixture, space: type[BaseSpace]
     ) -> None:
@@ -4350,19 +4191,6 @@ class TestDeployEvents:
 
         assert set(recorded["jobs"]) == set(plain["jobs"])
 
-    def test_a_reusable_deploy_workflow_s_caller_grants_the_push(self, tmp_path: Path) -> None:
-        files = _sync(RecordsNpmDeploys, tmp_path)
-        workflow = yaml.safe_load(files[DEPLOY_NPM_WORKFLOW])
-        cd = yaml.safe_load(files[CD])
-
-        (job,) = workflow["jobs"].values()
-        assert "permissions" not in job
-        assert cd["jobs"]["deploy-npm"]["permissions"]["contents"] == "write"
-        assert cd["jobs"]["deploy-npm"]["permissions"]["pull-requests"] == "read"
-        assert _step(job, "deploy")["env"]["GH_TOKEN"] == "${{ github.token }}"
-        assert _step(job, "checkout")["with"] == FULL_HISTORY_CHECKOUT
-        assert "record-event" not in cd["jobs"]
-
     def test_the_report_runs_a_manual_run_only_from_the_release_branch(
         self, tmp_path: Path
     ) -> None:
@@ -4405,7 +4233,7 @@ class TestDeployEvents:
         assert _step(rehearsal, "deploy")["run"] == (
             'bake deploy --registry "$REGISTRY" --version "$VERSION"'
         )
-        assert jobs["deploy-npm"]["permissions"]["contents"] == "write"
+        assert jobs["check-deploy-npm"]["permissions"]["contents"] == "write"
 
     def test_a_repo_turns_recording_off_for_one_registry(self, tmp_path: Path) -> None:
         files = _sync(RecordsNoCratesDeploys, tmp_path)

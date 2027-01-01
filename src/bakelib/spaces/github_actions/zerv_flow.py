@@ -49,11 +49,9 @@ from ._deploy_jobs import (
     VERSIONING_JOB,
     by_workflow,
     deploy_jobs,
-    deploy_workflow,
     downloading_dist,
     is_split,
     pre_deploy_step,
-    workflow_path,
 )
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
 from .shared_ci import (
@@ -574,15 +572,6 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                     event_unit=event_unit,
                 )
             ]
-            for deploy in workflow_deploys:
-                registry_job = registry_jobs[deploy.registry]
-                if registry_job.reusable:
-                    jobs.workflows[workflow_path(deploy.registry)] = deploy_workflow(
-                        deploy.registry,
-                        registry_job,
-                        install_commands,
-                        event_unit=event_unit,
-                    )
 
     def _split_publisher(self, registry: str, registry_job: RegistryJob) -> "Publisher":
         from bakelib.spaces.lib import BaseLibSpace
