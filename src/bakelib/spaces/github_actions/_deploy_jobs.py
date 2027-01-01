@@ -68,19 +68,42 @@ SETUP_STEPS = """\
   run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
 
 """
+BUILD_ARTIFACT_IDS = f"${{{{ needs.{BUILD_JOB}.outputs.dist_artifact_ids }}}}"
 DOWNLOAD_DIST = """\
 - name: download-dist
   uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
   with:
-      pattern: dist-*
-      path: {path}/
-{merge}
+      artifact-ids: {ids}
+      path: {folder}/{{{{ bakefile.dist_leg_folder }}}}
+
+- name: check-dist
+  env:
+      ARTIFACT_IDS: {ids}
+      DOWNLOADED: {folder}
 """
-DOWNLOADS: dict[DistDownload, str] = {
-    "merged": DOWNLOAD_DIST.format(
-        path=DIST_DOWNLOAD_DIRS["merged"], merge="      merge-multiple: true\n"
-    ),
-    "by-target": DOWNLOAD_DIST.format(path=DIST_DOWNLOAD_DIRS["by-target"], merge=""),
+CHECK_DIST = """\
+  run: |
+      # download-artifact only warns when one of several artifacts is missing
+      shopt -s nullglob
+      read -ra ids <<< "${ARTIFACT_IDS//,/ }"
+      folders=("$DOWNLOADED"/dist-*/)
+      if [ "${#ids[@]}" -ne {{ bakefile.build_leg_count }} ] || \
+[ "${#folders[@]}" -ne {{ bakefile.build_leg_count }} ]; then
+          echo "::error::legs: {{ bakefile.build_leg_count }}, \
+artifact IDs: ${#ids[@]}, downloads: ${#folders[@]}"
+          exit 1
+      fi
+"""
+MERGE_DIST = f"""\
+      mkdir -p {DIST_DOWNLOAD_DIRS["merged"]}
+      for folder in "${{folders[@]}}"; do
+          cp -R "$folder." {DIST_DOWNLOAD_DIRS["merged"]}/
+      done
+"""
+# merging starts outside the checkout, so dist/ holds only what the legs built
+DOWNLOAD_FOLDERS: dict[DistDownload, str] = {
+    "merged": f"${{{{ runner.temp }}}}/{DIST_DOWNLOAD_DIRS['merged']}",
+    "by-target": DIST_DOWNLOAD_DIRS["by-target"],
 }
 WORKFLOW_HEAD = """\
 # the caller grants the permissions: asking for more here fails a dry-run caller that grants less
@@ -114,6 +137,12 @@ version:
     required: true
     type: string
     description: "{format} version to deploy"
+"""
+ARTIFACT_IDS_INPUT = """\
+dist_artifact_ids:
+    required: true
+    type: string
+    description: "IDs of the artifacts to deploy, as build.yml outputs them"
 """
 DRY_RUN_INPUT = """\
 dry_run:
@@ -270,6 +299,14 @@ class DeployStepsConfig(NamedTuple):
     real_deploy_if: str = ""
     # the Deploy unit of the events the job records, None when it records none
     event_unit: str | None = None
+    artifact_ids: str = BUILD_ARTIFACT_IDS
+
+
+def _download_steps(dist: DistDownload | None, artifact_ids: str) -> str:
+    if dist is None:
+        return ""
+    download = DOWNLOAD_DIST.format(ids=artifact_ids, folder=DOWNLOAD_FOLDERS[dist])
+    return f"{download}{CHECK_DIST}{MERGE_DIST if dist == 'merged' else ''}\n"
 
 
 def _real_deploy_step(step: str, config: DeployStepsConfig) -> str:
@@ -307,7 +344,7 @@ def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsCon
     checkout_with = FULL_HISTORY if records_events else KEEPS_TOKEN
     return (
         SETUP_STEPS.format(checkout_with=checkout_with, install=install)
-        + (DOWNLOADS[registry_job.dist] if registry_job.dist else "")
+        + _download_steps(registry_job.dist, config.artifact_ids)
         + _real_deploy_step(registry_job.auth, config)
         + _run_step("deploy", deploy_env, deploy_run + config.dry_run_option)
         + (f"\n{check}" if check else "")
@@ -372,8 +409,9 @@ def _caller(
         f"{_gates(deploy, registry_job, versioned_cd=versioned_cd)}"
         f"{_permissions(deploy, registry_job, event_unit)}"
         f"uses: $/{workflow_path(deploy.registry)}\n"
-        + ("with:\n" if version or deploy.dry_run else "")
+        + ("with:\n" if version or registry_job.dist or deploy.dry_run else "")
         + (f"    version: {version}\n" if version else "")
+        + (f"    dist_artifact_ids: {BUILD_ARTIFACT_IDS}\n" if registry_job.dist else "")
         + ("    dry_run: true\n" if deploy.dry_run else "")
     )
 
@@ -391,7 +429,7 @@ def deploy_workflow(
 ) -> ManagedFile:
     job, block = _job_names(registry)
     version_format = _version_format(registry_job)
-    inputs = DRY_RUN_INPUT
+    inputs = (ARTIFACT_IDS_INPUT if registry_job.dist else "") + DRY_RUN_INPUT
     if version_format:
         inputs = VERSION_INPUT.format(format=version_format) + inputs
     env = {
@@ -404,6 +442,7 @@ def deploy_workflow(
         dry_run_option=' ${DRY_RUN:+"$DRY_RUN"}',
         real_deploy_if="${{ !inputs.dry_run }}",
         event_unit=event_unit,
+        artifact_ids="${{ inputs.dist_artifact_ids }}",
     )
     steps = deploy_steps(registry_job, install_step(install_commands), config)
     pinned = "".join(line for line, _ in pin_blocks(job, f"steps:\n{steps}", set()))
