@@ -446,14 +446,14 @@ def test_bd_plan_shows_build_then_deploy(real_ctx: Context, uv: Uv) -> None:
     result = invoke(PythonLibSpace(), ["bd", "--version", "1.2.3", "--plan"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert [line.split()[:2] for line in strip_ansi(result.output).splitlines()[1:]] == [
+    assert [line.split()[:2] for line in strip_ansi(result.output).splitlines()[3:]] == [
         ["build", "open"],
-        ["clean-dist", "-"],
-        ["uv-build", "-"],
+        ["clean-dist", "pre-deploy"],
+        ["uv-build", "pre-deploy"],
         ["close", "build-version"],
-        ["deploy:deploy", "dist-has-version"],
-        ["uv-publish", "-"],
-        ["deploy:settle", "registry-has-version"],
+        ["deploy:pre-deploy", "dist-has-version"],
+        ["deploy:deploy", "uv-publish"],
+        ["deploy:post-deploy", "registry-has-version"],
     ]
     assert uv.ran == []
 

@@ -36,7 +36,7 @@ from bakelib import (
 from bakelib.bakebooks.environ.base import BaseSubEnv
 from bakelib.spaces.base import BaseSpace, RegistryJob
 from bakelib.spaces.base.ci_context import CiContext, CiRun
-from bakelib.spaces.base.deployable import DEPLOY_PHASES, NAME_SEPARATOR, deploy_unit_in_name
+from bakelib.spaces.base.deployable import NAME_SEPARATOR, deploy_unit_in_name
 from bakelib.spaces.deploy_events import capture as capture_module
 from bakelib.spaces.deploy_events import root_checks as root_checks_module
 from bakelib.spaces.deploy_events import source as source_module
@@ -162,16 +162,16 @@ def github(
 
 
 class Plain(BaseDeployableSpace):
-    settle: dict[str, Step] = Field(default_factory=dict)
+    post_deploy: dict[str, Step] = Field(default_factory=dict)
     checks: dict[str, Step] = Field(default_factory=dict)
 
     def _get_deploy_steps(self, **options: object) -> Steps[Step]:
         steps = super()._get_deploy_steps(**options)
-        # settle added first: its phase, not the order of adding, puts it last
+        # post-deploy added first: its phase, not the order of adding, puts it last
         steps.add(
             {
-                name: Step(step.run, at="settle", parallel=step.parallel)
-                for name, step in self.settle.items()
+                name: Step(step.run, at="post-deploy", parallel=step.parallel)
+                for name, step in self.post_deploy.items()
             }
         )
         return steps.add({"apply": Step(echo(self, "apply"))})
@@ -349,20 +349,52 @@ class TestWithoutOptIn:
         assert "record-event" not in strip_ansi(deployed.output + checked.output)
         assert not EVENTS.exists()
 
-    def test_deploy_ends_in_an_empty_settle_phase(self) -> None:
+    def test_the_phases_of_deploy_are_its_tiers_and_all_run_by_default(self) -> None:
         steps = Plain()._get_deploy_steps()
 
-        assert steps.phases == DEPLOY_PHASES
-        assert [name for name, step in steps.items() if step.at == "settle"] == []
+        assert steps.phases == steps.tiers == ("pre-deploy", "deploy", "post-deploy")
+        assert steps.default_tier == "post-deploy"
 
-    def test_a_settle_step_runs_after_every_part_one_step(self, real_ctx: Context) -> None:
+    def test_a_step_takes_its_tier_from_its_phase(self) -> None:
+        steps = Plain()._get_deploy_steps()
+
+        steps.add(
+            {
+                "check": Step(_fail, at="pre-deploy"),
+                "wait": Step(_fail, at="post-deploy"),
+                "own": Step(_fail, at="post-deploy", tier="deploy"),
+            }
+        )
+
+        assert {name: step.tier for name, step in steps.items()} == {
+            "apply": "deploy",
+            "check": "pre-deploy",
+            "wait": "post-deploy",
+            "own": "deploy",
+        }
+
+    def test_a_step_moved_to_another_phase_takes_its_tier(self) -> None:
+        steps = Plain()._get_deploy_steps().add({"own": Step(_fail, tier="pre-deploy")})
+
+        steps.replace("apply", at="post-deploy").replace("own", at="post-deploy")
+
+        assert (steps["apply"].tier, steps["own"].tier) == ("post-deploy", "pre-deploy")
+
+    def test_a_companion_step_keeps_no_tier(self) -> None:
+        steps = Plain()._get_deploy_steps()
+
+        steps.add({"report": Step(_fail, after="apply", companion=True)})
+
+        assert steps["report"].tier is None
+
+    def test_a_post_deploy_step_runs_after_every_deploy_step(self, real_ctx: Context) -> None:
         space = Plain()
-        space.settle = {"wait": Step(echo(space, "wait"))}
+        space.post_deploy = {"wait": Step(echo(space, "wait"))}
 
         planned = invoke(space, ["deploy", "--plan"], real_ctx)
         ran = invoke(space, ["deploy"], real_ctx)
 
-        assert re.search(r"^settle\s+wait\b", strip_ansi(planned.output), re.MULTILINE)
+        assert re.search(r"^post-deploy\s+wait\b", strip_ansi(planned.output), re.MULTILINE)
         assert ran.exit_code == 0, ran.output
         assert commands_ran(ran.output) == ["apply", "wait"]
 
@@ -371,16 +403,16 @@ class TestWithoutOptIn:
 
         steps = space._get_deploy_steps().replace("apply", Step(echo(space, "again")))
 
-        assert steps["apply"].at == "deploy"
+        assert (steps["apply"].at, steps["apply"].tier) == ("deploy", "deploy")
 
 
 @pytest.mark.usefixtures("github")
 class TestDeployed:
-    def test_a_passing_deploy_writes_one_deployed_event_before_settle(
+    def test_a_passing_deploy_writes_one_deployed_event_before_post_deploy(
         self, real_ctx: Context
     ) -> None:
         seen: list[list[str]] = []
-        space = PlainFirst(settle={"wait": Step(_sees_deployed(seen))})
+        space = PlainFirst(post_deploy={"wait": Step(_sees_deployed(seen))})
 
         result = invoke(space, ["deploy"], real_ctx)
 
@@ -408,7 +440,7 @@ class TestDeployed:
         assert deployed.exit_code == checked.exit_code == 0
         assert sorted(_kinds()) == ["check-passed", "deployed"]
 
-    def test_no_settle_and_no_checks_still_writes_deployed(self, real_ctx: Context) -> None:
+    def test_no_post_deploy_and_no_checks_still_writes_deployed(self, real_ctx: Context) -> None:
         deployed = invoke(PlainFirst(), ["deploy"], real_ctx)
         checked = invoke(PlainFirst(), ["check-deploy"], real_ctx)
 
@@ -442,14 +474,16 @@ class TestDeployed:
         assert result.exit_code == 0, result.output
         assert _kinds() == ["deployed"]
 
-    def test_a_deploy_with_only_settle_steps_writes_deployed_first(self, real_ctx: Context) -> None:
-        class SettleOnly(UnitDeployEventsSpace, BaseDeployableSpace):
+    def test_a_deploy_with_only_post_deploy_steps_writes_deployed_first(
+        self, real_ctx: Context
+    ) -> None:
+        class PostDeployOnly(UnitDeployEventsSpace, BaseDeployableSpace):
             def _get_deploy_steps(self, **options: object) -> Steps[Step]:
-                wait = Step(_sees_deployed(seen), at="settle")
+                wait = Step(_sees_deployed(seen), at="post-deploy")
                 return super()._get_deploy_steps(**options).add({"wait": wait})
 
         seen: list[list[str]] = []
-        result = invoke(SettleOnly(), ["deploy"], real_ctx)
+        result = invoke(PostDeployOnly(), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
         assert seen == [["deployed"]]
@@ -635,8 +669,8 @@ class TestLeadTime:
 
 
 @pytest.mark.usefixtures("github")
-class TestSettle:
-    def test_a_failing_settle_step_writes_check_failed_after_deployed(
+class TestPostDeploy:
+    def test_a_failing_post_deploy_step_writes_check_failed_after_deployed(
         self, real_ctx: Context
     ) -> None:
         seen: list[list[str]] = []
@@ -645,24 +679,28 @@ class TestSettle:
             seen.append(_kinds())
             _fail()
 
-        result = invoke(PlainFirst(settle={"wait": Step(fail_after_looking)}), ["deploy"], real_ctx)
+        result = invoke(
+            PlainFirst(post_deploy={"wait": Step(fail_after_looking)}), ["deploy"], real_ctx
+        )
 
         assert result.exit_code == 1
         assert seen == [["deployed"]]
         assert sorted(_kinds()) == ["check-failed", "deployed"]
         assert "1 failed" in _summary(real_ctx)
 
-    def test_two_failing_parallel_settle_steps_write_one_check_failed(
+    def test_two_failing_parallel_post_deploy_steps_write_one_check_failed(
         self, real_ctx: Context
     ) -> None:
-        settle = {name: Step(_fail, parallel=True) for name in ("wait-a", "wait-b")}
+        post_deploy = {name: Step(_fail, parallel=True) for name in ("wait-a", "wait-b")}
 
-        result = invoke(PlainFirst(settle=settle), ["deploy"], real_ctx)
+        result = invoke(PlainFirst(post_deploy=post_deploy), ["deploy"], real_ctx)
 
         assert result.exit_code == 1
         assert sorted(_kinds()) == ["check-failed", "deployed"]
 
-    def test_a_repeated_settle_failure_writes_one_check_failed(self, real_ctx: Context) -> None:
+    def test_a_repeated_post_deploy_failure_writes_one_check_failed(
+        self, real_ctx: Context
+    ) -> None:
         space = PlainFirst()
         recorder = capture_module._Recorder(
             space=space,
@@ -673,16 +711,16 @@ class TestSettle:
         )
 
         with real_ctx:
-            recorder.settle_failed()
-            recorder.settle_failed()
+            recorder.post_deploy_failed()
+            recorder.post_deploy_failed()
 
         assert _kinds() == ["check-failed"]
 
-    def test_a_settle_step_that_exits_zero_is_no_failure(self, real_ctx: Context) -> None:
+    def test_a_post_deploy_step_that_exits_zero_is_no_failure(self, real_ctx: Context) -> None:
         def done() -> None:
             raise typer.Exit(0)
 
-        result = invoke(PlainFirst(settle={"wait": Step(done)}), ["deploy"], real_ctx)
+        result = invoke(PlainFirst(post_deploy={"wait": Step(done)}), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
         assert _kinds() == ["deployed"]
@@ -694,31 +732,100 @@ class TestSettle:
             monkeypatch.setattr(capture_module, "push_event", _no_write)
             _fail()
 
-        settle = {"wait": Step(break_writes_then_fail)}
-        result = invoke(PlainFirst(settle=settle), ["deploy"], real_ctx)
+        post_deploy = {"wait": Step(break_writes_then_fail)}
+        result = invoke(PlainFirst(post_deploy=post_deploy), ["deploy"], real_ctx)
 
         assert result.exit_code == 1
         assert _kinds() == ["deployed"]
         assert "Recorded no check-failed event: disk gone" in strip_ansi(result.output)
 
-    def test_bd_puts_build_first_and_settle_last(self, real_ctx: Context) -> None:
+    def test_bd_puts_build_first_and_post_deploy_last(self, real_ctx: Context) -> None:
         class Built(PlainFirst):
             def _get_build_steps(self, **options: object) -> Steps[Step]:
                 steps = super()._get_build_steps(**options)
                 return steps.add({"compile": Step(echo(self, "compile"))})
 
         space = Built()
-        space.settle = {"wait": Step(echo(space, "wait"))}
+        space.post_deploy = {"wait": Step(echo(space, "wait"))}
 
         result = invoke(space, ["bd", "--plan"], real_ctx)
 
-        rows = [line.split()[:2] for line in strip_ansi(result.output).splitlines()[1:]]
+        rows = [line.split()[:3] for line in strip_ansi(result.output).splitlines()[3:]]
         assert rows == [
-            ["build", "compile"],
-            ["deploy:deploy", "apply"],
-            ["record-event", "apply"],
-            ["deploy:settle", "wait"],
+            ["build", "compile", "pre-deploy"],
+            ["deploy:deploy", "apply", "deploy"],
+            ["deploy:post-deploy", "record-event", "deploy,"],
+            ["wait", "post-deploy", "record-event"],
         ]
+
+
+@pytest.mark.usefixtures("github")
+class TestTiers:
+    @pytest.mark.parametrize(
+        ("args", "ran", "kinds"),
+        [
+            ([], ["check", "apply", "wait"], ["deployed"]),
+            (["-f"], ["check", "apply"], ["deployed"]),
+            (["--tier", "pre-deploy"], ["check"], []),
+            (["--tier", "deploy"], ["apply"], ["deployed"]),
+            (["--tier", "post-deploy"], ["wait"], ["deployed"]),
+        ],
+    )
+    def test_a_deploy_that_uploads_or_follows_an_upload_saves_the_event(
+        self, real_ctx: Context, args: list[str], ran: list[str], kinds: list[str]
+    ) -> None:
+        class Checked(PlainFirst):
+            def _get_deploy_steps(self, **options: object) -> Steps[Step]:
+                check = Step(echo(self, "check"), at="pre-deploy")
+                return super()._get_deploy_steps(**options).add({"check": check})
+
+        space = Checked()
+        # parallel steps lead their round, so only a wait puts the event first
+        space.post_deploy = {"wait": Step(echo(space, "wait"), parallel=True)}
+
+        result = invoke(space, ["deploy", *args], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert commands_ran(result.output) == ran
+        assert _kinds() == kinds
+
+    def test_a_failed_post_deploy_step_alone_writes_check_failed(self, real_ctx: Context) -> None:
+        space = PlainFirst(post_deploy={"wait": Step(_fail)})
+
+        result = invoke(space, ["deploy", "--tier", "post-deploy"], real_ctx)
+
+        assert result.exit_code == 1
+        assert sorted(_kinds()) == ["check-failed", "deployed"]
+
+    def test_a_failed_deploy_step_writes_nothing_without_post_deploy(
+        self, real_ctx: Context
+    ) -> None:
+        class Broken(PlainFirst):
+            def _get_deploy_steps(self, **options: object) -> Steps[Step]:
+                return super()._get_deploy_steps(**options).add({"broken": Step(_fail)})
+
+        result = invoke(Broken(), ["deploy", "-f"], real_ctx)
+
+        assert result.exit_code == 1
+        assert not EVENTS.exists()
+
+    def test_a_tier_with_no_steps_ends_well(self, real_ctx: Context) -> None:
+        result = invoke(PlainFirst(), ["deploy", "--tier", "pre-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert "Nothing to run" in strip_ansi(result.output)
+
+    def test_a_builder_with_its_own_steps_and_no_tiers_still_records(
+        self, real_ctx: Context
+    ) -> None:
+        class Own(UnitDeployEventsSpace, BaseDeployableSpace):
+            def _get_deploy_steps(self) -> Steps[Step]:
+                return Steps({"apply": Step(echo(self, "apply"))})
+
+        result = invoke(Own(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert _kinds() == ["deployed"]
 
 
 def _tiered_checks(space: BaseSpace) -> Steps[Step]:

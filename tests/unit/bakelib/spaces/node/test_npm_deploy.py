@@ -778,20 +778,41 @@ def _plan(ctx: Context, registry_name: str, *extra: str) -> list[str]:
     return output.splitlines()
 
 
-def test_the_plan_waits_for_npm_in_settle_after_the_publish(
-    npm: FakeNpm, real_ctx: Context
-) -> None:
+def test_the_plan_waits_for_npm_after_the_publish(npm: FakeNpm, real_ctx: Context) -> None:
     lines = _plan(real_ctx, "npm")
 
-    settle = [index for index, line in enumerate(lines) if line.startswith("settle")]
-    assert len(settle) == 1
-    assert re.match(r"settle\s+registry-has-version\b", lines[settle[0]])
-    assert not any("npm-publish" in line for line in lines[settle[0] :])
+    waits = [index for index, line in enumerate(lines) if line.startswith("post-deploy")]
+    assert len(waits) == 1
+    assert re.match(r"post-deploy\s+registry-has-version\b", lines[waits[0]])
+    assert not any("npm-publish" in line for line in lines[waits[0] :])
+    assert npm.looked_up == []
+
+
+@pytest.mark.usefixtures("in_github_actions")
+@pytest.mark.parametrize("registry_name", ["npm", "local-npm"])
+def test_an_upload_with_no_pack_in_its_run_fails_naming_it(
+    npm: FakeNpm, real_ctx: Context, registry_name: str
+) -> None:
+    code, output = _deploy(real_ctx, "1.2.3", registry_name, "--tier", "deploy")
+
+    assert code == 1
+    assert "Nothing is packed to publish: run npm-pack in the same run" in " ".join(output.split())
+    assert npm.uploads == []
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_the_tiers_up_to_deploy_pack_and_upload_without_the_wait(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    code, output = _deploy(real_ctx, "1.2.3", "npm", "--tier", "pre-deploy", "--tier", "deploy")
+
+    assert code == 0, output
+    assert npm.uploaded == [f"{name}@1.2.3" for name in [*PLATFORMS, MAIN]]
     assert npm.looked_up == []
 
 
 @pytest.mark.parametrize(("registry_name", "extra"), [("local-npm", []), ("npm", ["--dry-run"])])
-def test_no_upload_to_npm_means_no_settle_step(
+def test_no_upload_to_npm_means_no_wait_for_npm(
     npm: FakeNpm, real_ctx: Context, registry_name: str, extra: list[str]
 ) -> None:
     _ = npm
@@ -801,7 +822,7 @@ def test_no_upload_to_npm_means_no_settle_step(
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_settle_looks_up_only_the_last_publish_phase(npm: FakeNpm, real_ctx: Context) -> None:
+def test_post_deploy_looks_up_only_the_last_publish_phase(npm: FakeNpm, real_ctx: Context) -> None:
     code, output = _deploy(real_ctx, "1.2.3-rc.1", "npm")
 
     assert code == 0, output
@@ -810,7 +831,7 @@ def test_settle_looks_up_only_the_last_publish_phase(npm: FakeNpm, real_ctx: Con
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_settle_waits_until_npm_serves_the_last_phase(npm: FakeNpm, real_ctx: Context) -> None:
+def test_post_deploy_waits_until_npm_serves_the_last_phase(npm: FakeNpm, real_ctx: Context) -> None:
     npm.api_lag[f"{MAIN}@1.2.3"] = 24
 
     code, output = _deploy(real_ctx, "1.2.3", "npm")
@@ -821,7 +842,7 @@ def test_settle_waits_until_npm_serves_the_last_phase(npm: FakeNpm, real_ctx: Co
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_settle_fails_after_ten_minutes_when_npm_never_serves_the_last_phase(
+def test_post_deploy_fails_after_ten_minutes_when_npm_never_serves_the_last_phase(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
     npm.api_lag[f"{MAIN}@1.2.3"] = 10_000
@@ -834,7 +855,7 @@ def test_settle_fails_after_ten_minutes_when_npm_never_serves_the_last_phase(
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_the_waits_of_every_phase_and_settle_share_ten_minutes(
+def test_the_waits_of_every_phase_and_post_deploy_share_ten_minutes(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
     npm.publish_lag = 41
@@ -945,7 +966,7 @@ def test_each_direct_wait_without_a_retry_has_its_own_ten_minutes(
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_settle_retries_a_failed_lookup_like_a_missing_package(
+def test_post_deploy_retries_a_failed_lookup_like_a_missing_package(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
     npm.api_failures[f"{MAIN}@1.2.3"] = 1
@@ -957,7 +978,7 @@ def test_settle_retries_a_failed_lookup_like_a_missing_package(
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_settle_reports_a_lookup_that_keeps_failing_with_its_error(
+def test_post_deploy_reports_a_lookup_that_keeps_failing_with_its_error(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
     npm.api_failures[f"{MAIN}@1.2.3"] = 99
@@ -990,7 +1011,7 @@ def test_bake_n_passes_when_there_are_no_npm_packages(
     assert "Would check npm" not in result.output
 
 
-def test_bake_n_prints_what_settle_would_check_and_asks_nothing(
+def test_bake_n_prints_what_the_wait_would_check_and_asks_nothing(
     npm: FakeNpm, tmp_path: Path, log_console: None
 ) -> None:
     _ = log_console
