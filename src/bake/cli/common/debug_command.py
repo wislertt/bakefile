@@ -1,12 +1,5 @@
-from typing import Any
-
-from bake._typer_compat import (
-    ClickContext,
-    ClickException,
-    Exit,
-    TyperGroup,
-    uses_rich_help,
-)
+from bake._typer_compat import ClickException
+from bake.cli.common.cli_group import CliGroup, show_error
 from bake.ui import console
 
 
@@ -17,26 +10,17 @@ class DebugCommandError(ClickException):
     already_shown: bool = False
 
 
-class DebugCommandGroup(TyperGroup):
-    def invoke(self, ctx: ClickContext) -> Any:
-        try:
-            return super().invoke(ctx)
-        except DebugCommandError as e:
-            if e.already_shown:
-                raise Exit(e.exit_code) from e
-            if not e.debug_commands or not uses_rich_help(self.rich_markup_mode):
-                raise
-            _show_commands_below_the_panel(e)
-            raise Exit(e.exit_code) from e
+class DebugCommandGroup(CliGroup):
+    def show_error(self, error: ClickException) -> None:
+        if not isinstance(error, DebugCommandError):
+            super().show_error(error)
+        elif not error.already_shown:
+            _show_commands_below_the_error(error)
 
 
-def _show_commands_below_the_panel(error: DebugCommandError) -> None:
-    from typer import rich_utils
-
-    # typer's panel breaks a long line, so a command inside it cannot be copied
+def _show_commands_below_the_error(error: DebugCommandError) -> None:
     lines = error.format_message().splitlines()
     told = "\n".join(line for line in lines if line not in error.debug_commands)
-    with console.guarded_stderr():
-        rich_utils.rich_format_error(ClickException(told))
+    show_error(ClickException(told))
     for command in dict.fromkeys(error.debug_commands):
         console.text(command)

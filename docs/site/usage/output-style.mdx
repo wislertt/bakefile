@@ -19,6 +19,7 @@ Every `bake` and `bakefile` command follows this page. The exceptions:
 - **Output for scripts** has no marks, such as the value from `bake secret get` and what `bakefile env` and `bakefile export` print.
 - **Your own `print`** in a bakefile is left as you wrote it, and so is `console.echo`.
 - **The dvc and deploy reports** keep their own layout.
+- **Help** has [two colours of its own](#help-and-usage-errors).
 - **Lines that add to another**, such as `Using:` and `Searched in:`, have no mark.
 
 <img
@@ -44,7 +45,7 @@ Every `bake` and `bakefile` command follows this page. The exceptions:
 | `●`  | blue   | it is running, or it is just information         |
 | `-`  | dim    | nothing happened, such as skipped, not saved yet |
 
-No other colour has a meaning, so use no other. What each mark says about a step, and which one changes the exit code, is in [What a step reports](/concepts/stepped-commands#what-a-step-reports).
+No other colour has a meaning, so use no other outside help. What each mark says about a step, and which one changes the exit code, is in [What a step reports](/concepts/stepped-commands#what-a-step-reports).
 
 ### When to colour
 
@@ -53,6 +54,28 @@ No other colour has a meaning, so use no other. What each mark says about a step
 - Keep whole sentences, an error's explanation and a command to copy in the normal text colour.
 - Say it in the mark or the words too, so the output still makes sense without colour.
 - Give a piped value no style at all: [Console output](/usage/logging#console-output) shows how.
+
+## Help and usage errors
+
+`--help` uses the colours of uv's help, for `bake`, for `bakefile` and for the commands of your own bakebook:
+
+| Text                                        | Style      |
+| ------------------------------------------- | ---------- |
+| a heading, such as `Usage:` and `Options`   | bold green |
+| a command or a flag                         | bold cyan  |
+| a placeholder, such as `[OPTIONS]`, `<int>` | cyan       |
+| a default or an env var                     | dim        |
+
+A mistyped command or option starts with `✗` like every other error, then shows the usage line in the same colours. It still exits 2:
+
+```text
+✗ No such option: --nope
+
+Usage: bake lint [OPTIONS]
+Try 'bake lint --help' for help.
+```
+
+In a pipe, or with `NO_COLOR` set, both are plain text.
 
 ## Spinner: what is it doing now?
 

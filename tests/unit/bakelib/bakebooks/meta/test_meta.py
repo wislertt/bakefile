@@ -13,6 +13,7 @@ from rich.text import Text
 from typer.testing import CliRunner, Result
 
 from bake import CliTask, Context, command, context
+from bake.cli.common.debug_command import DebugCommandGroup
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.ui.run.batch import CompletedCliTask
@@ -72,7 +73,7 @@ DECLARED = {name: ForeachCommand() for name in ["lint", "test", "deploy", "updat
 
 def invoke(bakebook: MetaBakebook, args: list[str], ctx: Context | None = None) -> Result:
     # Same wrapping as `bake`: the book's app under a root group, so a lone command keeps its name
-    app = typer.Typer()
+    app = typer.Typer(cls=DebugCommandGroup)
     app.callback()(lambda: None)
     app.add_typer(bakebook._app)
     return CliRunner().invoke(app, args, obj=(ctx or context()).obj)
@@ -1219,7 +1220,7 @@ def help_text(bakebook: MetaBakebook, args: list[str]) -> str:
 
 @pytest.mark.usefixtures("project")
 class TestForeachGroupHelp:
-    def test_lists_each_command_with_its_help_or_a_summary_in_the_commands_panel(self) -> None:
+    def test_lists_each_command_with_its_help_or_a_summary(self) -> None:
         bakebook = MetaBakebook(
             sub_bakebooks=["apps/*", "infra"],
             foreach_commands={
@@ -1231,29 +1232,30 @@ class TestForeachGroupHelp:
 
         text = help_text(bakebook, ["foreach", "--help"])
 
-        assert "─ Commands ─" in text
-        assert "│ update update -ff; verbose │" in text
-        assert "│ build build; in apps/web, infra │" in text
-        assert "│ hello Greet from each example │" in text
+        assert text.endswith(
+            "Commands update update -ff; verbose build build; in apps/web, infra "
+            "hello Greet from each example SubBakebooks apps/api apps/web infra"
+        )
 
-    def test_lists_the_resolved_sub_bakebook_paths_in_a_panel(self) -> None:
+    def test_lists_the_resolved_sub_bakebook_paths_last(self) -> None:
         bakebook = MetaBakebook(sub_bakebooks=["apps/*", "infra/bakefile.py"])
 
         text = help_text(bakebook, ["foreach", "--help"])
 
-        assert "─ SubBakebooks ─" in text
-        assert "│ apps/api │ │ apps/web │ │ infra │" in text
+        assert text.endswith(" SubBakebooks apps/api apps/web infra")
 
     def test_entry_matching_no_bakefile_is_shown_as_matching_nothing(self) -> None:
         bakebook = MetaBakebook(sub_bakebooks=["infra", "services/*"])
 
-        assert "│ services/* (matches nothing) │" in help_text(bakebook, ["foreach", "--help"])
+        text = help_text(bakebook, ["foreach", "--help"])
+
+        assert text.endswith(" SubBakebooks infra services/* (matches nothing)")
 
     def test_empty_table_shows_none_declared(self) -> None:
         text = help_text(MetaBakebook(sub_bakebooks=["apps/*"]), ["foreach", "--help"])
 
         assert "Foreach commands: none declared" in text
-        assert "─ Commands ─" not in text
+        assert " Commands " not in text
 
     def test_says_how_to_run_every_sub_bakebook_in_one_env(self) -> None:
         text = help_text(MetaBakebook(sub_bakebooks=["apps/*"]), ["foreach", "--help"])
@@ -1510,7 +1512,7 @@ class TestForeachCommandOptions:
 
         assert "foreach lint [OPTIONS]" in text
         assert "[ARGS]" not in text
-        assert re.search(r"│ --fix --no-fix .*Fix what lint finds \[default: fix\]", text)
+        assert re.search(r"Options --fix --no-fix .*Fix what lint finds \[default: fix\]", text)
         assert "Concurrency: 1" in text
         assert "SubBakebooks: all" in text
         assert "Default arguments" not in text
@@ -1524,7 +1526,7 @@ class TestForeachCommandOptions:
 
         text = help_text(bakebook, ["foreach", "--help"])
 
-        assert "│ lint lint [OPTIONS]; in apps/web │" in text
+        assert "Commands lint lint [OPTIONS]; in apps/web SubBakebooks" in text
 
 
 def _report_lint(summary: RunSummary) -> None:

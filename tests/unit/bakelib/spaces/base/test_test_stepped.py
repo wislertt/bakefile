@@ -80,7 +80,7 @@ def test_a_shortcut_help_lists_only_plan_and_durations_and_names_bake_test(
     result = invoke(NoTestsSpace(), [shortcut, "--help"], real_ctx)
 
     text = strip_ansi(result.output)
-    options = re.findall(r"^│\s+(?:-\w,\s+)?(--[\w-]+)", text, re.MULTILINE)
+    options = re.findall(r"^\s+(?:-\w,\s+)?(--[\w-]+)", text, re.MULTILINE)
     assert result.exit_code == 0, result.output
     assert sorted(options) == ["--durations", "--help", "--plan"]
     assert "use bake test for other flags" in " ".join(text.split())

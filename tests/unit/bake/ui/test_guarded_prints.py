@@ -20,9 +20,7 @@ ALLOWED = {
     ),
     "_bake_launcher/output.py::console.print(line)": "defused in GitHub Actions, just before",
     "_bake_launcher/output.py::sys.stderr.write(line + '\\n')": "never runs in GitHub Actions",
-    "bake/_typer_compat.py::rich_utils._get_rich_console().print(panel)": (
-        "a panel around text already defused"
-    ),
+    "bake/_typer_compat.py::rich_utils._get_rich_console().print(section)": "text already defused",
     "bake/cli/bakefile/env.py::console.echo(_format_shell_value(value))": (
         "a value a script reads, so it stays exact"
     ),
@@ -38,13 +36,7 @@ ALLOWED = {
         "paths a script reads, so they stay exact"
     ),
     "bake/cli/common/app.py::console.echo(ctx.get_help())": "click's help",
-    "bake/cli/common/debug_command.py::rich_utils.rich_format_error(ClickException(told))": (
-        "inside guarded_stderr"
-    ),
     "bake/cli/common/exception_handler.py::echo(gettext('Aborted!'))": "click's fixed 'Aborted!'",
-    "bake/cli/common/exception_handler.py::typer.rich_utils.rich_format_error(e)": (
-        "inside guarded_stderr"
-    ),
     "bake/cli/common/obj.py::console.err.print(Traceback.from_exception("
     "type(exc_to_show), exc_to_show, exc_to_show.__traceback__))": "inside guarded_stderr",
     "bake/cli/utils/version.py::typer.echo(raw)": (

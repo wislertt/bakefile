@@ -272,7 +272,7 @@ def test_help_lists_the_tier_names(real_ctx: Context) -> None:
     result = invoke(TieredBakebook(), ["--help"], real_ctx)
 
     # the help box wraps the text and draws its edges between the words
-    assert "(repeatable): fast, medium, slow" in " ".join(result.output.replace("│", "").split())
+    assert "(repeatable): fast, medium, slow" in " ".join(result.output.split())
 
 
 def test_own_command_runs_steps_by_phase_and_adds_a_tally(real_ctx: Context) -> None:

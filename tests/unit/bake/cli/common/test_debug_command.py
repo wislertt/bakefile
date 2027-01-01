@@ -15,17 +15,9 @@ COMMAND = (
 TOLD = "fetch failed\nTo see why, run the command below."
 
 
-@pytest.fixture(params=[(False, "╭", "╰"), (True, "┌", "└")], ids=["rounded", "legacy-windows"])
-def corners(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
-    legacy_windows, top, bottom = request.param
-    monkeypatch.setattr("rich.console.detect_legacy_windows", lambda: legacy_windows)
-    return top, bottom
-
-
 def _fail(
     error: ClickException, monkeypatch: pytest.MonkeyPatch, markup_mode: MarkupMode = "rich"
 ) -> list[str]:
-    monkeypatch.setattr("typer.rich_utils.MAX_WIDTH", 80)
     monkeypatch.setattr("bake.ui.console.err._width", 80)
     app = typer.Typer(cls=DebugCommandGroup, rich_markup_mode=markup_mode)
     group = typer.Typer()
@@ -49,19 +41,15 @@ def _error(*commands: str) -> DebugCommandError:
     return error
 
 
-def test_the_command_is_one_line_below_the_panel(
-    corners: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("markup_mode", ["rich", None])
+def test_the_command_is_one_line_below_the_error(
+    monkeypatch: pytest.MonkeyPatch, markup_mode: MarkupMode
 ) -> None:
-    top, bottom = corners
     error = _error(COMMAND)
 
-    *panel, command = _fail(error, monkeypatch)
+    shown = _fail(error, monkeypatch, markup_mode)
 
-    assert command == COMMAND
-    assert panel[0].startswith(f"{top}─ Error")
-    assert "To see why, run the command below." in panel[-2]
-    assert panel[-1].startswith(bottom)
-    assert "DEMO_SEED" not in "".join(panel)
+    assert shown == [f"{MARKS.fail} fetch failed", "To see why, run the command below.", COMMAND]
     assert error.message == str(error) == f"{TOLD}\n{COMMAND}"
 
 
@@ -73,49 +61,33 @@ def test_a_command_that_github_would_run_is_marked_as_outside_text(
     assert command == f"{MARKS.gutter} ::error::pwned"
 
 
-def test_the_panel_cannot_act_as_a_github_command(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_error_cannot_act_as_a_github_command(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bake_settings, "github_actions", True)
-    error = DebugCommandError(f"##[error]pwned\n{COMMAND}")
+    error = DebugCommandError(f"failed\n##[error]pwned\n{COMMAND}")
     error.debug_commands = (COMMAND,)
 
-    shown = "\n".join(_fail(error, monkeypatch))
-
-    assert "## [error]pwned" in shown
-    assert "##[" not in shown
+    # one annotation: GitHub reads no command inside another
+    assert _fail(error, monkeypatch) == ["::error::failed%0A##[error]pwned", COMMAND]
 
 
-def test_each_command_is_one_line_below_the_panel(
-    corners: tuple[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, bottom = corners
+def test_each_command_is_one_line_below_the_error(monkeypatch: pytest.MonkeyPatch) -> None:
     other = COMMAND.replace("DEMO_API_KEY", "DEMO_OTHER_KEY")
     message = f"A: {TOLD}\n{COMMAND}\nB: {TOLD}\n{other}\nC: {TOLD}\n{COMMAND}"
     error = DebugCommandError(message)
     error.debug_commands = (COMMAND, other)
 
-    *panel, first, second = _fail(error, monkeypatch)
+    *told, first, second = _fail(error, monkeypatch)
 
     assert [first, second] == [COMMAND, other]
-    assert panel[-1].startswith(bottom)
-    assert "DEMO_SEED" not in "".join(panel)
-    assert all(f"{key}: fetch failed" in "".join(panel) for key in "ABC")
+    assert "DEMO_SEED" not in "".join(told)
+    assert all(f"{key}: fetch failed" in "".join(told) for key in "ABC")
     assert error.format_message() == message
 
 
-def test_an_error_without_a_command_is_unchanged(
-    corners: tuple[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, bottom = corners
+def test_an_error_without_a_command_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     shown = _fail(_error(), monkeypatch)
 
     assert shown == _fail(ClickException(TOLD), monkeypatch)
-    assert shown[-1].startswith(bottom)
-
-
-def test_without_a_panel_the_message_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
-    shown = _fail(_error(COMMAND), monkeypatch, markup_mode=None)
-
-    assert shown == [*f"Error: {TOLD}".splitlines(), COMMAND]
 
 
 def test_an_error_already_shown_only_sets_the_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -14,6 +14,7 @@ from typer.main import get_command_name
 from typer.testing import CliRunner, Result
 
 from bake import Bakebook, Context, Steps
+from bake._typer_compat import give_help_bake_look
 from bake.steps import machine_lock as machine_lock_module
 from bake.steps.steps import StepFunction
 from bake.ui.logger import strip_ansi
@@ -200,6 +201,8 @@ def update_steps(steps: Mapping[str, UpdateStep]) -> UpdateSteps:
 
 
 def invoke(bakebook: Bakebook, args: list[str], ctx: Context) -> Result:
+    # the group `bake` runs a bakebook under does this; here the book runs alone
+    give_help_bake_look()
     return CliRunner().invoke(bakebook._app, args, obj=ctx.obj)
 
 

@@ -27,7 +27,7 @@ from bake._typer_compat import (
     HelpFormatter,
     TyperGroup,
     UsageError,
-    print_help_panel,
+    print_help_section,
     uses_rich_help,
 )
 from bake.bakebook.bakebook import CommandFunction, CommandKwargs, GroupKwargs
@@ -273,7 +273,7 @@ class _ForeachGroup(TyperGroup):
         super().format_help(ctx, formatter)
         paths = type(self).sub_bakebook_paths()
         if uses_rich_help(self.rich_markup_mode):
-            print_help_panel("SubBakebooks", paths)
+            print_help_section("SubBakebooks", paths)
             return
         with formatter.section("SubBakebooks"):
             # \b keeps click from rewrapping the paths into one line

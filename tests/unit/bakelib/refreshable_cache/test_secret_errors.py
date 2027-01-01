@@ -54,9 +54,8 @@ def _error_shown(args: list[str]) -> str:
     assert "Traceback" not in output
     if args in (["secret", "refresh", "REMOTE_KEY"], ["secret", "refresh", "TYPED_KEY"]):
         assert output.count(f"{MARKS.fail} {args[2]}") == 1
-        assert "Error" not in output
-    else:
-        assert output.count("Error") == 1
+    assert output.count(MARKS.fail) == 1
+    assert "Error" not in output
     return output
 
 
