@@ -15,9 +15,20 @@ CRATE_DIR = f"{DIST_DOWNLOAD_DIRS['merged']}/crate"
 CRATE_TAR = f"{CRATE_DIR}/crate.tar.gz"
 UNPACK_CRATE = f"""\
 set -e
+# a dependency that ran in build may have made this crate, and cargo uploads any file it points at
+if tar -tvzf {CRATE_TAR} | grep -iE '^[^d-]|/\\.git(/|$)' >&2; then
+    echo "error: a crate may hold no link and no .git" >&2
+    exit 1
+fi
 crate=$(mktemp -d)
 trap 'rm -rf "$crate"' EXIT
 tar -xzf {CRATE_TAR} -C "$crate" --strip-components 1
+manifest=$(cargo metadata --no-deps --format-version 1 --manifest-path "$crate/Cargo.toml")
+if printf '%s' "$manifest" |
+    grep -oE '"(readme|license_file)":"(/|([^"\\\\]|\\\\.)*\\.\\.)' >&2; then
+    echo "error: readme and license-file must name a file inside the crate" >&2
+    exit 1
+fi
 # cargo writes these two into every crate, and refuses to pack a folder that holds them
 rm -f "$crate/.cargo_vcs_info.json" "$crate/Cargo.toml.orig"
 # cargo leaves out the dotfiles of a folder git does not track
