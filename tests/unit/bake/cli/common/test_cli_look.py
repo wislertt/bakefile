@@ -152,7 +152,7 @@ def test_help_keeps_typers_own_look_when_typer_renames_a_name_bake_sets(
     result = _invoke(_bake(), "deploy", "--help")
 
     assert result.exit_code == 0, repr(result.exception)
-    assert "Usage: bake deploy [OPTIONS] {env}" in result.stdout
+    assert "Usage: bake deploy [OPTIONS] {env}" in strip_ansi(result.stdout)
     assert BOX.search(result.stdout)
 
 
