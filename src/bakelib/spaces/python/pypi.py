@@ -26,9 +26,8 @@ class PyPIPublisher(Publisher):
         publish_url, check_url = INDEX_URLS[self.registry]
         return f"uv publish --publish-url {publish_url} --check-url {check_url}"
 
-    def _upload_command(self, *, token: bool, check: bool) -> str:
+    def _upload_command(self, *, check: bool) -> str:
         # with no token, uv tries trusted publishing by itself in GitHub Actions
-        _ = token
         return f"{self.publish_command} --dry-run" if check else self.publish_command
 
     def _token_env(self, token: str) -> dict[str, str]:

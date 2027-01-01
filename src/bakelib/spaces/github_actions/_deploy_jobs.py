@@ -23,6 +23,8 @@ from .shared_ci import BUILD, Grant, install_step, permissions_key
 if TYPE_CHECKING:
     import zerv
 
+    from bakelib.spaces.lib import Publisher
+
 BUILD_JOB = "build"
 VERSIONING_JOB = "zerv-versioning"
 PRE_RELEASE_JOB = "check-pre-release"
@@ -71,16 +73,6 @@ SETUP_STEPS = """\
   run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
 
 """
-# latest-known is the newest uv whose checksum this pinned action holds
-SETUP_UV = """\
-- name: setup-uv
-  uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-  with:
-      version: latest-known
-      require-checksums: true
-      enable-cache: false # a publishing job restores no cache
-
-"""
 # the last step, so a failed upload leaves the output empty
 SET_UPLOADED = """\
 - name: set-uploaded
@@ -91,6 +83,7 @@ UPLOAD_OUTPUTS = """\
 outputs:
     uploaded: ${{ steps.set-uploaded.outputs.uploaded }}
 """
+FIRST_LEG = "${{ strategy.job-index == 0 }}"
 BUILD_ARTIFACT_IDS = f"${{{{ needs.{BUILD_JOB}.outputs.dist_artifact_ids }}}}"
 DOWNLOAD_DIST = """\
 - name: download-dist
@@ -268,11 +261,11 @@ def _reject_invalid_split(where: str, registry_job: RegistryJob) -> None:
     if registry_job.publish_step is None:
         return
     takes_files = registry_job.dist and registry_job.publisher
-    if registry_job.reusable or registry_job.token or not takes_files:
+    if registry_job.reusable or not takes_files:
         raise ManagedContentError(
             f"{where}: a RegistryJob with publish_step={registry_job.publish_step!r} uploads "
             f"what build made from a job of its own, so it takes a dist and a publisher, and "
-            f"neither reusable nor token; set publish_step=None to deploy from one job"
+            f"not reusable; set publish_step=None to deploy from one job"
         )
 
 
@@ -318,9 +311,24 @@ def by_workflow(deploys: list[DeployJob]) -> dict[DeployWorkflow, list[DeployJob
     return grouped
 
 
+def _with_dry_runs(
+    deploys: list[DeployJob], registry_jobs: Mapping[str, RegistryJob]
+) -> Mapping[str, RegistryJob]:
+    # one job dry-runs every tier, so it makes the files itself and needs no build
+    alone = {
+        deploy.registry: replace(registry_jobs[deploy.registry], dist=None, publish_step=None)
+        for deploy in deploys
+        if deploy.dry_run
+        and deploy.registry in registry_jobs
+        and registry_jobs[deploy.registry].built_by_pre_deploy
+    }
+    return {**registry_jobs, **alone}
+
+
 def downloading_dist(
     deploys: list[DeployJob], registry_jobs: Mapping[str, RegistryJob]
 ) -> list[DeployJob]:
+    registry_jobs = _with_dry_runs(deploys, registry_jobs)
     # an unknown Registry is left for deploy_jobs to reject
     return [d for d in deploys if d.registry in registry_jobs and registry_jobs[d.registry].dist]
 
@@ -341,7 +349,8 @@ def _build_job(gating: list[DeployJob]) -> str:
 def pre_deploy_step(registry: str, registry_job: RegistryJob) -> str:
     env = {**registry_job.env, "VERSION": "${{ inputs.version }}"}
     run = f'bake deploy --registry {registry} --version "$VERSION" --tier {PRE_DEPLOY_PHASE}'
-    return _run_step(f"pre-deploy-{registry}", env, run) + "\n"
+    step = _run_step(f"pre-deploy-{registry}", env, run) + "\n"
+    return _if_step(step, FIRST_LEG) if registry_job.built_by_pre_deploy else step
 
 
 class DeployStepsConfig(NamedTuple):
@@ -361,13 +370,17 @@ def _download_steps(dist: DistDownload | None, artifact_ids: str) -> str:
     return f"{download}{CHECK_DIST}{MERGE_DIST if dist == 'merged' else ''}\n"
 
 
+def _if_step(step: str, condition: str) -> str:
+    first, rest = step.split("\n", 1)
+    return f"{first}\n  if: {condition}\n{rest}"
+
+
 def _real_deploy_step(step: str, config: DeployStepsConfig) -> str:
     if not step or not config.real_deploy_steps:
         return ""
     if not config.real_deploy_if:
         return step
-    first, rest = step.split("\n", 1)
-    return f"{first}\n  if: {config.real_deploy_if}\n{rest}"
+    return _if_step(step, config.real_deploy_if)
 
 
 def _run_step(name: str, env: Mapping[str, str], run: str) -> str:
@@ -404,13 +417,25 @@ def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsCon
     )
 
 
-def _upload_steps(registry_job: RegistryJob, publish_command: str) -> str:
-    script = as_lines(f"      {line}" for line in publish_command.splitlines())
+def _publish_script(publisher: "Publisher") -> str:
+    command = publisher.publish_command or ""
+    if publisher.already_exists_message is None:
+        return command
+    return (
+        "# a rerun passes when the version is there from an earlier run\n"
+        f'{command} 2>&1 | tee "$RUNNER_TEMP/publish.log" ||\n'
+        f'    grep -qF "{publisher.already_exists_message}" "$RUNNER_TEMP/publish.log"'
+    )
+
+
+def _upload_steps(registry_job: RegistryJob, publisher: "Publisher") -> str:
+    script = as_lines(f"      {line}" for line in _publish_script(publisher).splitlines())
+    token_env = publisher._token_env(registry_job.token) if registry_job.token else {}
     return (
         _download_steps(registry_job.dist, BUILD_ARTIFACT_IDS)
-        + SETUP_UV
+        + registry_job.upload_setup
         + registry_job.auth
-        + _run_step("publish", registry_job.env, f"|\n{script}")
+        + _run_step("publish", {**registry_job.env, **token_env}, f"|\n{script}")
         + SET_UPLOADED
     )
 
@@ -493,7 +518,7 @@ def _head(
 
 
 def _upload_job(
-    deploy: DeployJob, registry_job: RegistryJob, gates: str, publish_command: str
+    deploy: DeployJob, registry_job: RegistryJob, gates: str, publisher: "Publisher"
 ) -> str:
     job, block = _job_names(deploy.registry)
     grants = {
@@ -505,7 +530,7 @@ def _upload_job(
         f"environment: {deploy.registry}\n"
         f"{permissions_key(grants, checkout=False)}{UPLOAD_OUTPUTS}"
     )
-    steps = f"steps:\n{indent(_upload_steps(registry_job, publish_command))}"
+    steps = f"steps:\n{indent(_upload_steps(registry_job, publisher))}"
     pinned = "".join(line for line, _ in pin_blocks(job, steps, set()))
     timeout = registry_job.timeout_minutes
     head = DEPLOY_HEAD.format(job=job, gates=gates, block=block, timeout=timeout, keys=keys)
@@ -652,12 +677,13 @@ def deploy_jobs(
     declared: Collection[str],
     install_commands: list[str],
     registry_jobs: Mapping[str, RegistryJob],
-    publish_commands: Mapping[str, str],
+    publishers: Mapping[str, "Publisher"],
     *,
     build_always: bool = False,
     event_unit: str | None = None,
 ) -> list[tuple[str, str]]:
     _reject_invalid_deploy_jobs(workflow, deploys, declared, registry_jobs)
+    registry_jobs = _with_dry_runs(deploys, registry_jobs)
     downloading = downloading_dist(deploys, registry_jobs)
     if VERSIONING_JOB not in declared:
         _reject_missing_versioning(workflow, deploys, registry_jobs, build_always=build_always)
@@ -674,8 +700,8 @@ def deploy_jobs(
         gates = _gates(deploy, registry_job, after, versioned_cd=versioned_cd)
         names = _job_names(deploy.registry)
         if is_split(deploy, registry_job):
-            publish_command = publish_commands[deploy.registry]
-            jobs.append((names[0], _upload_job(deploy, registry_job, gates, publish_command)))
+            publisher = publishers[deploy.registry]
+            jobs.append((names[0], _upload_job(deploy, registry_job, gates, publisher)))
             names = _check_job(deploy.registry)
             text = _check_head(deploy, registry_job, event_unit) + steps[deploy.registry]
         elif registry_job.reusable:

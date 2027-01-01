@@ -83,6 +83,10 @@ class RegistryJob:
     timeout_minutes: int = 15
     # the deploy step a job of its own runs as the Publisher's publish_command; None for one job
     publish_step: str | None = None
+    # the steps that install what publish_command runs, for a tool the runner lacks
+    upload_setup: str = ""
+    # pre-deploy makes the files to upload, the same on every build leg, so one leg makes them
+    built_by_pre_deploy: bool = False
 
 
 @dataclass(frozen=True)

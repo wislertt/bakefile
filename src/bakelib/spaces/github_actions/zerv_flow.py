@@ -348,7 +348,7 @@ def _package(declared: object) -> str:
 def _skipped_override(
     registry_job: RegistryJob, publisher: "Publisher", steps: Steps[Step]
 ) -> str | None:
-    if publisher._upload_command(token=False, check=False) != publisher.publish_command:
+    if publisher._upload_command(check=False) != publisher.publish_command:
         return "own _upload_command"
     step = steps.get(registry_job.publish_step or "")
     # the RegistryJob's publisher and publish step ship together, so another package's replaced it
@@ -516,35 +516,36 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         # a copy, so no Space or bakebook changes the value another one picked
         jobs = copy.deepcopy(self.zerv_flow)
+        deploys = self._rendered_deploy_jobs(has_build_workflow=BUILD.path in jobs.workflows)
+        if self._pre_deploy_builds(deploys):
+            jobs.workflows.setdefault(BUILD.path, BUILD.template)
         self._fill_shared_workflows(jobs)
-        self._add_deploy_jobs(jobs)
+        self._add_deploy_jobs(jobs, deploys)
         return jobs
 
-    def _add_deploy_jobs(self, jobs: ZervFlowJobs) -> None:
+    def _add_deploy_jobs(self, jobs: ZervFlowJobs, deploys: list[DeployJob]) -> None:
         install_commands = self._get_ci_install_commands()
         registry_jobs = self._get_registry_jobs()
-        has_build_workflow = BUILD.path in jobs.workflows
         if self.ci_build not in get_args(CiBuild):
             raise ManagedContentError(
                 f"ci_build is {self.ci_build!r}; give one of {list(get_args(CiBuild))}"
             )
-        if self.ci_build == "always" and not has_build_workflow:
+        if self.ci_build == "always" and BUILD.path not in jobs.workflows:
             raise ManagedContentError(
                 f"ci_build: 'always' renders the build job, which calls {BUILD.path}, and the "
                 f"picked zerv_flow has no {BUILD.path}; pick a kind with it, such as "
                 f"ZERV_FLOW_PYTHON_LIB, or drop ci_build"
             )
-        deploys = self._rendered_deploy_jobs(has_build_workflow=has_build_workflow)
         event_unit = self._deploy_job_unit()
         deploys_of = by_workflow(deploys)
         cd_builds = bool(downloading_dist(deploys_of["cd"], registry_jobs))
         # an unknown Registry is left for deploy_jobs to reject
-        publish_commands = {
-            deploy.registry: self._publish_command(deploy.registry, registry_jobs[deploy.registry])
+        publishers = {
+            deploy.registry: self._split_publisher(deploy.registry, registry_jobs[deploy.registry])
             for deploy in deploys
             if deploy.registry in registry_jobs and is_split(deploy, registry_jobs[deploy.registry])
         }
-        for registry in publish_commands:
+        for registry in publishers:
             jobs.workflows[BUILD.path] = jobs.workflows[BUILD.path].insert(
                 "pre_deploy", pre_deploy_step(registry, registry_jobs[registry])
             )
@@ -563,7 +564,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                     declared,
                     install_commands,
                     registry_jobs,
-                    publish_commands,
+                    publishers,
                     build_always=name == "ci" and build_always,
                     event_unit=event_unit,
                 )
@@ -578,13 +579,13 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                         event_unit=event_unit,
                     )
 
-    def _publish_command(self, registry: str, registry_job: RegistryJob) -> str:
+    def _split_publisher(self, registry: str, registry_job: RegistryJob) -> "Publisher":
         from bakelib.spaces.lib import BaseLibSpace
 
         publish_step = registry_job.publish_step
         if (
             not isinstance(self, BaseLibSpace)
-            or (command := (publisher := self.get_publisher(registry)).publish_command) is None
+            or (publisher := self.get_publisher(registry)).publish_command is None
         ):
             raise ManagedContentError(
                 f"registry {registry!r}: its RegistryJob has publish_step={publish_step!r}, so "
@@ -611,7 +612,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                 f"since it runs only publish_command; override publish_command on its Publisher "
                 f"instead, or set publish_step=None on the RegistryJob to deploy from one job"
             )
-        return command
+        return publisher
 
     def _deploy_job_unit(self) -> str | None:
         if not self._records_deploy_events():
@@ -637,12 +638,21 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         if has_build_workflow:
             return deploys
         registry_jobs = self._get_registry_jobs()
-        # a kind without build.yml skips the deploys that download what it builds
+        # a kind without build.yml skips the deploys that download what bake build makes
         return [
             deploy
             for deploy in deploys
-            if deploy.registry not in registry_jobs or not registry_jobs[deploy.registry].dist
+            if (registry_job := registry_jobs.get(deploy.registry)) is None
+            or not registry_job.dist
+            or registry_job.built_by_pre_deploy
         ]
+
+    def _pre_deploy_builds(self, deploys: list[DeployJob]) -> bool:
+        registry_jobs = self._get_registry_jobs()
+        return any(
+            registry_jobs[deploy.registry].built_by_pre_deploy
+            for deploy in downloading_dist(deploys, registry_jobs)
+        )
 
     def _fill_shared_workflows(self, jobs: ZervFlowJobs) -> None:
         stack = StackCi(

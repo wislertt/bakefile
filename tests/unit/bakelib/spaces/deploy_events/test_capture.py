@@ -193,8 +193,8 @@ class Versioned(BaseVersionedDeployableSpace):
 class FakePublisher(Publisher):
     valid_registries: tuple[str, ...] = ("pypi", "test-pypi")
 
-    def _upload_command(self, *, token: bool, check: bool) -> str:
-        _ = token, check
+    def _upload_command(self, *, check: bool) -> str:
+        _ = check
         return "upload"
 
     def _token_env(self, token: str) -> dict[str, str]:

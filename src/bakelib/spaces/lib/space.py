@@ -202,8 +202,7 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
     def _upload(self, registry: str, token: str | None, *, check: bool = False) -> None:
         publisher = self.get_publisher(registry)
         if self.ctx.dry_run:
-            given = not check and bool(token or self.bake_publish_token)
-            publisher.print_upload(self.ctx, token=given, check=check)
+            publisher.print_upload(self.ctx, check=check)
             return
         resolved = None if check else self._publish_token(token)
         # trusted publishing needs the OIDC token only GitHub Actions gives a job

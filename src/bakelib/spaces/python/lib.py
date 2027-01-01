@@ -18,10 +18,21 @@ from .pypi import DIST, PyPIPublisher
 from .space import PythonSpace
 
 PUBLISH_STEP = "uv-publish"
+# latest-known is the newest uv whose checksum this pinned action holds
+SETUP_UV = """\
+- name: setup-uv
+  uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+  with:
+      version: latest-known
+      require-checksums: true
+      enable-cache: false # a publishing job restores no cache
+
+"""
 TRUSTED_PUBLISHING = RegistryJob(
     {"id-token": TokenPermission("write", "upload by trusted publishing")},
     publisher=PyPIPublisher,
     publish_step=PUBLISH_STEP,
+    upload_setup=SETUP_UV,
 )
 NO_WHEEL = f"{DIST}/ has no wheel. Run 'bake build' first."
 DISTRIBUTIONS = (".whl", ".tar.gz")
