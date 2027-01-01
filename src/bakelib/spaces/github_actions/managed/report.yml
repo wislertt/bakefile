@@ -1,0 +1,36 @@
+name: report
+
+on:
+    workflow_call:
+        {% hook workflow_call %}
+
+{% editable workflow_keys %}
+permissions:
+    contents: read
+{% endeditable %}
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    # holds the rights to publish, so it runs none of the project's code
+    report:
+        name: report
+        {% hook job_permissions %}
+        runs-on: {% editable report_runs_on %}ubuntu-26.04{% endeditable %}
+        timeout-minutes: {% editable report_timeout %}15{% endeditable %}
+
+        steps:
+            - name: checkout
+              uses: actions/checkout@{% editable pin_report_actions_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            {% hook after_test %}
+{% editable report_steps %}
+{% endeditable %}
+
+    # additional jobs
+{% editable jobs %}
+{% endeditable %}

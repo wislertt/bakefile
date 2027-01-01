@@ -32,7 +32,7 @@ from bakelib.spaces.base import (
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.steps import OWN_REPO, CiWorkflow
+from bakelib.spaces.base.steps import COVERAGE_DOWNLOADS, CiWorkflow
 from bakelib.spaces.python._test_times import warn_over_limit
 from bakelib.utils._release_age import ReleaseAgeFile, UvReleaseAge, in_days
 from bakelib.utils.project_dir import in_project_dir, project_cwd
@@ -47,7 +47,7 @@ UV_SYNC = "uv sync --all-extras --all-groups"
 VENV = ".venv"
 WORKSPACE = "${{ github.workspace }}"
 TEST_ONLY: frozenset[CiWorkflow] = frozenset({"test"})
-ON_TARGET = "runner.os == 'Linux' && matrix.python-version == inputs.target_python_version"
+REPORT_ONLY: frozenset[CiWorkflow] = frozenset({"report"})
 ID_TOKEN_FOR_CODECOV = TokenPermission("write", "upload coverage to Codecov by OIDC")
 SET_PYTHON_VERSION = """\
 - name: set-python-version
@@ -66,26 +66,26 @@ SETUP_PATH = """\
 """
 CODECOV = f"""\
 - name: upload-coverage-reports-to-codecov
-  if: ${{{{ inputs.upload_coverage && {OWN_REPO} }}}}
+  if: ${{{{ inputs.upload_coverage }}}}
   uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
   with:
+      directory: {COVERAGE_DOWNLOADS}
       fail_ci_if_error: true
       use_oidc: true
       verbose: true
+      version: v11.4.0 # the default, latest, would run any new release beside the token
 """
-SONARQUBE_SCAN = f"""\
+SONARQUBE_SCAN = """\
 - name: sonarqube-auth
   id: sonarqube-auth
-  if: ${{{{ {ON_TARGET} && {OWN_REPO} }}}}
   uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
 
 - name: sonarqube-scan
-  if: ${{{{ {ON_TARGET} && {OWN_REPO} }}}}
   uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
   with:
       args: >-
-          -Dsonar.organization=${{{{ steps.sonarqube-auth.outputs.organization }}}}
-          -Dsonar.projectKey=${{{{ steps.sonarqube-auth.outputs.project-key }}}}
+          -Dsonar.organization=${{ steps.sonarqube-auth.outputs.organization }}
+          -Dsonar.projectKey=${{ steps.sonarqube-auth.outputs.project-key }}
 """
 PYTHON_TEST_INPUTS = {
     "python_versions": (
@@ -488,18 +488,22 @@ class PythonSpace(BaseSpace):
             "upload-coverage-reports-to-codecov": CiStep(
                 "after_test",
                 CODECOV,
-                TEST_ONLY,
+                REPORT_ONLY,
                 permissions={"id-token": ID_TOKEN_FOR_CODECOV},
             ),
             "sonarqube-scan": CiStep(
                 "after_test",
                 SONARQUBE_SCAN,
-                TEST_ONLY,
+                REPORT_ONLY,
                 permissions={
                     "id-token": TokenPermission("write", "SonarQube Cloud secretless analysis")
                 },
             ),
         }
+
+    def _get_ci_report_files(self) -> set[str]:
+        coverage = in_project_dir(self.python_project_dir, "coverage.xml")
+        return {*super()._get_ci_report_files(), coverage}
 
     def _get_ci_test_matrix(self) -> dict[str, str]:
         return {
