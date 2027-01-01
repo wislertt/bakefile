@@ -413,6 +413,7 @@ def _job_needs(deploy: DeployJob, registry_job: RegistryJob, *, versioned_cd: bo
 
 # a Registry a later one can name in `after`
 class _Deployed(NamedTuple):
+    first_job: str
     last_job: str
     allow_fail: bool
     # it, or one it waited for, may fail without failing the run
@@ -423,7 +424,9 @@ class _Deployed(NamedTuple):
 def _deployed(
     last_job: str, deploy: DeployJob, registry_job: RegistryJob, after: list[_Deployed]
 ) -> _Deployed:
+    first_job, _ = _job_names(deploy.registry)
     return _Deployed(
+        first_job,
         last_job,
         deploy.allow_fail,
         deploy.allow_fail or any(before.may_be_skipped for before in after),
@@ -443,7 +446,11 @@ def _gates(
         must_pass = [job for job in needs if job != CHECK_TRUST_JOB]
         must_pass += [before.last_job for before in after if not before.allow_fail]
         conditions = ["!cancelled()", *(f"needs.{job}.result == 'success'" for job in must_pass)]
-    gates = _needs([*needs, *(before.last_job for before in after)])
+        # its check job is skipped after a failed upload too, so only the first job tells
+        must_run = [before.first_job for before in after if before.allow_fail]
+        conditions += [f"needs.{job}.result != 'skipped'" for job in must_run]
+        needs += must_run
+    gates = _needs(list(dict.fromkeys([*needs, *(before.last_job for before in after)])))
     conditions += [NOT_A_MANUAL_RUN] if deploy.workflow == "ci" and not deploy.dry_run else []
     conditions += [WHEN_CONDITIONS[deploy.when]] if deploy.when else []
     gates += f"if: ${{{{ {' && '.join([*conditions, TRUSTED])} }}}}\n"

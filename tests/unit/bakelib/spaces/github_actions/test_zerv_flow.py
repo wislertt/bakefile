@@ -3619,9 +3619,11 @@ def _ran(
     failed: str = "",
     cancelled: bool = False,
     trusted: bool = True,
+    labelled: bool = True,
 ) -> set[str]:
     space = type("Chain", (DeploysInAChain,), {"deploys": deploys})
-    jobs = yaml.safe_load(_sync(space, project)[CD])["jobs"]
+    workflow = f".github/workflows/{deploys[0].workflow}.yml"
+    jobs = yaml.safe_load(_sync(space, project)[workflow])["jobs"]
     passed = {name: True for name in jobs if not re.match(r"(check-)?deploy-|build$", name)}
     ancestors: dict[str, set[str]] = {}
     ran = set()
@@ -3632,8 +3634,13 @@ def _ran(
             return str(trusted).lower()
         if key == "outputs.uploaded":
             return str(passed[name]).lower()
+        if key == "outputs.has_label":
+            return str(labelled).lower()
         assert key == "result"
-        assert "continue-on-error" not in jobs[name], "GitHub documents no result for it"
+        if re.match(r"(check-)?deploy-|build$", name) and name not in ran:
+            return "skipped"
+        if "continue-on-error" in jobs[name]:
+            return "a result GitHub does not document"
         return "success" if passed[name] else "failure"
 
     for name, job in jobs.items():
@@ -3646,10 +3653,11 @@ def _ran(
             not cancelled and all(passed[before] for before in ancestors[name])
         )
         for term in condition.split(" && "):
-            if match := re.fullmatch(r"needs\.([\w-]+)\.([\w.]+) == '(\w+)'", term):
-                runs = runs and value(match[1], match[2]) == match[3]
+            if match := re.fullmatch(r"needs\.([\w-]+)\.([\w.]+) ([!=]=) '(\w+)'", term):
+                is_equal = value(match[1], match[2]) == match[4]
+                runs = runs and is_equal == (match[3] == "==")
             else:
-                assert term in ("true", "!cancelled()")
+                assert term in ("true", "!cancelled()", "github.event_name != 'workflow_dispatch'")
                 runs = runs and not (term == "!cancelled()" and cancelled)
         passed[name] = runs and name != failed
         if runs:
@@ -3698,6 +3706,22 @@ class TestAfterARegistryThatMayFail:
         ran = _ran(deploys, tmp_path, failed="deploy-plain")
 
         assert {"deploy-pypi", "check-deploy-pypi"} <= ran
+
+    @pytest.mark.parametrize("first", ["test-pypi", "plain"])
+    @pytest.mark.parametrize("labelled", [True, False])
+    def test_a_registry_skipped_for_its_missing_label_skips_the_chain(
+        self, tmp_path: Path, first: str, labelled: bool
+    ) -> None:
+        deploys = [
+            DeployJob("ci", first, when="pre-release-label", allow_fail=True),
+            DeployJob("ci", "pypi", after=(first,), allow_fail=True),
+            DeployJob("ci", "crates", after=("pypi",)),
+        ]
+
+        ran = _ran(deploys, tmp_path, labelled=labelled)
+
+        chain = {f"deploy-{first}", "deploy-pypi", "deploy-crates"}
+        assert ran & chain == (chain if labelled else set())
 
     @pytest.mark.parametrize("registry", ["pypi", "crates", "plain"])
     def test_a_cancelled_an_untrusted_or_an_unbuilt_run_deploys_nothing(
