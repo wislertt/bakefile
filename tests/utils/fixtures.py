@@ -3,6 +3,7 @@ import os
 import shutil
 import signal
 import textwrap
+import time
 from collections.abc import Callable, Generator
 from pathlib import Path
 
@@ -306,3 +307,7 @@ def default_sigint() -> Generator[None]:
     before = signal.signal(signal.SIGINT, signal.default_int_handler)
     yield
     signal.signal(signal.SIGINT, before)
+    # Windows before Python 3.13 has a 15 ms clock: in one tick, the next test hears this Ctrl-C
+    ended_at = time.monotonic()
+    while time.monotonic() == ended_at:
+        time.sleep(0.001)
