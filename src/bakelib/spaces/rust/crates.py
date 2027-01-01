@@ -1,10 +1,7 @@
 import shutil
 import subprocess
-import tarfile
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal, get_args
-
-import typer
 
 from bakelib.spaces.base.steps import DIST_DOWNLOAD_DIRS
 from bakelib.spaces.lib.publisher import Publisher
@@ -14,9 +11,18 @@ if TYPE_CHECKING:
     from bake.cli.common.context import Context
 
 CRATE_DIR = f"{DIST_DOWNLOAD_DIRS['merged']}/crate"
-CRATE_TOML = f"{CRATE_DIR}/Cargo.toml"
+# one file, since upload-artifact drops dotfiles and file modes
+CRATE_TAR = f"{CRATE_DIR}/crate.tar.gz"
+UNPACK_CRATE = f"""\
+set -e
+crate=$(mktemp -d)
+trap 'rm -rf "$crate"' EXIT
+tar -xzf {CRATE_TAR} -C "$crate" --strip-components 1
 # cargo writes these two into every crate, and refuses to pack a folder that holds them
-CARGO_OWN_FILES = (".cargo_vcs_info.json", "Cargo.toml.orig")
+rm -f "$crate/.cargo_vcs_info.json" "$crate/Cargo.toml.orig"
+# cargo leaves out the dotfiles of a folder git does not track
+git init -q "$crate"
+git -C "$crate" add -Af"""
 ALREADY_EXISTS = "already exists on crates.io"
 CratesRegistry = Literal["crates"]
 
@@ -32,7 +38,10 @@ class CratesPublisher(Publisher):
     # cargo and rustup read config from the folder they run in, so it never runs in the crate's
     @property
     def publish_command(self) -> str:
-        return f"cargo publish --no-verify --locked --allow-dirty --manifest-path {CRATE_TOML}"
+        return (
+            f"{UNPACK_CRATE}\n"
+            'cargo publish --no-verify --locked --allow-dirty --manifest-path "$crate/Cargo.toml"'
+        )
 
     def _upload_command(self, *, check: bool) -> str:
         return f"{self.publish_command} --dry-run" if check else self.publish_command
@@ -61,37 +70,13 @@ def stage_crate(ctx: "Context", cargo_toml: Path, target_dir: Path) -> None:
     if ctx.dry_run:
         return
     (crate,) = packages.glob("*.crate")
-    with tarfile.open(crate) as archive:
-        _reject_dotfiles(archive.getnames())
-        archive.extractall(packages, filter="data")
-    left_out = shutil.ignore_patterns(*CARGO_OWN_FILES)
-    shutil.copytree(packages / crate.stem, CRATE_DIR, ignore=left_out)
-    # else cargo takes the folder for a member the repo's workspace does not list
-    with Path(CRATE_TOML).open("a", encoding="utf-8") as staged:
-        staged.write("\n[workspace]\n")
-
-
-# upload-artifact drops hidden files, so the upload would lose them with no error
-def _reject_dotfiles(names: list[str]) -> None:
-    from bake import console
-
-    files = (name.partition("/")[2] for name in names)
-    dotfiles = sorted(
-        file
-        for file in files
-        if file not in CARGO_OWN_FILES and any(part.startswith(".") for part in file.split("/"))
-    )
-    if dotfiles:
-        console.error(
-            f"The crate holds dotfiles, which the upload would lose: {', '.join(dotfiles)}. Add "
-            "them to `exclude` in Cargo.toml, and rename one the crate needs.",
-            markup=False,
-        )
-        raise typer.Exit(1)
+    Path(CRATE_DIR).mkdir(parents=True)
+    shutil.copy2(crate, CRATE_TAR)
 
 
 def verify_crate(ctx: "Context", target_dir: Path) -> None:
     ctx.run(
-        f"cargo package --locked --allow-dirty --manifest-path {CRATE_TOML} "
+        f"{UNPACK_CRATE}\n"
+        'cargo package --locked --allow-dirty --manifest-path "$crate/Cargo.toml" '
         f"--target-dir {target_dir.as_posix()}"
     )

@@ -12,7 +12,7 @@ from bakelib.spaces.lib.registry import (
     check_registry_has_version,
 )
 
-from .crates import CRATE_DIR, CratesPublisher, stage_crate, verify_crate
+from .crates import CRATE_TAR, CratesPublisher, stage_crate, verify_crate
 from .space import TARGET, RustSpace
 
 PUBLISH_STEP = "cargo-publish"
@@ -106,16 +106,16 @@ class RustLibSpace(RustSpace, BaseLibSpace):
                 "stage-crate": Step(
                     lambda: stage_crate(self.ctx, self._cargo_toml(), self._cargo_root() / TARGET),
                     at=PRE_DEPLOY_PHASE,
-                    help=f"Pack the crate and put its files in {CRATE_DIR}/",
+                    help=f"Pack the crate into {CRATE_TAR}",
                 ),
                 "verify-crate": Step(
                     lambda: verify_crate(self.ctx, self._cargo_root() / TARGET),
                     at=PRE_DEPLOY_PHASE,
-                    help=f"Build the crate from {CRATE_DIR}/",
+                    help=f"Unpack {CRATE_TAR} and build the crate",
                 ),
                 PUBLISH_STEP: Step(
                     lambda: self._upload(registry, token, check=dry_run),
-                    help=f"Upload the crate in {CRATE_DIR}/",
+                    help=f"Unpack {CRATE_TAR} and upload the crate",
                 ),
             }
         )

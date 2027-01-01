@@ -1,6 +1,5 @@
 import io
 import tarfile
-from collections.abc import Sequence
 from pathlib import Path
 
 CRATE_FILES = {
@@ -12,10 +11,9 @@ CRATE_FILES = {
 
 
 # what `cargo package` leaves in target/package/
-def write_packed_crate(extra: Sequence[str] = ()) -> None:
+def write_packed_crate() -> None:
     files = {
         **CRATE_FILES,
-        **dict.fromkeys(extra, ""),
         "Cargo.toml": Path("Cargo.toml").read_text(),
     }
     crate = Path("target/package/demo-crate-1.2.3.crate")

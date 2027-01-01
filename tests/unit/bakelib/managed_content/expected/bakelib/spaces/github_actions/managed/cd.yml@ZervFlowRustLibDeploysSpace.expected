@@ -137,8 +137,17 @@ jobs:
               env:
                   CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
               run: |
+                  set -e
+                  crate=$(mktemp -d)
+                  trap 'rm -rf "$crate"' EXIT
+                  tar -xzf dist/crate/crate.tar.gz -C "$crate" --strip-components 1
+                  # cargo writes these two into every crate, and refuses to pack a folder that holds them
+                  rm -f "$crate/.cargo_vcs_info.json" "$crate/Cargo.toml.orig"
+                  # cargo leaves out the dotfiles of a folder git does not track
+                  git init -q "$crate"
+                  git -C "$crate" add -Af
                   # a rerun passes when the version is there from an earlier run
-                  cargo publish --no-verify --locked --allow-dirty --manifest-path dist/crate/Cargo.toml 2>&1 | tee "$RUNNER_TEMP/publish.log" ||
+                  cargo publish --no-verify --locked --allow-dirty --manifest-path "$crate/Cargo.toml" 2>&1 | tee "$RUNNER_TEMP/publish.log" ||
                       grep -qF "already exists on crates.io" "$RUNNER_TEMP/publish.log"
 
             - name: set-uploaded

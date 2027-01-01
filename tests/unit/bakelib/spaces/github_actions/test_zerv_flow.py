@@ -13,6 +13,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from importlib import resources
 from pathlib import Path
+from textwrap import indent
 from typing import ClassVar, Literal
 from unittest.mock import patch
 
@@ -66,8 +67,9 @@ from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.python.lib import SETUP_UV
 from bakelib.spaces.python.pypi import PyPIPublisher
 from bakelib.spaces.rust import RustLibSpace, RustSpace
-from bakelib.spaces.rust.crates import CratesPublisher
+from bakelib.spaces.rust.crates import CRATE_TAR, UNPACK_CRATE, CratesPublisher
 from bakelib.spaces.rust.lib import CRATES_AUTH
+from tests.utils.cargo import write_packed_crate
 from tests.utils.misc import write_pyproject
 from tests.utils.post_update import PostUpdateProcess
 from tests.utils.sync import files_of, in_project, sync_error
@@ -1905,7 +1907,7 @@ PUBLISH_COMMANDS = {
         "--check-url https://test.pypi.org/simple/"
     ),
     "crates": (
-        "cargo publish --no-verify --locked --allow-dirty --manifest-path dist/crate/Cargo.toml"
+        'cargo publish --no-verify --locked --allow-dirty --manifest-path "$crate/Cargo.toml"'
     ),
 }
 
@@ -1932,6 +1934,7 @@ PUBLISH_CRATE = """\
               env:
                   CARGO_REGISTRY_TOKEN: ${{{{ steps.crates-io-auth.outputs.token }}}}
               run: |
+{unpack}
                   # a rerun passes when the version is there from an earlier run
                   {command} 2>&1 | tee "$RUNNER_TEMP/publish.log" ||
                       grep -qF "already exists on crates.io" "$RUNNER_TEMP/publish.log"
@@ -1960,7 +1963,7 @@ def _rendered_upload(registry: str, head: str) -> str:
 {_download_steps(BUILD_ARTIFACT_IDS, MERGED_FOLDER, MERGE_DIST)}
 {setup}
             - name: publish
-{publish.format(command=PUBLISH_COMMANDS[registry])}
+{publish.format(command=PUBLISH_COMMANDS[registry], unpack=indent(UNPACK_CRATE, " " * 18))}
             - name: set-uploaded
               id: set-uploaded
               run: echo "uploaded=true" >> "$GITHUB_OUTPUT"
@@ -3650,12 +3653,24 @@ class TestSplitDeployJobs:
         ],
     )
     def test_a_rerun_passes_only_when_the_version_is_there_already(
-        self, tmp_path: Path, stderr: str, exit_code: int, passes: bool
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        stderr: str,
+        exit_code: int,
+        passes: bool,
     ) -> None:
         job = yaml.safe_load(_sync(DeploysToCrates, tmp_path)[CD])["jobs"]["deploy-crates"]
+        monkeypatch.chdir(tmp_path)
+        Path("Cargo.toml").touch()
+        write_packed_crate()
+        Path(CRATE_TAR).parent.mkdir(parents=True)
+        next(Path("target/package").glob("*.crate")).rename(CRATE_TAR)
         cargo = tmp_path / "bin" / "cargo"
         cargo.parent.mkdir()
-        cargo.write_text(f'#!/bin/sh\necho "{stderr}" >&2\nexit {exit_code}\n')
+        cargo.write_text(
+            f'#!/bin/sh\n[ "$1" = publish ] || exit 0\necho "{stderr}" >&2\nexit {exit_code}\n'
+        )
         cargo.chmod(0o755)
 
         # GitHub runs `shell: bash` with these options

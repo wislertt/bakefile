@@ -1,4 +1,5 @@
 import subprocess
+import tarfile
 import tomllib
 from collections.abc import Generator
 from pathlib import Path
@@ -14,7 +15,7 @@ from bake.utils.settings import bake_settings
 from bakelib import PythonLibSpace, RustSpace, params
 from bakelib.spaces.lib import registry
 from bakelib.spaces.lib.registry import RegistryRelease
-from bakelib.spaces.rust.crates import CratesRegistry
+from bakelib.spaces.rust.crates import CRATE_TAR, UNPACK_CRATE, CratesRegistry
 from bakelib.spaces.rust.lib import RustLibSpace
 from tests.utils.cargo import write_packed_crate
 from tests.utils.misc import write_pyproject
@@ -23,9 +24,13 @@ from tests.utils.stepped import invoke
 FLOW_VERSION = "1.3.0-alpha.2"
 STAGE = "cargo package --no-verify --allow-dirty --manifest-path Cargo.toml --target-dir target"
 VERIFY = (
-    "cargo package --locked --allow-dirty --manifest-path dist/crate/Cargo.toml --target-dir target"
+    f"{UNPACK_CRATE}\n"
+    'cargo package --locked --allow-dirty --manifest-path "$crate/Cargo.toml" --target-dir target'
 )
-PUBLISH = "cargo publish --no-verify --locked --allow-dirty --manifest-path dist/crate/Cargo.toml"
+PUBLISH = (
+    f"{UNPACK_CRATE}\n"
+    'cargo publish --no-verify --locked --allow-dirty --manifest-path "$crate/Cargo.toml"'
+)
 
 _CARGO_TOML_CONTENT = """\
 [package]
@@ -144,7 +149,6 @@ class Cargo:
         self.envs: list[dict[str, str]] = []
         self.versions_at_publish: list[str] = []
         self.source_versions_at_publish: list[str] = []
-        self.packs_too: list[str] = []
         self.stderr = ""
         self.returncode = 0
         self.looked_up: list[tuple[str, str, str]] = []
@@ -158,20 +162,28 @@ class Cargo:
             self.printed.append(str(cmd))
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         if str(cmd) == STAGE:
-            write_packed_crate(self.packs_too)
-        if str(cmd).startswith("cargo publish"):
-            self.versions_at_publish.append(cargo_version(Path("dist/crate/Cargo.toml")))
+            write_packed_crate()
+        if PUBLISH in str(cmd):
+            self.versions_at_publish.append(staged_version())
             self.source_versions_at_publish.append(cargo_version())
         if str(cmd) == "uv version":
             return subprocess.CompletedProcess(cmd, 0, stdout="test-package 1.0.0", stderr="")
         self.ran.append(str(cmd))
         self.envs.append(dict(kwargs.get("env") or {}))
-        returncode = self.returncode if str(cmd).startswith("cargo publish") else 0
+        returncode = self.returncode if PUBLISH in str(cmd) else 0
         return subprocess.CompletedProcess(cmd, returncode, stdout="", stderr=self.stderr)
 
 
 def cargo_version(cargo_toml: Path = Path("Cargo.toml")) -> str:
     return tomllib.loads(cargo_toml.read_text())["package"]["version"]
+
+
+def staged_version() -> str:
+    with tarfile.open(CRATE_TAR) as crate:
+        (manifest,) = [name for name in crate.getnames() if name.endswith("/Cargo.toml")]
+        text = crate.extractfile(manifest)
+        assert text is not None
+        return tomllib.loads(text.read().decode())["package"]["version"]
 
 
 @pytest.fixture
@@ -217,10 +229,10 @@ def test_deploy_restores_cargo_toml_before_the_upload_so_a_failed_restore_loses_
     assert cargo.source_versions_at_publish == ["1.0.0"]
 
 
-def test_pre_deploy_stages_what_cargo_packed_without_cargo_s_own_files_as_its_own_workspace(
+def test_pre_deploy_stages_the_crate_cargo_packed_as_one_file(
     real_ctx: Context, cargo: Cargo
 ) -> None:
-    stale = Path("dist/crate/src/old.rs")
+    stale = Path("dist/crate/old.crate")
     stale.parent.mkdir(parents=True)
     stale.touch()
 
@@ -230,28 +242,9 @@ def test_pre_deploy_stages_what_cargo_packed_without_cargo_s_own_files_as_its_ow
 
     assert result.exit_code == 0, result.output
     assert cargo.ran == [STAGE, VERIFY]
-    staged = Path("dist/crate")
-    files = {path.relative_to(staged).as_posix() for path in staged.rglob("*") if path.is_file()}
-    assert files == {"Cargo.toml", "Cargo.lock", "src/lib.rs"}
-    assert tomllib.loads((staged / "Cargo.toml").read_text())["workspace"] == {}
-
-
-def test_pre_deploy_fails_naming_the_dotfiles_the_upload_would_lose(
-    real_ctx: Context, cargo: Cargo
-) -> None:
-    cargo.packs_too = [".gitignore", "templates/.env", "src/.data/words.txt"]
-
-    result = invoke(
-        RustLibSpace(), ["deploy", "--version", "1.2.3", "--tier", "pre-deploy"], real_ctx
-    )
-
-    assert result.exit_code == 1, result.output
-    assert cargo.ran == [STAGE]
-    message = " ".join(result.output.split())
-    assert ".gitignore, src/.data/words.txt, templates/.env" in message
-    assert ".cargo_vcs_info.json" not in message
-    assert "exclude" in message
-    assert not Path("dist/crate").exists()
+    (packed,) = Path("target/package").glob("*.crate")
+    assert [path.as_posix() for path in Path("dist/crate").iterdir()] == [CRATE_TAR]
+    assert Path(CRATE_TAR).read_bytes() == packed.read_bytes()
 
 
 class MemberCrate(RustLibSpace):
