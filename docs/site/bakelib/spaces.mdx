@@ -1092,19 +1092,28 @@ With `None`, bake writes and checks no line, and each tool keeps its own default
 
 bake has no exemption option. Use the tool itself:
 
-| Tool  | Do this                                                                                                           | At the tool's next update                                      |
-| ----- | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| mise  | `mise upgrade --minimum-release-age 0d <tool>`                                                                    | Kept                                                           |
-| uv    | Add `exclude-newer-package = { <package> = "0 days" }` to `[tool.uv]`, then `uv lock --upgrade-package <package>` | Kept while the entry is there                                  |
-| npm   | Add `min-release-age-exclude[]=<package>` to `.npmrc`, then `npm update <package>`                                | Kept while the entry is there                                  |
-| bun   | Add `minimumReleaseAgeExcludes = ["<package>"]` to `[install]` in `bunfig.toml`, then `bun update <package>`      | Kept while the entry is there                                  |
-| cargo | `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE="0 days" cargo update <package>`                                           | Moved back by `cargo update`: cargo has no entry for a package |
+| Tool  | Do this                                                                                                              | At the tool's next update                                      |
+| ----- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| mise  | `mise upgrade --minimum-release-age 0d <tool>`                                                                       | Kept                                                           |
+| uv    | Add `exclude-newer-package` to `[tool.uv]` with the current time (below), then `uv lock --upgrade-package <package>` | Kept while the entry is there                                  |
+| npm   | Add `min-release-age-exclude[]=<package>` to `.npmrc`, then `npm update <package>`                                   | Kept while the entry is there                                  |
+| bun   | Add `minimumReleaseAgeExcludes = ["<package>"]` to `[install]` in `bunfig.toml`, then `bun update <package>`         | Kept while the entry is there                                  |
+| cargo | `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE="0 days" cargo update <package>`                                              | Moved back by `cargo update`: cargo has no entry for a package |
 
-- uv refuses `"0 days"` for a package its index gives no publish time. Use `false` for it.
+For uv, give the current time as a fixed date, with a `TODO` comment that says when to delete the entry:
+
+```toml
+[tool.uv]
+# TODO: remove from 2027-01-02, openai 3.77.0 is a day old then
+exclude-newer-package = { openai = "2027-01-01T06:00:00Z" }
+```
+
+- Do not use `"0 days"` for uv: every later release of the package would skip the delay too. A fixed date lets in only what was published before it.
+- With a date, uv finds no version of a package whose index gives no publish time. Use `false` for it.
 - For uv and npm, a flag alone does not last. uv undoes it at the next plain `uv lock`, `uv sync` or `uv run`; `npm update` moves the package back, or fails when `package.json` asks for the new version.
 - bake leaves an entry as it is. Delete it once the release is older than the delay.
 - With a `uv.toml`, the uv entry goes there too, at the top level.
-- A uv entry covers that package only: a dependency that is too new needs its own.
+- A uv entry covers that package only. When the new version needs a dependency that is also too new, uv silently keeps the old version. Give that dependency its own entry, then check in `uv.lock` which version was locked.
 
 ### Limits of the delay
 

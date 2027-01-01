@@ -27,7 +27,7 @@ A Steering file directs an agent's work in this repo: `AGENTS.md`, which every c
 
 ## Running a retro
 
-A retro runs at 15 debriefs, or when the maintainer asks.
+A retro runs when the maintainer asks.
 
 {% hook retro_read %}
 - **Route**: match each finding by its label to a row of the Steering map, or, when no row fits, to its home in "Which home for which content" below. Present the proposed edits for the maintainer's approval. Before editing a rule, read its git history: a rule added, removed and added again is settled by finding why it flips. Never add a second copy of a written rule: a returning problem needs a different fix (a reworded line, a lint step), and a script only when the pain is worth it. A wrong managed line follows the fix order in the Maintenance rules. A declined finding becomes an ADR only when it passes the three-part test.

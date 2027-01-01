@@ -563,7 +563,7 @@ def test_a_shorter_name_stands_for_the_command_everywhere(way: str, tmp_path: Pa
     calls: dict[str, Call] = {
         "passes": ("true hunter2", {}),
         "fails": ("exit 3; hunter2", {}),
-        "times out": ("sleep 30; hunter2", {"timeout": 0.4}),
+        "times out": ("sleep 30; : hunter2", {"timeout": 0.4}),
         "no folder": ("hunter2", {"cwd": "no-such-folder"}),
         "previewed": ("hunter2", {"dry_run": True}),
         "cannot be encoded": ("hunter2 \ud800", {}),
@@ -575,7 +575,11 @@ def test_a_shorter_name_stands_for_the_command_everywhere(way: str, tmp_path: Pa
 
     program = play(tmp_path, way, named, terminal=False, env={"WAYS_SETUP": "log"})
 
-    assert [name for name in calls if "hunter2" in program.leaves(name)] == []
+    leaked = {
+        name: [line for line in program.leaves(name).splitlines() if "hunter2" in line]
+        for name in calls
+    }
+    assert {name: lines for name, lines in leaked.items() if lines} == {}
     assert "deploy" in "\n".join(program.seen())
     assert "deploy" in (tmp_path / "log").read_text(encoding="utf-8")
     assert program.outcome("fails").cmd == "deploy"

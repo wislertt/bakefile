@@ -375,15 +375,16 @@ def test_a_reader_held_up_right_after_its_read_has_not_settled(
 ) -> None:
     has_read, go_on = threading.Event(), threading.Event()
     read = os.read
+    out, into = os.pipe()
 
     def held_up_read(fd: int, size: int) -> bytes:
         data = read(fd, size)
-        has_read.set()
-        go_on.wait(10)
+        if fd == out:
+            has_read.set()
+            go_on.wait(10)
         return data
 
     monkeypatch.setattr(output.os, "read", held_up_read)
-    out, into = os.pipe()
     lines: list[bytes] = []
     reader = output.Reader(os.fdopen(out, "rb", 0), Keep.NOTHING, None, lines.append)
     ended_at = time.monotonic() - (output.SETTLE_LIMIT if looks_past_limit else 0)
