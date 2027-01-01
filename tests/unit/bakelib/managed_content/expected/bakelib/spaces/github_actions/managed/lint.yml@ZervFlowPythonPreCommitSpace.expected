@@ -66,9 +66,6 @@ jobs:
                       echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
                   fi
 
-            - name: run-pre-commit
-              run: SKIP=lint pre-commit run --all-files
-
             - name: run-lint
               env:
                   GITHUB_TOKEN: ${{ github.token }}

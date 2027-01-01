@@ -36,9 +36,6 @@ class _GitHooksSpace(_ManagedContentSpace):
     def _get_git_hooks(self) -> dict[str, GitHook]:
         return {LINT_GIT_HOOK: GitHook("bake lint", stages=("pre-commit",))}
 
-    def _get_hook_tool_ci_command(self) -> str | None:
-        return None
-
     def _check_git_hooks_have_a_hook_tool(self) -> None:
         hooks = [hook_id for hook_id in self._get_git_hooks() if hook_id != LINT_GIT_HOOK]
         if not hooks:

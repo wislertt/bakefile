@@ -45,7 +45,6 @@ jobs:
 
             {% hook install %}
             {% hook after_install %}
-            {% hook hook_tool_run %}
             - name: run-lint
               env:
                   GITHUB_TOKEN: ${{ github.token }}

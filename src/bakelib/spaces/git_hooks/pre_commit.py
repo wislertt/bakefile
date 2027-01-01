@@ -1,7 +1,14 @@
+import os
 import re
+import shlex
 from pathlib import Path
 from typing import ClassVar
 
+import typer
+
+from bake import Skip, console
+from bake.ui.run.result import exit_code
+from bake.utils.settings import bake_settings
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import (
     LINT_GIT_HOOK,
@@ -9,6 +16,8 @@ from bakelib.spaces.base import (
     CiStep,
     GitHook,
     GitStage,
+    LintStep,
+    LintSteps,
     SetupDevStep,
     SetupDevSteps,
     UpdateStep,
@@ -48,13 +57,14 @@ def _hook_text(hook_id: str, hook: GitHook) -> str:
     )
 
 
+def _skipped_by_the_user() -> list[str]:
+    hook_ids = (hook_id.strip() for hook_id in os.environ.get("SKIP", "").split(","))
+    return [hook_id for hook_id in hook_ids if hook_id]
+
+
 class PreCommitSpace(BaseSpace):
     hook_tool: ClassVar[str | None] = "pre-commit"
     repo_root_only: ClassVar[bool] = True
-
-    def _get_hook_tool_ci_command(self) -> str | None:
-        # CI runs lint on its own
-        return f"SKIP={LINT_GIT_HOOK} pre-commit run --all-files"
 
     def _get_ci_steps(self) -> dict[str, CiStep]:
         cache = CiStep("after_install", CACHE_PRE_COMMIT, frozenset({"lint"}))
@@ -99,6 +109,36 @@ class PreCommitSpace(BaseSpace):
     def _install_hook_scripts(self) -> None:
         hook_types = " ".join(f"--hook-type {stage}" for stage in self._hook_types())
         self.ctx.run(f"pre-commit install {hook_types}")
+
+    def _run_hooks(self) -> Skip | None:
+        if bake_settings.pre_commit:
+            return Skip("already inside a pre-commit hook")
+        # the lint hook runs `bake lint`, which is already running
+        skip = ",".join(dict.fromkeys([*_skipped_by_the_user(), LINT_GIT_HOOK]))
+        command = "pre-commit run --all-files"
+        ran = self.ctx.run(
+            command,
+            check=False,
+            # third-party hooks get no token
+            env={"SKIP": skip, "GITHUB_TOKEN": None},
+            echo_cmd=f"SKIP={shlex.quote(skip)} {command}",
+        )
+        if ran.returncode != 0:
+            console.error(
+                "If files changed, run the same command again. "
+                "Fix by hand what the hooks could not fix."
+            )
+            raise typer.Exit(exit_code(ran.returncode))
+        return None
+
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        hooks = LintStep(
+            self._run_hooks,
+            at="format",
+            tier="slow",
+            help="Run the git hooks on all files",
+        )
+        return super()._get_lint_steps(**options).add({"pre-commit": hooks})
 
     def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         steps = super()._get_setup_dev_steps(**options)
