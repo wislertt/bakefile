@@ -1,0 +1,14 @@
+check-trust:
+    name: check-trust
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {} # it reads only the event
+    outputs:
+        trusted: ${{ steps.check-trust.outputs.trusted }}
+    steps:
+        - name: check-trust
+          id: check-trust
+          env:
+              TRUSTED: ${{ {{ bakefile.own_repo }} }}
+          shell: bash
+          run: echo "trusted=$TRUSTED" >> "$GITHUB_OUTPUT"

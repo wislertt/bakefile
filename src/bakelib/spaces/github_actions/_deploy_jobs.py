@@ -4,8 +4,10 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.spaces.base.steps import (
+    CHECK_TRUST_JOB,
     DIST_DOWNLOAD_DIRS,
     OWN_REPO,
+    TRUSTED,
     DeployJob,
     DeployWhen,
     DeployWorkflow,
@@ -358,15 +360,15 @@ def _job_needs(deploy: DeployJob, registry_job: RegistryJob, *, versioned_cd: bo
     if _job_version(deploy, registry_job) or (versioned_cd and not needs):
         needs.append(VERSIONING_JOB)
     needs += [PRE_RELEASE_JOB] if deploy.when else []
-    return needs + [_job_names(registry)[0] for registry in deploy.after]
+    after = [_job_names(registry)[0] for registry in deploy.after]
+    return [CHECK_TRUST_JOB, *needs, *after]
 
 
 def _gates(deploy: DeployJob, registry_job: RegistryJob, *, versioned_cd: bool) -> str:
-    needs = _job_needs(deploy, registry_job, versioned_cd=versioned_cd)
-    gates = _needs(needs) if needs else ""
+    gates = _needs(_job_needs(deploy, registry_job, versioned_cd=versioned_cd))
     conditions = [NOT_A_MANUAL_RUN] if deploy.workflow == "ci" and not deploy.dry_run else []
     conditions += [WHEN_CONDITIONS[deploy.when]] if deploy.when else []
-    gates += f"if: ${{{{ {' && '.join([*conditions, OWN_REPO])} }}}}\n"
+    gates += f"if: ${{{{ {' && '.join([*conditions, TRUSTED])} }}}}\n"
     return gates + (ALLOW_FAIL if deploy.allow_fail else "")
 
 
