@@ -253,6 +253,7 @@ ZERV_FLOW_BASE = ZervFlowJobs(
 _CHECKS = {job.name: job for job in read_zerv_flow_jobs(JOBS_DIR / "checks.yml")}
 ZERV_TEST = _CHECKS["test"]
 ZERV_LINT = _CHECKS["lint"]
+_REPORT = _CHECKS["report"]
 _CHECK_JOBS = (ZERV_TEST, ZERV_LINT)
 SHARED_CI_CALLERS: dict[CiWorkflow, ZervFlowJob] = {
     "test": ZERV_TEST,
@@ -324,6 +325,10 @@ def _caller_job(job: ZervFlowJob, needs: CallerNeeds) -> ZervFlowJob:
         )
         text += f"{TAKE_OVER_SECRETS}secrets:\n{passed}"
     return ZervFlowJob(job.name, text, job.labels)
+
+
+def _is_caller(job: ZervFlowJob, caller: ZervFlowJob) -> bool:
+    return (job.name, job.text) == (caller.name, caller.text)
 
 
 def _with_check_trust(jobs: ZervFlowJobs) -> ZervFlowJobs:
@@ -567,16 +572,20 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             steps=self._get_ci_steps(),
             test_matrix=self._get_ci_test_matrix(),
             test_inputs=self._get_ci_test_inputs(),
+            report_files=self._get_ci_report_files(),
         )
-        for workflow, needs in fill_shared_workflows(jobs.workflows, stack).items():
-            caller = SHARED_CI_CALLERS[workflow]
-            for section in (*_sections_of(jobs.ci), *_sections_of(jobs.cd)):
+        needs_of = fill_shared_workflows(jobs.workflows, stack)
+        report = needs_of.pop("report", None)
+        for section in (*_sections_of(jobs.ci), *_sections_of(jobs.cd)):
+            tested = any(_is_caller(job, ZERV_TEST) for job in section.jobs)
+            for workflow, needs in needs_of.items():
+                caller = SHARED_CI_CALLERS[workflow]
                 section.jobs = [
-                    _caller_job(job, needs)
-                    if (job.name, job.text) == (caller.name, caller.text)
-                    else job
+                    _caller_job(job, needs) if _is_caller(job, caller) else job
                     for job in section.jobs
                 ]
+            if tested and report is not None:
+                section.jobs.append(_caller_job(_REPORT, report))
 
     def _get_github_labels(self) -> list[GitHubLabel]:
         declared = _job_labels(self._flow().jobs)

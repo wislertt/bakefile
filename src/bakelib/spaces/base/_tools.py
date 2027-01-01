@@ -305,6 +305,9 @@ class _ToolsSpace(_LintSpace):
     def _get_ci_test_inputs(self) -> dict[str, str]:
         return {}
 
+    def _get_ci_report_files(self) -> set[str]:
+        return set()
+
     def _get_build_targets(self) -> list[BuildTarget]:
         return [BuildTarget("ubuntu-26.04")]
 

@@ -326,7 +326,7 @@ class ShippedChecks(FlowWithSettings):
             "after_install",
             "- name: report\n  run: echo\n",
             secrets=frozenset({"REPORT_TOKEN"}),
-            permissions={"id-token": TokenPermission("write", "upload by OIDC")},
+            permissions={"pull-requests": TokenPermission("read", "read the pull request")},
         )
         return {**super()._get_ci_steps(), "report": step}
 
@@ -355,7 +355,7 @@ class TestLabelledCallers:
         assert ci == (shipped / CI).read_text()
         for job in ("test", "lint"):
             rendered = yaml.safe_load(ci)["jobs"][job]
-            assert rendered["permissions"] == {"contents": "read", "id-token": "write"}
+            assert rendered["permissions"] == {"contents": "read", "pull-requests": "read"}
             assert rendered["secrets"] == {"REPORT_TOKEN": "${{ secrets.REPORT_TOKEN }}"}
 
 
