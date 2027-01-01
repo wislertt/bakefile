@@ -57,6 +57,7 @@ from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
 from .shared_ci import (
     BUILD,
     SHARED_WORKFLOWS,
+    TEST,
     CallerNeeds,
     StackCi,
     fill_shared_workflows,
@@ -662,15 +663,17 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         needs_of = fill_shared_workflows(jobs.workflows, stack)
         report = needs_of.pop("report", None)
         for section in (*_sections_of(jobs.ci), *_sections_of(jobs.cd)):
-            tested = any(_is_caller(job, ZERV_TEST) for job in section.jobs)
+            # a kind may call test.yml with its own job name and text
+            testers = [job.name for job in section.jobs if TEST.path in job.text]
             for workflow, needs in needs_of.items():
                 caller = SHARED_CI_CALLERS[workflow]
                 section.jobs = [
                     _caller_job(job, needs) if _is_caller(job, caller) else job
                     for job in section.jobs
                 ]
-            if tested and report is not None:
-                section.jobs.append(_caller_job(_REPORT, report))
+            if testers and report is not None:
+                text = _REPORT.text.replace("test]", f"{', '.join(testers)}]")
+                section.jobs.append(_caller_job(replace(_REPORT, text=text), report))
 
     def _get_github_labels(self) -> list[GitHubLabel]:
         declared = _job_labels(self._flow().jobs)

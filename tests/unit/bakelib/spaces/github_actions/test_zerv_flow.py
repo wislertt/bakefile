@@ -4768,6 +4768,32 @@ class PythonWithoutReportJob(PythonOnFlow):
         return jobs
 
 
+def _flow_with_test_job(job: ZervFlowJob) -> ZervFlowJobs:
+    return ZervFlowJobs(
+        ci=replace(ZERV_FLOW.ci, checks=[job, ZERV_LINT]),
+        cd=replace(ZERV_FLOW.cd, checks=[job, ZERV_LINT]),
+        workflows=ZERV_WORKFLOWS,
+    )
+
+
+class PythonWithOwnTestCaller(PythonOnFlow):
+    zerv_flow = _flow_with_test_job(
+        ZervFlowJob("test", 'uses: $/.github/workflows/test.yml\nwith:\n    os: "[]"\n')
+    )
+
+
+class PythonWithRenamedTestCaller(PythonOnFlow):
+    zerv_flow = _flow_with_test_job(ZervFlowJob("unit", ZERV_TEST.text))
+
+
+class PythonWithOwnTestJob(PythonOnFlow):
+    zerv_flow = _flow_with_test_job(
+        ZervFlowJob(
+            "test", "runs-on: ubuntu-26.04\nsteps:\n    - name: test\n      run: make test\n"
+        )
+    )
+
+
 def _steps(files: dict[str, str], path: str, job: str) -> dict[str, dict]:
     return {step["name"]: step for step in yaml.safe_load(files[path])["jobs"][job]["steps"]}
 
@@ -4813,6 +4839,25 @@ class TestReport:
             jobs = yaml.safe_load(files[path])["jobs"]
             assert "permissions" not in jobs["test"]
             assert "permissions" not in jobs["lint"]
+
+    @pytest.mark.parametrize(
+        ("bakebook", "caller"),
+        [(PythonWithOwnTestCaller, "test"), (PythonWithRenamedTestCaller, "unit")],
+    )
+    def test_a_kind_with_its_own_caller_of_test_yml_gets_the_report_job(
+        self, bakebook: type[PythonOnFlow], caller: str, tmp_path: Path
+    ) -> None:
+        files = _sync(bakebook, tmp_path)
+
+        for path in (CI, CD):
+            report = yaml.safe_load(files[path])["jobs"]["report"]
+            assert report["needs"] == ["check-trust", caller]
+            assert report["permissions"]["id-token"] == "write"
+
+    def test_a_test_job_that_calls_no_test_yml_gets_no_report_job(self, tmp_path: Path) -> None:
+        files = _sync(PythonWithOwnTestJob, tmp_path)
+
+        assert "report" not in yaml.safe_load(files[CI])["jobs"]
 
     def test_report_runs_no_code_of_the_project(self, tmp_path: Path) -> None:
         files = _sync(PythonOnFlow, tmp_path)
