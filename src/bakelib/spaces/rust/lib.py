@@ -3,7 +3,7 @@ from typing import Unpack
 from bake import Step, SteppedOptions, Steps
 from bakelib._params import BuildTargetOption, BuildVersionOption
 from bakelib.spaces.base import RegistryJob, TokenPermission
-from bakelib.spaces.base.deployable import DEPLOY_PHASE, SETTLE_PHASE
+from bakelib.spaces.base.deployable import POST_DEPLOY_PHASE, PRE_DEPLOY_PHASE
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.spaces.lib.registry import (
     RETRY_LIMIT_SECONDS,
@@ -11,25 +11,25 @@ from bakelib.spaces.lib.registry import (
     Retry,
     check_registry_has_version,
 )
-from bakelib.utils.dry_run import remove_tree
 
-from .crates import TARGET_PACKAGE, CratesPublisher
-from .space import RustSpace
+from .crates import CRATE_TAR, CratesPublisher, stage_crate, verify_crate
+from .space import TARGET, RustSpace
 
+PUBLISH_STEP = "cargo-publish"
 CRATES_AUTH = """\
 - name: crates-io-auth
   id: crates-io-auth
   uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
 """
-# crates.io checks only the calling workflow, so ci and cd can share one reusable upload
+# the runner brings cargo, so the upload job installs nothing
 CRATES_JOB = RegistryJob(
     {"id-token": TokenPermission("write", "upload by trusted publishing")},
     publisher=CratesPublisher,
-    dist=None,
     auth=CRATES_AUTH,
     token="${{ steps.crates-io-auth.outputs.token }}",
-    reusable=True,
+    publish_step=PUBLISH_STEP,
+    built_by_pre_deploy=True,
 )
 
 
@@ -103,13 +103,19 @@ class RustLibSpace(RustSpace, BaseLibSpace):
             return steps
         steps.add(
             {
-                "clean-package": Step(
-                    lambda: remove_tree(TARGET_PACKAGE, dry_run=self.ctx.dry_run),
-                    help=f"Remove {TARGET_PACKAGE}/ from an earlier upload",
+                "stage-crate": Step(
+                    lambda: stage_crate(self.ctx, self._cargo_toml(), self._cargo_root() / TARGET),
+                    at=PRE_DEPLOY_PHASE,
+                    help=f"Pack the crate into {CRATE_TAR}",
                 ),
-                "cargo-publish": Step(
+                "verify-crate": Step(
+                    lambda: verify_crate(self.ctx, self._cargo_root() / TARGET),
+                    at=PRE_DEPLOY_PHASE,
+                    help=f"Unpack {CRATE_TAR} and build the crate",
+                ),
+                PUBLISH_STEP: Step(
                     lambda: self._upload(registry, token, check=dry_run),
-                    help="Package and upload the crate",
+                    help=f"Unpack {CRATE_TAR} and upload the crate",
                 ),
             }
         )
@@ -124,15 +130,14 @@ class RustLibSpace(RustSpace, BaseLibSpace):
                             version,
                             retry=Retry(RETRY_SECONDS, RETRY_LIMIT_SECONDS),
                         ),
-                        at=SETTLE_PHASE,
+                        at=POST_DEPLOY_PHASE,
                         help="Wait until the Registry has the version",
                     )
                 }
             )
-        # cargo packs from source at upload time, so the version files hold V while it runs
         return steps.add_context(
             "deploy-version",
             lambda: self._version_bump_context(version),
-            phases=(DEPLOY_PHASE,),
-            help="Sets the crate's version for the upload",
+            phases=(PRE_DEPLOY_PHASE,),
+            help="Sets the crate's version while it is packed",
         )

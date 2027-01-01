@@ -1,17 +1,8 @@
 # managed by bakefile; run `bake mc view <path>` to see what you may edit
-name: test
+name: lint
 
 on:
     workflow_call:
-        inputs:
-            python_versions:
-                type: string
-                default: "['3.11', '3.12', '3.13', '3.14', '3.15']"
-                description: "JSON array of Python versions to test"
-            upload_coverage:
-                type: boolean
-                default: true
-                description: "Whether to upload coverage reports"
 
 permissions:
     contents: read
@@ -21,44 +12,33 @@ defaults:
         shell: bash
 
 jobs:
-    test:
-        name: test
-        permissions:
-            contents: read
-            id-token: write # upload coverage to Codecov by OIDC
-        strategy:
-            fail-fast: false
-            matrix:
-                os: [ubuntu-26.04, windows-2025, macos-26]
-                python-version: ${{ fromJson(inputs.python_versions) }}
-        runs-on: ${{ matrix.os }}
+    lint:
+        name: lint
+        runs-on: ubuntu-26.04
         timeout-minutes: 30
-
         steps:
             - name: checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  fetch-depth: 0
                   persist-credentials: false
-
-            - name: set-python-version
-              env:
-                  PYTHON_VERSION: ${{ matrix.python-version }}
-              run: echo "$PYTHON_VERSION" > .python-version
 
             - name: setup-mise
               uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
 
             - name: cache-deps
               env:
-                  CACHE_KEY_PREFIX: deps-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}-${{ matrix.python-version }}
-                  CACHE_KEY_DEPS: ${{ hashFiles('uv.lock') }}
+                  CACHE_KEY_PREFIX: deps-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}
+                  CACHE_KEY_DEPS: ${{ hashFiles('Cargo.lock', 'uv.lock') }}
               uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: |
                       ${{ github.workspace }}/.venv
+                      target
                       ~/.cache/ruff
                       ~/.cache/uv
+                      ~/.cargo/git/db
+                      ~/.cargo/registry/cache
+                      ~/.cargo/registry/index
                       ~/.local/share/uv
                   key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-${{ github.run_attempt }}
                   restore-keys: |
@@ -69,6 +49,11 @@ jobs:
             - name: install-dependencies
               run: uv sync --all-extras --all-groups --frozen
 
+            - name: install-nightly-toolchain
+              run: >-
+                  rustup toolchain install nightly --profile minimal
+                  --component rustfmt --component clippy --no-self-update
+
             - name: setup-path
               run: |
                   if [ "$RUNNER_OS" == "Windows" ]; then
@@ -77,15 +62,10 @@ jobs:
                       echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
                   fi
 
-            - name: run-tests
-              run: bake test --tier unit
-
-            - name: upload-coverage-reports-to-codecov
-              if: ${{ inputs.upload_coverage && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
-              uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
-              with:
-                  fail_ci_if_error: true
-                  use_oidc: true
-                  verbose: true
+            - name: run-lint
+              env:
+                  # without it, arbitre's online checks can hit GitHub's rate limit and fail
+                  GITHUB_TOKEN: ${{ github.token }}
+              run: bake lint --all-tiers
 
     # additional jobs

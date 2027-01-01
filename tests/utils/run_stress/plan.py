@@ -69,7 +69,8 @@ class Plan:
     @property
     def excused_commands(self) -> int:
         # docs/site/usage/run.mdx refuses this one: the innermost program has no time to end them
-        if self.kind == "no-signal" and self.nest == "two" and self.cause == "two-ctrl-c":
+        ignores = self.kind in ("no-sigint", "no-signal")
+        if ignores and self.nest == "two" and self.cause == "two-ctrl-c":
             return len(self.names)
         return 0
 

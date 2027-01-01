@@ -1,4 +1,5 @@
 import subprocess
+import tarfile
 import tomllib
 from collections.abc import Generator
 from pathlib import Path
@@ -14,12 +15,22 @@ from bake.utils.settings import bake_settings
 from bakelib import PythonLibSpace, RustSpace, params
 from bakelib.spaces.lib import registry
 from bakelib.spaces.lib.registry import RegistryRelease
-from bakelib.spaces.rust.crates import CratesRegistry
+from bakelib.spaces.rust.crates import CRATE_TAR, UNPACK_CRATE, CratesRegistry
 from bakelib.spaces.rust.lib import RustLibSpace
+from tests.utils.cargo import write_packed_crate
 from tests.utils.misc import write_pyproject
 from tests.utils.stepped import invoke
 
 FLOW_VERSION = "1.3.0-alpha.2"
+STAGE = "cargo package --no-verify --allow-dirty --manifest-path Cargo.toml --target-dir target"
+VERIFY = (
+    f"{UNPACK_CRATE}\n"
+    'cargo package --locked --allow-dirty --manifest-path "$crate/Cargo.toml" --target-dir target'
+)
+PUBLISH = (
+    f"{UNPACK_CRATE}\n"
+    'cargo publish --no-verify --locked --allow-dirty --manifest-path "$crate/Cargo.toml"'
+)
 
 _CARGO_TOML_CONTENT = """\
 [package]
@@ -137,6 +148,7 @@ class Cargo:
         self.printed: list[str] = []
         self.envs: list[dict[str, str]] = []
         self.versions_at_publish: list[str] = []
+        self.source_versions_at_publish: list[str] = []
         self.stderr = ""
         self.returncode = 0
         self.looked_up: list[tuple[str, str, str]] = []
@@ -149,17 +161,29 @@ class Cargo:
         if ctx.obj.dry_run:
             self.printed.append(str(cmd))
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        if str(cmd).startswith("cargo publish"):
-            self.versions_at_publish.append(cargo_version())
+        if str(cmd) == STAGE:
+            write_packed_crate()
+        if PUBLISH in str(cmd):
+            self.versions_at_publish.append(staged_version())
+            self.source_versions_at_publish.append(cargo_version())
         if str(cmd) == "uv version":
             return subprocess.CompletedProcess(cmd, 0, stdout="test-package 1.0.0", stderr="")
         self.ran.append(str(cmd))
         self.envs.append(dict(kwargs.get("env") or {}))
-        return subprocess.CompletedProcess(cmd, self.returncode, stdout="", stderr=self.stderr)
+        returncode = self.returncode if PUBLISH in str(cmd) else 0
+        return subprocess.CompletedProcess(cmd, returncode, stdout="", stderr=self.stderr)
 
 
-def cargo_version() -> str:
-    return tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
+def cargo_version(cargo_toml: Path = Path("Cargo.toml")) -> str:
+    return tomllib.loads(cargo_toml.read_text())["package"]["version"]
+
+
+def staged_version() -> str:
+    with tarfile.open(CRATE_TAR) as crate:
+        (manifest,) = [name for name in crate.getnames() if name.endswith("/Cargo.toml")]
+        text = crate.extractfile(manifest)
+        assert text is not None
+        return tomllib.loads(text.read().decode())["package"]["version"]
 
 
 @pytest.fixture
@@ -191,9 +215,59 @@ def test_deploy_uploads_the_crate_at_the_version_and_restores_cargo_toml(
     result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3", "--token", "t"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert cargo.ran == ["cargo publish --allow-dirty"]
+    assert cargo.ran == [STAGE, VERIFY, PUBLISH]
     assert cargo.versions_at_publish == ["1.2.3"]
     assert cargo_version() == "1.0.0"
+
+
+def test_deploy_restores_cargo_toml_before_the_upload_so_a_failed_restore_loses_no_event(
+    real_ctx: Context, cargo: Cargo
+) -> None:
+    result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3", "--token", "t"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert cargo.source_versions_at_publish == ["1.0.0"]
+
+
+def test_pre_deploy_stages_the_crate_cargo_packed_as_one_file(
+    real_ctx: Context, cargo: Cargo
+) -> None:
+    stale = Path("dist/crate/old.crate")
+    stale.parent.mkdir(parents=True)
+    stale.touch()
+
+    result = invoke(
+        RustLibSpace(), ["deploy", "--version", "1.2.3", "--tier", "pre-deploy"], real_ctx
+    )
+
+    assert result.exit_code == 0, result.output
+    assert cargo.ran == [STAGE, VERIFY]
+    (packed,) = Path("target/package").glob("*.crate")
+    assert [path.as_posix() for path in Path("dist/crate").iterdir()] == [CRATE_TAR]
+    assert Path(CRATE_TAR).read_bytes() == packed.read_bytes()
+
+
+class MemberCrate(RustLibSpace):
+    rust_project_dir = "rust"
+
+
+def test_deploy_stages_the_crate_of_a_member_into_the_workspace_s_target(
+    real_ctx: Context, cargo: Cargo
+) -> None:
+    manifest = Path("rust/Cargo.toml")
+    manifest.parent.mkdir()
+    Path("Cargo.toml").rename(manifest)
+    Path("Cargo.toml").write_text('[workspace]\nmembers = ["rust"]\n')
+    real_ctx.obj.dry_run = True
+
+    result = invoke(
+        MemberCrate(),
+        ["deploy", "--version", "1.2.3", "--tier", "pre-deploy"],
+        real_ctx,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert cargo.printed == [STAGE.replace("Cargo.toml", "rust/Cargo.toml"), VERIFY]
 
 
 def test_deploy_without_a_version_uploads_at_the_zerv_flow_version(
@@ -226,8 +300,8 @@ def test_deploy_without_a_token_in_ci_runs_cargo_publish_with_no_token(
     result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert cargo.ran == ["cargo publish --allow-dirty"]
-    assert cargo.envs == [{}]
+    assert cargo.ran == [STAGE, VERIFY, PUBLISH]
+    assert cargo.envs == [{}, {}, {}]
 
 
 @pytest.mark.usefixtures("in_ci")
@@ -239,7 +313,7 @@ def test_deploy_in_ci_uploads_with_the_auth_actions_token_in_bake_publish_token(
     result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert cargo.envs == [{"CARGO_REGISTRY_TOKEN": "from-auth-action"}]
+    assert cargo.envs == [{}, {}, {"CARGO_REGISTRY_TOKEN": "from-auth-action"}]
 
 
 def test_deploy_without_a_token_outside_ci_fails_before_the_upload(
@@ -251,7 +325,7 @@ def test_deploy_without_a_token_outside_ci_fails_before_the_upload(
     assert "No token: deploy runs from CI by trusted publishing, or pass --token." in " ".join(
         strip_ansi(result.output).split()
     )
-    assert cargo.ran == []
+    assert cargo.ran == [STAGE, VERIFY]
     assert cargo_version() == "1.0.0"
 
 
@@ -259,7 +333,7 @@ def test_deploy_uploads_with_the_token_option(real_ctx: Context, cargo: Cargo) -
     result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3", "--token", "t"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert cargo.envs == [{"CARGO_REGISTRY_TOKEN": "t"}]
+    assert cargo.envs == [{}, {}, {"CARGO_REGISTRY_TOKEN": "t"}]
 
 
 def test_deploy_dry_run_runs_cargo_publish_dry_run_without_a_token(
@@ -268,17 +342,17 @@ def test_deploy_dry_run_runs_cargo_publish_dry_run_without_a_token(
     result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3", "--dry-run"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert cargo.ran == ["cargo publish --allow-dirty --dry-run"]
-    assert cargo.envs == [{}]
+    assert cargo.ran == [STAGE, VERIFY, f"{PUBLISH} --dry-run"]
+    assert cargo.envs == [{}, {}, {}]
     assert cargo.versions_at_publish == ["1.2.3"]
 
 
 @pytest.mark.parametrize(
     ("args", "expected"),
     [
-        ([], "cargo publish --allow-dirty"),
-        (["--token", "t"], "cargo publish --allow-dirty"),
-        (["--dry-run"], "cargo publish --allow-dirty --dry-run"),
+        ([], PUBLISH),
+        (["--token", "t"], PUBLISH),
+        (["--dry-run"], f"{PUBLISH} --dry-run"),
     ],
 )
 def test_a_dry_run_deploy_only_prints_with_or_without_a_token(
@@ -288,7 +362,7 @@ def test_a_dry_run_deploy_only_prints_with_or_without_a_token(
     result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3", *args], mock_ctx)
 
     assert result.exit_code == 0, result.output
-    assert cargo.printed == [expected]
+    assert cargo.printed == [STAGE, VERIFY, expected]
     assert cargo.ran == []
     assert cargo_version() == "1.0.0"
 

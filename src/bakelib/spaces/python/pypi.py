@@ -9,6 +9,10 @@ if TYPE_CHECKING:
 
 DIST = DIST_DOWNLOAD_DIRS["merged"]
 PyPIRegistry = Literal["test-pypi", "pypi"]
+INDEX_URLS = {
+    "test-pypi": ("https://test.pypi.org/legacy/", "https://test.pypi.org/simple/"),
+    "pypi": ("https://upload.pypi.org/legacy/", "https://pypi.org/simple/"),
+}
 
 
 class PyPIPublisher(Publisher):
@@ -17,15 +21,14 @@ class PyPIPublisher(Publisher):
     valid_registries: tuple[str, ...] = get_args(PyPIRegistry)
     version_format: ClassVar["zerv.OutputFormat"] = "pep440"
 
-    def _upload_command(self, *, token: bool, check: bool) -> str:
-        if check:
-            mode = "--dry-run "
-        elif token:
-            mode = ""
-        else:
-            mode = "--trusted-publishing always "
-        index = f"--index {self.registry}" if self.registry == "test-pypi" else ""
-        return f"uv publish {mode}{index}".strip()
+    @property
+    def publish_command(self) -> str:
+        publish_url, check_url = INDEX_URLS[self.registry]
+        return f"uv publish --publish-url {publish_url} --check-url {check_url}"
+
+    def _upload_command(self, *, check: bool) -> str:
+        # with no token, uv tries trusted publishing by itself in GitHub Actions
+        return f"{self.publish_command} --dry-run" if check else self.publish_command
 
     def _token_env(self, token: str) -> dict[str, str]:
         return {"UV_PUBLISH_TOKEN": token}

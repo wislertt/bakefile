@@ -52,7 +52,7 @@ from bakelib.spaces.github_settings import (
     ZervFlowGitHubSettingsSpace,
 )
 from bakelib.spaces.misc import RenovateSpace
-from bakelib.spaces.node import BunSpace, NpmSpace
+from bakelib.spaces.node import BunSpace, NodeLibSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.utils.gitignore import Upstream
@@ -152,6 +152,22 @@ class ZervFlowRustPythonLibSpace(ManagedFlow, PythonLibSpace, RustSpace):
         return ZERV_BUILD_TARGETS
 
 
+class ZervFlowNodeLibDeploysSpace(ManagedFlow, NodeLibSpace):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "npm")]
+
+
+class ZervFlowRustPythonNodeLibDeploysSpace(
+    ManagedFlow, PythonLibSpace, RustLibSpace, NodeLibSpace
+):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "pypi"), DeployJob("cd", "crates"), DeployJob("cd", "npm")]
+
+
 class ZervFlowPythonBunSpace(ManagedFlow, PythonSpace, BunSpace):
     zerv_flow = ZERV_FLOW
 
@@ -179,7 +195,7 @@ class ZervFlowOidcStepSpace(ManagedFlow):
         step = CiStep(
             "after_test",
             OIDC_STEP,
-            workflows=frozenset({"test"}),
+            workflows=frozenset({"report"}),
             permissions={"id-token": TokenPermission("write", "request an OIDC token")},
         )
         return {**super()._get_ci_steps(), "request-oidc-token": step}
@@ -343,6 +359,8 @@ SUITE = TemplateSuite(
         ZervFlowNpmSpace,
         ZervFlowRustSpace,
         ZervFlowRustLibDeploysSpace,
+        ZervFlowNodeLibDeploysSpace,
+        ZervFlowRustPythonNodeLibDeploysSpace,
         ZervFlowRustPythonLibSpace,
         ZervFlowPythonBunSpace,
         ZervFlowPythonPreCommitSpace,
@@ -378,6 +396,7 @@ QUICK_RENDERS = {
     "cd.yml@ZervFlowPythonLibSpace->.github/workflows/cd.yml",
     "ci.yml@ZervFlowPythonLibSpace->.github/workflows/ci.yml",
     "lint.yml@ZervFlowPythonLibSpace->.github/workflows/lint.yml",
+    "report.yml@ZervFlowPythonLibSpace->.github/workflows/report.yml",
     "test.yml@ZervFlowPythonLibSpace->.github/workflows/test.yml",
     "deploy-report.yml@ZervFlowDeployReportSpace->.github/workflows/deploy-report.yml",
     "github-settings.yml@ZervFlowGitHubSettingsSpace->.github/settings.yml",
@@ -396,7 +415,6 @@ QUICK_BLOCK_NAMES = {
     "oxfmt-config.ts->oxfmt.config.ts",
     "worktreeinclude->.worktreeinclude",
     "ci.yml@ZervFlowMinimalSpace->.github/workflows/ci.yml",
-    "deploy-crates.yml->.github/workflows/deploy-crates.yml",
     "regressed-in.yml@ZervFlowPythonLibBothDeployEventsSpaces->.github/workflows/regressed-in.yml",
     "releaserc.mjs->.releaserc.mjs",
     "security.yml->.github/workflows/security.yml",
@@ -462,10 +480,10 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
         "cd.yml",
         "ci.yml",
         "build.yml",
-        "deploy-crates.yml",
         "deploy-report.yml",
         "lint.yml",
         "regressed-in.yml",
+        "report.yml",
         "security.yml",
         "semantic-pull-request.yml",
         "test.yml",

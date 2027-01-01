@@ -498,6 +498,10 @@ class TestTiers:
         ):
             _tiered({"a": _step()})
 
+    def test_an_unknown_phase_is_named_before_the_tier_it_leaves_missing(self) -> None:
+        with pytest.raises(StepsError, match=r"Step 'a' is in 'settle', which is no phase\."):
+            Steps({"a": _step("settle")}, phases=("main",), tiers=("fast",), default_tier="fast")
+
     def test_a_step_tier_on_a_command_without_tiers_fails_when_added(self) -> None:
         with pytest.raises(StepsError, match="no tiers, so 'a' cannot use tier="):
             Steps({"a": _step(tier="fast")})

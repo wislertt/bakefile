@@ -1,6 +1,8 @@
 import io
 import json
 import re
+import shlex
+import string
 import subprocess
 import tarfile
 import tempfile
@@ -17,7 +19,7 @@ from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.settings import bake_settings
 from bakelib import NodeLibSpace
-from bakelib.spaces.lib import registry
+from bakelib.spaces.lib import Publisher, registry
 from bakelib.spaces.lib.registry import RegistryRelease, Retry
 from bakelib.spaces.node import NpmPublisher, Rehearsal
 from bakelib.spaces.node import verdaccio as verdaccio_module
@@ -98,7 +100,10 @@ class FakeNpm:
         return RegistryRelease(files=None) if spec in self.served else None
 
     def run(self, ctx: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        args = cmd.split() if isinstance(cmd, str) else [str(part) for part in cmd]
+        # a string runs in a shell, which fills in the variables of its env
+        if isinstance(cmd, str):
+            cmd = shlex.split(string.Template(cmd).safe_substitute(kwargs.get("env") or {}))
+        args = [str(part) for part in cmd]
         if ctx.obj.dry_run and kwargs.get("dry_run") is not False:
             return _done(args)
         self.commands.append(args)
@@ -214,7 +219,7 @@ def _slow_down(npm: FakeNpm, clock: Clock, command: str, seconds: float) -> None
     run = npm.run
 
     def slow_run(ctx: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        if cmd[:2] == ["npm", command]:
+        if cmd[:2] == ["npm", command] or str(cmd).startswith(f"npm {command} "):
             clock.pass_time(seconds)
         return run(ctx, cmd, **kwargs)
 
@@ -308,15 +313,30 @@ def on_a_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("on_a_pull_request")
-def test_refuses_a_latest_publish_to_npm_on_a_pull_request_before_packing(
-    npm: FakeNpm, real_ctx: Context, tmp_path: Path
+def test_refuses_to_upload_a_latest_version_to_npm_on_a_pull_request(
+    npm: FakeNpm, real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    code, output = _deploy(real_ctx, "1.2.3", "npm", "--dry-run")
+    with pytest.raises(typer.Exit):
+        NpmPublisher("npm").publish_phases(
+            real_ctx, [[_tarball(Path("packed"), MAIN, "1.2.3")]], "1.2.3", []
+        )
 
-    assert code == 1
-    assert "latest from a pull_request run" in " ".join(output.split())
-    assert npm.ran("npm", "--version") == []
-    assert not (tmp_path / "packed").exists()
+    captured = capsys.readouterr()
+    assert "latest from a pull_request run" in " ".join((captured.out + captured.err).split())
+    assert npm.ran("npm", "publish") == []
+
+
+# build packs on a pull request too, whose head may be a released commit
+@pytest.mark.usefixtures("on_a_pull_request")
+@pytest.mark.parametrize("extra", [("--tier", "pre-deploy"), ("--dry-run",)])
+def test_a_pull_request_packs_a_latest_version_for_npm(
+    npm: FakeNpm, real_ctx: Context, extra: tuple[str, ...]
+) -> None:
+    _ = npm
+    code, output = _deploy(real_ctx, "1.2.3", "npm", *extra)
+
+    assert code == 0, output
+    assert list(Path("dist/npm").glob("*/*.tgz"))
 
 
 @pytest.mark.usefixtures("on_a_pull_request")
@@ -404,18 +424,84 @@ def test_a_tarball_holding_another_version_fails_before_publishing(
     assert npm.ran("npm", "publish") == []
 
 
+def _pack(ctx: Context, bakebook: NodeLibSpace, registry: str = "npm") -> tuple[int, str]:
+    args = ["deploy", "--registry", registry, "--version", "1.2.3", "--tier", "pre-deploy"]
+    result = invoke(bakebook, args, ctx)
+    return result.exit_code, strip_ansi(result.output)
+
+
+def _in_dist() -> list[str]:
+    return sorted(path.as_posix() for path in Path("dist").rglob("*.tgz"))
+
+
+def test_the_pre_deploy_tier_puts_each_phase_s_tarballs_in_a_folder_of_dist(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    stale = _tarball(Path("dist/npm/01"), "@demo/cli-gone", "1.2.2")
+
+    code, output = _pack(real_ctx, DemoNodeLibSpace())
+
+    assert code == 0, output
+    assert not stale.exists()
+    assert _in_dist() == [
+        "dist/npm/01/demo-cli-darwin-arm64-1.2.3.tgz",
+        "dist/npm/01/demo-cli-linux-x64-1.2.3.tgz",
+        "dist/npm/02/demo-cli-1.2.3.tgz",
+    ]
+    assert npm.attempts == []
+
+
+def test_a_build_leg_with_no_tarball_for_a_phase_fails_naming_the_phase(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    _ = npm
+
+    class MainOnlySpace(DemoNodeLibSpace):
+        def _npm_publish_phases(self, version: str) -> list[list[Path]]:
+            return [[], [_tarball(Path("packed"), MAIN, version)]]
+
+    code, output = _pack(real_ctx, MainOnlySpace())
+
+    assert code == 1
+    assert "Publish phase 1 of 2 holds no tarball" in " ".join(output.split())
+
+
+def test_a_rehearsal_leaves_dist_as_the_build_made_it(npm: FakeNpm, real_ctx: Context) -> None:
+    _ = npm
+    code, output = _pack(real_ctx, DemoNodeLibSpace(), "local-npm")
+
+    assert code == 0, output
+    assert _in_dist() == []
+
+
+def test_a_tarball_holding_another_version_never_leaves_the_build(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    _ = npm
+
+    class OldTarballSpace(DemoNodeLibSpace):
+        def _npm_publish_phases(self, version: str) -> list[list[Path]]:
+            _ = version
+            return [[_tarball(Path("packed"), MAIN, "1.2.2")]]
+
+    code, output = _pack(real_ctx, OldTarballSpace())
+
+    assert code == 1
+    assert f"holds {MAIN}@1.2.2, not version 1.2.3" in " ".join(output.split())
+    assert _in_dist() == []
+
+
 def test_a_free_port_is_one_the_os_hands_out() -> None:
     assert 0 < verdaccio_module._free_port() < 65536
 
 
-def test_npm_uploads_by_trusted_publishing_in_a_reusable_job() -> None:
+def test_npm_uploads_by_trusted_publishing_from_a_job_of_its_own() -> None:
     jobs = DemoNodeLibSpace()._get_registry_jobs()
 
     assert jobs["npm"].permissions["id-token"].access == "write"
-    assert jobs["npm"].reusable is True
-    assert jobs["npm"].dist == "by-target"
+    assert jobs["npm"].publish_step == "npm-publish"
+    assert jobs["local-npm"].publish_step is None
     assert jobs["local-npm"].permissions == {}
-    assert jobs["local-npm"].reusable is False
     assert jobs["local-npm"].dist == "by-target"
 
 
@@ -581,7 +667,8 @@ def test_every_publish_is_public_on_the_npm_registry(npm: FakeNpm, real_ctx: Con
     publishes = npm.ran("npm", "publish")
     assert len(publishes) == 3
     for cmd in publishes:
-        assert cmd[5:] == ["--registry", "https://registry.npmjs.org/", "--access", "public"]
+        registry_args = ["--registry", "https://registry.npmjs.org/", "--access", "public"]
+        assert cmd[5:] == [*registry_args, "--ignore-scripts"]
 
 
 def _ran_in_order(npm: FakeNpm) -> list[str]:
@@ -598,6 +685,7 @@ def test_local_npm_rehearses_every_publish_phase_on_a_throwaway_verdaccio(
         "npm --version",
         "docker run",
         "npm ping",
+        "npm_cli=$(npm exec",
         "npm publish",
         "npm publish",
         "npm publish",
@@ -778,20 +866,41 @@ def _plan(ctx: Context, registry_name: str, *extra: str) -> list[str]:
     return output.splitlines()
 
 
-def test_the_plan_waits_for_npm_in_settle_after_the_publish(
-    npm: FakeNpm, real_ctx: Context
-) -> None:
+def test_the_plan_waits_for_npm_after_the_publish(npm: FakeNpm, real_ctx: Context) -> None:
     lines = _plan(real_ctx, "npm")
 
-    settle = [index for index, line in enumerate(lines) if line.startswith("settle")]
-    assert len(settle) == 1
-    assert re.match(r"settle\s+registry-has-version\b", lines[settle[0]])
-    assert not any("npm-publish" in line for line in lines[settle[0] :])
+    waits = [index for index, line in enumerate(lines) if line.startswith("post-deploy")]
+    assert len(waits) == 1
+    assert re.match(r"post-deploy\s+registry-has-version\b", lines[waits[0]])
+    assert not any("npm-publish" in line for line in lines[waits[0] :])
+    assert npm.looked_up == []
+
+
+@pytest.mark.usefixtures("in_github_actions")
+@pytest.mark.parametrize("registry_name", ["npm", "local-npm"])
+def test_an_upload_with_no_pack_in_its_run_fails_naming_it(
+    npm: FakeNpm, real_ctx: Context, registry_name: str
+) -> None:
+    code, output = _deploy(real_ctx, "1.2.3", registry_name, "--tier", "deploy")
+
+    assert code == 1
+    assert "Nothing is packed to publish: run npm-pack in the same run" in " ".join(output.split())
+    assert npm.uploads == []
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_the_tiers_up_to_deploy_pack_and_upload_without_the_wait(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    code, output = _deploy(real_ctx, "1.2.3", "npm", "--tier", "pre-deploy", "--tier", "deploy")
+
+    assert code == 0, output
+    assert npm.uploaded == [f"{name}@1.2.3" for name in [*PLATFORMS, MAIN]]
     assert npm.looked_up == []
 
 
 @pytest.mark.parametrize(("registry_name", "extra"), [("local-npm", []), ("npm", ["--dry-run"])])
-def test_no_upload_to_npm_means_no_settle_step(
+def test_no_upload_to_npm_means_no_wait_for_npm(
     npm: FakeNpm, real_ctx: Context, registry_name: str, extra: list[str]
 ) -> None:
     _ = npm
@@ -801,7 +910,7 @@ def test_no_upload_to_npm_means_no_settle_step(
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_settle_looks_up_only_the_last_publish_phase(npm: FakeNpm, real_ctx: Context) -> None:
+def test_post_deploy_looks_up_only_the_last_publish_phase(npm: FakeNpm, real_ctx: Context) -> None:
     code, output = _deploy(real_ctx, "1.2.3-rc.1", "npm")
 
     assert code == 0, output
@@ -810,7 +919,7 @@ def test_settle_looks_up_only_the_last_publish_phase(npm: FakeNpm, real_ctx: Con
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_settle_waits_until_npm_serves_the_last_phase(npm: FakeNpm, real_ctx: Context) -> None:
+def test_post_deploy_waits_until_npm_serves_the_last_phase(npm: FakeNpm, real_ctx: Context) -> None:
     npm.api_lag[f"{MAIN}@1.2.3"] = 24
 
     code, output = _deploy(real_ctx, "1.2.3", "npm")
@@ -821,7 +930,7 @@ def test_settle_waits_until_npm_serves_the_last_phase(npm: FakeNpm, real_ctx: Co
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_settle_fails_after_ten_minutes_when_npm_never_serves_the_last_phase(
+def test_post_deploy_fails_after_ten_minutes_when_npm_never_serves_the_last_phase(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
     npm.api_lag[f"{MAIN}@1.2.3"] = 10_000
@@ -834,7 +943,7 @@ def test_settle_fails_after_ten_minutes_when_npm_never_serves_the_last_phase(
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_the_waits_of_every_phase_and_settle_share_ten_minutes(
+def test_the_waits_of_every_phase_and_post_deploy_share_ten_minutes(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
     npm.publish_lag = 41
@@ -894,6 +1003,44 @@ def test_slow_uploads_use_up_none_of_the_ten_minutes(
     assert clock.now == 3 * 600 + 2 * 10
 
 
+class AddsProvenance(NpmPublisher):
+    @property
+    def publish_command(self) -> str:
+        return f"{super().publish_command} --provenance"
+
+
+class PublishesWithProvenance(DemoNodeLibSpace):
+    def get_publisher(self, registry: str) -> Publisher:
+        return AddsProvenance(registry)
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_a_deploy_runs_the_publish_command_of_the_space_s_publisher(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    result = invoke(
+        PublishesWithProvenance(), ["deploy", "--registry", "npm", "--version", "1.2.3"], real_ctx
+    )
+
+    assert result.exit_code == 0, result.output
+    assert npm.uploads == [(f"{name}@1.2.3", "latest") for name in [*PLATFORMS, MAIN]]
+    assert all(cmd[-1] == "--provenance" for cmd in npm.ran("npm", "publish"))
+
+
+def test_a_dry_run_shows_the_publish_command_of_the_space_s_publisher(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    _ = npm
+    args = ["deploy", "--registry", "npm", "--version", "1.2.3", "--dry-run"]
+    result = invoke(PublishesWithProvenance(), args, real_ctx)
+
+    output = " ".join(strip_ansi(result.output).split())
+    assert result.exit_code == 0, output
+    assert output.count("--ignore-scripts --provenance") == 3
+    assert "demo-cli-1.2.3.tgz" in output
+    assert "$t" not in output
+
+
 class OverridesTheWait(NpmPublisher):
     def wait_until_served(  # ty: ignore[incompatible-method-override]
         self, ctx: Context, names: Sequence[str], version: str, npm_args: Sequence[str]
@@ -945,7 +1092,7 @@ def test_each_direct_wait_without_a_retry_has_its_own_ten_minutes(
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_settle_retries_a_failed_lookup_like_a_missing_package(
+def test_post_deploy_retries_a_failed_lookup_like_a_missing_package(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
     npm.api_failures[f"{MAIN}@1.2.3"] = 1
@@ -957,7 +1104,7 @@ def test_settle_retries_a_failed_lookup_like_a_missing_package(
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_settle_reports_a_lookup_that_keeps_failing_with_its_error(
+def test_post_deploy_reports_a_lookup_that_keeps_failing_with_its_error(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
     npm.api_failures[f"{MAIN}@1.2.3"] = 99
@@ -970,18 +1117,28 @@ def test_settle_reports_a_lookup_that_keeps_failing_with_its_error(
     assert "│ connection reset" in output
 
 
+class NoPackages(DemoNodeLibSpace):
+    def _npm_packages(self) -> list[list[str]]:
+        return []
+
+    def _npm_publish_phases(self, version: str) -> list[list[Path]]:
+        _ = version
+        return []
+
+
+def test_a_dry_run_that_packs_no_npm_packages_passes(npm: FakeNpm, real_ctx: Context) -> None:
+    args = ["deploy", "--registry", "npm", "--version", "1.2.3", "--dry-run"]
+    result = invoke(NoPackages(), args, real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert "0 uploaded" in strip_ansi(result.output)
+    assert npm.uploads == []
+
+
 def test_bake_n_passes_when_there_are_no_npm_packages(
     npm: FakeNpm, tmp_path: Path, log_console: None
 ) -> None:
     _ = npm, log_console
-
-    class NoPackages(DemoNodeLibSpace):
-        def _npm_packages(self) -> list[list[str]]:
-            return []
-
-        def _npm_publish_phases(self, version: str) -> list[list[Path]]:
-            _ = version
-            return []
 
     args = ["deploy", "--registry", "npm", "--version", "1.2.3"]
     result = invoke(NoPackages(), args, context(chdir=tmp_path, dry_run=True))
@@ -990,7 +1147,7 @@ def test_bake_n_passes_when_there_are_no_npm_packages(
     assert "Would check npm" not in result.output
 
 
-def test_bake_n_prints_what_settle_would_check_and_asks_nothing(
+def test_bake_n_prints_what_the_wait_would_check_and_asks_nothing(
     npm: FakeNpm, tmp_path: Path, log_console: None
 ) -> None:
     _ = log_console

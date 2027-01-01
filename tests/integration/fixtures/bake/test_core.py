@@ -26,6 +26,11 @@ def run(text, **options):
 """
 ROOT = Path(__file__).parents[4]
 
+STDERR_IS_HELD = (
+    "Fatal Python error: _enter_buffered_busy: "
+    "could not acquire lock for <_io.BufferedWriter name='<stderr>'>"
+)
+
 Start = Callable[..., "subprocess.Popen[str]"]
 
 
@@ -189,8 +194,10 @@ time.sleep(0.5)
 """
     proc = start(source, mark)
 
-    _output(proc, within=8)
-    assert proc.returncode == 0
+    output = _output(proc, within=8)
+    # Python aborts when it exits while the thread, whose run just ended, writes its traceback
+    is_abort = f"{STDERR_IS_HELD} at interpreter shutdown" in output
+    assert proc.returncode == (-signal.SIGABRT if is_abort else 0), output
     assert running(mark) == []
 
 

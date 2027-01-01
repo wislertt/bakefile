@@ -31,6 +31,8 @@ class Publisher(ABC):
     valid_registries: tuple[str, ...]
     version_format: ClassVar["zerv.OutputFormat"] = "semver"
     needs_version: ClassVar[bool] = False
+    # how publish_command fails on a version the Registry has; None when it skips one by itself
+    already_exists_message: ClassVar[str | None] = None
 
     def __init__(self, registry: str) -> None:
         from bake import console
@@ -43,8 +45,16 @@ class Publisher(ABC):
             raise typer.Exit(1)
         self.registry = registry
 
+    @property
+    def publish_command(self) -> str | None:
+        return None
+
+    # the upload job's script, for a Registry that runs its publish line once per file
+    def publish_script(self, publish: str) -> str:
+        return publish
+
     @abstractmethod
-    def _upload_command(self, *, token: bool, check: bool) -> str: ...
+    def _upload_command(self, *, check: bool) -> str: ...
 
     @abstractmethod
     def _token_env(self, token: str) -> dict[str, str]: ...
@@ -57,12 +67,12 @@ class Publisher(ABC):
 
     def upload(self, ctx: "Context", token: str | None, *, check: bool = False) -> PublishResult:
         env = self._token_env(token) if token else {}
-        command = self._upload_command(token=bool(token), check=check)
+        command = self._upload_command(check=check)
         result = ctx.run(command, stream=True, env=env, check=False, capture_output=True)
         return PublishResult(result=result, status=self._status(result))
 
-    def print_upload(self, ctx: "Context", *, token: bool, check: bool = False) -> None:
-        ctx.run(self._upload_command(token=token, check=check))
+    def print_upload(self, ctx: "Context", *, check: bool = False) -> None:
+        ctx.run(self._upload_command(check=check))
 
     def _status(self, result: subprocess.CompletedProcess[str]) -> PublishStatus:
         if self._is_already_exists_error(result):

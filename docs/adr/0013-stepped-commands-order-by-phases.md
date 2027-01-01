@@ -10,7 +10,7 @@
 
 **A step runs alone unless it says `parallel=True`.** A forgotten flag costs speed, never two tools writing one file. The one lock is the **machine lock**, shared by every bake process of the user, because `bake foreach` runs one process per SubBakebook.
 
-**Tier decides whether a step runs; phase decides when.** Neither sets the other: `managed-content-lock` is a project-tier step that must run in update's `pre`. A command declares its tiers in order and a required default tier, and a child adds a tier next to an existing one, so a tier the parent adds in a later release stays. Phases do not select.
+**Tier decides whether a step runs; phase decides when.** Neither sets the other: `managed-content-lock` is a project-tier step that must run in update's `pre`. A command declares its tiers in order and a required default tier, and a child adds a tier next to an existing one, so a tier the parent adds in a later release stays. Phases do not select. One command differs: bakelib fills the tiers of `deploy` from its phases, and they stand for CI jobs, not for fast to slow.
 
 **The tiers pick a base, `--include` adds steps, `--exclude` removes them.** A run selects the steps of its selected tiers, plus every step an `--include` names whatever its tier, minus every step an `--exclude` names: `--exclude` wins. The tier flags keep their meaning next to `--include`, so `bake lint --include clippy` runs the fast steps and `clippy`. `--no-tiers` (`-n`) empties the base, on a command with tiers and on one without: `bake deploy --no-tiers --include upload` runs exactly `upload`. It takes no tier flag, and with no `--include` it is an error, since it selects nothing.
 

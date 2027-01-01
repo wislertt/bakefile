@@ -1,7 +1,7 @@
 import dataclasses
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal, Self, Unpack
+from typing import Any, Literal, Self, Unpack
 
 from bake import Step, SteppedOptions, Steps, command, console, stepped_command
 from bake.steps.steps import StepsError
@@ -17,9 +17,10 @@ from bakelib.utils.repo_root import folder_in_repo
 
 NO_CHECKS = "No checks for this project."
 NO_CHECKS_STEP = "no-checks"
+PRE_DEPLOY_PHASE = "pre-deploy"
 DEPLOY_PHASE = "deploy"
-SETTLE_PHASE = "settle"
-DEPLOY_PHASES = (DEPLOY_PHASE, SETTLE_PHASE)
+POST_DEPLOY_PHASE = "post-deploy"
+DEPLOY_PHASES = (PRE_DEPLOY_PHASE, DEPLOY_PHASE, POST_DEPLOY_PHASE)
 DEFAULT_ENV = "default"
 DEFAULT_UNIT = "default"
 ENV_UNIT = "env"
@@ -28,20 +29,25 @@ DeployCommand = Literal["deploy", "check-deploy"]
 
 class _DeploySteps(Steps[Step]):
     def add(self, steps: Mapping[str, Step]) -> Self:
-        return super().add({name: _in_deploy_phase(step) for name, step in steps.items()})
+        return super().add({name: _placed(step) for name, step in steps.items()})
 
-    def replace(self, name: str, step: Step | None = None, /, **changes: object) -> Self:
-        if step is None:
-            return super().replace(name, **changes)
-        return super().replace(name, _in_deploy_phase(step))
+    def replace(self, name: str, step: Step | None = None, /, **changes: Any) -> Self:
+        if step is None and changes:
+            current = self._require(name)
+            if "at" in changes and current.tier == current.at:
+                changes = {"tier": None, **changes}
+            step, changes = dataclasses.replace(current, **changes), {}
+        return super().replace(name, _placed(step) if step else None, **changes)
 
 
-def _in_deploy_phase(step: Step) -> Step:
-    return step if step.at is not None else dataclasses.replace(step, at=DEPLOY_PHASE)
+def _placed(step: Step) -> Step:
+    at = step.at or DEPLOY_PHASE
+    fills_tier = step.tier is None and at in DEPLOY_PHASES and not step.companion
+    return dataclasses.replace(step, at=at, tier=at if fills_tier else step.tier)
 
 
 def _deploy_steps() -> Steps[Step]:
-    return _DeploySteps(phases=DEPLOY_PHASES)
+    return _DeploySteps(phases=DEPLOY_PHASES, tiers=DEPLOY_PHASES, default_tier=POST_DEPLOY_PHASE)
 
 
 # where bake edits a builder's steps, before the stepped command checks what it returned

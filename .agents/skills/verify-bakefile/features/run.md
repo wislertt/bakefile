@@ -44,7 +44,7 @@ bakebook = Book()
 ```
 
 - **Window.** Run `bake fold` and read the screen twice, about 3 and 5 seconds in. Each time the window shows the running time and the last 8 lines, in place: no line of an earlier window stays above it. After the end one `✓` line is left, with none of the 30 lines.
-- **Window of a failure.** Run `bake fold --code 3`. All 30 lines are on the screen, then a `✗` line with `exit 3`.
+- **Window of a failure.** Run `bake fold --code 3`. A `✗` line with `exit 3` is on the screen, then all 30 lines.
 - **Window, narrower.** Start `bake fold`, make the terminal about 60 columns wide halfway, and read the screen at the end. The `✓` line is whole. Record any row of the old width that stays above it.
 - **Window, stopped.** Start `bake fold` and press Ctrl-C halfway. The prompt comes back on a line of its own, the cursor shows, and what you type next appears.
 - **A question.** Run `bake ask`, type a name and press Enter. The question shows before you type, each key shows as you type it, and `hello <name>` follows.

@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import typer
 
@@ -9,10 +9,9 @@ from bake import Step, Steps, console
 from bake.ui.run.step import mark_step
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base import RegistryJob, TokenPermission
-from bakelib.spaces.base.deployable import SETTLE_PHASE
+from bakelib.spaces.base.deployable import POST_DEPLOY_PHASE, PRE_DEPLOY_PHASE
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.spaces.lib.registry import (
-    NPM_REGISTRY,
     RETRY_LIMIT_SECONDS,
     RETRY_SECONDS,
     Retry,
@@ -23,34 +22,38 @@ from .npm import (
     LOCAL_NPM,
     MIN_NPM_CLI_TEXT,
     NPM,
+    NPM_ARGS,
+    NPM_DIR,
     NpmPublisher,
     PhaseReport,
+    clear_staged,
     npm_retry,
     refuse_build_metadata,
-    refuse_release_on_pull_request,
     require_npm_cli,
+    stage_tarballs,
 )
 from .verdaccio import VERDACCIO_IMAGE, Verdaccio
 
 if TYPE_CHECKING:
     from bake.cli.common.context import Context
 
+PUBLISH_STEP = "npm-publish"
 # a Rehearsal reaches no user, so its job needs no write token to record it
 LOCAL_NPM_JOB = RegistryJob({}, publisher=NpmPublisher, dist="by-target", records_events=False)
 NPM_JOB = RegistryJob(
     {"id-token": TokenPermission("write", "upload by trusted publishing")},
     publisher=NpmPublisher,
-    dist="by-target",
-    # npm trusted publishing checks only the calling workflow, so ci and cd share one upload
-    reusable=True,
-    # room for setup, uploads, 13 minutes of npm waits and 5 of recording the deploy event
+    publish_step=PUBLISH_STEP,
+    # check-deploy-npm needs the most: setup, 13 minutes of npm waits and 5 of recording the event
     timeout_minutes=25,
 )
-# a scoped package is private on its first publish unless told otherwise
-NPM_ARGS = ("--registry", NPM_REGISTRY, "--access", "public")
 NO_OIDC = (
     "npm uploads by trusted publishing, which needs the OIDC token only GitHub Actions gives "
     "a job. Pass --dry-run to see the publishes."
+)
+NOT_PACKED = (
+    "Nothing is packed to publish: run npm-pack in the same run, "
+    "as with --tier pre-deploy --tier deploy."
 )
 DRY_RUN_VERDACCIO_PLACEHOLDER_URL = "http://127.0.0.1:<port>/"
 UPLOAD_NPM_ARGS = {NPM: NPM_ARGS, LOCAL_NPM: ("--registry", DRY_RUN_VERDACCIO_PLACEHOLDER_URL)}
@@ -58,12 +61,18 @@ UPLOAD_NPM_ARGS = {NPM: NPM_ARGS, LOCAL_NPM: ("--registry", DRY_RUN_VERDACCIO_PL
 
 @dataclass
 class _Upload:
-    ctx: "Context"
+    space: BaseLibSpace
     registry: str
     version: str
     dry_run: bool = False
     phases: list[list[Path]] = field(default_factory=list)
+    packed: bool = field(default=False, init=False)
     retry: Retry = field(default_factory=npm_retry, init=False)
+
+    @property
+    def ctx(self) -> "Context":
+        # read when a step runs: rendering the workflows builds the steps outside a command
+        return self.space.ctx
 
     @property
     def npm_args(self) -> Sequence[str]:
@@ -74,7 +83,12 @@ class _Upload:
         if self.registry == NPM and not (dry_run or bake_settings.github_actions):
             console.error(NO_OIDC, markup=False)
             raise typer.Exit(1)
-        report = NpmPublisher(self.registry).publish_phases(
+        # phases too: a Rehearsal step may set them without npm-pack
+        if phases is None and not (self.packed or self.phases or self.ctx.dry_run):
+            console.error(NOT_PACKED, markup=False)
+            raise typer.Exit(1)
+        publisher = cast("NpmPublisher", self.space.get_publisher(self.registry))
+        report = publisher.publish_phases(
             self.ctx,
             self.phases if phases is None else phases,
             self.version,
@@ -149,16 +163,16 @@ class NodeLibSpace(BaseLibSpace):
         if version is None or registry not in NpmPublisher.valid_registries:
             return steps
         if registry == LOCAL_NPM and not dry_run:
-            rehearsal = Rehearsal(self.ctx, LOCAL_NPM, version, verdaccio=Verdaccio(self.ctx))
+            rehearsal = Rehearsal(self, LOCAL_NPM, version, verdaccio=Verdaccio(self.ctx))
             steps.add(self._npm_pack_steps(rehearsal))
             return self._add_rehearsal_steps(steps, rehearsal).add_context(
                 "verdaccio",
                 rehearsal.verdaccio.removed_at_exit,
                 help="Removes the Verdaccio container, even after a failed step",
             )
-        upload = _Upload(self.ctx, registry, version, dry_run)
+        upload = _Upload(self, registry, version, dry_run)
         steps.add(self._npm_pack_steps(upload))
-        steps.add({"npm-publish": _npm_publish_step(upload, after="npm-pack", target=registry)})
+        steps.add({PUBLISH_STEP: _npm_publish_step(upload, after="npm-pack", target=registry)})
         if dry_run:
             return steps
         return steps.add(
@@ -171,7 +185,7 @@ class NodeLibSpace(BaseLibSpace):
                         version,
                         retry=upload.retry,
                     ),
-                    at=SETTLE_PHASE,
+                    at=POST_DEPLOY_PHASE,
                     help="Wait until npm has every package of the last Publish phase",
                 )
             }
@@ -218,26 +232,33 @@ class NodeLibSpace(BaseLibSpace):
         )
 
     def _npm_pack_steps(self, upload: _Upload) -> dict[str, Step]:
-        def check_version() -> None:
-            refuse_build_metadata(upload.version)
-            if upload.registry == NPM:
-                refuse_release_on_pull_request(upload.version)
-
         def pack() -> None:
+            # only npm's upload job takes its tarballs from dist/
+            if upload.registry == NPM:
+                clear_staged(self.ctx)
             upload.phases = self._npm_publish_phases(upload.version)
+            if upload.registry == NPM and not self.ctx.dry_run:
+                upload.phases = stage_tarballs(upload.phases, upload.version)
+            upload.packed = True
 
         return {
             "npm-version-check": Step(
-                check_version,
-                help="Refuse + build metadata, which npm drops, and latest from a pull request",
+                lambda: refuse_build_metadata(upload.version),
+                at=PRE_DEPLOY_PHASE,
+                help="Refuse + build metadata, which npm drops",
             ),
             "npm-cli-check": Step(
                 lambda: require_npm_cli(self.ctx),
+                at=PRE_DEPLOY_PHASE,
                 after="npm-version-check",
                 help=f"Require npm {MIN_NPM_CLI_TEXT} or later, which trusted publishing needs",
             ),
             "npm-pack": Step(
-                pack, after="npm-cli-check", help="Pack the tarballs of each Publish phase"
+                pack,
+                at=PRE_DEPLOY_PHASE,
+                after="npm-cli-check",
+                help="Pack the tarballs of each Publish phase"
+                + (f" into {NPM_DIR}/" if upload.registry == NPM else ""),
             ),
         }
 

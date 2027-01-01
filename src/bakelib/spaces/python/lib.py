@@ -4,7 +4,7 @@ import typer
 
 from bake import Step, Steps, console
 from bakelib.spaces.base import DeployJob, RegistryJob, TokenPermission
-from bakelib.spaces.base.deployable import SETTLE_PHASE
+from bakelib.spaces.base.deployable import DEPLOY_PHASE, POST_DEPLOY_PHASE, PRE_DEPLOY_PHASE
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.spaces.lib.registry import (
     RETRY_LIMIT_SECONDS,
@@ -17,9 +17,22 @@ from bakelib.utils.dry_run import remove_tree
 from .pypi import DIST, PyPIPublisher
 from .space import PythonSpace
 
+PUBLISH_STEP = "uv-publish"
+# latest-known is the newest uv whose checksum this pinned action holds
+SETUP_UV = """\
+- name: setup-uv
+  uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+  with:
+      version: latest-known
+      require-checksums: true
+      enable-cache: false # a publishing job restores no cache
+
+"""
 TRUSTED_PUBLISHING = RegistryJob(
     {"id-token": TokenPermission("write", "upload by trusted publishing")},
     publisher=PyPIPublisher,
+    publish_step=PUBLISH_STEP,
+    upload_setup=SETUP_UV,
 )
 NO_WHEEL = f"{DIST}/ has no wheel. Run 'bake build' first."
 DISTRIBUTIONS = (".whl", ".tar.gz")
@@ -119,6 +132,7 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
                 {
                     "build-if-needed": Step(
                         lambda: self._build_if_no_wheel(version),
+                        at=PRE_DEPLOY_PHASE,
                         help=f"Build when {DIST}/ has no wheel",
                     )
                 }
@@ -128,13 +142,16 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
                 {
                     "dist-has-version": Step(
                         lambda: self._check_dist_version(version),
-                        help=f"Check that every file in {DIST}/ has the version",
+                        # deploy too: a job that only uploads may hold another dist/
+                        tier=(PRE_DEPLOY_PHASE, DEPLOY_PHASE),
+                        at=PRE_DEPLOY_PHASE,
+                        help=f"Check that {DIST}/ has a wheel and every file has the version",
                     )
                 }
             )
         steps.add(
             {
-                "uv-publish": Step(
+                PUBLISH_STEP: Step(
                     lambda: self._upload_dist(registry, token, check=dry_run),
                     help=f"Upload {DIST}/ to the Registry",
                 )
@@ -146,7 +163,7 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
             {
                 "registry-has-version": Step(
                     lambda: self._wait_for_registry(registry, version),
-                    at=SETTLE_PHASE,
+                    at=POST_DEPLOY_PHASE,
                     help=f"Wait until the Registry has the version and every file in {DIST}/",
                 )
             }
@@ -190,9 +207,9 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
         self.build(version)
 
     def _check_dist_version(self, version: str) -> None:
-        # a dry run's build only printed, so dist/ may hold nothing yet
-        if self.ctx.dry_run or not Path(DIST).is_dir():
+        if self.ctx.dry_run:
             return
+        self._check_wheel()
         others = sorted(
             path.name for path in _distributions() if _distribution_version(path) != version
         )
@@ -204,9 +221,12 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
             )
             raise typer.Exit(1)
 
-    def _upload_dist(self, registry: str, token: str | None, *, check: bool) -> None:
+    def _check_wheel(self) -> None:
         # a dry run's build only printed, so dist/ may hold nothing yet
         if not self.ctx.dry_run and not any(Path(DIST).glob("*.whl")):
             console.error(NO_WHEEL, markup=False)
             raise typer.Exit(1)
+
+    def _upload_dist(self, registry: str, token: str | None, *, check: bool) -> None:
+        self._check_wheel()
         self._upload(registry, token, check=check)

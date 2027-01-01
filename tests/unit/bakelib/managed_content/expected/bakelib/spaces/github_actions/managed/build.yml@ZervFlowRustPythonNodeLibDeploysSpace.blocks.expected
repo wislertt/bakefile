@@ -1,0 +1,8 @@
+workflow_keys
+build_runs_on
+build_timeout
+pin_build_actions_checkout
+pin_build_jdx_mise_action
+pin_build_actions_upload_artifact
+build_steps
+jobs

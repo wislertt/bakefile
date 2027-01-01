@@ -15,8 +15,10 @@ from bake.ui.run.step import exit_code_of
 from bakelib.spaces.base._versioning import semver_normalize
 from bakelib.spaces.base.ci_context import CiContext
 from bakelib.spaces.base.deployable import (
+    DEPLOY_PHASE,
     NO_CHECKS_STEP,
-    SETTLE_PHASE,
+    POST_DEPLOY_PHASE,
+    PRE_DEPLOY_PHASE,
     DeployCommand,
     _DeployableSpace,
     _DeployUnitSpace,
@@ -190,7 +192,7 @@ class EventRecorder(Generic[SpaceT]):
 class _Recorder(EventRecorder["UnitDeployEventsSpace"]):
     env: str
     version: str | None
-    settle_recorded: bool = False
+    post_deploy_recorded: bool = False
     deploy_failure_recorded: bool = False
 
     def record(self, kind: EventKind, **fields: object) -> StepOutcome | None:
@@ -243,12 +245,12 @@ class _Recorder(EventRecorder["UnitDeployEventsSpace"]):
         if isinstance(outcome, Warn):
             console.warning(outcome.message, markup=False)
 
-    def settle_failed(self) -> None:
-        # parallel settle steps may fail together: the release failed once
+    def post_deploy_failed(self) -> None:
+        # parallel post-deploy steps may fail together: the release failed once
         with self.lock:
-            if self.settle_recorded:
+            if self.post_deploy_recorded:
                 return
-            self.settle_recorded = True
+            self.post_deploy_recorded = True
         self._warn_on("check-failed")
 
     def deploy_failed(self) -> None:
@@ -271,10 +273,9 @@ class _Recorder(EventRecorder["UnitDeployEventsSpace"]):
 
 
 def _record_phase(steps: Steps[Step]) -> str | None:
-    phases = steps.phases
-    if SETTLE_PHASE in phases[1:]:
-        return phases[phases.index(SETTLE_PHASE) - 1]
-    return phases[-1] if phases else None
+    if POST_DEPLOY_PHASE in steps.phases:
+        return POST_DEPLOY_PHASE
+    return steps.phases[-1] if steps.phases else None
 
 
 # one declaration, so an override on either Space reaches both in any base order
@@ -335,22 +336,28 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
         return self._with_check_event(steps, recorder)
 
     def _with_deployed_event(self, steps: Steps[Step], recorder: _Recorder) -> Steps[Step]:
-        part_one = tuple(name for name, step in steps.items() if step.at != SETTLE_PHASE)
+        post_deploy = tuple(name for name, step in steps.items() if step.at == POST_DEPLOY_PHASE)
+        before_event = tuple(name for name in steps if name not in post_deploy)
         for name, step in steps.items():
-            if step.at == SETTLE_PHASE:
-                steps.replace(name, run=noting_failure(step.run, recorder.settle_failed))
-            elif self.deploy_failure_reaches_users:
+            if name in post_deploy:
+                steps.replace(name, run=noting_failure(step.run, recorder.post_deploy_failed))
+            elif self.deploy_failure_reaches_users and step.at != PRE_DEPLOY_PHASE:
                 steps.replace(name, run=noting_failure(step.run, recorder.deploy_failed))
-        return steps.add(
+        steps.add(
             {
                 RECORD_STEP: Step(
                     lambda: recorder.record("deployed"),
+                    # deploy too: a job that uploads and stops there has still deployed
+                    tier=tuple(t for t in (DEPLOY_PHASE, POST_DEPLOY_PHASE) if t in steps.tiers),
                     at=_record_phase(steps),
-                    after=part_one,
+                    after=before_event,
                     help="Push the deployed event to the storage branch",
                 )
             }
         )
+        for name in post_deploy:
+            steps.extend(name, after=RECORD_STEP)
+        return steps
 
     def _with_check_event(self, steps: Steps[Step], recorder: _Recorder) -> Steps[Step]:
         if list(steps) == [NO_CHECKS_STEP]:

@@ -1,7 +1,10 @@
 import json
 import shlex
+import shutil
+import string
 import subprocess
 import tarfile
+import textwrap
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,8 +14,10 @@ import typer
 
 from bake import console
 from bake.utils.settings import bake_settings
+from bakelib.spaces.base.steps import DIST_DOWNLOAD_DIRS
 from bakelib.spaces.lib.publisher import Publisher
-from bakelib.spaces.lib.registry import Retry
+from bakelib.spaces.lib.registry import NPM_REGISTRY, Retry
+from bakelib.utils.dry_run import remove_tree
 
 if TYPE_CHECKING:
     import zerv
@@ -21,6 +26,9 @@ if TYPE_CHECKING:
 
 NpmRegistry = Literal["local-npm", "npm"]
 LOCAL_NPM, NPM = get_args(NpmRegistry)
+NPM_DIR = f"{DIST_DOWNLOAD_DIRS['merged']}/npm"
+# a scoped package is private on its first publish unless told otherwise
+NPM_ARGS = ("--registry", NPM_REGISTRY, "--access", "public")
 PRERELEASE_TAG = "pre-release"
 RELEASE_TAG = "latest"
 # trusted publishing needs this npm CLI or later
@@ -29,9 +37,57 @@ MIN_NPM_CLI_TEXT = ".".join(map(str, MIN_NPM_CLI))
 PULL_REQUEST_EVENT = "pull_request"
 # the npm error code of a package that has no such name: an answer, not a failed lookup
 NOT_FOUND = "E404"
-# npm serves an upload minutes later; one deploy's waits share this, inside its 25-minute job
+# npm serves an upload minutes later; the waits of one job share this
 NPM_RETRY_SECONDS = 10
 NPM_RETRY_LIMIT_SECONDS = 600
+ALREADY_EXISTS = "cannot publish over the previously published versions"
+# npm publish takes each publishConfig key as its config, so https-proxy could send the token away
+CHECK_TARBALLS = """\
+npm_cli=$(npm exec -c "node -p process.env.npm_execpath")
+node -e '
+const [npm, registry, ...tarballs] = process.argv.slice(1);
+// a tarball can hold several package.json files, and only npm knows which one it reads
+const npmRequire = require("module").createRequire(npm);
+const pacote = npmRequire("pacote");
+const semver = npmRequire("semver");
+const { execFileSync } = require("child_process");
+const allowed = ["access", "provenance", "registry", "tag"];
+const refuse = (...reason) => {
+    console.error("error:", ...reason);
+    process.exit(1);
+};
+const noPackage = (error) => {
+    if (error.code !== "E404") throw error;
+    return {};
+};
+(async () => {
+    for (const tarball of tarballs) {
+        const options = { fullMetadata: true, fullReadJson: true };
+        // it throws on a name or version that npm view could take for a git repo and run
+        const manifest = await pacote
+            .manifest(tarball, options)
+            .catch((error) => refuse(tarball, error.message));
+        const { name, version, publishConfig } = manifest;
+        const spec = name + "@" + version;
+        const refused = Object.keys(publishConfig || {}).filter((key) => !allowed.includes(key));
+        const keys = refused.map((key) => JSON.stringify(key)).join(", ");
+        if (keys) refuse(tarball, "publishConfig has", keys, "but may set only", allowed);
+        // the name and version that npm view gets come from this file
+        const read = execFileSync("tar", ["-xzOf", tarball, "package/package.json"]);
+        const packed = JSON.parse(read);
+        if (packed.name !== name || packed.version !== version)
+            refuse(tarball, "is", spec, "to npm, but not in its package/package.json");
+        // npm skips its own guard of latest when --tag is set or its lookup fails
+        if (!registry || semver.prerelease(version)) continue;
+        const lookup = { registry, preferOnline: true, retry: 2 };
+        const found = await pacote.packument(name, lookup).catch(noPackage);
+        const latest = (found["dist-tags"] || {}).latest;
+        if (!latest || semver.prerelease(latest) || found.versions[version]) continue;
+        if (semver.gt(latest, version))
+            refuse(spec, "is older than", name + "@" + latest + ", the latest on npm");
+    }
+})();
+' "$npm_cli" """
 
 
 def dist_tag(version: str) -> str:
@@ -59,7 +115,8 @@ def refuse_release_on_pull_request(version: str) -> None:
 
 
 def require_npm_cli(ctx: "Context") -> None:
-    result = ctx.run(["npm", "--version"], capture_output=True, stream=False, dry_run=False)
+    # through the shell: on Windows npm is a script, which only a shell starts
+    result = ctx.run("npm --version", capture_output=True, stream=False, dry_run=False)
     found = (result.stdout or "").strip()
     try:
         parsed = tuple(int(part) for part in found.split("-")[0].split("."))
@@ -88,6 +145,47 @@ def tarball_spec(tarball: Path) -> tuple[str, str]:
     return manifest["name"], manifest["version"]
 
 
+def package_at(tarball: Path, version: str) -> str:
+    name, packed = tarball_spec(tarball)
+    if packed != version:
+        console.error(f"{tarball.name} holds {name}@{packed}, not version {version}.", markup=False)
+        raise typer.Exit(1)
+    return name
+
+
+def stage_tarballs(phases: Sequence[Sequence[Path]], version: str) -> list[list[Path]]:
+    staged: list[list[Path]] = []
+    for number, phase in enumerate(phases, 1):
+        if not phase:
+            console.error(
+                f"Publish phase {number} of {len(phases)} holds no tarball, so npm would miss its "
+                "packages. Return at least one per phase from _npm_publish_phases.",
+                markup=False,
+            )
+            raise typer.Exit(1)
+        folder = Path(NPM_DIR, f"{number:02}")
+        staged.append([])
+        for tarball in phase:
+            package_at(tarball, version)
+            folder.mkdir(parents=True, exist_ok=True)
+            staged[-1].append(Path(shutil.copy2(tarball, folder)))
+    return staged
+
+
+def clear_staged(ctx: "Context") -> None:
+    remove_tree(NPM_DIR, dry_run=ctx.dry_run)
+
+
+def check_tarballs(ctx: "Context", tarballs: Sequence[Path], *, latest_on: str = "") -> None:
+    if tarballs:
+        paths = [tarball.resolve().as_posix() for tarball in tarballs]
+        ctx.run(CHECK_TARBALLS + shlex.join([latest_on, *paths]), echo=False)
+
+
+def publish_args(tarball: str, tag: str, npm_args: Sequence[str]) -> list[str]:
+    return ["npm", "publish", tarball, "--tag", tag, *npm_args, "--ignore-scripts"]
+
+
 def npm_retry() -> Retry:
     return Retry(NPM_RETRY_SECONDS, NPM_RETRY_LIMIT_SECONDS)
 
@@ -108,12 +206,62 @@ class NpmPublisher(Publisher):
     valid_registries: tuple[str, ...] = get_args(NpmRegistry)
     version_format: ClassVar["zerv.OutputFormat"] = "semver"
     needs_version: ClassVar[bool] = True
+    already_exists_message: ClassVar[str | None] = ALREADY_EXISTS
     _phases_retry: Retry | None = None
 
-    # required by Publisher, never called: NodeLibSpace uploads through publish_phases
-    def _upload_command(self, *, token: bool, check: bool) -> str:  # pragma: no cover
-        _ = token
-        return "npm publish --dry-run" if check else "npm publish"
+    # publish_script and _publish_tarball set both variables for each tarball
+    @property
+    def publish_command(self) -> str:
+        return " ".join(publish_args('"$tarball"', '"$tag"', NPM_ARGS))
+
+    # npm runs beside dist/, since it reads .npmrc and package.json from its working folder
+    def publish_script(self, publish: str) -> str:
+        return f"""\
+npm_version=$(npm --version)
+if ! printf '%s\\n' {MIN_NPM_CLI_TEXT} "$npm_version" | sort -V -C; then
+    echo "::error::npm $npm_version is older than {MIN_NPM_CLI_TEXT}; trusted publishing needs it"
+    exit 1
+fi
+shopt -s nullglob
+phases=(./{NPM_DIR}/*/)
+if [ "${{#phases[@]}}" -eq 0 ]; then
+    echo "::error::build packed no tarball in {NPM_DIR}/"
+    exit 1
+fi
+{CHECK_TARBALLS}{NPM_REGISTRY} ./{NPM_DIR}/*/*.tgz
+specs=()
+waited=0
+for phase in "${{phases[@]}}"; do
+    # a package needs those of the phase before, which npm serves minutes after their upload
+    for spec in "${{specs[@]}}"; do
+        until [ -n "$(npm view "$spec" version --prefer-online --registry {NPM_REGISTRY})" ]; do
+            if [ "$waited" -ge {NPM_RETRY_LIMIT_SECONDS} ]; then
+                echo "::error::npm does not serve $spec yet; rerun this job once it does"
+                exit 1
+            fi
+            sleep {NPM_RETRY_SECONDS}
+            waited=$((waited + {NPM_RETRY_SECONDS}))
+        done
+    done
+    specs=()
+    for tarball in "$phase"*.tgz; do
+        manifest=$(tar -xzOf "$tarball" package/package.json)
+        version=$(jq -r .version <<< "$manifest")
+        specs+=("$(jq -r .name <<< "$manifest")@$version")
+        tag={RELEASE_TAG}
+        if [[ "$version" == *-* ]]; then tag={PRERELEASE_TAG}; fi
+        if [ "$tag $GITHUB_EVENT_NAME" = "{RELEASE_TAG} {PULL_REQUEST_EVENT}" ]; then
+            echo "::error::$version would publish under $tag from a {PULL_REQUEST_EVENT} run"
+            exit 1
+        fi
+{textwrap.indent(publish, " " * 8)}
+    done
+done"""
+
+    # never run: NodeLibSpace uploads through publish_phases
+    def _upload_command(self, *, check: bool) -> str:
+        _ = check
+        return self.publish_command
 
     def _token_env(self, token: str) -> dict[str, str]:  # pragma: no cover
         return {"NODE_AUTH_TOKEN": token}
@@ -162,6 +310,14 @@ class NpmPublisher(Publisher):
         retry: Retry | None = None,
         dry_run: bool = False,
     ) -> PhaseReport:
+        uploads_to_npm = self.registry == NPM and not dry_run
+        if uploads_to_npm:
+            refuse_release_on_pull_request(version)
+        check_tarballs(
+            ctx,
+            [tarball for phase in phases for tarball in phase],
+            latest_on=NPM_REGISTRY if uploads_to_npm else "",
+        )
         report = PhaseReport()
         self._phases_retry = retry or npm_retry()
         try:
@@ -187,21 +343,24 @@ class NpmPublisher(Publisher):
         *,
         dry_run: bool,
     ) -> str:
-        name, packed = tarball_spec(tarball)
-        spec = f"{name}@{packed}"
-        if packed != version:
-            console.error(f"{tarball.name} holds {spec}, not version {version}.", markup=False)
-            raise typer.Exit(1)
+        name = package_at(tarball, version)
+        spec = f"{name}@{version}"
         tag = dist_tag(version)
         # without ./ or an absolute path npm reads a tarball path as a GitHub shorthand
-        command = ["npm", "publish", tarball.resolve().as_posix(), "--tag", tag, *npm_args]
+        variables = {"tarball": tarball.resolve().as_posix(), "tag": tag}
+        # a rehearsal has Verdaccio's arguments, which publish_command cannot know
+        command = (
+            self.publish_command
+            if self.registry == NPM
+            else shlex.join(publish_args(*variables.values(), npm_args))
+        )
         if dry_run:
             console.info(f"Would publish {spec} under {tag}", markup=False)
-            console.text(f"  {shlex.join(command)}")
+            console.text(f"  {string.Template(command).safe_substitute(variables)}")
             report.planned.append(spec)
             return name
         if not self.has_version(ctx, name, version, npm_args):
-            result = ctx.run(command, check=False, capture_output=True, stream=True)
+            result = ctx.run(command, env=variables, check=False, capture_output=True, stream=True)
             if result.returncode == 0:
                 console.success(f"Uploaded {spec} under {tag}", markup=False)
                 report.uploaded.append(spec)
@@ -253,13 +412,16 @@ __all__ = [
     "LOCAL_NPM",
     "MIN_NPM_CLI_TEXT",
     "NPM",
+    "NPM_ARGS",
+    "NPM_DIR",
     "PULL_REQUEST_EVENT",
     "NpmPublisher",
     "NpmRegistry",
     "PhaseReport",
+    "clear_staged",
     "dist_tag",
     "npm_retry",
     "refuse_build_metadata",
-    "refuse_release_on_pull_request",
     "require_npm_cli",
+    "stage_tarballs",
 ]

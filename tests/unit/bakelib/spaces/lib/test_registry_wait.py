@@ -40,7 +40,7 @@ def on_pypi(fake_registry: FakeRegistry, **files: str) -> None:
         (RustLibSpace, ["--registry", "crates"]),
     ],
 )
-def test_the_plan_waits_for_the_registry_in_settle_after_the_upload(
+def test_the_plan_waits_for_the_registry_after_the_upload(
     real_ctx: Context, fake_registry: FakeRegistry, space: type[Bakebook], args: list[str]
 ) -> None:
     crate()
@@ -49,10 +49,10 @@ def test_the_plan_waits_for_the_registry_in_settle_after_the_upload(
 
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
-    settle = [index for index, line in enumerate(lines) if line.startswith("settle")]
-    assert len(settle) == 1
-    assert re.match(r"settle\s+registry-has-version\b", lines[settle[0]])
-    assert not any("publish" in line for line in lines[settle[0] :])
+    waits = [index for index, line in enumerate(lines) if line.startswith("post-deploy")]
+    assert len(waits) == 1
+    assert re.match(r"post-deploy\s+registry-has-version\b", lines[waits[0]])
+    assert not any("publish" in line for line in lines[waits[0] :])
     assert fake_registry.asked == []
 
 
@@ -250,7 +250,7 @@ def test_a_registry_dry_run_uploads_nothing_so_waits_for_nothing(
     assert fake_registry.asked == []
 
 
-def test_bake_n_prints_what_settle_would_check_and_asks_nothing(
+def test_bake_n_prints_what_the_wait_would_check_and_asks_nothing(
     mock_ctx: Context, fake_registry: FakeRegistry, log_console: None
 ) -> None:
     _ = log_console
@@ -274,7 +274,7 @@ def test_bake_n_without_a_version_names_the_version_in_dist(
     assert fake_registry.asked == []
 
 
-def test_the_crate_version_is_restored_before_settle_waits(
+def test_the_crate_version_is_restored_before_the_registry_wait(
     real_ctx: Context, fake_registry: FakeRegistry
 ) -> None:
     crate()
@@ -286,3 +286,30 @@ def test_the_crate_version_is_restored_before_settle_waits(
     waited = next(index for index, line in enumerate(lines) if "registry-has-version" in line)
     assert closed < waited
     assert fake_registry.asked == []
+
+
+@pytest.mark.parametrize(
+    ("args", "steps"),
+    [
+        ([], ["stage-crate", "verify-crate", "cargo-publish", "registry-has-version"]),
+        (["-f"], ["stage-crate", "verify-crate", "cargo-publish"]),
+        (["--tier", "pre-deploy"], ["stage-crate", "verify-crate"]),
+        (["--tier", "deploy"], ["cargo-publish"]),
+        (["--tier", "post-deploy"], ["registry-has-version"]),
+    ],
+)
+def test_each_tier_of_a_crate_deploy_runs_its_steps(
+    mock_ctx: Context,
+    fake_registry: FakeRegistry,
+    log_console: None,
+    args: list[str],
+    steps: list[str],
+) -> None:
+    _ = fake_registry, log_console
+    crate()
+
+    result = deploy(RustLibSpace(), mock_ctx, "--version", "1.2.3", *args)
+
+    assert result.exit_code == 0, result.output
+    names = ["stage-crate", "verify-crate", "cargo-publish", "registry-has-version"]
+    assert [name for name in names if f"● {name}" in output(result)] == steps
