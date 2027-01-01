@@ -60,7 +60,8 @@ from bakelib.spaces.github_actions import (
 )
 from bakelib.spaces.github_actions._deploy_jobs import DOWNLOAD_DIST, SETUP_STEPS
 from bakelib.spaces.lib import Publisher
-from bakelib.spaces.node import BunSpace, NodeLibSpace
+from bakelib.spaces.node import BunSpace, NodeLibSpace, NpmPublisher
+from bakelib.spaces.node.npm import PhaseReport
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.python.lib import SETUP_UV
 from bakelib.spaces.python.pypi import PyPIPublisher
@@ -1863,7 +1864,7 @@ CHECK_DEPLOY_STEPS = f"""\
             - name: setup-mise
               uses: jdx/mise-action@{MISE_PIN}
               with:
-                  cache: false # a publishing job restores no cache
+                  cache: false # no cache beside a token that may hold contents: write
 
             - name: install-dependencies
               run: uv sync --all-extras --all-groups --frozen
@@ -2591,6 +2592,28 @@ class OverridesUploadCommand(PicksShippedPythonLib):
         return OwnUploadPublisher(registry)
 
 
+class OwnPhasesPublisher(NpmPublisher):
+    def publish_phases(self, *args, **kwargs) -> PhaseReport:
+        return super().publish_phases(*args, **kwargs)
+
+
+class OverridesPublishPhases(SplitsNpm):
+    def get_publisher(self, registry: str) -> Publisher:
+        return (
+            OwnPhasesPublisher(registry) if registry == "npm" else super().get_publisher(registry)
+        )
+
+
+class OwnWaitPublisher(NpmPublisher):
+    def wait_until_served(self, *args, **kwargs) -> None:
+        super().wait_until_served(*args, **kwargs)
+
+
+class OverridesTheNpmWait(SplitsNpm):
+    def get_publisher(self, registry: str) -> Publisher:
+        return OwnWaitPublisher(registry) if registry == "npm" else super().get_publisher(registry)
+
+
 class AddsDeployContext(PicksShippedPythonLib):
     context_phases: ClassVar[tuple[str, ...]] = ()
 
@@ -2655,7 +2678,7 @@ def _local_npm_deploy(head: str) -> str:
             - name: setup-mise
               uses: jdx/mise-action@{MISE_PIN}
               with:
-                  cache: false # a publishing job restores no cache
+                  cache: false # no cache beside a token that may hold contents: write
 
             - name: install-dependencies
               run: uv sync --all-extras --all-groups --frozen
@@ -2732,7 +2755,7 @@ jobs:
             - name: setup-mise
               uses: jdx/mise-action@{MISE_PIN}
               with:
-                  cache: false # a publishing job restores no cache
+                  cache: false # no cache beside a token that may hold contents: write
 
             - name: install-dependencies
               run: uv sync --all-extras --all-groups --frozen
@@ -3493,6 +3516,7 @@ NPM_PUBLISH = (
 # it stores what it is sent in $FAKE_NPM, and shows a version only after $LAG lookups
 FAKE_NPM = """\
 #!/bin/bash
+if [ "$1" = --version ]; then echo "${NPM_CLI-11.5.1}"; exit 0; fi
 echo "$*" >> "$FAKE_NPM/calls"
 case "$1" in
     view)
@@ -3627,6 +3651,21 @@ class TestNpmUploadScript:
         assert upload.run().returncode == 0
         (publish,) = upload.calls("publish")
         assert publish[2:4] == ["--tag", tag]
+
+    @pytest.mark.parametrize("version", ["11.5.0", "10.9.2", "9.99.99", ""])
+    def test_an_npm_too_old_for_trusted_publishing_uploads_nothing(
+        self, upload: NpmUpload, version: str
+    ) -> None:
+        result = upload.run(NPM_CLI=version)
+
+        assert result.returncode == 1
+        assert f"::error::npm {version} is older than 11.5.1" in result.stdout
+        assert not (upload.served / "calls").exists()
+
+    @pytest.mark.parametrize("version", ["11.21.3", "12.0.0"])
+    def test_an_npm_newer_than_the_minimum_uploads(self, upload: NpmUpload, version: str) -> None:
+        assert upload.run(NPM_CLI=version).returncode == 0
+        assert len(upload.published()) == 3
 
     def test_an_upload_with_no_tarball_fails(self, tmp_path: Path) -> None:
         result = NpmUpload(tmp_path).run()
@@ -3961,6 +4000,24 @@ class TestSplitDeployJobs:
 
         assert f"registry 'pypi': deploy-pypi would skip this repo's {override}" in error
         assert "override publish_command on its Publisher instead" in error
+
+    @pytest.mark.parametrize(
+        ("space", "override"),
+        [
+            (OverridesPublishPhases, "own publish_phases"),
+            (OverridesTheNpmWait, "own wait_until_served"),
+        ],
+    )
+    def test_an_npm_override_the_upload_job_would_miss_fails(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        space: type[BaseSpace],
+        override: str,
+    ) -> None:
+        error = " ".join(sync_error(space, tmp_path, capsys).split())
+
+        assert f"registry 'npm': deploy-npm would skip this repo's {override}" in error
 
     @pytest.mark.parametrize("space", [SplitsReusable, SplitsWithoutDist, SplitsWithoutPublisher])
     def test_a_registry_job_that_cannot_split_fails_naming_the_way_out(

@@ -67,7 +67,7 @@ SETUP_STEPS = """\
 - name: setup-mise
   uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
   with:
-      cache: false # a publishing job restores no cache
+      cache: false # no cache beside a token that may hold contents: write
 
 {install}- name: setup-path
   run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"

@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import typer
 
@@ -45,7 +45,7 @@ NPM_JOB = RegistryJob(
     {"id-token": TokenPermission("write", "upload by trusted publishing")},
     publisher=NpmPublisher,
     publish_step=PUBLISH_STEP,
-    # room for setup, uploads, 13 minutes of npm waits and 5 of recording the deploy event
+    # check-deploy-npm needs the most: setup, 13 minutes of npm waits and 5 of recording the event
     timeout_minutes=25,
 )
 NO_OIDC = (
@@ -88,7 +88,8 @@ class _Upload:
         if phases is None and not (self.packed or self.phases or self.ctx.dry_run):
             console.error(NOT_PACKED, markup=False)
             raise typer.Exit(1)
-        report = NpmPublisher(self.registry).publish_phases(
+        publisher = cast("NpmPublisher", self.space.get_publisher(self.registry))
+        report = publisher.publish_phases(
             self.ctx,
             self.phases if phases is None else phases,
             self.version,

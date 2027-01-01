@@ -351,6 +351,10 @@ def _skipped_override(
 ) -> str | None:
     if publisher._upload_command(check=False) != publisher.publish_command:
         return "own _upload_command"
+    for method in ("publish_phases", "wait_until_served"):
+        declared = getattr(registry_job.publisher, method, None)
+        if getattr(type(publisher), method, None) is not declared:
+            return f"own {method}"
     step = steps.get(registry_job.publish_step or "")
     # the RegistryJob's publisher and publish step ship together, so another package's replaced it
     if step is None or _package(step.run) != _package(registry_job.publisher):
