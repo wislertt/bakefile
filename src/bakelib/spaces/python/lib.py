@@ -4,7 +4,7 @@ import typer
 
 from bake import Step, Steps, console
 from bakelib.spaces.base import DeployJob, RegistryJob, TokenPermission
-from bakelib.spaces.base.deployable import POST_DEPLOY_PHASE, PRE_DEPLOY_PHASE
+from bakelib.spaces.base.deployable import DEPLOY_PHASE, POST_DEPLOY_PHASE, PRE_DEPLOY_PHASE
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.spaces.lib.registry import (
     RETRY_LIMIT_SECONDS,
@@ -129,6 +129,8 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
                 {
                     "dist-has-version": Step(
                         lambda: self._check_dist_version(version),
+                        # deploy too: a job that only uploads may hold another dist/
+                        tier=(PRE_DEPLOY_PHASE, DEPLOY_PHASE),
                         at=PRE_DEPLOY_PHASE,
                         help=f"Check that every file in {DIST}/ has the version",
                     )

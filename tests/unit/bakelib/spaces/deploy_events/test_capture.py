@@ -420,7 +420,7 @@ class TestDeployed:
         assert seen == [["deployed"]]
         assert _kinds() == ["deployed"]
 
-    def test_a_failed_part_one_writes_nothing(self, real_ctx: Context) -> None:
+    def test_a_failed_deploy_step_writes_nothing(self, real_ctx: Context) -> None:
         class Broken(PlainFirst):
             def _get_deploy_steps(self, **options: object) -> Steps[Step]:
                 return super()._get_deploy_steps(**options).add({"broken": Step(_fail)})
@@ -1166,6 +1166,24 @@ class TestDeployFailureReachesUsers:
 
         assert result.exit_code == 1
         assert [call["kind"] for call in pushed.calls] == ["deployed", "check-failed"]
+
+    @pytest.mark.parametrize("tier", [[], ["--tier", "pre-deploy"]])
+    def test_a_failed_pre_deploy_step_records_nothing(
+        self, real_ctx: Context, github: None, pushed: FakePush, tier: list[str]
+    ) -> None:
+        _ = github
+
+        class Unready(PlainFirst):
+            deploy_failure_reaches_users = True
+
+            def _get_deploy_steps(self, **options: object) -> Steps[Step]:
+                check = Step(_fail, at="pre-deploy")
+                return super()._get_deploy_steps(**options).add({"check": check})
+
+        result = invoke(Unready(), ["deploy", *tier], real_ctx)
+
+        assert result.exit_code == 1
+        assert pushed.calls == []
 
     def test_two_failing_parallel_deploy_steps_record_each_event_once(
         self, real_ctx: Context, github: None, pushed: FakePush

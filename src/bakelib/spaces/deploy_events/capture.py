@@ -18,6 +18,7 @@ from bakelib.spaces.base.deployable import (
     DEPLOY_PHASE,
     NO_CHECKS_STEP,
     POST_DEPLOY_PHASE,
+    PRE_DEPLOY_PHASE,
     DeployCommand,
     _DeployableSpace,
     _DeployUnitSpace,
@@ -340,7 +341,7 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
         for name, step in steps.items():
             if name in post_deploy:
                 steps.replace(name, run=noting_failure(step.run, recorder.post_deploy_failed))
-            elif self.deploy_failure_reaches_users:
+            elif self.deploy_failure_reaches_users and step.at != PRE_DEPLOY_PHASE:
                 steps.replace(name, run=noting_failure(step.run, recorder.deploy_failed))
         steps.add(
             {

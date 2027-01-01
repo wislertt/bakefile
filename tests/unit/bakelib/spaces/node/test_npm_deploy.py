@@ -991,18 +991,28 @@ def test_post_deploy_reports_a_lookup_that_keeps_failing_with_its_error(
     assert "│ connection reset" in output
 
 
+class NoPackages(DemoNodeLibSpace):
+    def _npm_packages(self) -> list[list[str]]:
+        return []
+
+    def _npm_publish_phases(self, version: str) -> list[list[Path]]:
+        _ = version
+        return []
+
+
+def test_a_dry_run_that_packs_no_npm_packages_passes(npm: FakeNpm, real_ctx: Context) -> None:
+    args = ["deploy", "--registry", "npm", "--version", "1.2.3", "--dry-run"]
+    result = invoke(NoPackages(), args, real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert "0 uploaded" in strip_ansi(result.output)
+    assert npm.uploads == []
+
+
 def test_bake_n_passes_when_there_are_no_npm_packages(
     npm: FakeNpm, tmp_path: Path, log_console: None
 ) -> None:
     _ = npm, log_console
-
-    class NoPackages(DemoNodeLibSpace):
-        def _npm_packages(self) -> list[list[str]]:
-            return []
-
-        def _npm_publish_phases(self, version: str) -> list[list[Path]]:
-            _ = version
-            return []
 
     args = ["deploy", "--registry", "npm", "--version", "1.2.3"]
     result = invoke(NoPackages(), args, context(chdir=tmp_path, dry_run=True))

@@ -139,15 +139,16 @@ def test_deploy_with_a_pre_release_version_matches_the_pep_440_dist(
     assert uv.looked_up == [("pypi", "demo", "1.2.3b1")]
 
 
+@pytest.mark.parametrize("tier", [[], ["-f"], ["--tier", "pre-deploy"], ["--tier", "deploy"]])
 def test_deploy_with_a_version_fails_on_a_dist_at_another_version(
-    real_ctx: Context, uv: Uv
+    real_ctx: Context, uv: Uv, tier: list[str]
 ) -> None:
     built()
     Path("dist/demo-1.2.2.tar.gz").write_text("sdist")
 
     result = invoke(
         PythonLibSpace(),
-        ["deploy", "--version", "1.2.3", "--registry", "pypi", "--token", "t"],
+        ["deploy", "--version", "1.2.3", "--registry", "pypi", "--token", "t", *tier],
         real_ctx,
     )
 

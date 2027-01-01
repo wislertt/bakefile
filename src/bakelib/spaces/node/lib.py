@@ -67,6 +67,7 @@ class _Upload:
     version: str
     dry_run: bool = False
     phases: list[list[Path]] = field(default_factory=list)
+    packed: bool = field(default=False, init=False)
     retry: Retry = field(default_factory=npm_retry, init=False)
 
     @property
@@ -78,8 +79,8 @@ class _Upload:
         if self.registry == NPM and not (dry_run or bake_settings.github_actions):
             console.error(NO_OIDC, markup=False)
             raise typer.Exit(1)
-        # a hook may pack nothing under bake -n
-        if phases is None and not (self.phases or self.ctx.dry_run):
+        # phases too: a Rehearsal step may set them without npm-pack
+        if phases is None and not (self.packed or self.phases or self.ctx.dry_run):
             console.error(NOT_PACKED, markup=False)
             raise typer.Exit(1)
         report = NpmPublisher(self.registry).publish_phases(
@@ -233,6 +234,7 @@ class NodeLibSpace(BaseLibSpace):
 
         def pack() -> None:
             upload.phases = self._npm_publish_phases(upload.version)
+            upload.packed = True
 
         return {
             "npm-version-check": Step(

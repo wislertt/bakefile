@@ -547,6 +547,8 @@ class Steps(Mapping[str, StepT]):
         return listing("Tiers", self._tiers)
 
     def _check_place(self, name: str, step: Step) -> None:
+        at = () if step.at is None else (step.at,)
+        _check_setting("phase", name, at, self._phases, option="at", phrase="is in")
         # the steps it waits for select a companion, so it needs no tier
         if not (step.companion and step.tier is None):
             _check_setting("tier", name, step.tiers, self._tiers, option="tier", phrase="has tier")
@@ -557,8 +559,6 @@ class Steps(Mapping[str, StepT]):
                     f"{name_hint(tier, step.tiers, 'Its tiers')}"
                 )
         _check_not_waiting_for_itself(name, _names(step.after))
-        at = () if step.at is None else (step.at,)
-        _check_setting("phase", name, at, self._phases, option="at", phrase="is in")
 
     def _listed_contexts(self) -> str:
         return listing("Contexts", self._contexts)
