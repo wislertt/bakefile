@@ -3,7 +3,7 @@ from typing import Unpack
 from bake import Step, SteppedOptions, Steps
 from bakelib._params import BuildTargetOption, BuildVersionOption
 from bakelib.spaces.base import RegistryJob, TokenPermission
-from bakelib.spaces.base.deployable import DEPLOY_PHASE, SETTLE_PHASE
+from bakelib.spaces.base.deployable import DEPLOY_PHASE, POST_DEPLOY_PHASE
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.spaces.lib.registry import (
     RETRY_LIMIT_SECONDS,
@@ -124,7 +124,7 @@ class RustLibSpace(RustSpace, BaseLibSpace):
                             version,
                             retry=Retry(RETRY_SECONDS, RETRY_LIMIT_SECONDS),
                         ),
-                        at=SETTLE_PHASE,
+                        at=POST_DEPLOY_PHASE,
                         help="Wait until the Registry has the version",
                     )
                 }

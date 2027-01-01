@@ -9,7 +9,7 @@ from bake import Step, Steps, console
 from bake.ui.run.step import mark_step
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base import RegistryJob, TokenPermission
-from bakelib.spaces.base.deployable import SETTLE_PHASE
+from bakelib.spaces.base.deployable import POST_DEPLOY_PHASE, PRE_DEPLOY_PHASE
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.spaces.lib.registry import (
     NPM_REGISTRY,
@@ -52,6 +52,10 @@ NO_OIDC = (
     "npm uploads by trusted publishing, which needs the OIDC token only GitHub Actions gives "
     "a job. Pass --dry-run to see the publishes."
 )
+NOT_PACKED = (
+    "Nothing is packed to publish: run npm-pack in the same run, "
+    "as with --tier pre-deploy --tier deploy."
+)
 DRY_RUN_VERDACCIO_PLACEHOLDER_URL = "http://127.0.0.1:<port>/"
 UPLOAD_NPM_ARGS = {NPM: NPM_ARGS, LOCAL_NPM: ("--registry", DRY_RUN_VERDACCIO_PLACEHOLDER_URL)}
 
@@ -63,6 +67,7 @@ class _Upload:
     version: str
     dry_run: bool = False
     phases: list[list[Path]] = field(default_factory=list)
+    packed: bool = field(default=False, init=False)
     retry: Retry = field(default_factory=npm_retry, init=False)
 
     @property
@@ -73,6 +78,10 @@ class _Upload:
         dry_run = self.dry_run or self.ctx.dry_run
         if self.registry == NPM and not (dry_run or bake_settings.github_actions):
             console.error(NO_OIDC, markup=False)
+            raise typer.Exit(1)
+        # phases too: a Rehearsal step may set them without npm-pack
+        if phases is None and not (self.packed or self.phases or self.ctx.dry_run):
+            console.error(NOT_PACKED, markup=False)
             raise typer.Exit(1)
         report = NpmPublisher(self.registry).publish_phases(
             self.ctx,
@@ -171,7 +180,7 @@ class NodeLibSpace(BaseLibSpace):
                         version,
                         retry=upload.retry,
                     ),
-                    at=SETTLE_PHASE,
+                    at=POST_DEPLOY_PHASE,
                     help="Wait until npm has every package of the last Publish phase",
                 )
             }
@@ -225,19 +234,25 @@ class NodeLibSpace(BaseLibSpace):
 
         def pack() -> None:
             upload.phases = self._npm_publish_phases(upload.version)
+            upload.packed = True
 
         return {
             "npm-version-check": Step(
                 check_version,
+                at=PRE_DEPLOY_PHASE,
                 help="Refuse + build metadata, which npm drops, and latest from a pull request",
             ),
             "npm-cli-check": Step(
                 lambda: require_npm_cli(self.ctx),
+                at=PRE_DEPLOY_PHASE,
                 after="npm-version-check",
                 help=f"Require npm {MIN_NPM_CLI_TEXT} or later, which trusted publishing needs",
             ),
             "npm-pack": Step(
-                pack, after="npm-cli-check", help="Pack the tarballs of each Publish phase"
+                pack,
+                at=PRE_DEPLOY_PHASE,
+                after="npm-cli-check",
+                help="Pack the tarballs of each Publish phase",
             ),
         }
 

@@ -143,6 +143,7 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
             {
                 "publish-deprecated": Step(
                     lambda: console.warning(PUBLISH_DEPRECATED),
+                    tier=steps.tiers,
                     at="deprecation",
                     help="Warns that publish is an alias of bd",
                 )

@@ -139,15 +139,16 @@ def test_deploy_with_a_pre_release_version_matches_the_pep_440_dist(
     assert uv.looked_up == [("pypi", "demo", "1.2.3b1")]
 
 
+@pytest.mark.parametrize("tier", [[], ["-f"], ["--tier", "pre-deploy"], ["--tier", "deploy"]])
 def test_deploy_with_a_version_fails_on_a_dist_at_another_version(
-    real_ctx: Context, uv: Uv
+    real_ctx: Context, uv: Uv, tier: list[str]
 ) -> None:
     built()
     Path("dist/demo-1.2.2.tar.gz").write_text("sdist")
 
     result = invoke(
         PythonLibSpace(),
-        ["deploy", "--version", "1.2.3", "--registry", "pypi", "--token", "t"],
+        ["deploy", "--version", "1.2.3", "--registry", "pypi", "--token", "t", *tier],
         real_ctx,
     )
 
@@ -446,14 +447,14 @@ def test_bd_plan_shows_build_then_deploy(real_ctx: Context, uv: Uv) -> None:
     result = invoke(PythonLibSpace(), ["bd", "--version", "1.2.3", "--plan"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert [line.split()[:2] for line in strip_ansi(result.output).splitlines()[1:]] == [
+    assert [line.split()[:2] for line in strip_ansi(result.output).splitlines()[3:]] == [
         ["build", "open"],
-        ["clean-dist", "-"],
-        ["uv-build", "-"],
+        ["clean-dist", "pre-deploy"],
+        ["uv-build", "pre-deploy"],
         ["close", "build-version"],
-        ["deploy:deploy", "dist-has-version"],
-        ["uv-publish", "-"],
-        ["deploy:settle", "registry-has-version"],
+        ["deploy:pre-deploy", "dist-has-version"],
+        ["deploy:deploy", "uv-publish"],
+        ["deploy:post-deploy", "registry-has-version"],
     ]
     assert uv.ran == []
 
