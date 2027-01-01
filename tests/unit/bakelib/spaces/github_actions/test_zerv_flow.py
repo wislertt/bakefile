@@ -2483,6 +2483,18 @@ class DryRunsSplitNpm(NodeLibSpace, PicksShippedPythonLib):
         return [DeployJob("ci", "npm", when="pre-release-label", dry_run=True)]
 
 
+class DeploysToNpmAndDryRunsInCi(NodeLibSpace, PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "npm"), DeployJob("ci", "npm", dry_run=True)]
+
+
+class TwoLegsToCratesAndNpm(NodeLibSpace, TwoLegsToCrates):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "crates"), DeployJob("cd", "npm")]
+
+
 class DeploysToNpmRegistries(BringsReusableNpm, PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [
@@ -3655,6 +3667,32 @@ class TestSplitDeployJobs:
             "env": {"VERSION": "${{ inputs.version }}"},
             "run": 'bake deploy --registry npm --version "$VERSION" --tier pre-deploy',
         }
+
+    def test_an_npm_dry_run_in_ci_leaves_the_split_upload_in_cd(self, tmp_path: Path) -> None:
+        files = _sync(DeploysToNpmAndDryRunsInCi, tmp_path)
+
+        cd = yaml.safe_load(files[CD])["jobs"]
+        assert cd["deploy-npm"]["needs"] == ["check-trust", "build"]
+        assert "check-deploy-npm" in cd
+        ci = yaml.safe_load(files[CI])["jobs"]
+        assert _step(ci["deploy-npm"], "deploy")["run"].endswith("--dry-run")
+        assert "check-deploy-npm" not in ci
+        (build,) = yaml.safe_load(files[BUILD_WORKFLOW])["jobs"].values()
+        assert _step(build, "pre-deploy-npm")
+
+    @posix_only
+    def test_every_leg_uploads_its_tarballs_beside_a_crate_only_the_first_leg_packs(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(TwoLegsToCratesAndNpm, tmp_path)
+        (build,) = yaml.safe_load(files[BUILD_WORKFLOW])["jobs"].values()
+        job = yaml.safe_load(files[CD])["jobs"]["deploy-npm"]
+
+        assert "if" not in _step(build, "upload-dist")
+        assert "if" not in _step(build, "pre-deploy-npm")
+        assert list(build["outputs"]) == ["dist_0", "dist_1"]
+        result = _run_check_dist(job, tmp_path, ids="1,2", downloaded=["linux", "mac"])
+        assert result.returncode == 0, result.stdout
 
     def test_an_npm_dry_run_is_one_job_with_no_write_grant(self, tmp_path: Path) -> None:
         jobs = yaml.safe_load(_sync(DryRunsSplitNpm, tmp_path)[CI])["jobs"]
