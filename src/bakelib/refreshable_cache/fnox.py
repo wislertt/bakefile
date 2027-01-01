@@ -321,8 +321,14 @@ def _plain(stderr: str | None) -> str:
 
 
 def _error_code(stderr: str | None) -> str | None:
-    codes = FNOX_ERROR_CODE.findall(_plain(stderr))
-    return next((code for code in codes if code in FNOX_ERROR_CODES), None)
+    text = f"\n{_plain(stderr)}"
+    # fnox before 1.58.0 (NO_GRAPHICS) prints a provider's text between these two lines
+    start, end = text.find("\nError: "), text.rfind("\n    Diagnostic severity: ")
+    for found in FNOX_ERROR_CODE.finditer(text):
+        quoted = found[0].startswith("error[") and 0 <= start < found.start() < end
+        if found[1] in FNOX_ERROR_CODES and not quoted:
+            return found[1]
+    return None
 
 
 def _why_no_output() -> str:

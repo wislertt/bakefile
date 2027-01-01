@@ -14,7 +14,7 @@ The hook-tool Space adds a lint step that runs the hook tool on all files, and C
 - **Alone in the `format` phase**, since hooks write files. It comes after `uv-lock`, because a hook that calls `uv run` would update a stale `uv.lock` before that step could report it.
 - **A hook that changes a file fails the run**, locally and in CI, as a built-in `format` step does.
 - **It never calls itself.** The config's `lint` hook runs `bake lint`, so the step skips that hook, and inside a hook the step itself is skipped.
-- **Hooks get no `GITHUB_TOKEN`.** CI gives the token to `bake lint`, and the step removes it from the hook tool's environment, so third-party hooks get no access to it.
+- **Hooks do not inherit `GITHUB_TOKEN`.** CI gives the token to `bake lint`, and the step removes it from the hook tool's environment. A hostile hook can still read it from the environment of the running `bake` process.
 
 ## Considered Options
 

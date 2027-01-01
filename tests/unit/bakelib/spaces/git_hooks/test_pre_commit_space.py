@@ -195,7 +195,9 @@ class TestLint:
         assert run.env is not None
         assert run.env["SKIP"] == passed
 
-    def test_hooks_get_no_github_token(self, mock_ctx: Context, runs: list[Run]) -> None:
+    def test_hooks_do_not_inherit_the_github_token(
+        self, mock_ctx: Context, runs: list[Run]
+    ) -> None:
         _lint_hooks(mock_ctx)
 
         [run] = runs

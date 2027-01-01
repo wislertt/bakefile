@@ -119,7 +119,7 @@ class PreCommitSpace(BaseSpace):
         ran = self.ctx.run(
             command,
             check=False,
-            # third-party hooks get no token
+            # third-party hooks do not inherit the token
             env={"SKIP": skip, "GITHUB_TOKEN": None},
             echo_cmd=f"SKIP={shlex.quote(skip)} {command}",
         )

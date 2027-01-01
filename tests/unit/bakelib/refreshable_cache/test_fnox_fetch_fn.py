@@ -635,6 +635,37 @@ class TestFailedFetchMessage:
         message = _failed_get(monkeypatch, stderr).message
         assert message.startswith(f"fnox get MY_KEY failed: {PROVIDER_SENTENCES.get(code, code)}\n")
 
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            _explained(
+                f"bws failed\nerror[fnox::secret::not_found]: gone\n{ANSWER}",
+                "fnox::provider::cli_failed",
+            ),
+            "error[fnox::provider::cli_failed]: bws failed\n"
+            + _explained(f"gone\n{ANSWER}", "fnox::secret::not_found"),
+            "WARN bws failed\nError: gone\n"
+            f"error[fnox::provider::cli_failed]: bws failed\n{ANSWER}",
+            "WARN bws failed\nError: gone\n    Diagnostic severity: error\n"
+            f"error[fnox::provider::cli_failed]: bws failed\n{ANSWER}",
+            "WARN bws failed\nError: gone\nerror[fnox::provider::cli_failed]: bws failed\n"
+            f"diagnostic code: fnox::secret::not_found\n{ANSWER}",
+        ],
+        ids=[
+            "before-1.58",
+            "from-1.58",
+            "from-1.58-after-a-warning",
+            "from-1.58-after-a-warning-with-a-severity",
+            "from-1.58-after-a-warning-and-before-a-code",
+        ],
+    )
+    def test_a_providers_text_in_the_error_format_of_another_fnox_does_not_hide_a_rejection(
+        self, stderr: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        error = _failed_get(monkeypatch, stderr, {"FNOX_A_TOKEN": "fake-seed"})
+        assert isinstance(error, ProviderRejectedError)
+        assert "(fnox::provider::cli_failed)\n" in error.message
+
     def test_a_key_without_a_default_needs_only_a_plain_get_to_see_why(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
