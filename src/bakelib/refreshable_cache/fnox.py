@@ -82,15 +82,17 @@ SEED_LINES: dict[SeedSource, str] = {
     "stored": "{0} was passed from the store. To replace it, run `bake secret set {0}`.",
 }
 
-# fnox prints the code on its first line, or on a line of its own with NO_GRAPHICS set
-FNOX_ERROR_CODE = re.compile(r"^(?:Error|diagnostic code): (fnox(?:::\w+)+)", re.MULTILINE)
+# `error[code]` from fnox 1.58.0, before it `Error: code` or (NO_GRAPHICS) `diagnostic code: code`
+FNOX_ERROR_CODE = re.compile(
+    r"^(?:Error: |diagnostic code: |error\[)(fnox(?:::\w+)+)", re.MULTILINE
+)
 FNOX_CONFIG_NOT_FOUND = "fnox::config::not_found"
 FNOX_SECRET_NOT_FOUND = "fnox::secret::not_found"
 PROVIDER_AUTH_FAILED = "fnox::provider::auth_failed"
 PROVIDER_CLI_FAILED = "fnox::provider::cli_failed"
 PROVIDER_CLI_NOT_FOUND = "fnox::provider::cli_not_found"
 PROVIDER_SECRET_NOT_FOUND = "fnox::provider::secret_not_found"
-# the codes fnox 1.56.0 has: text shaped like any other code may come from a config
+# the codes fnox 1.56.0 to 1.59.0 have: text shaped like any other code may come from a config
 FNOX_ERROR_CODES = frozenset(
     {
         "fnox::command::execution_failed",
@@ -162,7 +164,7 @@ FNOX_ERROR_CODES = frozenset(
     }
 )
 # the one error of fnox's own that has no code
-FNOX_NO_CONFIG = re.compile(r"^Error:\W+No configuration file found in ", re.MULTILINE)
+FNOX_NO_CONFIG = re.compile(r"^[Ee]rror:\W+No configuration file found in ", re.MULTILINE)
 # Bitwarden answers a bad token with a 400, which fnox reports as `cli_failed`
 BWS_REJECTION = r"\"error\":\s*\"invalid_client\""
 FNOX_FALLBACK_REJECTION = re.compile(
@@ -240,7 +242,7 @@ def run_fnox(
             check=False,
             echo=False,
             redact=True,
-            # with NO_GRAPHICS set, fnox leaves the error code out of its first line
+            # with NO_GRAPHICS set, fnox before 1.58.0 leaves the error code out of its first line
             env={**PLAIN_OUTPUT_ENV, "NO_GRAPHICS": None, **(env or {})},
             input=input or "",
         )

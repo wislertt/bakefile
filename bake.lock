@@ -16,12 +16,12 @@ hash = "sha256:70792d2fb6fb412f7b2c15f7e6bd8b7db3a64a447f2cac280c2148cb1c29a31a"
 
 [managed-content.".github/workflows/cd.yml"]
 template = "bakelib.spaces.github_actions:cd.yml"
-hash = "sha256:a4339b78fe622ab1a1e13ac38c0b884b6ecc4f0f82d92be53ac67e18a2ebf145"
+hash = "sha256:ade856a8954f2ae05d6e1eb668d16cbfdb5555ff197008be26ac46599c3daa2f"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 
 [managed-content.".github/workflows/ci.yml"]
 template = "bakelib.spaces.github_actions:ci.yml"
-hash = "sha256:f907e31866bb198329040933eecf377908d396e3730537fcc1afcc0ee0227150"
+hash = "sha256:e2139fb27f66268e858a321c051fc4e18bc984e74fba5959ea1ca23336c29638"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 
 [managed-content.".github/workflows/deploy-report.yml"]
@@ -51,7 +51,7 @@ editable.jobs = "    test-integration:\n        name: test-integration\n        
 
 [managed-content.".gitignore"]
 template = "bakelib.spaces.base:gitignore"
-hash = "sha256:a4442e6ce63ef40b2b52f570523a68ee29f524911fcbc150112f7ac9daf82e3f"
+hash = "sha256:6dee58bfd40ab89521aeae9a92aca687f5b28b6005be26605b481f0d74642e34"
 editable.repo = "### Claude Code ###\n# Internal tracking cache\n.claude/tsc-cache/\n\n.playwright-mcp\n*.local.toml\n.scratch\n\n# bakelib's lib package, not a build folder\n!src/bakelib/spaces/lib/\n!tests/unit/bakelib/spaces/lib/\n"
 
 [managed-content.".pre-commit-config.yaml"]

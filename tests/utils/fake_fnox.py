@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-# how fnox 1.54.0 prints an error, by what the terminal and the environment ask for
+# how fnox 1.54.0, and 1.58.0 in brackets, print an error by terminal and environment
 URL = "https://fnox.jdx.dev/x"
 BODY = "\n\n  x fake-quoted-line\n"
 LINKED = f"Error: \x1b]8;;{URL}\x1b\\{{code}} (link)\x1b]8;;\x1b\\{BODY}"
@@ -21,6 +21,11 @@ ERROR_FORMS = {
         f"\x1b]8;;\x1b\\{BODY}"
     ),
     "debug-log": f"\x1b[34mDEBUG\x1b[0m fnox::commands::get: fake-logged\n{LINKED}",
+    "brackets": f"error[{{code}}]: fake-quoted-line\n  url: {URL}\n",
+    "brackets-colour": (
+        "\x1b[1;31merror[{code}]\x1b[0m: \x1b[1mfake-quoted-line\x1b[0m\n"
+        f"  \x1b[32murl\x1b[0m: {URL}\n"
+    ),
 }
 NO_ENTRY = ["fnox::secret::not_found", "fnox::config::not_found", "fnox::profile::not_found"]
 AUTH_FAILED = "fnox::provider::auth_failed"
