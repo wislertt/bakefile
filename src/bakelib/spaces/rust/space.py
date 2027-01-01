@@ -384,12 +384,9 @@ class RustSpace(BaseSpace):
         self._rust_run(INSTALL_STABLE)
 
     def _get_ci_cache_paths(self) -> set[str]:
-        return super()._get_ci_cache_paths() | self._cargo_cache_paths()
-
-    def _cargo_cache_paths(self) -> set[str]:
         # cargo builds a workspace into target/ beside its Cargo.lock
         lock_dir = Path(find_up(self.rust_project_dir, CARGO_LOCK)).parent.as_posix()
-        return {
+        return super()._get_ci_cache_paths() | {
             "~/.cargo/registry/index",
             "~/.cargo/registry/cache",
             "~/.cargo/git/db",

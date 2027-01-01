@@ -45,6 +45,7 @@ from bakelib.utils.deploy_units import deploy_unit_problem
 
 from ._deploy_jobs import (
     BUILD_JOB,
+    FIRST_LEG,
     VERSIONING_JOB,
     by_workflow,
     deploy_jobs,
@@ -516,8 +517,8 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         # a copy, so no Space or bakebook changes the value another one picked
         jobs = copy.deepcopy(self.zerv_flow)
-        deploys = self._rendered_deploy_jobs(has_build_workflow=BUILD.path in jobs.workflows)
-        if self._pre_deploy_builds(deploys):
+        deploys = self._rendered_deploy_jobs()
+        if any(registry_job.built_by_pre_deploy for registry_job in self._downloaded(deploys)):
             jobs.workflows.setdefault(BUILD.path, BUILD.template)
         self._fill_shared_workflows(jobs)
         self._add_deploy_jobs(jobs, deploys)
@@ -633,9 +634,9 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             if (section := getattr(workflow, name)).jobs or section.shown
         }
 
-    def _rendered_deploy_jobs(self, *, has_build_workflow: bool) -> list[DeployJob]:
+    def _rendered_deploy_jobs(self) -> list[DeployJob]:
         deploys = self._get_deploy_jobs()
-        if has_build_workflow:
+        if BUILD.path in self.zerv_flow.workflows:
             return deploys
         registry_jobs = self._get_registry_jobs()
         # a kind without build.yml skips the deploys that download what bake build makes
@@ -647,12 +648,14 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             or registry_job.built_by_pre_deploy
         ]
 
-    def _pre_deploy_builds(self, deploys: list[DeployJob]) -> bool:
+    def _downloaded(self, deploys: list[DeployJob]) -> list[RegistryJob]:
         registry_jobs = self._get_registry_jobs()
-        return any(
-            registry_jobs[deploy.registry].built_by_pre_deploy
-            for deploy in downloading_dist(deploys, registry_jobs)
-        )
+        # per workflow, since a dry run in one needs no build where the other uploads
+        return [
+            registry_jobs[deploy.registry]
+            for workflow_deploys in by_workflow(deploys).values()
+            for deploy in downloading_dist(workflow_deploys, registry_jobs)
+        ]
 
     def _fill_shared_workflows(self, jobs: ZervFlowJobs) -> None:
         stack = StackCi(
@@ -689,7 +692,11 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         key_files = sorted(self._get_ci_cache_key_files())
         targets = self._get_build_targets()
         has_target = any(leg.target for leg in targets)
-        legs = range(len(targets))
+        downloaded = self._downloaded(self._rendered_deploy_jobs())
+        # the other legs leave dist/ empty, which would fail their upload
+        one_leg_fills_dist = bool(downloaded) and all(job.built_by_pre_deploy for job in downloaded)
+        dist_targets = targets[:1] if one_leg_fills_dist else targets
+        legs = range(len(dist_targets))
         return {
             **super()._get_managed_values(fetch),
             "release_branch": self.release_branch,
@@ -703,7 +710,8 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             "build_targets": build_targets_json(targets),
             "build_target_env": "TARGET: ${{ matrix.target }}" if has_target else "",
             "build_target_option": ' --target "$TARGET"' if has_target else "",
-            "build_leg_count": str(len(targets)),
+            "build_upload_if": f"if: {FIRST_LEG}" if len(dist_targets) < len(targets) else "",
+            "build_leg_count": str(len(dist_targets)),
             "build_leg_outputs": "\n".join(
                 f"dist_{leg}: ${{{{ strategy.job-index == {leg} "
                 f"&& steps.upload-dist.outputs.artifact-id || '' }}}}"
@@ -714,7 +722,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             ),
             # download-artifact makes no folder for an artifact it downloads alone
             "dist_leg_folder": (
-                f"dist-{targets[0].target or 'default'}/" if len(targets) == 1 else ""
+                f"dist-{dist_targets[0].target or 'default'}/" if len(dist_targets) == 1 else ""
             ),
         }
 

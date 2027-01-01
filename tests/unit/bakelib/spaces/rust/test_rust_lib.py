@@ -144,6 +144,7 @@ class Cargo:
         self.envs: list[dict[str, str]] = []
         self.versions_at_publish: list[str] = []
         self.source_versions_at_publish: list[str] = []
+        self.packs_too: list[str] = []
         self.stderr = ""
         self.returncode = 0
         self.looked_up: list[tuple[str, str, str]] = []
@@ -157,7 +158,7 @@ class Cargo:
             self.printed.append(str(cmd))
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         if str(cmd) == STAGE:
-            write_packed_crate()
+            write_packed_crate(self.packs_too)
         if str(cmd).startswith("cargo publish"):
             self.versions_at_publish.append(cargo_version(Path("dist/crate/Cargo.toml")))
             self.source_versions_at_publish.append(cargo_version())
@@ -216,7 +217,7 @@ def test_deploy_restores_cargo_toml_before_the_upload_so_a_failed_restore_loses_
     assert cargo.source_versions_at_publish == ["1.0.0"]
 
 
-def test_pre_deploy_stages_what_cargo_packed_without_hidden_files_as_its_own_workspace(
+def test_pre_deploy_stages_what_cargo_packed_without_cargo_s_own_files_as_its_own_workspace(
     real_ctx: Context, cargo: Cargo
 ) -> None:
     stale = Path("dist/crate/src/old.rs")
@@ -233,6 +234,24 @@ def test_pre_deploy_stages_what_cargo_packed_without_hidden_files_as_its_own_wor
     files = {path.relative_to(staged).as_posix() for path in staged.rglob("*") if path.is_file()}
     assert files == {"Cargo.toml", "Cargo.lock", "src/lib.rs"}
     assert tomllib.loads((staged / "Cargo.toml").read_text())["workspace"] == {}
+
+
+def test_pre_deploy_fails_naming_the_dotfiles_the_upload_would_lose(
+    real_ctx: Context, cargo: Cargo
+) -> None:
+    cargo.packs_too = [".gitignore", "templates/.env", "src/.data/words.txt"]
+
+    result = invoke(
+        RustLibSpace(), ["deploy", "--version", "1.2.3", "--tier", "pre-deploy"], real_ctx
+    )
+
+    assert result.exit_code == 1, result.output
+    assert cargo.ran == [STAGE]
+    message = " ".join(result.output.split())
+    assert ".gitignore, src/.data/words.txt, templates/.env" in message
+    assert ".cargo_vcs_info.json" not in message
+    assert "exclude" in message
+    assert not Path("dist/crate").exists()
 
 
 class MemberCrate(RustLibSpace):

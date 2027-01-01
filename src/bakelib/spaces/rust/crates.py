@@ -4,6 +4,8 @@ import tarfile
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal, get_args
 
+import typer
+
 from bakelib.spaces.base.steps import DIST_DOWNLOAD_DIRS
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.utils.dry_run import remove_tree
@@ -13,6 +15,8 @@ if TYPE_CHECKING:
 
 CRATE_DIR = f"{DIST_DOWNLOAD_DIRS['merged']}/crate"
 CRATE_TOML = f"{CRATE_DIR}/Cargo.toml"
+# cargo writes these two into every crate, and refuses to pack a folder that holds them
+CARGO_OWN_FILES = (".cargo_vcs_info.json", "Cargo.toml.orig")
 ALREADY_EXISTS = "already exists on crates.io"
 CratesRegistry = Literal["crates"]
 
@@ -58,13 +62,32 @@ def stage_crate(ctx: "Context", cargo_toml: Path, target_dir: Path) -> None:
         return
     (crate,) = packages.glob("*.crate")
     with tarfile.open(crate) as archive:
+        _reject_dotfiles(archive.getnames())
         archive.extractall(packages, filter="data")
-    # upload-artifact drops hidden files, and cargo refuses a Cargo.toml.orig it did not write
-    left_out = shutil.ignore_patterns(".*", "Cargo.toml.orig")
+    left_out = shutil.ignore_patterns(*CARGO_OWN_FILES)
     shutil.copytree(packages / crate.stem, CRATE_DIR, ignore=left_out)
     # else cargo takes the folder for a member the repo's workspace does not list
     with Path(CRATE_TOML).open("a", encoding="utf-8") as staged:
         staged.write("\n[workspace]\n")
+
+
+# upload-artifact drops hidden files, so the upload would lose them with no error
+def _reject_dotfiles(names: list[str]) -> None:
+    from bake import console
+
+    files = (name.partition("/")[2] for name in names)
+    dotfiles = sorted(
+        file
+        for file in files
+        if file not in CARGO_OWN_FILES and any(part.startswith(".") for part in file.split("/"))
+    )
+    if dotfiles:
+        console.error(
+            f"The crate holds dotfiles, which the upload would lose: {', '.join(dotfiles)}. Add "
+            "them to `exclude` in Cargo.toml, and rename one the crate needs.",
+            markup=False,
+        )
+        raise typer.Exit(1)
 
 
 def verify_crate(ctx: "Context", target_dir: Path) -> None:

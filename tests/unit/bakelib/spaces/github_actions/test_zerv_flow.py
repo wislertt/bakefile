@@ -2261,6 +2261,16 @@ class DeploysToCrates(PicksRustLib):
         return [DeployJob("cd", "crates")]
 
 
+class DeploysToCratesAndDryRunsInCi(PicksRustLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "crates"), DeployJob("ci", "crates", dry_run=True)]
+
+
+class TwoLegsToCrates(DeploysToCrates):
+    def _get_build_targets(self) -> list[BuildTarget]:
+        return [BuildTarget("ubuntu-latest", "linux"), BuildTarget("macos-latest", "mac")]
+
+
 class DeploysPypiAndCratesWithoutBuildWorkflow(PythonLibSpace, RustLibSpace, ManagedFlow):
     zerv_flow = ZERV_FLOW
 
@@ -3327,6 +3337,19 @@ class TestDeployJobs:
         }
         assert BUILD_WORKFLOW not in files
 
+    def test_a_crates_dry_run_in_ci_leaves_the_build_of_the_upload_in_cd(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(DeploysToCratesAndDryRunsInCi, tmp_path)
+
+        cd = yaml.safe_load(files[CD])["jobs"]
+        assert cd["deploy-crates"]["needs"] == ["check-trust", "build"]
+        dry_run = yaml.safe_load(files[CI])["jobs"]["deploy-crates"]
+        assert "build" not in dry_run["needs"]
+        assert _step(dry_run, "deploy")["run"].endswith("--dry-run")
+        (build,) = yaml.safe_load(files[BUILD_WORKFLOW])["jobs"].values()
+        assert _step(build, "pre-deploy-crates")
+
     def test_a_reusable_dry_run_caller_passes_dry_run_with_no_write_grant(
         self, tmp_path: Path
     ) -> None:
@@ -3752,6 +3775,21 @@ class TestSplitDeployJobs:
             "run": 'bake deploy --registry crates --version "$VERSION" --tier pre-deploy',
         }
         assert "if" not in _step(build, "pre-deploy-pypi")
+
+    @posix_only
+    def test_only_the_leg_that_packs_the_crate_uploads_a_dist_when_nothing_else_fills_one(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(TwoLegsToCrates, tmp_path)
+        workflow = yaml.safe_load(files[BUILD_WORKFLOW])
+        (build,) = workflow["jobs"].values()
+        job = yaml.safe_load(files[CD])["jobs"]["deploy-crates"]
+
+        assert '"target": "mac"' in files[BUILD_WORKFLOW]
+        assert _step(build, "upload-dist")["if"] == "${{ strategy.job-index == 0 }}"
+        assert list(build["outputs"]) == ["dist_0"]
+        result = _run_check_dist(job, tmp_path, ids="1", downloaded=["linux"])
+        assert result.returncode == 0, result.stdout
 
     def test_the_upload_job_hands_the_registry_s_token_to_the_publish_command(
         self, tmp_path: Path
