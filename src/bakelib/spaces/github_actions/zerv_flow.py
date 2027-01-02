@@ -33,6 +33,7 @@ from bakelib.spaces.base.steps import (
     OWN_REPO,
     TRUSTED,
     BuildTarget,
+    CiStep,
     CiWorkflow,
     DeployJob,
     RegistryJob,
@@ -46,7 +47,6 @@ from bakelib.spaces.github_settings._declarations import (
 from bakelib.utils import Fetch
 from bakelib.utils.deploy_units import deploy_unit_problem
 
-from ._codecov import CODECOV_ACTION, CODECOV_COUNT, CODECOV_YML, check_one_config, count_uploads
 from ._deploy_jobs import (
     BUILD_JOB,
     FIRST_LEG,
@@ -64,9 +64,11 @@ from .shared_ci import (
     SHARED_WORKFLOWS,
     TEST,
     TEST_LEG,
+    TEST_LEGS,
     CallerNeeds,
     StackCi,
     check_read_only_jobs,
+    count_uploads,
     fill_shared_workflows,
     install_step,
     passed_secrets,
@@ -574,6 +576,35 @@ _FLOW_OF_SYNC: ContextVar[tuple[object, _Flow] | None] = ContextVar(
     "zerv_flow_of_sync", default=None
 )
 
+
+def _check_not_replaced(flow: _Flow, content: ManagedContent) -> None:
+    for path, declared_file in flow.jobs.workflows.items():
+        written = content.managed_files.get(path)
+        # another template means a Space ahead of the flow in the bases replaced the file
+        if written and _template_source(written) != _template_source(declared_file):
+            raise _already_managed(path)
+
+
+def _check_report_steps_run(workflows: Mapping[str, ManagedFile], steps: dict[str, CiStep]) -> None:
+    step = next((name for name, step in steps.items() if "report" in step.workflows), None)
+    test = workflows.get(TEST.path)
+    # a detached file is the repo's own, which calls what it likes
+    if step is None or (test and test.detached):
+        return
+    for path, generated in ((TEST.path, TEST_LEGS), (TEST_LEG.path, TEST_LEG.template)):
+        written = workflows.get(path)
+        if written and (
+            written.detached or _template_source(written) == _template_source(generated)
+        ):
+            continue
+        raise ManagedContentError(
+            f"zerv flow: CI step {step!r} publishes the test results, and {path} is not the one "
+            f"bake generates, so the step would never run; keep that entry of "
+            f"ZervFlowJobs.workflows in `_get_zerv_flow_jobs()`, call `.detach()` on it to write "
+            f"the file yourself, or remove the step or the Space that adds it"
+        )
+
+
 CiBuild = Literal["with-cd", "with-deploys", "always"]
 
 
@@ -822,14 +853,6 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             files[path] = managed_file
         for name, path in WORKFLOW_PATHS.items():
             files[path] = ManagedFile(__package__, f"{name}.yml")
-        leg = flow_jobs.workflows.get(TEST_LEG.path)
-        if leg is not None and CODECOV_ACTION in leg.read_template():
-            if CODECOV_YML in files:
-                raise ManagedContentError(
-                    f"zerv flow: writes {CODECOV_YML!r}, which a Space already manages; to keep "
-                    f"that Space's file, put the Space first in the bakebook's bases"
-                )
-            files[CODECOV_YML] = ManagedFile(__package__, "codecov.yml")
         if self._records_deploy_events():
             files[DEPLOY_REPORT] = self._bake_only_workflow("deploy-report.yml")
         return files
@@ -871,17 +894,15 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
     def _managed_content(self, fetch: Fetch) -> ManagedContent:
         with exit_on_error():
             flow = self._flow()
+            # before super(), where a Space may read test.yml as the generated one
+            _check_report_steps_run(flow.jobs.workflows, self._get_ci_steps())
         token = _FLOW_OF_SYNC.set((self, flow))
         try:
             content = super()._managed_content(fetch)
         finally:
             _FLOW_OF_SYNC.reset(token)
         with exit_on_error():
-            for path, declared_file in flow.jobs.workflows.items():
-                written = content.managed_files.get(path)
-                # another template means a Space ahead of the flow in the bases replaced the file
-                if written and _template_source(written) != _template_source(declared_file):
-                    raise _already_managed(path)
+            _check_not_replaced(flow, content)
         # two declared jobs of one name raised above; one written in a block shows in the plan
         with exit_on_error():
             checks: dict[str, BlockCheck] = {
@@ -896,8 +917,6 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             if TEST_LEG.path in flow.jobs.workflows:
                 checks[TEST.path] = partial(check_read_only_jobs, TEST.path, "test")
                 checks[TEST_LEG.path] = partial(check_read_only_jobs, TEST_LEG.path, "report")
-                checks[CODECOV_YML] = partial(check_one_config, content.root)
-            values = {**content.values, **self._codecov_values(content)}
             managed_files = dict(content.managed_files)
             for path in WORKFLOW_PATHS.values():
                 managed_file = managed_files.get(path)
@@ -905,25 +924,16 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                     continue
                 if text := read_file(content.root, path):
                     managed_files[path] = move_shared_steps(managed_file, text)
-        return replace(
-            content,
-            managed_files=managed_files,
-            values=values,
-            checks={**content.checks, **checks},
-        )
+        return replace(content, managed_files=managed_files, checks={**content.checks, **checks})
 
-    def _codecov_values(self, content: ManagedContent) -> dict[str, str]:
-        codecov = content.managed_files.get(CODECOV_YML)
-        if codecov is None or codecov.detached:
-            return {}
-        # a Space ahead of the flow in the bases may manage a file of its own, with no count
-        if CODECOV_COUNT not in codecov.read_template():
-            return {}
+    def _writes_ci_tests(self) -> bool:
+        # a replaced template gets none of the stack's steps
+        return self.zerv_flow.workflows.get(TEST.path) == TEST.template
+
+    def _get_ci_uploads_waited(self, content: ManagedContent) -> int | None:
         test = content.managed_files.get(TEST.path)
         if test is None or test.detached:
-            raise ManagedContentError(
-                f"{CODECOV_YML} counts the test runs in {TEST.path}, which bake does not write "
-                f"here; call `.detach()` on the entry {CODECOV_YML!r} in `_get_managed_files()` too"
-            )
+            return None
+        _check_not_replaced(self._flow(), content)
         # the repo edits the matrix in blocks of test.yml, so the count is read from its text
-        return {CODECOV_COUNT: str(count_uploads(content.text_of(TEST.path)))}
+        return count_uploads(content.text_of(TEST.path))

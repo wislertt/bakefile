@@ -51,7 +51,7 @@ from bakelib.spaces.github_settings import (
     GitHubSettingsSpace,
     ZervFlowGitHubSettingsSpace,
 )
-from bakelib.spaces.misc import RenovateSpace
+from bakelib.spaces.misc import CodecovSpace, RenovateSpace, SonarQubeSpace
 from bakelib.spaces.node import BunSpace, NodeLibSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace
@@ -80,11 +80,11 @@ class ManagedFlow(ZervFlowGitHubActionsSpace):
     bake_manage_content = True
 
 
-class ZervFlowPythonSpace(ManagedFlow, PythonSpace):
+class ZervFlowPythonSpace(ManagedFlow, SonarQubeSpace, CodecovSpace, PythonSpace):
     zerv_flow = ZERV_FLOW
 
 
-class ZervFlowPythonLibSpace(ManagedFlow, PythonLibSpace):
+class ZervFlowPythonLibSpace(ManagedFlow, SonarQubeSpace, CodecovSpace, PythonLibSpace):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
@@ -145,7 +145,9 @@ ZERV_BUILD_TARGETS = [
 ]
 
 
-class ZervFlowRustPythonLibSpace(ManagedFlow, PythonLibSpace, RustSpace):
+class ZervFlowRustPythonLibSpace(
+    ManagedFlow, SonarQubeSpace, CodecovSpace, PythonLibSpace, RustSpace
+):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
     def _get_build_targets(self) -> list[BuildTarget]:
@@ -160,7 +162,7 @@ class ZervFlowNodeLibDeploysSpace(ManagedFlow, NodeLibSpace):
 
 
 class ZervFlowRustPythonNodeLibDeploysSpace(
-    ManagedFlow, PythonLibSpace, RustLibSpace, NodeLibSpace
+    ManagedFlow, SonarQubeSpace, CodecovSpace, PythonLibSpace, RustLibSpace, NodeLibSpace
 ):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
@@ -168,18 +170,15 @@ class ZervFlowRustPythonNodeLibDeploysSpace(
         return [DeployJob("cd", "pypi"), DeployJob("cd", "crates"), DeployJob("cd", "npm")]
 
 
-class ZervFlowPythonBunSpace(ManagedFlow, PythonSpace, BunSpace):
+class ZervFlowPythonBunSpace(ManagedFlow, SonarQubeSpace, CodecovSpace, PythonSpace, BunSpace):
     zerv_flow = ZERV_FLOW
 
 
 class ZervFlowPythonPreCommitSpace(ZervFlowPythonSpace, PreCommitSpace): ...
 
 
-class ZervFlowPythonNoSonarSpace(ZervFlowPythonSpace):
-    def _get_ci_steps(self) -> dict[str, CiStep]:
-        steps = super()._get_ci_steps()
-        del steps["sonarqube-scan"]
-        return steps
+class ZervFlowPythonNoSonarSpace(ManagedFlow, CodecovSpace, PythonSpace):
+    zerv_flow = ZERV_FLOW
 
 
 OIDC_STEP = """\
@@ -347,6 +346,10 @@ SUITE = TemplateSuite(
     gitignore_upstream=GITHUB_GITIGNORE_SNAPSHOT,
     space_attrs={
         DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"},
+        CodecovSpace: {
+            "_get_ci_report_files": lambda _self: {"coverage.xml"},
+            "_get_ci_uploads_waited": lambda _self, _content: 10,
+        },
     },
     spaces=[
         ZervFlowPythonSpace,

@@ -74,6 +74,7 @@ from bakelib.spaces.github_actions import (
 )
 from bakelib.spaces.github_actions._deploy_jobs import DOWNLOAD_DIST, SETUP_STEPS
 from bakelib.spaces.lib import Publisher
+from bakelib.spaces.misc import CodecovSpace, SonarQubeSpace
 from bakelib.spaces.node import BunSpace, NodeLibSpace, NpmPublisher
 from bakelib.spaces.node import npm as npm_module
 from bakelib.spaces.node.npm import NPM_ARGS, PhaseReport
@@ -1635,7 +1636,7 @@ COMPANY_SERVICE = ZervFlowJobs(
 NO_VERSIONING_SET = ZervFlowJobs(ci=ZervFlowWorkflow(extra=[AFFECTED_PROJECTS]))
 
 
-class PicksPythonLib(ManagedFlow, PythonSpace):
+class PicksPythonLib(ManagedFlow, SonarQubeSpace, CodecovSpace, PythonSpace):
     zerv_flow = PYTHON_LIB
 
 
@@ -1664,11 +1665,11 @@ class CompanyServiceRepo(CompanyServiceSpace, PythonSpace): ...
 class CompanyServiceRepoFlowLast(PythonSpace, CompanyServiceSpace): ...
 
 
-class CompanyRepoWithOwnKind(CompanyServiceSpace, PythonSpace):
+class CompanyRepoWithOwnKind(CompanyServiceSpace, SonarQubeSpace, CodecovSpace, PythonSpace):
     zerv_flow = PYTHON_LIB
 
 
-class PythonLibAfterPython(PythonSpace, ManagedFlow):
+class PythonLibAfterPython(SonarQubeSpace, CodecovSpace, PythonSpace, ManagedFlow):
     zerv_flow = PYTHON_LIB
 
 
@@ -2032,15 +2033,17 @@ COMPANY_LIB = ZervFlowJobs(
 )
 
 
-class PicksShippedPython(PythonSpace, ManagedFlow):
+class PicksShippedPython(SonarQubeSpace, CodecovSpace, PythonSpace, ManagedFlow):
     zerv_flow = ZERV_FLOW
 
 
-class PicksShippedPythonLib(PythonLibSpace, ManagedFlow):
+class PicksShippedPythonLib(SonarQubeSpace, CodecovSpace, PythonLibSpace, ManagedFlow):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
-class ChangesShippedPythonLib(PicksShippedPythonLib):
+class ChangesShippedPythonLib(PythonLibSpace, ManagedFlow):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         jobs.ci.deploy_without_env.jobs.insert(0, ZERV_CHECK_DEPLOY_LABEL)
@@ -2048,12 +2051,12 @@ class ChangesShippedPythonLib(PicksShippedPythonLib):
             checks = workflow.checks
             del checks.jobs[checks.index("lint")]
             checks.jobs[checks.index("test")] = COMPANY_TEST
-        for path in (*ZERV_WORKFLOWS, LEG_WORKFLOW):
+        for path in ZERV_WORKFLOWS:
             del jobs.workflows[path]
         return jobs
 
 
-class PicksCompanyLib(ManagedFlow, PythonLibSpace):
+class PicksCompanyLib(ManagedFlow, SonarQubeSpace, CodecovSpace, PythonLibSpace):
     zerv_flow = COMPANY_LIB
 
 
@@ -2181,6 +2184,137 @@ class TestShippedPythonKinds:
         assert "Checks" not in files[CI] + files[CD]
 
 
+OWN_TEST_WITH_MATRIX = ManagedFile.from_text("""\
+name: mine
+on:
+    workflow_call:
+        inputs: {}
+jobs:
+    test:
+        strategy:
+            matrix:
+                os: [ubuntu-26.04]
+        runs-on: ${{ matrix.os }}
+        steps:
+            - run: echo test
+""")
+OWN_BARE_WORKFLOW = ManagedFile.from_text("name: mine\n")
+
+
+class ChangesWorkflows(ManagedFlow, PythonSpace):
+    zerv_flow = ZERV_FLOW
+    # a path with no file is dropped
+    changed: ClassVar[dict[str, ManagedFile | None]] = {}
+    detached: ClassVar[tuple[str, ...]] = ()
+
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        for path, managed_file in self.changed.items():
+            jobs.workflows.pop(path)
+            if managed_file:
+                jobs.workflows[path] = managed_file
+        for path in self.detached:
+            jobs.workflows[path] = jobs.workflows[path].detach()
+        return jobs
+
+
+class ScannedChange(SonarQubeSpace, ChangesWorkflows): ...
+
+
+class ScannedChangeAfterTheFlow(ChangesWorkflows, SonarQubeSpace): ...
+
+
+class CoveredChange(CodecovSpace, ChangesWorkflows): ...
+
+
+class CoveredChangeAfterTheFlow(ChangesWorkflows, CodecovSpace): ...
+
+
+class OwnReportStepChange(ChangesWorkflows):
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        own = CiStep("after_test", "- run: echo publish\n", frozenset({"report"}))
+        return {**super()._get_ci_steps(), "own-report": own}
+
+
+class TestReportStepsWithNowhereToRun:
+    @pytest.mark.parametrize(
+        ("space", "step"),
+        [
+            (ScannedChange, "sonarqube-scan"),
+            (ScannedChangeAfterTheFlow, "sonarqube-scan"),
+            (CoveredChange, "upload-coverage-reports-to-codecov"),
+            (CoveredChangeAfterTheFlow, "upload-coverage-reports-to-codecov"),
+            (OwnReportStepChange, "own-report"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("changed", "named"),
+        [
+            ({TEST_WORKFLOW: None}, TEST_WORKFLOW),
+            ({TEST_WORKFLOW: None, LEG_WORKFLOW: None}, TEST_WORKFLOW),
+            ({TEST_WORKFLOW: OWN_TEST_WITH_MATRIX}, TEST_WORKFLOW),
+            ({TEST_WORKFLOW: OWN_BARE_WORKFLOW}, TEST_WORKFLOW),
+            ({LEG_WORKFLOW: None}, LEG_WORKFLOW),
+            ({LEG_WORKFLOW: OWN_BARE_WORKFLOW}, LEG_WORKFLOW),
+        ],
+        ids=[
+            "test-dropped",
+            "both-dropped",
+            "test-replaced",
+            "test-replaced-with-no-matrix",
+            "leg-dropped",
+            "leg-replaced",
+        ],
+    )
+    def test_a_hook_that_drops_or_replaces_their_workflow_fails_naming_file_and_step(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        space: type[ChangesWorkflows],
+        step: str,
+        changed: dict[str, ManagedFile | None],
+        named: str,
+    ) -> None:
+        space_cls = type("Changed", (space,), {"changed": changed})
+
+        err = sync_error(space_cls, tmp_path, capsys)
+
+        assert f"CI step {step!r} publishes the test results" in err
+        assert f"{named} is not the one bake generates" in err
+
+    def test_with_no_report_step_the_hook_may_replace_the_workflow(self, tmp_path: Path) -> None:
+        space_cls = type(
+            "Changed", (ChangesWorkflows,), {"changed": {TEST_WORKFLOW: OWN_BARE_WORKFLOW}}
+        )
+
+        assert _sync(space_cls, tmp_path)[TEST_WORKFLOW].endswith("name: mine\n")
+
+    @pytest.mark.parametrize(
+        ("space", "detached"),
+        [
+            (ScannedChange, (TEST_WORKFLOW,)),
+            (ScannedChange, (LEG_WORKFLOW,)),
+            (ScannedChange, (TEST_WORKFLOW, LEG_WORKFLOW)),
+            (CoveredChange, (LEG_WORKFLOW,)),
+        ],
+    )
+    def test_a_detached_workflow_is_the_repo_s_own_choice(
+        self, tmp_path: Path, space: type[ChangesWorkflows], detached: tuple[str, ...]
+    ) -> None:
+        space_cls = type("Detached", (space,), {"detached": detached})
+
+        files = _sync(space_cls, tmp_path)
+
+        assert {TEST_WORKFLOW, LEG_WORKFLOW} - files.keys() == set(detached)
+
+    def test_a_kind_that_detaches_test_yml_needs_no_leg(self, tmp_path: Path) -> None:
+        test = ManagedFile(github_actions.__name__, "test.yml").detach()
+        kind = ZervFlowJobs(workflows={TEST_WORKFLOW: test})
+        space_cls = type("Detached", (OwnReportStepChange,), {"zerv_flow": kind})
+
+        assert not {TEST_WORKFLOW, LEG_WORKFLOW} & _sync(space_cls, tmp_path).keys()
+
+
 NOT_BY_HAND = "github.event_name != 'workflow_dispatch'"
 DRY_RUN_LABEL = f"${{{{ needs.check-pre-release.outputs.has_label == 'true' && {TRUSTED} }}}}"
 PRE_RELEASE_LABEL = (
@@ -2264,7 +2398,7 @@ class UnknownWorkflow(PicksShippedPythonLib):
         return [DeployJob("release", "pypi")]  # ty: ignore[invalid-argument-type]
 
 
-class PicksPythonLibKindWithoutALibrary(PythonSpace, ManagedFlow):
+class PicksPythonLibKindWithoutALibrary(SonarQubeSpace, CodecovSpace, PythonSpace, ManagedFlow):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
@@ -4350,15 +4484,12 @@ class BunOnFlow(ManagedFlow, BunSpace):
     zerv_flow = ZERV_FLOW
 
 
-class PythonOnFlow(ManagedFlow, PythonSpace):
+class PythonOnFlow(ManagedFlow, SonarQubeSpace, CodecovSpace, PythonSpace):
     zerv_flow = ZERV_FLOW
 
 
-class PythonWithoutSonar(PythonOnFlow):
-    def _get_ci_steps(self) -> dict[str, CiStep]:
-        steps = super()._get_ci_steps()
-        del steps["sonarqube-scan"]
-        return steps
+class PythonWithoutSonar(ManagedFlow, CodecovSpace, PythonSpace):
+    zerv_flow = ZERV_FLOW
 
 
 class RustOnFlow(ManagedFlow, RustSpace):
@@ -4381,7 +4512,7 @@ class RustWithOwnNightlyStepOfAnotherName(RustWithOwnNightlyStep):
     step_name: ClassVar[str] = "nightly"
 
 
-class PythonAndBunOnFlow(ManagedFlow, PythonSpace, BunSpace):
+class PythonAndBunOnFlow(ManagedFlow, SonarQubeSpace, CodecovSpace, PythonSpace, BunSpace):
     zerv_flow = ZERV_FLOW
 
 
@@ -4888,7 +5019,7 @@ class TestSharedWorkflows:
             assert len(grants) == 1
             assert SONAR_OIDC in grants[0]
 
-    def test_dropping_sonarqube_scan_by_name_drops_its_step_and_permission_everywhere(
+    def test_without_sonarqube_space_no_file_names_its_step_or_permission(
         self, tmp_path: Path
     ) -> None:
         files = _sync(PythonWithoutSonar, tmp_path)
@@ -5025,11 +5156,8 @@ REPORT_ONLY: frozenset[CiWorkflow] = frozenset({"report"})
 PUBLISH_RESULTS = "- name: publish-results\n  run: echo\n"
 
 
-class PythonWithoutReports(PythonWithoutSonar):
-    def _get_ci_steps(self) -> dict[str, CiStep]:
-        steps = super()._get_ci_steps()
-        del steps["upload-coverage-reports-to-codecov"]
-        return steps
+class PythonWithoutReports(ManagedFlow, PythonSpace):
+    zerv_flow = ZERV_FLOW
 
 
 class PythonInFolder(PythonOnFlow):
@@ -5650,13 +5778,7 @@ class TestPlaceCoverage:
         assert (checkout / "coverage.xml").read_text() == "tracked"
 
 
-OWN_COVERAGE = (
-    "coverage:\n    status:\n        patch:\n            default:\n                target: 100%\n"
-)
-OS_AXIS = "os: [ubuntu-26.04, windows-2025, macos-26]"
 VERSIONS = "${{ fromJson(inputs.python_versions) }}"
-
-
 TWO_AXES = {"python-version": VERSIONS, "extra": "[all, none, some]"}
 
 
@@ -5672,80 +5794,7 @@ class PythonWithMatrix(PythonOnFlow):
         return super()._get_ci_test_inputs() | (target if self.target else {})
 
 
-class DetachesFiles(PythonOnFlow):
-    detached: ClassVar[tuple[str, ...]] = ()
-
-    def _get_managed_files(self) -> dict[str, ManagedFile]:
-        files = super()._get_managed_files()
-        return files | {path: files[path].detach() for path in self.detached}
-
-
-class DetachesTest(DetachesFiles):
-    detached = (TEST_WORKFLOW,)
-
-
-class DetachesCodecov(DetachesFiles):
-    detached = (CODECOV_YML,)
-
-
-class DetachesBoth(DetachesFiles):
-    detached = (TEST_WORKFLOW, CODECOV_YML)
-
-
-class CodecovOwner(BaseSpace):
-    bake_manage_content = True
-
-    def _get_managed_files(self) -> dict[str, ManagedFile]:
-        own = ManagedFile.from_text("comment: false\n")
-        return {**super()._get_managed_files(), CODECOV_YML: own}
-
-
-class FlowBeforeCodecovOwner(PythonOnFlow, CodecovOwner): ...
-
-
-class CodecovOwnerBeforeFlow(CodecovOwner, PythonWithMatrix):
-    # a matrix bake cannot count, which the owner's file does not ask for
-    matrix: ClassVar[dict[str, str]] = {
-        "python-version": VERSIONS,
-        "include": "[{os: ubuntu-26.04-arm}]",
-    }
-
-
-def _wanted_uploads(files: dict[str, str]) -> int:
-    return yaml.safe_load(files[CODECOV_YML])["codecov"]["notify"]["after_n_builds"]
-
-
-class TestCodecovFile:
-    def test_codecov_waits_for_the_linux_and_windows_runs(self, tmp_path: Path) -> None:
-        assert _wanted_uploads(_sync(PythonOnFlow, tmp_path)) == 2 * 5
-
-    @pytest.mark.parametrize(
-        ("systems", "waited"),
-        [
-            ("ubuntu-26.04", 5),
-            ("ubuntu-26.04, ubuntu-26.04-arm, macos-26", 10),
-            ("macos-26", 5),
-            ("ubuntu-26.04, macOS-26, [self-hosted, macOS]", 5),
-        ],
-        ids=["linux", "two-linux", "macos-alone", "macos-as-github-labels-it"],
-    )
-    def test_the_count_follows_the_systems_the_repo_writes_in_the_block(
-        self, tmp_path: Path, systems: str, waited: int
-    ) -> None:
-        text = _sync(PythonOnFlow, tmp_path)[TEST_WORKFLOW]
-        assert OS_AXIS in text
-        (tmp_path / TEST_WORKFLOW).write_text(text.replace(OS_AXIS, f"os: [{systems}]"))
-
-        files = _sync(PythonOnFlow, tmp_path)
-
-        assert _wanted_uploads(files) == waited
-        assert f"os: [{systems}]" in files[TEST_WORKFLOW]
-
-    def test_the_count_multiplies_every_axis(self, tmp_path: Path) -> None:
-        space_cls = type("TwoAxes", (PythonWithMatrix,), {"matrix": TWO_AXES, "target": "all"})
-
-        assert _wanted_uploads(_sync(space_cls, tmp_path)) == 2 * 5 * 3
-
+class TestTargetRun:
     def test_an_axis_with_no_target_fails_when_a_step_runs_on_the_target_run_alone(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
@@ -5769,115 +5818,6 @@ class TestCodecovFile:
             "${{ matrix.python-version == inputs.target_python_version "
             "&& matrix.extra == inputs.target_extra }}"
         )
-
-    @pytest.mark.parametrize(
-        ("matrix", "message"),
-        [
-            (
-                {"python-version": VERSIONS, "include": "[{os: ubuntu-26.04-arm}]"},
-                "as 'include' in the matrix",
-            ),
-            (
-                {"python-version": VERSIONS, "exclude": "[{os: windows-2025}]"},
-                "as 'exclude' in the matrix",
-            ),
-            ({"python-version": "${{ fromJson(vars.VERSIONS) }}"}, "as 'python-version' in the"),
-            ({"python-version": "${{ fromJson(inputs.unknown) }}"}, "as 'python-version' in the"),
-        ],
-        ids=["include", "exclude", "other-expression", "unknown-input"],
-    )
-    def test_a_matrix_bake_cannot_count_fails_naming_the_way_out(
-        self,
-        tmp_path: Path,
-        capsys: pytest.CaptureFixture,
-        matrix: dict[str, str],
-        message: str,
-    ) -> None:
-        space_cls = type("OddMatrix", (PythonWithMatrix,), {"matrix": matrix})
-
-        err = sync_error(space_cls, tmp_path, capsys)
-
-        assert f".codecov.yml: cannot count the coverage uploads, {message}" in err
-        assert "`.detach()` on the entry '.codecov.yml'" in err
-
-    @pytest.mark.parametrize(
-        "config",
-        [
-            "codecov.yml",
-            "codecov.yaml",
-            ".codecov.yaml",
-            ".github/codecov.yml",
-            ".github/.codecov.yml",
-            ".github/codecov.yaml",
-            ".github/.codecov.yaml",
-            "dev/codecov.yml",
-            "dev/.codecov.yml",
-            "dev/codecov.yaml",
-            "dev/.codecov.yaml",
-        ],
-    )
-    def test_a_hand_written_config_stops_sync_wherever_codecov_looks(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture, config: str
-    ) -> None:
-        other = tmp_path / config
-        other.parent.mkdir(exist_ok=True)
-        other.write_text(OWN_COVERAGE)
-
-        err = sync_error(PythonOnFlow, tmp_path, capsys)
-
-        assert f"the repo has its own Codecov config {config}" in err
-        assert "editable block 'repo' of .codecov.yml" in err
-
-        other.unlink()
-        text = _sync(PythonOnFlow, tmp_path)[CODECOV_YML]
-        (tmp_path / CODECOV_YML).write_text(text + OWN_COVERAGE)
-        assert _sync(PythonOnFlow, tmp_path)[CODECOV_YML] == text + OWN_COVERAGE
-
-    def test_a_hand_written_file_at_the_managed_path_is_treated_like_any_other(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        (tmp_path / CODECOV_YML).write_text(OWN_COVERAGE)
-        assert "exists without the managed header" in sync_error(PythonOnFlow, tmp_path, capsys)
-
-        with in_project(tmp_path):
-            PythonOnFlow().managed_content_sync(force=True)
-
-        written = _sync(PythonOnFlow, tmp_path / "new")[CODECOV_YML]
-        assert (tmp_path / CODECOV_YML).read_text() == written
-
-    def test_what_the_repo_block_holds_is_the_repo_s_own_affair(self, tmp_path: Path) -> None:
-        text = _sync(PythonOnFlow, tmp_path)[CODECOV_YML]
-        own = f"{text}codecov:\n    branch: main\n"
-        (tmp_path / CODECOV_YML).write_text(own)
-
-        assert _sync(PythonOnFlow, tmp_path)[CODECOV_YML] == own
-
-    def test_a_space_that_already_manages_the_config_is_not_overwritten(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        err = sync_error(FlowBeforeCodecovOwner, tmp_path / "after", capsys)
-        assert "a Space already manages" in err
-        assert f"{CODECOV_YML!r}" in err
-
-        files = _sync(CodecovOwnerBeforeFlow, tmp_path / "before")
-        assert files[CODECOV_YML].endswith("comment: false\n")
-
-    def test_a_repo_that_writes_its_own_test_yml_keeps_its_own_count(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        err = sync_error(DetachesTest, tmp_path / "test", capsys)
-
-        assert ".codecov.yml counts the test runs in .github/workflows/test.yml" in err
-        assert CODECOV_YML not in _sync(DetachesCodecov, tmp_path / "codecov")
-        assert not {CODECOV_YML, TEST_WORKFLOW} & _sync(DetachesBoth, tmp_path / "both").keys()
-
-    def test_a_lock_bake_cannot_read_is_named_by_the_sync_that_follows(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        _sync(PythonOnFlow, tmp_path)
-        (tmp_path / "bake.lock").write_text("<<<<<<<")
-
-        assert "bake.lock" in sync_error(PythonOnFlow, tmp_path, capsys)
 
 
 CI_EVENTS = (

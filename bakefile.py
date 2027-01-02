@@ -17,6 +17,7 @@ from bake import (
 )
 from bakelib import (
     BaseFactory,
+    CodecovSpace,
     DeployJob,
     DesignPrinciplesFactory,
     ForeachCommand,
@@ -31,6 +32,7 @@ from bakelib import (
     RenovateSpace,
     RootDeployEventsSpace,
     SecurityGitHubActionsSpace,
+    SonarQubeSpace,
     TestStep,
     TestTier,
     UnitDeployEventsSpace,
@@ -79,6 +81,8 @@ class MyBakebook(
     RenovateSpace,
     RootDeployEventsSpace,
     UnitDeployEventsSpace,
+    SonarQubeSpace,
+    CodecovSpace,
     PythonLibSpace,
     QuickTestSpace,
     MintlifySpace,

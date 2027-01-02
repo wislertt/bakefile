@@ -80,10 +80,12 @@ if TYPE_CHECKING:
     )
     from bakelib.spaces.lib import BaseLibSpace
     from bakelib.spaces.misc import (
+        CodecovSpace,
         FnoxSpace,
         MintlifySpace,
         QuickTestSpace,
         RenovateSpace,
+        SonarQubeSpace,
         SubmodulesSpace,
         TrivySpace,
     )
@@ -121,6 +123,7 @@ __all__ = [
     "CiStep",
     "CiVars",
     "CleanUtils",
+    "CodecovSpace",
     "DeployJob",
     "DesignPrinciplesFactory",
     "DevEnvBakebook",
@@ -164,6 +167,7 @@ __all__ = [
     "SecurityGitHubActionsSpace",
     "SetupDevStep",
     "SetupDevSteps",
+    "SonarQubeSpace",
     "StagingEnvBakebook",
     "SubBakebook",
     "SubmodulesSpace",
@@ -269,10 +273,12 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "UnitDeployEventsSpace",
     ),
     "bakelib.spaces.misc": (
+        "CodecovSpace",
         "FnoxSpace",
         "MintlifySpace",
         "QuickTestSpace",
         "RenovateSpace",
+        "SonarQubeSpace",
         "SubmodulesSpace",
         "TrivySpace",
     ),

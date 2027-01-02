@@ -141,6 +141,10 @@ class _ManagedContentSpace(_ToolsSpace):
         # an older bake may have locked repo-level files here; they are not this bakebook's
         return ManagedContent(Path.cwd(), placed.here, values, untouched=placed.left_to_root)
 
+    def _get_ci_uploads_waited(self, content: ManagedContent) -> int | None:
+        _ = content
+        return None
+
     def _run_managed_lock(self, *, rebuild: bool = False) -> None:
         self._managed_content(Fetch.NEVER).lock(dry_run=self.ctx.dry_run, rebuild=rebuild)
 

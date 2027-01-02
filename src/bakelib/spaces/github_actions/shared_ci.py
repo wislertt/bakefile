@@ -2,6 +2,7 @@ import posixpath
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from math import prod
 from typing import Any, NamedTuple
 
 from bakelib.managed_content import ManagedContentError, ManagedFile
@@ -51,6 +52,8 @@ LEG_INPUTS = {
     "target": "type: boolean\nrequired: true\n",
     "report": "type: boolean\nrequired: true\n",
 }
+INPUT_LIST_OPEN = "${{ fromJson(inputs."
+INPUT_LIST_CLOSE = ") }}"
 INPUT_TYPE = re.compile(r"^type: (?P<type>\w+)$", re.MULTILINE)
 TAKE_OVER_SECRETS = (
     "# repository secrets; to use an environment, take this job over in the section's block "
@@ -415,6 +418,40 @@ def read_workflow(path: str, text: str) -> dict[Any, Any]:
         raise ManagedContentError(
             f"{path} is no valid YAML, so look at its editable blocks: {e}"
         ) from e
+
+
+def _cannot_count(axis: str, why: str) -> ManagedContentError:
+    return ManagedContentError(
+        f"cannot count the coverage uploads, as {axis} in the matrix of {TEST.path} {why}; give "
+        f"it a list, or return your own count from `_get_ci_uploads_waited()`"
+    )
+
+
+def _axis_values(axis: str, value: object, inputs: Mapping[str, Any]) -> list[object]:
+    import yaml
+
+    if isinstance(value, str) and value.startswith(INPUT_LIST_OPEN):
+        name = value.removeprefix(INPUT_LIST_OPEN).removesuffix(INPUT_LIST_CLOSE)
+        default = inputs.get(name, {}).get("default")
+        value = yaml.safe_load(default) if isinstance(default, str) else None
+    if not isinstance(value, list) or not value:
+        raise _cannot_count(f"{axis!r}", "is no list bake can read")
+    return value
+
+
+def count_uploads(test_workflow: str) -> int:
+    workflow = read_workflow(TEST.path, test_workflow)
+    # YAML 1.1 reads the key `on` as true
+    inputs = workflow[True]["workflow_call"]["inputs"]
+    matrix = workflow["jobs"]["test"]["strategy"]["matrix"]
+    for key in ("include", "exclude"):
+        if key in matrix:
+            raise _cannot_count(f"{key!r}", "changes the runs one by one")
+    axes = {axis: _axis_values(axis, value, inputs) for axis, value in matrix.items()}
+    systems = axes.pop("os")
+    # a project tested on macOS alone still waits for its runs
+    waited = [name for name in systems if "macos" not in str(name).lower()] or systems
+    return len(waited) * prod(len(values) for values in axes.values())
 
 
 def check_read_only_jobs(path: str, publisher: str, _blocks: Mapping[str, str], text: str) -> None:

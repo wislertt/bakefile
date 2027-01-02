@@ -31,7 +31,7 @@ from bakelib.spaces.github_actions import (
     ZervFlowGitHubActionsSpace,
     ZervFlowJobs,
 )
-from bakelib.spaces.misc import RenovateSpace
+from bakelib.spaces.misc import CodecovSpace, RenovateSpace, SonarQubeSpace
 from bakelib.spaces.python.lib import PythonLibSpace
 from bakelib.spaces.python.space import PythonSpace
 from bakelib.spaces.rust.space import RustSpace
@@ -2890,7 +2890,7 @@ TEST_PATH = ".github/workflows/test.yml"
 TEST_LEG_PATH = ".github/workflows/test-leg.yml"
 
 
-class RepoWorkflowsSpace(ZervFlowGitHubActionsSpace, PythonLibSpace):
+class RepoWorkflowsSpace(ZervFlowGitHubActionsSpace, SonarQubeSpace, CodecovSpace, PythonLibSpace):
     bake_manage_content = True
 
     zerv_flow = ZERV_FLOW_PYTHON_LIB

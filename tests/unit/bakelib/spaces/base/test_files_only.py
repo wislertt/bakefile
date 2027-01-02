@@ -8,7 +8,7 @@ from bakelib.spaces.github_actions import (
     ZervFlowGitHubActionsSpace,
 )
 from bakelib.spaces.github_settings import GitHubSettingsSpace
-from bakelib.spaces.misc import RenovateSpace
+from bakelib.spaces.misc import CodecovSpace, RenovateSpace, SonarQubeSpace
 from bakelib.spaces.python.space import PythonSpace
 
 FILES_ONLY_SPACES = [
@@ -16,6 +16,8 @@ FILES_ONLY_SPACES = [
     SecurityGitHubActionsSpace,
     RenovateSpace,
     GitHubSettingsSpace,
+    CodecovSpace,
+    SonarQubeSpace,
 ]
 
 
@@ -83,7 +85,8 @@ class TestSwitchOff:
 class TestSwitchOn:
     @pytest.mark.parametrize("space", FILES_ONLY_SPACES)
     def test_a_bakebook_listing_a_files_only_space_loads(self, space: type[BaseSpace]) -> None:
-        bakebook = type("MyBakebook", (space,), {"bake_manage_content": True})()
+        attrs = {"bake_manage_content": True, "_writes_ci_tests": lambda _self: True}
+        bakebook = type("MyBakebook", (space,), attrs)()
 
         assert bakebook.bake_manage_content is True
 

@@ -46,6 +46,8 @@ The most-derived Space on the MRO wins a path. A child changes a parent template
 
 A `bakefile.*` value is text from one mapping, `_get_managed_values(fetch)`, which children extend with `super()`. It matches anything when read, is re-rendered on every write and is never locked.
 
+A Space may parse another managed file, as the sync will write it, to derive such a value. `CodecovSpace` needs the number of coverage uploads, and the repo edits the test matrix in blocks of `test.yml`, so no Space's methods know it. The Space that writes the parsed file does the parsing, behind a method on `BaseSpace` that names no service (`_get_ci_uploads_waited()`).
+
 ## Network values and formatting
 
 A value may come from the network, such as the `.gitignore` stack section (github/gitignore has no releases, and shipping it would grow the wheel by about 40%). The command passes the fetch mode to `_get_managed_values(fetch)` as an argument, and the committed file is the cache, so there is no cache directory and `lint` never fetches.

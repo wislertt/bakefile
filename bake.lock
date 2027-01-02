@@ -2,7 +2,7 @@ version = 1
 revision = 2
 
 [managed-content.".codecov.yml"]
-template = "bakelib.spaces.github_actions:codecov.yml"
+template = "bakelib.spaces.misc:codecov.yml"
 hash = "sha256:3132e0bf92fa8eeecfaf6fa878204356e2ab6bbb04192634fb01096bdcc4c918"
 editable.repo = "# Only unit tests run under coverage: they cover every line by design, so a patch failure means a missing unit test.\ncoverage:\n    status:\n        project:\n            default:\n                target: auto\n                threshold: 0.5%\n        patch:\n            default:\n                target: 100%\n"
 follows.codecov_keys = "sha256:e3b0c44298fc1c14"
