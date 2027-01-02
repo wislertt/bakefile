@@ -11,7 +11,7 @@ bakelib therefore renders three jobs per Registry into `ci.yml` and `cd.yml`, an
 The split is safe only while these rules hold:
 
 - **`check-trust` gates every writing job.** One job with no permissions decides whether a run may write, so a fork's pull request never does, and the rule stands in one place.
-- **`report` is apart from `test`.** Codecov and SonarQube need an OIDC token, and tests run the project's code. `report` reads the test results as data.
+- **`report` is apart from `test`.** Codecov and SonarQube need an OIDC token, and tests run the project's code. Each run of the test matrix has a `report` job of its own, on Linux, that starts right after it and reads its results as data. No result waits for another run's runner. The caller grants the token to the whole called workflow, so its `test` job names `contents: read` for itself.
 - **Downloads go by artifact ID, and are counted.** A later job in the run can replace an artifact by name, but a replaced one gets a new ID.
 - **`build` restores no cache**, so an earlier job cannot hand it files that ship.
 - **`publish_command` is the one place to change an upload.** `bake deploy` and the upload job both run it, so a laptop and CI cannot drift apart.
