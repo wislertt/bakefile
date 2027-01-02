@@ -1026,32 +1026,9 @@ def _repo_blocks(
     return owned, unknown
 
 
-def _dropped_text(
-    template: Template, current: str, reading: Reading, entry: LockEntry
-) -> tuple[str, bool] | None:
-    names = {name: template.names_of(name) for name in template.blocks}
-    dropped = sorted({*entry.editable, *entry.follows}.difference(*names.values()))
-    owned, _ = _repo_blocks(template, reading.editable, entry)
-    # a multi-line block reads on to the next fixed line, over the text of a block dropped there
-    holders = [
-        name
-        for name, content in owned.items()
-        if not template.blocks[name].inline
-        and content not in [entry.editable.get(n) for n in names[name]]
-    ]
-    if not (dropped and holders):
-        return None
-    as_locked = current
-    for span in reversed([span for span in reading.spans if span.inline]):
-        stored = [entry.editable[n] for n in names[span.name] if n in entry.editable]
-        locked = stored[0] if stored else template.defaults[span.name]
-        as_locked = as_locked[: span.start] + locked + as_locked[span.end :]
-    found = (
-        f"the file changed since {LOCK_FILE} was written, and the template no longer has the "
-        f"editable blocks {', '.join(dropped)}. The text that went with them may now be in "
-        f"{', '.join(holders)}"
-    )
-    return found, entry.matches(as_locked)
+def _dropped_blocks(template: Template, entry: LockEntry) -> list[str]:
+    kept = {name for block in template.blocks for name in template.names_of(block)}
+    return sorted({*entry.editable, *entry.follows} - kept)
 
 
 def _unknown_note(path: str, unknown: list[str]) -> str:
@@ -1071,21 +1048,16 @@ def relock(
         current = read_file(root, path)
         if current is None:
             continue
-        entry = lock.get(path) or LockEntry(template.key, "")
-        if entry.matches(current):
+        entry = lock.get(path)
+        if entry is not None and (entry.matches(current) or _dropped_blocks(template, entry)):
             continue
-        reading = template.read(current)
-        if reading is None:
-            continue
-        if dropped := _dropped_text(template, current, reading, entry):
-            found, is_bakes = dropped
-            if is_bakes:
-                continue
-            notes.append(f"{path}: {found}, which bake keeps as yours; delete what is not")
-        owned, unknown = _repo_blocks(template, reading.editable, entry)
-        entries[path] = _lock_entry(template, current, owned, reading.editable)
-        if unknown:
-            notes.append(_unknown_note(path, unknown))
+        if (reading := template.read(current)) is not None:
+            owned, unknown = _repo_blocks(
+                template, reading.editable, entry or LockEntry(template.key, "")
+            )
+            entries[path] = _lock_entry(template, current, owned, reading.editable)
+            if unknown:
+                notes.append(_unknown_note(path, unknown))
     return entries, notes
 
 
@@ -1214,11 +1186,13 @@ def _block_contents(
         return _take_over(template, current, entry, force=force)
     if force:
         return locked, []
-    reading = template.read(current)
-    if entry and reading and (dropped := _dropped_text(template, current, reading, entry)):
+    if entry and template.read(current) and (dropped := _dropped_blocks(template, entry)):
         raise ManagedContentError(
-            f"{dropped[0]}.\nTo keep your edits, put back what you removed in "
-            f"bakefile.py, run `bake mc lock`, remove it again and sync; or {FORCE_HINT}.\n"
+            f"the template no longer has the editable blocks {', '.join(dropped)}, and the file "
+            f"changed since {LOCK_FILE} was written.\n"
+            f"To keep your edit, put back what you removed in bakefile.py, run `bake mc lock`, "
+            f"remove it again and sync; or {FORCE_HINT}.\n"
+            f"To write it yourself instead, undo your edit, sync, then make the edit.\n"
             f"{_upgrade_hint(entry)} and run `bake mc lock` first."
         )
     raise ManagedContentError(_outside_a_block(path, template, current, entry))

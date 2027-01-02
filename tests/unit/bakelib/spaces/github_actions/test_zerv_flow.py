@@ -1591,16 +1591,25 @@ class TestOneOwnerPerJob:
     ) -> None:
         own = "    lint:\n        uses: a.yml\n"
         _sync(DeclaresLintJob, tmp_path)
-        workflow = tmp_path / CI
-        workflow.write_text(
-            workflow.read_text().split(CHECKS_BANNER)[0] + CHECKS_BANNER + MORE_JOBS + own
-        )
 
-        text = _sync(TakesLintOver, tmp_path)[CI]
+        dropped = _sync(TakesLintOver, tmp_path)[CI]
+        assert dropped.endswith(f"{CHECKS_BANNER}{MORE_JOBS}")
+        (tmp_path / CI).write_text(dropped + own)
 
-        assert text.endswith(f"{CHECKS_BANNER}{MORE_JOBS}{own}")
+        assert _sync(TakesLintOver, tmp_path)[CI] == dropped + own
         assert _lock(tmp_path, CI)["editable"] == {"checks": own}
-        assert _sync(TakesLintOver, tmp_path)[CI] == text
+
+    def test_a_job_dropped_and_written_in_one_go_stops_sync(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        text = _sync(DeclaresLintJob, tmp_path)[CI]
+        own = "    lint:\n        uses: a.yml\n"
+        (tmp_path / CI).write_text(text.split(CHECKS_BANNER)[0] + CHECKS_BANNER + MORE_JOBS + own)
+        capsys.readouterr()
+
+        err = sync_error(TakesLintOver, tmp_path, capsys)
+
+        assert "To write it yourself instead, undo your edit, sync, then make the edit" in err
 
 
 def _reusable(*paths: str) -> dict[str, ManagedFile]:
@@ -2563,6 +2572,10 @@ class DeploysToPypiTestPypiAndNpm(BringsNpm, PicksShippedPythonLib):
         return [DeployJob("cd", "pypi"), DeployJob("cd", "test-pypi"), DeployJob("cd", "npm")]
 
 
+NOTIFY_STEP = "            - name: notify\n              run: echo done\n"
+BEFORE_TEST_PYPI = "\n    deploy-test-pypi:\n"
+
+
 class DeploysToPypiAndTestPypi(BringsNpm, PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [DeployJob("cd", "pypi"), DeployJob("cd", "test-pypi")]
@@ -3464,33 +3477,48 @@ class TestDeployJobs:
 
     @pytest.mark.parametrize("without", [DeploysToPypiAndTestPypi, DeploysToPypiAndNpm])
     @pytest.mark.parametrize(
-        ("old", "new"),
-        [(CHECKOUT_PIN, RAISED_PIN), ("timeout-minutes: 15\n", "timeout-minutes: 20\n")],
-        ids=["raised_pin", "timeout"],
+        "edits",
+        [
+            [(CHECKOUT_PIN, RAISED_PIN)],
+            [("timeout-minutes: 15\n", "timeout-minutes: 20\n")],
+            [(CHECKOUT_PIN, RAISED_PIN), (BEFORE_TEST_PYPI, f"{NOTIFY_STEP}{BEFORE_TEST_PYPI}")],
+        ],
+        ids=["raised_pins", "timeouts", "raised_pins_and_a_step"],
     )
     def test_a_registry_removed_beside_an_unlocked_edit_stops_sync_until_the_edit_is_locked(
         self,
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
         without: type[BaseSpace],
-        old: str,
-        new: str,
+        edits: list[tuple[str, str]],
     ) -> None:
-        workflow = tmp_path / CD
-        before, pypi = _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD].split("    deploy-pypi:\n")
-        assert old in pypi
-        edited = f"{before}    deploy-pypi:\n{pypi.replace(old, new, 1)}"
-        workflow.write_text(edited)
+        edited = _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD]
+        for old, new in edits:
+            assert old in edited
+            edited = edited.replace(old, new)
+        (tmp_path / CD).write_text(edited)
 
         err = sync_error(without, tmp_path, capsys)
 
         removed = "npm" if without is DeploysToPypiAndTestPypi else "test-pypi"
         assert f"deploy_{removed.replace('-', '_')}_runs_on" in err
-        assert "put back what you removed in bakefile.py" in err
+        assert "put back what you removed in bakefile.py, run `bake mc lock`" in err
 
         with in_project(tmp_path):
             DeploysToPypiTestPypiAndNpm().managed_content_lock()
         assert _sync(without, tmp_path)[CD] == _without_jobs(edited, removed)
+
+    def test_force_removes_a_registry_and_keeps_only_the_locked_edits(self, tmp_path: Path) -> None:
+        text = _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD]
+        locked = text.replace(CHECKOUT_PIN, RAISED_PIN)
+        (tmp_path / CD).write_text(locked)
+        _sync(DeploysToPypiTestPypiAndNpm, tmp_path)
+        (tmp_path / CD).write_text(locked.replace("timeout-minutes: 15\n", "timeout-minutes: 20\n"))
+
+        with in_project(tmp_path):
+            DeploysToPypiAndTestPypi().managed_content_sync(force=True)
+
+        assert (tmp_path / CD).read_text() == _without_jobs(locked, "npm")
 
     def test_a_removed_registry_takes_its_locked_raised_pin_with_a_note(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -3513,7 +3541,7 @@ class TestDeployJobs:
     @pytest.mark.parametrize(
         "own",
         [
-            "            - name: notify\n              run: echo done\n",
+            NOTIFY_STEP,
             "            # the release notes follow by hand\n",
             "    # a comment at the depth of a job\n",
         ],
@@ -3523,8 +3551,9 @@ class TestDeployJobs:
         self, tmp_path: Path, own: str
     ) -> None:
         text = _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD]
-        next_job = "\n    deploy-test-pypi:\n"
-        edited = text.replace(CHECKOUT_PIN, RAISED_PIN).replace(next_job, f"{own}{next_job}")
+        edited = text.replace(CHECKOUT_PIN, RAISED_PIN).replace(
+            BEFORE_TEST_PYPI, f"{own}{BEFORE_TEST_PYPI}"
+        )
         assert own in edited
         (tmp_path / CD).write_text(edited)
 

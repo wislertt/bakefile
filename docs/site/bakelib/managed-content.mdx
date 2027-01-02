@@ -584,7 +584,7 @@ class MyBakebook(ZervFlowGitHubActionsSpace):
 
 The bumper is exported as `bump_action_pins(paths, min_age_days)` from `bakelib.spaces.github_actions`, for a command of your own. It takes the same files and folders, needs `actions-up` on the `PATH`, and returns the files it changed.
 
-**Taking a job over.** To own a declared job fully, drop it in the hook and write it in the section's block:
+**Taking a job over.** To own a declared job fully, drop it in the hook and run `bake mc sync`:
 
 ```python
 def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
@@ -595,7 +595,7 @@ def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
     return jobs
 ```
 
-Set `shown` when the dropped job was the section's last, so the section and its block stay. From then on the job is yours and no Space changes it.
+Set `shown` when the dropped job was the section's last, so the section and its block stay. Then write the job in the block and sync again. Doing both before one sync exits 2 with nothing written. From then on the job is yours and no Space changes it.
 
 **Job names.** A job name appears once per workflow, and both ways to break that exit 2 with no workflow written and name the two places. A name declared twice, in one section's list or in two sections of one workflow, fails when the Space builds its files, before anything is read or written. A job you wrote in a block that is named like a declared job, or like a job in another block of the same file, fails in the sync plan, and the message says to remove one of the two. When the declared job is the last one in that section, it also says to set `shown`, since a section with no job leaves the file and takes your job with it.
 
@@ -712,12 +712,9 @@ A file `bake.lock` does not hold yet, or whose template changed since, is listed
 
 #### Block edits after a template change
 
-A file that still matches the new template outside its blocks is read as it is, with one exception. When the template dropped a block, a multi-line block above it may now hold the text that went with it. For example, you raise a pin in `cd.yml`, remove a Registry from `bakefile.py` and sync: the jobs of that Registry would read as your own steps of the job above.
+A file that still matches the new template outside its blocks is read as it is. It counts as not matching when it changed since `bake.lock` was written and the template dropped a block, because the text of the dropped block could read as part of another one. This happens when you raise a pin in `cd.yml` and remove a Registry from `bakefile.py` before the next sync.
 
-- When only inline blocks, such as pins and timeouts, changed since `bake.lock` was written, `sync` exits 2 and names the blocks. Put the Registry back, run `bake mc lock`, then remove it again and sync.
-- Otherwise bake cannot tell that text from yours. It keeps the text as yours and prints a note that names the block, so delete there what is not yours.
-
-When the file does not match and you edited a block since `bake.lock` was written, `sync` keeps the edit only when the lock proves which block it belongs to:
+When a file does not match, `sync` keeps an edit made since `bake.lock` was written only when the lock proves which block it belongs to:
 
 - With the locked content of the edited blocks put back, the file has the hash in `bake.lock`. So nothing outside those blocks changed.
 - `bake.lock` already held your own content for each edited block, and that content appears only once in the locked file.
@@ -726,6 +723,8 @@ When the file does not match and you edited a block since `bake.lock` was writte
 Deleting or changing a label you wrote meets all three. The first edit of a block still at its default does not, since the lock holds only a hash of the default.
 
 Any other edit makes `sync` exit 2 instead of guessing, and the message ends with one more line: ``If bakefile was upgraded since, reinstall the previous bakefile and run `bake mc lock` first.`` It names the package the template comes from, and prints only when the content in `bake.lock` no longer gives the locked file. So a hand edit in a file the installed version wrote never prints it, and a hand edit in a file an earlier version wrote from another template does. Reinstall that version and run `bake mc lock`, or run `bake mc sync --force` and review the diff. `--force` keeps a proven edit too. Without a proof it writes every block from `bake.lock`, and only `git diff` shows the edits it dropped. An upgrade always works when the lock was current, so you do not need `bake update` for it.
+
+To keep an edit that a dropped block stops, put back what you removed in `bakefile.py`, run `bake mc lock`, remove it again and sync.
 
 ## Files without the header
 
