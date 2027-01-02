@@ -35,6 +35,7 @@ _OPEN = re.compile(rf"\{{% editable (?P<name>{_NAME}) %\}}")
 _CLOSE = re.compile(rf"\{{% endeditable(?: (?P<name>{_NAME}))? %\}}")
 _VALUE = re.compile(rf"\{{\{{ bakefile\.(?P<name>{_NAME}) \}}\}}")
 _HOOK = re.compile(rf"^(?P<indent>[ \t]*)\{{% hook (?P<name>{_NAME}) %\}}\n", re.MULTILINE)
+_KEY_LINE = re.compile(r"^(?P<indent> *)(?P<name>[\w-]+):", re.MULTILINE)
 _BLOCK_TAG_LINE = re.compile(rf"\{{% (?:editable {_NAME}|endeditable(?: {_NAME})?) %\}}\n")
 _TAG_START = re.compile(r"\{%|\{\{-?\s*bakefile\b")
 _RAW = "{% raw %}"
@@ -1111,7 +1112,9 @@ def plan_sync(
         except ManagedContentError as e:
             plan.errors.append(f"{path}: {e}")
             continue
-        contents, carry_notes = _carry_over(template, found)
+        contents, carry_notes = _carry_over(
+            template, found, _unlocked_text(current, lock.get(path))
+        )
         plan.notes += [f"{path}: {note}" for note in [*notes, *carry_notes]]
         text = template.render(contents)
         if (check := (checks or {}).get(path)) is not None:
@@ -1286,7 +1289,28 @@ def _upgrade_hint(entry: LockEntry) -> str:
     return f"If {dist} was upgraded since, reinstall the previous {dist}"
 
 
-def _carry_over(template: Template, found: Mapping[str, str]) -> tuple[dict[str, str], list[str]]:
+def _unlocked_text(current: str | None, entry: LockEntry | None) -> str:
+    return "" if current is None or entry is None or entry.matches(current) else current
+
+
+# a hand change can shift where a block goes, so its note names where the text was
+def _had_it_in(content: str, text: str) -> str:
+    if not content.strip() or text.count(content) != 1:
+        return ""
+    above = text[: text.index(content)]
+    line = text[above.rfind("\n") + 1 :]
+    indent = len(line) - len(line.lstrip(" "))
+    keys: list[str] = []
+    for key in reversed([*_KEY_LINE.finditer(above)]):
+        if len(key["indent"]) < indent:
+            indent = len(key["indent"])
+            keys.insert(0, key["name"])
+    return f" (the file had it in {'.'.join(keys)})" if keys else ""
+
+
+def _carry_over(
+    template: Template, found: Mapping[str, str], text: str = ""
+) -> tuple[dict[str, str], list[str]]:
     contents: dict[str, str] = {}
     notes: list[str] = []
     for name, content in sorted(found.items()):
@@ -1300,9 +1324,14 @@ def _carry_over(template: Template, found: Mapping[str, str]) -> tuple[dict[str,
             if moved:
                 contents |= dict.fromkeys(moved, content)
                 targets = ", ".join(map(repr, moved))
-                notes.append(f"editable block {name!r} moved to {targets}, its content kept there")
+                notes.append(
+                    f"editable block {name!r} moved to {targets}, its content kept there"
+                    f"{_had_it_in(content, text)}"
+                )
                 continue
-            notes += _dropped_note(name, "is no longer in the template", content)
+            notes += _dropped_note(
+                name, "is no longer in the template", content, _had_it_in(content, text)
+            )
             continue
         if block.inline:
             content = content.removesuffix("\n")
@@ -1313,12 +1342,13 @@ def _carry_over(template: Template, found: Mapping[str, str]) -> tuple[dict[str,
     return contents, notes
 
 
-def _dropped_note(name: str, reason: str, content: str) -> list[str]:
+def _dropped_note(name: str, reason: str, content: str, had_it_in: str = "") -> list[str]:
     if not content.strip():
         return []
     text = textwrap.indent(content.rstrip("\n"), "    ")
     return [
-        f"editable block {name!r} {reason}, its content is dropped; move it if you need it:\n{text}"
+        f"editable block {name!r} {reason}, its content is dropped{had_it_in}; "
+        f"move it if you need it:\n{text}"
     ]
 
 

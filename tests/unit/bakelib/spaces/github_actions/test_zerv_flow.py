@@ -2940,6 +2940,12 @@ def _own_job(name: str, body: str) -> str:
     return f"    {name}:\n{indent(body, ' ' * 8)}"
 
 
+def _without_jobs(text: str, registry: str) -> str:
+    jobs = re.split(r"^(?=    \S)", text, flags=re.MULTILINE)
+    names = (f"    deploy-{registry}:", f"    check-deploy-{registry}:")
+    return "".join(job for job in jobs if not job.startswith(names))
+
+
 def _write_shared_steps_with(project: Path, section: str, job: str) -> None:
     before, banner, after = SHARED_STEPS_CD.read_text().partition(f"    # {section}\n")
     own_jobs = after.replace(MORE_JOBS, f"{MORE_JOBS}{job}", 1)
@@ -3510,6 +3516,40 @@ class TestDeployJobs:
         err = " ".join(capsys.readouterr().err.split())
         for block in ("deploy_steps", "deploy_steps_2", "pin_deploy_actions_checkout"):
             assert f"editable block '{block}' is no longer in the template, its content" in err
+
+    def test_a_forced_sync_says_which_job_a_misplaced_step_was_in(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        text = _without_jobs(SHARED_STEPS_CD.read_text(), "test-pypi")
+        _write_shared_steps(tmp_path, text)
+        added = _own_job("check-deploy-test-pypi", OWN_DEPLOY_CHECK.format(registry="test-pypi"))
+        (tmp_path / CD).write_text(text.replace("    build:\n", f"{added}\n    build:\n"))
+
+        with in_project(tmp_path):
+            UpgradesFromSharedSteps().managed_content_sync(force=True)
+
+        err = " ".join(capsys.readouterr().err.split())
+        assert (
+            "editable block 'deploy_steps' moved to 'check_deploy_test_pypi_steps', its content "
+            "kept there "
+            "(the file had it in jobs.check-deploy-pypi.steps)"
+        ) in err
+
+    def test_a_forced_sync_says_which_job_lost_an_edit_when_a_registry_was_removed(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        text = SHARED_STEPS_CD.read_text()
+        _write_shared_steps(tmp_path, text)
+        (tmp_path / CD).write_text(text.replace("e" * 40, "f" * 40))
+
+        with in_project(tmp_path):
+            UpgradesWithoutTestPypi().managed_content_sync(force=True)
+
+        err = " ".join(capsys.readouterr().err.split())
+        assert (
+            "editable block 'deploy_steps' is no longer in the template, its content "
+            "is dropped (the file had it in jobs.check-deploy-pypi.steps); move it if you need it"
+        ) in err
 
     def test_an_own_deploy_job_with_no_check_is_kept_without_a_lock(self, tmp_path: Path) -> None:
         text = _sync(UpgradesFromSharedSteps, tmp_path)[CD]
