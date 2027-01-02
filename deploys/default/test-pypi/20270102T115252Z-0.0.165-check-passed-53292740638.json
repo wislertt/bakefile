@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "repo": "wislertt/bakefile",
+  "unit": "default",
+  "env": "test-pypi",
+  "version": "0.0.165",
+  "sha": "ba16ae4612c49a18ec3e66e9c2b716e0afd706fc",
+  "ref": "refs/heads/main",
+  "event_name": "push",
+  "from_pull_request": false,
+  "kind": "check-passed",
+  "time": "2027-01-02T11:52:52Z",
+  "run_id": "53292740638",
+  "run_attempt": "1",
+  "run_url": "https://github.com/wislertt/bakefile/actions/runs/53292740638",
+  "production": false,
+  "range_start": null,
+  "fixes": [],
+  "changes": [],
+  "lead_time_source": "none",
+  "source": "github-actions",
+  "dirty": false,
+  "checks": [
+    "registry-has-version"
+  ],
+  "failed_checks": []
+}
