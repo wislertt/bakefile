@@ -38,5 +38,5 @@ def test_an_error_kept_in_a_step_window_is_no_command_when_the_step_shows_it(lin
     with _entered(OpenStep(window), lambda _code, _row: None):
         _show_error(ValueError(f"a\n{line}"))
 
-    shown = gutter_block(window.record)
+    shown = [*gutter_block(window.record)]
     assert shown[-1].plain == f"  {MARKS.gutter} {MARKS.gutter} ::error::x"

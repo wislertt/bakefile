@@ -4,7 +4,7 @@ import time
 from rich.live import Live
 
 from bake.ui import console
-from bake.ui.look import print_lines
+from bake.ui.look import gutter_block, print_lines
 from bake.ui.run.core import End
 from bake.ui.run.display import BatchDisplay, Entry, EntryEnded, EntryStarted, EntryWrote, LiveFrame
 from bake.ui.run.lines import line_text
@@ -28,7 +28,7 @@ class Folded:
         self._display = BatchDisplay(
             [Entry(name, None)],
             window=COLLAPSE_LINES,
-            show_fail_output=True,
+            show_fail_output=False,
             name_style=name_style,
         )
         self._lock = threading.Lock()
@@ -61,6 +61,8 @@ class Folded:
         if failed or not self._quiet_pass:
             event = EntryEnded(0, code, end.seconds, state=state)
             print_lines(console.err, self._display.apply(event))
+        if failed:
+            print_lines(console.err, gutter_block(self._display.output(0)))
 
     # `ended` did not get this far: the terminal may take no output, so the wait has a limit
     def close(self) -> None:

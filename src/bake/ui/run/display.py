@@ -133,7 +133,10 @@ class BatchDisplay:
                 if self.group:
                     # GitHub folds the output under the entry's name, as it does a step's
                     return group_block(state.entry.name, state.lines) + lines
-                return lines + gutter_block(state.lines, marks=self.marks)
+                return [*lines, *gutter_block(state.lines, marks=self.marks)]
+
+    def output(self, index: int) -> list[str]:
+        return self._states[index].lines
 
     def frame(self, width: int, height: int, now: float) -> list[Text]:
         running = [s for s in self._states if s.started_at is not None and s.ended_at is None]
