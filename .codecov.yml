@@ -1,3 +1,11 @@
+# managed by bakefile; run `bake mc view <path>` to see what you may edit
+codecov:
+    notify:
+        # the test runs on Linux and Windows, so a macOS run with no runner holds back no result
+        after_n_builds: 10
+        # your own keys of `notify`, or of `codecov` four spaces in
+
+# your own settings go below
 # Only unit tests run under coverage: they cover every line by design, so a patch failure means a missing unit test.
 coverage:
     status:

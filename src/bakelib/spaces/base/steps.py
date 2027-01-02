@@ -36,6 +36,8 @@ OWN_REPO = (
 )
 CHECK_TRUST_JOB = "check-trust"
 TRUSTED = f"needs.{CHECK_TRUST_JOB}.outputs.trusted == 'true'"
+# the one test leg whose files the scans read, for a report step that runs once per test run
+ON_TARGET_LEG = "needs.test.outputs.target == 'true'"
 # outside the checkout, so a file a test run picked overwrites none of the project's
 COVERAGE_DOWNLOADS = "${{ runner.temp }}/coverage"
 

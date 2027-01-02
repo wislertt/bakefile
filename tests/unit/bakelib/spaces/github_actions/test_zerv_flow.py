@@ -42,7 +42,14 @@ from bakelib.spaces.base import (
     RegistryJob,
     TokenPermission,
 )
-from bakelib.spaces.base.steps import OWN_REPO, TRUSTED, CiHook, CiWorkflow, TokenAccess
+from bakelib.spaces.base.steps import (
+    ON_TARGET_LEG,
+    OWN_REPO,
+    TRUSTED,
+    CiHook,
+    CiWorkflow,
+    TokenAccess,
+)
 from bakelib.spaces.deploy_events import RootDeployEventsSpace, UnitDeployEventsSpace
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
@@ -85,7 +92,8 @@ CI = ".github/workflows/ci.yml"
 CD = ".github/workflows/cd.yml"
 TEST_WORKFLOW = ".github/workflows/test.yml"
 LINT_WORKFLOW = ".github/workflows/lint.yml"
-REPORT_WORKFLOW = ".github/workflows/report.yml"
+LEG_WORKFLOW = ".github/workflows/test-leg.yml"
+CODECOV_YML = ".codecov.yml"
 DOCS_WORKFLOW = ".github/workflows/docs.yml"
 PUBLISH_WORKFLOW = ".github/workflows/publish.yml"
 BUILD_WORKFLOW = ".github/workflows/build.yml"
@@ -1792,22 +1800,23 @@ TAKE_OVER = (
     "        # arbitre ignore=secrets-outside-env\n"
 )
 SONAR_OIDC = "SonarQube Cloud secretless analysis"
-SHIPPED_TEST = "    test:\n        uses: $/.github/workflows/test.yml\n"
-SHIPPED_REPORT = (
-    "    report:\n"
+REPORT_RIGHTS = (
     "        permissions:\n"
     "            contents: read\n"
-    "            id-token: write # upload coverage to Codecov by OIDC; "
-    f"{SONAR_OIDC}\n"
-    "        needs: [check-trust, test]\n"
-    f"{TRUSTED_IF}"
-    "        uses: $/.github/workflows/report.yml\n"
+    f"            id-token: write # upload coverage to Codecov by OIDC; {SONAR_OIDC}\n"
 )
-OWN_TEST_AND_LINT = TEST_AND_LINT.removesuffix(MORE_JOBS) + f"{SHIPPED_REPORT}\n{MORE_JOBS}"
+NEEDS_TRUST = "        needs: check-trust\n"
+PASSED_REPORT = f"        with:\n            report: ${{{{ {TRUSTED} }}}}\n"
+SHIPPED_TEST = (
+    f"    test:\n{REPORT_RIGHTS}{NEEDS_TRUST}"
+    f"        uses: $/.github/workflows/test.yml\n{PASSED_REPORT}"
+)
+OWN_TEST_CALL = "        uses: ./.github/workflows/test.yml\n"
+OWN_TEST_AND_LINT = TEST_AND_LINT.replace(
+    OWN_TEST_CALL, f"{REPORT_RIGHTS}{NEEDS_TRUST}{OWN_TEST_CALL}{PASSED_REPORT}"
+)
 SHIPPED_LINT = "    lint:\n        uses: $/.github/workflows/lint.yml\n"
-SHIPPED_TEST_AND_LINT = (
-    f"\n{CHECKS_BANNER}{SHIPPED_TEST}\n{SHIPPED_LINT}\n{SHIPPED_REPORT}\n{MORE_JOBS}"
-)
+SHIPPED_TEST_AND_LINT = f"\n{CHECKS_BANNER}{SHIPPED_TEST}\n{SHIPPED_LINT}\n{MORE_JOBS}"
 SHIPPED_BUILD = (
     "    build:\n"
     "        needs: zerv-versioning\n"
@@ -2037,8 +2046,7 @@ class ChangesShippedPythonLib(PicksShippedPythonLib):
             checks = workflow.checks
             del checks.jobs[checks.index("lint")]
             checks.jobs[checks.index("test")] = COMPANY_TEST
-            del checks.jobs[checks.index("report")]
-        for path in (*ZERV_WORKFLOWS, REPORT_WORKFLOW):
+        for path in (*ZERV_WORKFLOWS, LEG_WORKFLOW):
             del jobs.workflows[path]
         return jobs
 
@@ -2060,9 +2068,10 @@ class TestShippedPythonKinds:
         assert _workflows(files) == FLOW_WORKFLOWS | {
             TEST_WORKFLOW,
             LINT_WORKFLOW,
-            REPORT_WORKFLOW,
+            LEG_WORKFLOW,
         }
         assert f"name: test\n{CALLED}" in files[TEST_WORKFLOW]
+        assert f"name: test-leg\n{CALLED}" in files[LEG_WORKFLOW]
         assert f"name: lint\n{CALLED}" in files[LINT_WORKFLOW]
 
     def test_the_python_library_kind_builds_once_and_deploys_to_pypi_from_cd(
@@ -2075,7 +2084,7 @@ class TestShippedPythonKinds:
         assert _workflows(files) == FLOW_WORKFLOWS | {
             TEST_WORKFLOW,
             LINT_WORKFLOW,
-            REPORT_WORKFLOW,
+            LEG_WORKFLOW,
             BUILD_WORKFLOW,
         }
 
@@ -2152,13 +2161,12 @@ class TestShippedPythonKinds:
             f"\n{CHECKS_BANNER}{SHIPPED_LINT}\n{MORE_JOBS}" + SHIPPED_CI_BUILD
         )
         assert files[CD].endswith(
-            f"\n{CHECKS_BANNER}{SHIPPED_LINT}\n{SHIPPED_TEST}\n{SHIPPED_REPORT}\n{MORE_JOBS}"
-            + SHIPPED_DEPLOY
+            f"\n{CHECKS_BANNER}{SHIPPED_LINT}\n{SHIPPED_TEST}\n{MORE_JOBS}" + SHIPPED_DEPLOY
         )
         assert _workflows(files) == FLOW_WORKFLOWS | {
             TEST_WORKFLOW,
             LINT_WORKFLOW,
-            REPORT_WORKFLOW,
+            LEG_WORKFLOW,
             BUILD_WORKFLOW,
         }
 
@@ -2807,7 +2815,7 @@ class TestDeployJobs:
             or "write" in job.get("permissions", {}).values()
         }
         # its rights reach Codecov and SonarQube alone, and they report a manual run too
-        writes.pop("report", None)
+        writes.pop("test", None)
         assert "tag-pre-release" in writes
         for name in [name for name in writes if name.startswith("check-deploy-")]:
             uploaded = f"needs.{name.removeprefix('check-')}.outputs.uploaded == 'true'"
@@ -3969,7 +3977,7 @@ class TestSplitDeployJobs:
     ) -> None:
         jobs = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[path])["jobs"]
 
-        coverage_upload_job = "report"
+        coverage_upload_job = "test"
         holders = {name for name, job in jobs.items() if "id-token" in job.get("permissions", {})}
         assert holders == {coverage_upload_job, "deploy-pypi", "deploy-test-pypi"}
 
@@ -4635,7 +4643,7 @@ class TestDeployEvents:
         steps = [step["name"] for step in job["steps"]]
         assert ("install-dependencies" in steps) is installs
         assert "setup-mise" in steps
-        assert "uv sync --all-extras --all-groups --frozen" in files[TEST_WORKFLOW]
+        assert "uv sync --all-extras --all-groups --frozen" in files[LEG_WORKFLOW]
 
     def test_the_regressed_in_check_reads_the_pull_request_from_env(self, tmp_path: Path) -> None:
         workflow = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[REGRESSED_IN_WORKFLOW])
@@ -4753,11 +4761,11 @@ class TestSharedWorkflows:
 
         assert (
             "              run: bake test --tier unit\n\n            - name: upload-coverage\n"
-            in files[TEST_WORKFLOW]
+            in files[LEG_WORKFLOW]
         )
         assert (
             "                      -Dsonar.rust.clippy.enabled=false\n\n    # additional jobs\n"
-        ) in files[REPORT_WORKFLOW]
+        ) in files[LEG_WORKFLOW]
 
     def test_an_after_test_step_that_ends_on_its_pin_is_refused_naming_the_steps_block(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -4790,25 +4798,26 @@ class TestSharedWorkflows:
         assert BARE_TEST in files[CD]
         assert "secrets" not in files[TEST_WORKFLOW]
 
-    def test_a_python_project_passes_the_secrets_its_steps_need(self, tmp_path: Path) -> None:
+    def test_a_python_project_passes_and_declares_no_secrets(self, tmp_path: Path) -> None:
         files = _sync(PythonOnFlow, tmp_path)
 
         assert files[CI].endswith(SHIPPED_TEST_AND_LINT)
-        assert "secrets" not in files[TEST_WORKFLOW]
+        assert "secrets" not in files[TEST_WORKFLOW] + files[LEG_WORKFLOW]
 
     def test_a_python_project_scans_with_sonar_by_oidc_with_no_stored_token(
         self, tmp_path: Path
     ) -> None:
         files = _sync(PythonOnFlow, tmp_path)
 
-        assert "SONAR_TOKEN" not in files[CI] + files[CD] + files[REPORT_WORKFLOW]
+        assert "SONAR_TOKEN" not in files[CI] + files[CD] + files[LEG_WORKFLOW]
         assert (
             "              uses: SonarSource/sonarqube-auth-action@"
             "b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0\n"
             "\n"
             "            - name: sonarqube-scan\n"
-        ) in files[REPORT_WORKFLOW]
-        for path in (REPORT_WORKFLOW, CI, CD):
+            f"              if: ${{{{ {ON_TARGET_LEG} }}}}\n"
+        ) in files[LEG_WORKFLOW]
+        for path in (LEG_WORKFLOW, TEST_WORKFLOW, CI, CD):
             grants = [line for line in files[path].splitlines() if "id-token: write #" in line]
             assert len(grants) == 1
             assert SONAR_OIDC in grants[0]
@@ -4818,9 +4827,9 @@ class TestSharedWorkflows:
     ) -> None:
         files = _sync(PythonWithoutSonar, tmp_path)
 
-        assert SONAR_OIDC not in files[CI] + files[CD] + files[REPORT_WORKFLOW]
-        assert "sonarqube" not in files[REPORT_WORKFLOW]
-        assert "upload-coverage-reports-to-codecov" in files[REPORT_WORKFLOW]
+        assert SONAR_OIDC not in "".join(files.values())
+        assert "sonarqube" not in files[LEG_WORKFLOW]
+        assert "upload-coverage-reports-to-codecov" in files[LEG_WORKFLOW]
 
     def test_codecov_uploads_by_oidc_with_id_token_granted_to_the_report_job_and_its_callers(
         self, tmp_path: Path
@@ -4828,16 +4837,17 @@ class TestSharedWorkflows:
         files = _sync(PythonWithoutSonar, tmp_path)
         grant = "            id-token: write # upload coverage to Codecov by OIDC\n"
 
-        caller = f"    report:\n        permissions:\n            contents: read\n{grant}"
+        caller = f"    test:\n        permissions:\n            contents: read\n{grant}"
 
-        assert "use_oidc: true\n" in files[REPORT_WORKFLOW]
-        assert "CODECOV_TOKEN" not in files[CI] + files[CD] + files[REPORT_WORKFLOW]
-        assert grant in files[REPORT_WORKFLOW]
+        assert "use_oidc: true\n" in files[LEG_WORKFLOW]
+        assert "CODECOV_TOKEN" not in files[CI] + files[CD] + files[LEG_WORKFLOW]
+        assert files[LEG_WORKFLOW].count(grant) == 1
+        assert files[TEST_WORKFLOW].count(grant) == 1
         assert caller in files[CI]
         assert caller in files[CD]
 
     def test_the_test_cache_key_has_the_matrix_axes_of_the_stack(self, tmp_path: Path) -> None:
-        python = _sync(PythonOnFlow, tmp_path / "python")[TEST_WORKFLOW]
+        python = _sync(PythonOnFlow, tmp_path / "python")[LEG_WORKFLOW]
         bun = _sync(BunOnFlow, tmp_path / "bun")[TEST_WORKFLOW]
 
         assert "${{ runner.os }}-${{ matrix.python-version }}\n" in python
@@ -4846,7 +4856,7 @@ class TestSharedWorkflows:
     def test_two_stacks_install_both_in_one_step(self, tmp_path: Path) -> None:
         files = _sync(PythonAndBunOnFlow, tmp_path)
 
-        for path in (TEST_WORKFLOW, LINT_WORKFLOW):
+        for path in (LEG_WORKFLOW, LINT_WORKFLOW):
             assert (
                 "              run: |\n"
                 "                  bun install --frozen-lockfile --ignore-scripts\n"
@@ -4858,7 +4868,7 @@ class TestSharedWorkflows:
     ) -> None:
         files = _sync(LibWithOwnInstall, tmp_path)
 
-        for path in (TEST_WORKFLOW, LINT_WORKFLOW, BUILD_WORKFLOW, CD):
+        for path in (LEG_WORKFLOW, LINT_WORKFLOW, BUILD_WORKFLOW, CD):
             assert "run: uv sync --frozen\n" in files[path]
             assert "--all-extras" not in files[path]
 
@@ -4907,7 +4917,7 @@ class TestSharedWorkflows:
 
         assert "CI step 'warm': build.yml takes a step only at the install hook" in err
 
-    @pytest.mark.parametrize("path", [TEST_WORKFLOW, BUILD_WORKFLOW])
+    @pytest.mark.parametrize("path", [LEG_WORKFLOW, BUILD_WORKFLOW])
     def test_a_step_at_the_install_hook_runs_before_the_install(
         self, tmp_path: Path, path: str
     ) -> None:
@@ -4944,6 +4954,7 @@ class TestSharedWorkflows:
 
 
 READ_REPO = {"contents": "read"}
+READ_ONLY_KEYS = "permissions:\n    contents: read\n"
 REPORT_ONLY: frozenset[CiWorkflow] = frozenset({"report"})
 PUBLISH_RESULTS = "- name: publish-results\n  run: echo\n"
 
@@ -5000,23 +5011,12 @@ class BunReadsInTest(BunWithReport):
     access = "read"
 
 
-class PythonWithOwnReportWorkflow(PythonOnFlow):
+class PythonWithOwnTestLeg(PythonOnFlow):
     zerv_flow = ZervFlowJobs(
         ci=ZERV_FLOW.ci,
         cd=ZERV_FLOW.cd,
-        workflows={
-            **ZERV_WORKFLOWS,
-            REPORT_WORKFLOW: ManagedFile.from_text("name: own-report\non:\n    workflow_call:\n"),
-        },
+        workflows={**ZERV_WORKFLOWS, LEG_WORKFLOW: ManagedFile.from_text("name: own-leg\n")},
     )
-
-
-class PythonWithoutReportJob(PythonOnFlow):
-    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
-        jobs = super()._get_zerv_flow_jobs()
-        for workflow in (jobs.ci, jobs.cd):
-            del workflow.checks.jobs[workflow.checks.index("report")]
-        return jobs
 
 
 def _flow_with_test_job(job: ZervFlowJob) -> ZervFlowJobs:
@@ -5027,10 +5027,19 @@ def _flow_with_test_job(job: ZervFlowJob) -> ZervFlowJobs:
     )
 
 
+OWN_CALL = 'uses: $/.github/workflows/test.yml\nwith:\n    python_versions: "[]"\n'
+
+
 class PythonWithOwnTestCaller(PythonOnFlow):
-    zerv_flow = _flow_with_test_job(
-        ZervFlowJob("test", 'uses: $/.github/workflows/test.yml\nwith:\n    os: "[]"\n')
+    zerv_flow = _flow_with_test_job(ZervFlowJob("test", OWN_CALL))
+
+
+class PythonWithOwnTestCallerThatReports(PythonOnFlow):
+    call: ClassVar[str] = (
+        "permissions:\n    contents: read\n    id-token: write\n"
+        f"needs: check-trust\n{OWN_CALL}    report: ${{{{ {TRUSTED} }}}}\n"
     )
+    zerv_flow = _flow_with_test_job(ZervFlowJob("test", call))
 
 
 class PythonWithRenamedTestCaller(PythonOnFlow):
@@ -5045,29 +5054,61 @@ class PythonWithOwnTestJob(PythonOnFlow):
     )
 
 
+class PythonWithInputs(PythonOnFlow):
+    inputs: ClassVar[dict[str, str]] = {"shard": "type: number\ndefault: 1\n"}
+
+    def _get_ci_test_inputs(self) -> dict[str, str]:
+        return {**super()._get_ci_test_inputs(), **self.inputs}
+
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        reads = CiStep(
+            "after_install",
+            "- name: shard\n  env:\n      SHARD: ${{ inputs.shard }}\n  run: echo\n",
+            frozenset({"test"}),
+        )
+        return {**super()._get_ci_steps(), "shard": reads}
+
+
+class PythonWithReservedInput(PythonWithInputs):
+    inputs: ClassVar[dict[str, str]] = {"artifact": "type: string\n"}
+
+
+class PythonWithUntypedInput(PythonWithInputs):
+    inputs: ClassVar[dict[str, str]] = {"shard": "default: 1\n"}
+
+
+class PythonWithReportSecret(PythonOnFlow):
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        step = CiStep("after_test", PUBLISH_RESULTS, REPORT_ONLY, frozenset({"CHAT_TOKEN"}))
+        return {**super()._get_ci_steps(), "publish-results": step}
+
+
 def _steps(files: dict[str, str], path: str, job: str) -> dict[str, dict]:
     return {step["name"]: step for step in yaml.safe_load(files[path])["jobs"][job]["steps"]}
 
 
 def _place_coverage(
-    files: dict[str, str], tmp_path: Path, artifacts: dict[str, dict[str, str]]
+    files: dict[str, str], tmp_path: Path, saved: dict[str, str], *, target: str = "true"
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
-    step = _steps(files, REPORT_WORKFLOW, "report")["place-coverage"]
+    step = _steps(files, LEG_WORKFLOW, "report")["place-coverage"]
+    assert step["env"]["TARGET"] == "${{ needs.test.outputs.target }}"
     downloaded = tmp_path / "downloaded"
     downloaded.mkdir(exist_ok=True)
-    for artifact, saved in artifacts.items():
-        # as download-artifact does: one artifact goes in the path itself, more in a folder each
-        folder = downloaded if len(artifacts) == 1 else downloaded / artifact
-        for name, text in saved.items():
-            (folder / name).parent.mkdir(parents=True, exist_ok=True)
-            (folder / name).write_text(text)
+    for name, text in saved.items():
+        (downloaded / name).parent.mkdir(parents=True, exist_ok=True)
+        (downloaded / name).write_text(text)
     checkout = tmp_path / "checkout"
     checkout.mkdir(exist_ok=True)
     subprocess.run(["git", "init", "--quiet"], cwd=checkout, check=True)
     result = subprocess.run(
         ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
         cwd=checkout,
-        env={"PATH": os.environ["PATH"], **step["env"], "DOWNLOADED": str(downloaded)},
+        env={
+            "PATH": os.environ["PATH"],
+            **step["env"],
+            "DOWNLOADED": str(downloaded),
+            "TARGET": target,
+        },
         capture_output=True,
         text=True,
         check=False,
@@ -5082,41 +5123,86 @@ class TestReport:
     ) -> None:
         files = _sync(space_cls, tmp_path)
 
-        for path in (TEST_WORKFLOW, LINT_WORKFLOW):
+        for path in (TEST_WORKFLOW, LEG_WORKFLOW, LINT_WORKFLOW):
             workflow = yaml.safe_load(files[path])
             assert workflow["permissions"] == READ_REPO
-            assert all("permissions" not in job for job in workflow["jobs"].values())
+            runs_code = {
+                name: job.get("permissions", READ_REPO)
+                for name, job in workflow["jobs"].items()
+                if "uses" not in job and name != "report"
+            }
+            assert all(rights == READ_REPO for rights in runs_code.values())
+        # the caller grants the report's rights, so the job that runs the tests gives them up itself
+        assert yaml.safe_load(files[LEG_WORKFLOW])["jobs"]["test"]["permissions"] == READ_REPO
         for path in (CI, CD):
-            jobs = yaml.safe_load(files[path])["jobs"]
-            assert "permissions" not in jobs["test"]
-            assert "permissions" not in jobs["lint"]
+            assert "permissions" not in yaml.safe_load(files[path])["jobs"]["lint"]
 
-    @pytest.mark.parametrize(
-        ("bakebook", "caller"),
-        [(PythonWithOwnTestCaller, "test"), (PythonWithRenamedTestCaller, "unit")],
-    )
-    def test_a_kind_with_its_own_caller_of_test_yml_gets_the_report_job(
-        self, bakebook: type[PythonOnFlow], caller: str, tmp_path: Path
+    def test_each_matrix_entry_calls_the_leg_with_its_own_values(self, tmp_path: Path) -> None:
+        files = _sync(PythonOnFlow, tmp_path)
+
+        jobs = yaml.safe_load(files[TEST_WORKFLOW])["jobs"]
+        assert list(jobs) == ["test"]
+        assert jobs["test"]["strategy"]["fail-fast"] is False
+        assert jobs["test"]["uses"] == "$/.github/workflows/test-leg.yml"
+        assert jobs["test"]["with"] == {
+            "matrix": "${{ toJson(matrix) }}",
+            "artifact": "coverage-${{ strategy.job-index }}",
+            "target": "${{ matrix.python-version == inputs.target_python_version }}",
+            "report": "${{ inputs.report }}",
+            "upload_coverage": "${{ inputs.upload_coverage }}",
+        }
+
+    def test_each_report_waits_for_its_own_test_alone_on_linux(self, tmp_path: Path) -> None:
+        jobs = yaml.safe_load(_sync(PythonOnFlow, tmp_path)[LEG_WORKFLOW])["jobs"]
+
+        assert list(jobs) == ["test", "report"]
+        assert jobs["test"]["runs-on"] == "${{ matrix.os }}"
+        assert jobs["test"]["strategy"]["matrix"] == {
+            "include": "${{ fromJson(format('[{0}]', inputs.matrix)) }}"
+        }
+        assert jobs["report"]["needs"] == "test"
+        assert jobs["report"]["if"] == "${{ inputs.report }}"
+        assert jobs["report"]["runs-on"].startswith("ubuntu-")
+
+    def test_a_kind_s_caller_under_another_name_gets_the_same_lines(self, tmp_path: Path) -> None:
+        files = _sync(PythonWithRenamedTestCaller, tmp_path)
+
+        renamed = SHIPPED_TEST.replace("    test:\n", "    unit:\n")
+        assert renamed in files[CI]
+        assert renamed in files[CD]
+
+    def test_a_kind_s_own_caller_that_grants_the_rights_is_kept(self, tmp_path: Path) -> None:
+        files = _sync(PythonWithOwnTestCallerThatReports, tmp_path)
+
+        call = f"    test:\n{indent(PythonWithOwnTestCallerThatReports.call, ' ' * 8)}"
+        assert call in files[CI]
+        assert call in files[CD]
+
+    def test_a_kind_s_own_caller_without_them_fails_naming_the_lines_to_add(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        files = _sync(bakebook, tmp_path)
+        err = sync_error(PythonWithOwnTestCaller, tmp_path, capsys)
 
-        for path in (CI, CD):
-            report = yaml.safe_load(files[path])["jobs"]["report"]
-            assert report["needs"] == ["check-trust", caller]
-            assert report["permissions"]["id-token"] == "write"
+        assert "zerv flow ci: job 'test' calls .github/workflows/test.yml with its own text" in err
+        assert (
+            "permissions: contents: read id-token: write needs: check-trust "
+            f"with: report: ${{{{ {TRUSTED} }}}}"
+        ) in err
 
-    def test_a_test_job_that_calls_no_test_yml_gets_no_report_job(self, tmp_path: Path) -> None:
+    def test_a_test_job_that_calls_no_test_yml_is_left_as_it_is(self, tmp_path: Path) -> None:
         files = _sync(PythonWithOwnTestJob, tmp_path)
 
-        assert "report" not in yaml.safe_load(files[CI])["jobs"]
+        assert yaml.safe_load(files[CI])["jobs"]["test"]["steps"] == [
+            {"name": "test", "run": "make test"}
+        ]
 
     def test_a_repo_keeps_its_own_codecov_cli_version(self, tmp_path: Path) -> None:
         _sync(PythonOnFlow, tmp_path)
-        workflow = tmp_path / REPORT_WORKFLOW
+        workflow = tmp_path / LEG_WORKFLOW
         text, edits = re.subn(r"(?<= version: )v[\d.]+", "v99.0.0", workflow.read_text())
         workflow.write_text(text)
 
-        steps = _steps(_sync(PythonOnFlow, tmp_path), REPORT_WORKFLOW, "report")
+        steps = _steps(_sync(PythonOnFlow, tmp_path), LEG_WORKFLOW, "report")
 
         assert edits == 1
         assert steps["upload-coverage-reports-to-codecov"]["with"]["version"] == "v99.0.0"
@@ -5131,7 +5217,7 @@ class TestReport:
 
     def test_report_runs_no_code_of_the_project(self, tmp_path: Path) -> None:
         files = _sync(PythonOnFlow, tmp_path)
-        steps = _steps(files, REPORT_WORKFLOW, "report")
+        steps = _steps(files, LEG_WORKFLOW, "report")
 
         assert list(steps) == [
             "checkout",
@@ -5144,45 +5230,55 @@ class TestReport:
         assert [name for name, step in steps.items() if "run" in step] == ["place-coverage"]
         assert steps["checkout"]["with"] == {"fetch-depth": 0, "persist-credentials": False}
 
-    def test_every_test_run_saves_its_coverage_and_the_target_one_by_name(
-        self, tmp_path: Path
-    ) -> None:
-        save = _steps(_sync(PythonOnFlow, tmp_path), TEST_WORKFLOW, "test")["upload-coverage"]
+    def test_each_report_takes_the_artifact_of_its_own_test_by_id(self, tmp_path: Path) -> None:
+        files = _sync(PythonOnFlow, tmp_path)
 
+        save = _steps(files, LEG_WORKFLOW, "test")["upload-coverage"]
         assert save["with"] == {
-            "name": (
-                "coverage-${{ runner.os == 'Linux' "
-                "&& matrix.python-version == inputs.target_python_version "
-                "&& 'target' || strategy.job-index }}"
-            ),
+            "name": "${{ inputs.artifact }}",
             "path": "coverage.xml\n",
             "if-no-files-found": "error",
         }
+        outputs = yaml.safe_load(files[LEG_WORKFLOW])["jobs"]["test"]["outputs"]
+        assert outputs["coverage_artifact_id"] == (
+            f"${{{{ steps.{save['id']}.outputs.artifact-id }}}}"
+        )
+        take = _steps(files, LEG_WORKFLOW, "report")["download-coverage"]
+        assert take["with"]["artifact-ids"] == ("${{ needs.test.outputs.coverage_artifact_id }}")
+
+    def test_sonar_scans_only_on_the_linux_leg_of_the_target_version(self, tmp_path: Path) -> None:
+        files = _sync(PythonOnFlow, tmp_path)
+
+        outputs = yaml.safe_load(files[LEG_WORKFLOW])["jobs"]["test"]["outputs"]
+        assert outputs["target"] == "${{ inputs.target && runner.os == 'Linux' }}"
+        steps = _steps(files, LEG_WORKFLOW, "report")
+        gated = [name for name, step in steps.items() if ON_TARGET_LEG in step.get("if", "")]
+        assert gated == ["sonarqube-auth", "sonarqube-scan"]
 
     def test_a_stack_with_no_target_axis_takes_the_linux_run_as_target(
         self, tmp_path: Path
     ) -> None:
         files = _sync(BunWithTwoReportFiles, tmp_path)
 
-        save = _steps(files, TEST_WORKFLOW, "test")["upload-coverage"]["with"]
-        assert save["name"] == (
-            "coverage-${{ runner.os == 'Linux' && 'target' || strategy.job-index }}"
-        )
+        call = yaml.safe_load(files[TEST_WORKFLOW])["jobs"]["test"]
+        assert call["strategy"]["matrix"].keys() == {"os"}
+        assert call["with"]["target"] is True
+        save = _steps(files, LEG_WORKFLOW, "test")["upload-coverage"]["with"]
         assert save["path"] == "web/junit/unit.xml\nweb/lcov.info\n"
 
     def test_the_scan_compiles_no_rust_beside_the_id_token(self, tmp_path: Path) -> None:
-        steps = _steps(_sync(PythonOnFlow, tmp_path), REPORT_WORKFLOW, "report")
+        steps = _steps(_sync(PythonOnFlow, tmp_path), LEG_WORKFLOW, "report")
 
         args = steps["sonarqube-scan"]["with"]["args"].split()
         assert "-Dsonar.rust.clippy.enabled=false" in args
 
     def test_codecov_runs_no_plugin_over_the_downloads(self, tmp_path: Path) -> None:
-        steps = _steps(_sync(PythonOnFlow, tmp_path), REPORT_WORKFLOW, "report")
+        steps = _steps(_sync(PythonOnFlow, tmp_path), LEG_WORKFLOW, "report")
 
         assert steps["upload-coverage-reports-to-codecov"]["with"]["plugins"] == "noop"
 
     def test_codecov_reads_every_run_s_coverage_with_a_fixed_cli(self, tmp_path: Path) -> None:
-        steps = _steps(_sync(PythonOnFlow, tmp_path), REPORT_WORKFLOW, "report")
+        steps = _steps(_sync(PythonOnFlow, tmp_path), LEG_WORKFLOW, "report")
         codecov = steps["upload-coverage-reports-to-codecov"]
 
         assert codecov["if"] == "${{ inputs.upload_coverage }}"
@@ -5195,35 +5291,121 @@ class TestReport:
         def inputs(path: str) -> set[str]:
             return set(yaml.safe_load(files[path])[True]["workflow_call"]["inputs"])
 
-        assert inputs(TEST_WORKFLOW) == {"python_versions", "target_python_version"}
-        assert inputs(REPORT_WORKFLOW) == {"upload_coverage"}
+        assert inputs(TEST_WORKFLOW) == {
+            "report",
+            "python_versions",
+            "target_python_version",
+            "upload_coverage",
+        }
+        assert inputs(LEG_WORKFLOW) == {
+            "matrix",
+            "artifact",
+            "target",
+            "report",
+            "upload_coverage",
+        }
 
-    def test_a_repo_with_no_report_step_gets_no_report_job_and_no_artifact(
-        self, tmp_path: Path
+    def test_an_input_a_step_reads_reaches_the_leg_with_its_type(self, tmp_path: Path) -> None:
+        files = _sync(PythonWithInputs, tmp_path)
+
+        leg = yaml.safe_load(files[LEG_WORKFLOW])[True]["workflow_call"]["inputs"]
+        assert leg["shard"] == {"type": "number", "required": True}
+        call = yaml.safe_load(files[TEST_WORKFLOW])["jobs"]["test"]
+        assert call["with"]["shard"] == "${{ inputs.shard }}"
+
+    @pytest.mark.parametrize(
+        ("space_cls", "message"),
+        [
+            (PythonWithReservedInput, "returns ['artifact'], which .github/workflows/test-leg.yml"),
+            (PythonWithUntypedInput, "gives the input 'shard' no `type:` line"),
+            (PythonWithOwnTestLeg, "declares '.github/workflows/test-leg.yml', which bakelib's"),
+        ],
+    )
+    def test_a_kind_that_clashes_with_the_leg_fails_naming_the_way_out(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        space_cls: type[BaseSpace],
+        message: str,
     ) -> None:
+        assert message in sync_error(space_cls, tmp_path, capsys)
+
+    def test_a_secret_of_a_report_step_is_passed_down_to_the_leg(self, tmp_path: Path) -> None:
+        files = _sync(PythonWithReportSecret, tmp_path)
+
+        passed = {"CHAT_TOKEN": "${{ secrets.CHAT_TOKEN }}"}
+        for path in (CI, CD, TEST_WORKFLOW):
+            assert yaml.safe_load(files[path])["jobs"]["test"]["secrets"] == passed
+        for path in (TEST_WORKFLOW, LEG_WORKFLOW):
+            declared = yaml.safe_load(files[path])[True]["workflow_call"]["secrets"]
+            assert declared == {"CHAT_TOKEN": {"required": False}}
+
+    def test_a_repo_with_no_report_step_gets_no_leg_and_no_artifact(self, tmp_path: Path) -> None:
         files = _sync(PythonWithoutReports, tmp_path)
 
-        assert REPORT_WORKFLOW not in files
+        assert not {LEG_WORKFLOW, CODECOV_YML} & files.keys()
         assert "upload-artifact" not in files[TEST_WORKFLOW]
         assert "target_python_version" not in files[TEST_WORKFLOW]
-        assert "report" not in yaml.safe_load(files[CI])["jobs"]
-        assert "report" not in yaml.safe_load(files[CD])["jobs"]
+        assert SHIPPED_TEST not in files[CI]
+        assert BARE_TEST in files[CI]
+        assert BARE_TEST in files[CD]
 
     def test_a_report_step_with_no_files_downloads_nothing(self, tmp_path: Path) -> None:
         files = _sync(BunWithReport, tmp_path)
 
-        assert list(_steps(files, REPORT_WORKFLOW, "report")) == ["checkout", "publish-results"]
-        assert "upload-artifact" not in files[TEST_WORKFLOW]
+        assert list(_steps(files, LEG_WORKFLOW, "report")) == ["checkout", "publish-results"]
+        assert "upload-artifact" not in files[LEG_WORKFLOW]
+        assert CODECOV_YML not in files
+        leg = yaml.safe_load(files[LEG_WORKFLOW])
+        assert leg[True]["workflow_call"]["inputs"].keys() == {"matrix", "report"}
+        assert "outputs" not in leg["jobs"]["test"]
 
-    def test_a_repo_s_own_report_workflow_is_kept(self, tmp_path: Path) -> None:
-        files = _sync(PythonWithOwnReportWorkflow, tmp_path)
+    @pytest.mark.parametrize("path", [TEST_WORKFLOW, LEG_WORKFLOW])
+    @pytest.mark.parametrize(
+        ("keys", "rights"),
+        [
+            (READ_ONLY_KEYS, "        permissions:\n            id-token: write\n"),
+            (READ_ONLY_KEYS, "        permissions: write-all\n"),
+            ("permissions:\n    contents: write\n", ""),
+            ("", ""),
+        ],
+        ids=["own-key", "write-all", "workflow-key", "no-key"],
+    )
+    def test_an_added_job_with_a_write_right_fails_naming_the_way_out(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        path: str,
+        keys: str,
+        rights: str,
+    ) -> None:
+        text = _sync(PythonOnFlow, tmp_path)[path]
+        job = f"{MORE_JOBS}    mine:\n{rights}        runs-on: ubuntu-26.04\n"
+        edited = text.replace(f"{READ_ONLY_KEYS}\ndefaults", f"{keys}\ndefaults")
+        (tmp_path / path).write_text(edited.replace(MORE_JOBS, job))
 
-        assert "name: own-report\n" in files[REPORT_WORKFLOW]
+        err = sync_error(PythonOnFlow, tmp_path, capsys, records_edits=True)
 
-    def test_a_repo_can_drop_the_report_job_in_its_hook(self, tmp_path: Path) -> None:
-        files = _sync(PythonWithoutReportJob, tmp_path)
+        assert "job 'mine' holds a write right, and only" in err
+        assert "move the job to a workflow of its own" in err
 
-        assert "report" not in yaml.safe_load(files[CI])["jobs"]
+    def test_an_added_job_with_read_rights_is_kept(self, tmp_path: Path) -> None:
+        own = f"{MORE_JOBS}    mine:\n        runs-on: ubuntu-26.04\n"
+        workflow = tmp_path / TEST_WORKFLOW
+        workflow.write_text(_sync(PythonOnFlow, tmp_path)[TEST_WORKFLOW].replace(MORE_JOBS, own))
+
+        assert own in _sync(PythonOnFlow, tmp_path)[TEST_WORKFLOW]
+
+    def test_a_block_that_breaks_the_yaml_fails_naming_the_file(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        workflow = tmp_path / LEG_WORKFLOW
+        text = _sync(PythonOnFlow, tmp_path)[LEG_WORKFLOW]
+        workflow.write_text(text.replace(MORE_JOBS, f"{MORE_JOBS}    mine: [\n"))
+
+        err = sync_error(PythonOnFlow, tmp_path, capsys, records_edits=True)
+
+        assert ".github/workflows/test-leg.yml is no valid YAML" in err
 
     @pytest.mark.parametrize(
         ("space_cls", "workflow"), [(BunWritesInTest, "test"), (BunWritesInLint, "lint")]
@@ -5254,7 +5436,9 @@ class TestReport:
     ) -> None:
         err = sync_error(BunReportsAfterInstall, tmp_path, capsys)
 
-        assert "CI step 'publish-results': report.yml takes a step only at the after_test" in err
+        assert (
+            "CI step 'publish-results': the report job takes a step only at the after_test" in err
+        )
 
     @pytest.mark.parametrize(
         "name",
@@ -5281,51 +5465,51 @@ class TestReport:
 
 @posix_only
 class TestPlaceCoverage:
-    @pytest.mark.parametrize(
-        "artifacts",
-        [
-            {"coverage-target": {"coverage.xml": "target"}},
-            {"coverage-target": {"coverage.xml": "target"}, "coverage-1": {"coverage.xml": "1"}},
-        ],
-        ids=["one", "several"],
-    )
-    def test_the_target_s_file_goes_to_its_declared_path(
-        self, tmp_path: Path, artifacts: dict[str, dict[str, str]]
-    ) -> None:
+    def test_the_target_s_file_goes_to_its_declared_path(self, tmp_path: Path) -> None:
         write_pyproject(tmp_path / "project/python")
         files = _sync(PythonInFolder, tmp_path / "project")
 
-        result, checkout = _place_coverage(files, tmp_path, artifacts)
+        result, checkout = _place_coverage(files, tmp_path, {"coverage.xml": "target"})
 
         assert result.returncode == 0, result.stdout + result.stderr
         assert files_of(checkout / "python") == {"coverage.xml": "target"}
+
+    def test_another_leg_s_file_stays_out_of_the_checkout(self, tmp_path: Path) -> None:
+        files = _sync(PythonOnFlow, tmp_path / "project")
+
+        result, checkout = _place_coverage(
+            files, tmp_path, {"coverage.xml": "other"}, target="false"
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not (checkout / "coverage.xml").exists()
 
     def test_files_in_several_folders_go_to_their_declared_paths(self, tmp_path: Path) -> None:
         files = _sync(BunWithTwoReportFiles, tmp_path / "project")
         # upload-artifact keeps the paths below the folder the files share
         saved = {"lcov.info": "lcov", "junit/unit.xml": "junit"}
 
-        result, checkout = _place_coverage(files, tmp_path, {"coverage-target": saved})
+        result, checkout = _place_coverage(files, tmp_path, saved)
 
         assert result.returncode == 0, result.stdout + result.stderr
         assert files_of(checkout / "web") == saved
 
     @pytest.mark.parametrize(
-        "artifacts",
+        ("saved", "target"),
         [
-            {},
-            {"coverage-1": {"coverage.xml": "1"}, "coverage-2": {"coverage.xml": "2"}},
-            {"coverage-target": {"coverage.xml": "x", "sonar-project.properties": "x"}},
-            {"coverage-target": {"coverage.xml": "x"}, "coverage-1": {"run.gcno": "x"}},
+            ({}, "true"),
+            ({"coverage.xml": "x", "sonar-project.properties": "x"}, "true"),
+            ({"coverage.xml": "x", "run.gcno": "x"}, "false"),
+            ({"deeper/coverage.xml": "x"}, "false"),
         ],
-        ids=["none", "no-target", "undeclared", "undeclared-beside"],
+        ids=["none", "undeclared", "undeclared-on-another-leg", "deeper"],
     )
-    def test_a_missing_target_or_an_undeclared_file_stops_the_job(
-        self, tmp_path: Path, artifacts: dict[str, dict[str, str]]
+    def test_a_missing_or_an_undeclared_file_stops_the_job(
+        self, tmp_path: Path, saved: dict[str, str], target: str
     ) -> None:
         files = _sync(PythonOnFlow, tmp_path / "project")
 
-        result, checkout = _place_coverage(files, tmp_path, artifacts)
+        result, checkout = _place_coverage(files, tmp_path, saved, target=target)
 
         assert result.returncode == 1
         assert "::error::" in result.stdout
@@ -5336,7 +5520,7 @@ class TestPlaceCoverage:
         files = _sync(PythonOnFlow, tmp_path / "project")
         saved = {"coverage.xml": "x", "x\n::set-env name=A::b": "x"}
 
-        result, _ = _place_coverage(files, tmp_path, {"coverage-target": saved})
+        result, _ = _place_coverage(files, tmp_path, saved)
 
         assert result.returncode == 1
         assert "set-env" not in result.stdout + result.stderr
@@ -5361,11 +5545,160 @@ class TestPlaceCoverage:
         subprocess.run(["git", "init", "--quiet"], cwd=checkout, check=True)
         subprocess.run(["git", "add", "coverage.xml"], cwd=checkout, check=True)
 
-        result, _ = _place_coverage(files, tmp_path, {"coverage-target": {"coverage.xml": "x"}})
+        result, _ = _place_coverage(files, tmp_path, {"coverage.xml": "x"})
 
         assert result.returncode == 1
         assert "coverage.xml is tracked" in result.stdout
         assert (checkout / "coverage.xml").read_text() == "tracked"
+
+
+OWN_COVERAGE = (
+    "coverage:\n    status:\n        patch:\n            default:\n                target: 100%\n"
+)
+OS_AXIS = "os: [ubuntu-26.04, windows-2025, macos-26]"
+VERSIONS = "${{ fromJson(inputs.python_versions) }}"
+
+
+class PythonWithMatrix(PythonOnFlow):
+    matrix: ClassVar[dict[str, str]] = {}
+
+    def _get_ci_test_matrix(self) -> dict[str, str]:
+        return self.matrix
+
+
+class DetachesFiles(PythonOnFlow):
+    detached: ClassVar[tuple[str, ...]] = ()
+
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        return files | {path: files[path].detach() for path in self.detached}
+
+
+class DetachesTest(DetachesFiles):
+    detached = (TEST_WORKFLOW,)
+
+
+class DetachesCodecov(DetachesFiles):
+    detached = (CODECOV_YML,)
+
+
+class DetachesBoth(DetachesFiles):
+    detached = (TEST_WORKFLOW, CODECOV_YML)
+
+
+def _wanted_uploads(files: dict[str, str]) -> int:
+    return yaml.safe_load(files[CODECOV_YML])["codecov"]["notify"]["after_n_builds"]
+
+
+class TestCodecovFile:
+    def test_codecov_waits_for_the_linux_and_windows_runs(self, tmp_path: Path) -> None:
+        assert _wanted_uploads(_sync(PythonOnFlow, tmp_path)) == 2 * 5
+
+    @pytest.mark.parametrize(
+        ("systems", "waited"),
+        [("ubuntu-26.04", 5), ("ubuntu-26.04, ubuntu-26.04-arm, macos-26", 10), ("macos-26", 5)],
+        ids=["linux", "two-linux", "macos-alone"],
+    )
+    def test_the_count_follows_the_systems_the_repo_writes_in_the_block(
+        self, tmp_path: Path, systems: str, waited: int
+    ) -> None:
+        text = _sync(PythonOnFlow, tmp_path)[TEST_WORKFLOW]
+        assert OS_AXIS in text
+        (tmp_path / TEST_WORKFLOW).write_text(text.replace(OS_AXIS, f"os: [{systems}]"))
+
+        files = _sync(PythonOnFlow, tmp_path)
+
+        assert _wanted_uploads(files) == waited
+        assert f"os: [{systems}]" in files[TEST_WORKFLOW]
+
+    def test_the_count_multiplies_every_axis(self, tmp_path: Path) -> None:
+        matrix = {"python-version": VERSIONS, "extra": "[all, none, some]"}
+        space_cls = type("TwoAxes", (PythonWithMatrix,), {"matrix": matrix})
+
+        assert _wanted_uploads(_sync(space_cls, tmp_path)) == 2 * 5 * 3
+
+    @pytest.mark.parametrize(
+        ("matrix", "message"),
+        [
+            (
+                {"python-version": VERSIONS, "include": "[{os: ubuntu-26.04-arm}]"},
+                "as 'include' in the matrix",
+            ),
+            (
+                {"python-version": VERSIONS, "exclude": "[{os: windows-2025}]"},
+                "as 'exclude' in the matrix",
+            ),
+            ({"python-version": "${{ fromJson(vars.VERSIONS) }}"}, "as 'python-version' in the"),
+            ({"python-version": "${{ fromJson(inputs.unknown) }}"}, "as 'python-version' in the"),
+        ],
+        ids=["include", "exclude", "other-expression", "unknown-input"],
+    )
+    def test_a_matrix_bake_cannot_count_fails_naming_the_way_out(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        matrix: dict[str, str],
+        message: str,
+    ) -> None:
+        space_cls = type("OddMatrix", (PythonWithMatrix,), {"matrix": matrix})
+
+        err = sync_error(space_cls, tmp_path, capsys)
+
+        assert f".codecov.yml: cannot count the coverage uploads, {message}" in err
+        assert "`.detach()` on the entry '.codecov.yml'" in err
+
+    def test_a_hand_written_config_moves_into_the_repo_block_with_force(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        (tmp_path / CODECOV_YML).write_text(OWN_COVERAGE)
+        assert "--force" in sync_error(PythonOnFlow, tmp_path, capsys)
+
+        with in_project(tmp_path):
+            PythonOnFlow().managed_content_sync(force=True)
+
+        files = files_of(tmp_path)
+        assert _wanted_uploads(files) == 10
+        assert files[CODECOV_YML].endswith(OWN_COVERAGE)
+        assert _sync(PythonOnFlow, tmp_path) == files
+
+    def test_a_second_codecov_key_fails_naming_the_block_to_use(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        text = _sync(PythonOnFlow, tmp_path)[CODECOV_YML]
+        (tmp_path / CODECOV_YML).write_text(f"{text}codecov:\n    branch: main\n")
+
+        err = sync_error(PythonOnFlow, tmp_path, capsys, records_edits=True)
+
+        assert "the key 'codecov' is written in the editable block 'repo' and by bake" in err
+        assert "'codecov_keys'" in err
+
+    def test_a_second_config_file_fails_naming_both(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        other = tmp_path / ".github/codecov.yml"
+        other.parent.mkdir()
+        other.write_text(OWN_COVERAGE)
+
+        err = sync_error(PythonOnFlow, tmp_path, capsys)
+
+        assert "Codecov reads one config, and the repo also has .github/codecov.yml" in err
+
+    def test_a_repo_that_writes_its_own_test_yml_keeps_its_own_count(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = sync_error(DetachesTest, tmp_path / "test", capsys)
+
+        assert ".codecov.yml counts the test runs in .github/workflows/test.yml" in err
+        assert CODECOV_YML not in _sync(DetachesCodecov, tmp_path / "codecov")
+        assert not {CODECOV_YML, TEST_WORKFLOW} & _sync(DetachesBoth, tmp_path / "both").keys()
+
+    def test_a_lock_bake_cannot_read_is_named_by_the_sync_that_follows(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _sync(PythonOnFlow, tmp_path)
+        (tmp_path / "bake.lock").write_text("<<<<<<<")
+
+        assert "bake.lock" in sync_error(PythonOnFlow, tmp_path, capsys)
 
 
 CI_EVENTS = (

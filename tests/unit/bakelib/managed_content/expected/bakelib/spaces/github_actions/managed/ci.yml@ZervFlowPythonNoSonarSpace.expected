@@ -71,17 +71,15 @@ jobs:
     # Checks
     # ====================================================
     test:
-        uses: $/.github/workflows/test.yml
-
-    lint:
-        uses: $/.github/workflows/lint.yml
-
-    report:
         permissions:
             contents: read
             id-token: write # upload coverage to Codecov by OIDC
-        needs: [check-trust, test]
-        if: ${{ needs.check-trust.outputs.trusted == 'true' }}
-        uses: $/.github/workflows/report.yml
+        needs: check-trust
+        uses: $/.github/workflows/test.yml
+        with:
+            report: ${{ needs.check-trust.outputs.trusted == 'true' }}
+
+    lint:
+        uses: $/.github/workflows/lint.yml
 
     # additional jobs

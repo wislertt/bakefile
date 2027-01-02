@@ -58,6 +58,18 @@ class ManagedContent:
     # lock entries kept as they are, their files neither written, deleted nor reported
     untouched: frozenset[str] = frozenset()
 
+    # as the next sync leaves the file, its block edits included
+    def text_of(self, path: str) -> str:
+        templates = load_templates({path: self.managed_files[path]}, self.values)
+        try:
+            locked = read_lock(self.root)
+        except ManagedContentError:
+            # only `lock` may rebuild it, and the command that runs next says so
+            locked = {}
+        entries = {path: locked[path]} if path in locked else {}
+        plan = plan_sync(self.root, templates, entries, force=True)
+        return plan.writes.get(path) or read_file(self.root, path) or ""
+
     def lock(self, *, dry_run: bool, rebuild: bool = False) -> None:
         with exit_on_error():
             templates = load_templates(self.managed_files, self.values)

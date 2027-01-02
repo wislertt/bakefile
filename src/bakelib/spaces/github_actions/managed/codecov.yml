@@ -1,0 +1,11 @@
+codecov:
+    notify:
+        # the test runs on Linux and Windows, so a macOS run with no runner holds back no result
+        after_n_builds: {{ bakefile.codecov_after_n_builds }}
+        # your own keys of `notify`, or of `codecov` four spaces in
+{% editable codecov_keys %}
+{% endeditable %}
+
+# your own settings go below
+{% editable repo %}
+{% endeditable %}
