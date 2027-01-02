@@ -70,6 +70,7 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 |                                         | `test-quick`         | drive                                                                    |
 | [Managed content](./managed-content.md) | `mc-check`           | drive                                                                    |
 |                                         | `mc-refresh`         | drive                                                                    |
+|                                         | `mc-dropped-block`   | drive                                                                    |
 | [Clean](./clean.md)                     | `clean`, `clean-all` | e2e (`bakelib/test_clean.py`)                                            |
 |                                         | `clean-folders`      | drive (with `mono-clean`)                                                |
 | [Deploy](./deploy.md)                   | `deploy-auth`        | e2e (`registry/test_publish_auth.py`)                                    |

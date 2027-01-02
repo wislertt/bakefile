@@ -1026,6 +1026,11 @@ def _repo_blocks(
     return owned, unknown
 
 
+def _dropped_blocks(template: Template, entry: LockEntry) -> list[str]:
+    kept = {name for block in template.blocks for name in template.names_of(block)}
+    return sorted({*entry.editable, *entry.follows} - kept)
+
+
 def _unknown_note(path: str, unknown: list[str]) -> str:
     return (
         f"{path}: {LOCK_FILE} does not say whether you changed {', '.join(unknown)}, so bake keeps "
@@ -1044,7 +1049,7 @@ def relock(
         if current is None:
             continue
         entry = lock.get(path)
-        if entry is not None and entry.matches(current):
+        if entry is not None and (entry.matches(current) or _dropped_blocks(template, entry)):
             continue
         if (reading := template.read(current)) is not None:
             owned, unknown = _repo_blocks(
@@ -1181,6 +1186,15 @@ def _block_contents(
         return _take_over(template, current, entry, force=force)
     if force:
         return locked, []
+    if entry and template.read(current) and (dropped := _dropped_blocks(template, entry)):
+        raise ManagedContentError(
+            f"the template no longer has the editable blocks {', '.join(dropped)}, and the file "
+            f"changed since {LOCK_FILE} was written.\n"
+            f"To keep your edit, put back what you removed in bakefile.py, run `bake mc lock`, "
+            f"remove it again and sync; or {FORCE_HINT}.\n"
+            f"To write it yourself instead, undo your edit, sync, then make the edit.\n"
+            f"{_upgrade_hint(entry)} and run `bake mc lock` first."
+        )
     raise ManagedContentError(_outside_a_block(path, template, current, entry))
 
 

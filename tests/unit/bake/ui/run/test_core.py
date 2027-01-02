@@ -10,6 +10,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -24,6 +25,8 @@ from tests.utils.interrupt import wait_until
 
 if sys.platform == "win32":
     pytest.skip("the commands here need a POSIX shell", allow_module_level=True)
+
+from tests.utils.terminal import on_a_terminal, on_an_unread_terminal
 
 pytestmark = pytest.mark.usefixtures("default_sigint")
 
@@ -599,22 +602,177 @@ def test_an_interactive_command_outlives_a_ctrl_c_and_then_raises(tmp_path: Path
     assert heard.end.code == 0
 
 
-@pytest.mark.slow
-def test_a_display_that_blocks_is_left_a_second_after_a_timeout() -> None:
-    released = threading.Event()
+class ShowsSlowly(Heard):
+    def __init__(self) -> None:
+        super().__init__()
+        self.shown: list[int] = []
 
-    class Blocks(Heard):
+    def ended(self, end: core.End) -> None:
+        super().ended(end)
+        for number in range(20):
+            time.sleep(0.05)
+            self.shown.append(number)
+
+
+def test_a_slow_display_shows_everything_before_a_timeout_is_raised(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(core, "SLOW_DISPLAY_LIMIT", 0.1)
+    display = ShowsSlowly()
+    with pytest.raises(subprocess.TimeoutExpired):
+        execute(Command(["sleep", "60"], "sleep", timeout=0.1), display)
+
+    assert display.shown == list(range(20))
+
+
+def test_a_caller_held_up_as_it_reads_the_clock_still_waits_for_a_slow_display(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = tmp_path / "said"
+    timeout = time_out_once(said.exists, monkeypatch)
+    read_clock = core.time.monotonic
+    display = ShowsSlowly()
+
+    def held_up() -> float:
+        now = read_clock()
+        if threading.current_thread() is threading.main_thread():
+            wait_until(lambda: "ended" in display.told)
+        return now
+
+    monkeypatch.setattr(core, "time", SimpleNamespace(monotonic=held_up))
+    with pytest.raises(subprocess.TimeoutExpired):
+        execute(sh(f"touch {said}; exec sleep 60", timeout=timeout), display)
+
+    assert display.shown == list(range(20))
+
+
+class Blocks(Heard):
+    # until the test ends, in nothing that `stuck_for` sees
+    def __init__(self) -> None:
+        super().__init__()
+        self.released = threading.Event()
+
+    def ended(self, end: core.End) -> None:
+        super().ended(end)
+        self.released.wait(20)
+
+
+@pytest.mark.slow
+def test_a_display_stuck_in_a_write_is_left_a_second_after_a_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Writes(Heard):
         def ended(self, end: core.End) -> None:
             super().ended(end)
-            released.wait(20)
+            output.unlocked(screen).write("x" * 1_000_000)
 
+    read, write = os.pipe()
+    with open(write, "w", encoding="utf-8") as screen:
+        monkeypatch.setattr(sys, "__stderr__", screen)
+        began = time.monotonic()
+        try:
+            with pytest.raises(subprocess.TimeoutExpired):
+                execute(Command(["sleep", "60"], "sleep", timeout=0.1), Writes())
+            assert 1 < time.monotonic() - began < 5
+        finally:
+            # the stuck write fails now
+            os.close(read)
+            wait_until(lambda: output.stuck_for() < 0.1)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("options", ["", ", capture_output=True, stream=True", ", collapse=True"])
+def test_a_run_on_a_frozen_terminal_is_left_soon_after_a_timeout(
+    options: str, tmp_path: Path
+) -> None:
+    took = tmp_path / "took"
+    script = f"""
+import os, subprocess, time
+from bake.ui import run
+began = time.monotonic()
+try:
+    run("yes abcdefgh", timeout=0.5{options})
+except subprocess.TimeoutExpired:
+    with open({str(took)!r} + ".new", "w") as file:
+        file.write(str(time.monotonic() - began))
+    os.rename({str(took)!r} + ".new", {str(took)!r})
+"""
+    with on_an_unread_terminal(script):
+        assert wait_until(took.exists)
+    assert float(took.read_text()) < 6
+
+
+def test_a_killed_command_gets_its_terminal_reset_and_leaves_no_write_on_record() -> None:
+    script = """
+import sys
+from bake.ui import run
+from bake.ui.run.output import stuck_for
+# no echo: a result row after the reset would clear the record too
+run("kill -KILL $$", check=False, echo=False)
+sys.exit(7 if stuck_for() > 0 else 0)
+"""
+    with on_a_terminal(script) as terminal:
+        assert terminal.program.wait(timeout=30) == 0
+        assert wait_until(lambda: output.SHOW_CURSOR_AND_RESET_COLOUR in terminal.screen, timeout=5)
+
+
+def test_a_display_that_blocks_unseen_is_left_at_the_last_limit_after_a_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(core, "SLOW_DISPLAY_LIMIT", 0.1)
+    monkeypatch.setattr(core, "LEAVE_AFTER", 1)
+    display = Blocks()
     began = time.monotonic()
     try:
         with pytest.raises(subprocess.TimeoutExpired):
-            execute(Command(["sleep", "60"], "sleep", timeout=0.1), Blocks())
+            execute(Command(["sleep", "60"], "sleep", timeout=0.1), display)
         assert 1 < time.monotonic() - began < 5
     finally:
-        released.set()
+        display.released.set()
+
+
+@pytest.mark.parametrize("timeout", [None, 60])
+def test_a_display_that_blocks_unseen_is_left_at_the_last_limit_after_a_read_failure(
+    timeout: float | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_: object) -> None:
+        raise MemoryError
+
+    monkeypatch.setattr(output, "write_all", fail)
+    monkeypatch.setattr(core, "SLOW_DISPLAY_LIMIT", 0.1)
+    monkeypatch.setattr(core, "LEAVE_AFTER", 1)
+    display = Blocks()
+    began = time.monotonic()
+    try:
+        with pytest.raises(RuntimeError, match="could not be read: MemoryError"):
+            execute(sh("echo a; sleep 60", keep=Keep.ALL, show=True, timeout=timeout), display)
+        assert 1 < time.monotonic() - began < 5
+    finally:
+        display.released.set()
+
+
+def test_a_ctrl_c_ends_the_wait_for_a_display_after_a_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(core, "SLOW_DISPLAY_LIMIT", 0.1)
+    sent_at = 0.0
+
+    class Interrupts(Blocks):
+        def ended(self, end: core.End) -> None:
+            nonlocal sent_at
+            # the wait is past its first limit by then
+            time.sleep(0.5)
+            sent_at = time.monotonic()
+            os.kill(os.getpid(), signal.SIGINT)
+            super().ended(end)
+
+    display = Interrupts()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            execute(Command(["sleep", "60"], "sleep", timeout=0.1), display)
+        assert time.monotonic() - sent_at < 1
+    finally:
+        display.released.set()
 
 
 def test_a_command_stuck_behind_its_display_is_killed_at_the_last_limit(

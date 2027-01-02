@@ -24,7 +24,7 @@ NOTE_LIMIT = 5.0
 LEVELS = 8
 # a group kill and a launcher that forwards the signal deliver two for one wish
 ONE_ASK = 0.25
-# `stop` takes at most 6 s, its readers and the display 1 s each
+# `stop` takes at most 6 s and its readers 1 s: a slow display gets the rest
 LEAVE_AFTER = 10.0
 EXIT_LIMIT = 7.0
 

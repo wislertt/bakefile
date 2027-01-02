@@ -607,6 +607,47 @@ def test_block_moved_into_several_blocks_fills_each_one_without_an_edit_of_its_o
     assert "editable block 'first' moved to 'one', 'two', its content kept there" in err
 
 
+LISTS = f"v: {_inline('v', '1')}\none:\n{_block('one')}two:\n{_block('two')}end: 1\n"
+WITHOUT_TWO = LISTS.replace(f"two:\n{_block('two')}", "")
+RENAMED_TWO = LISTS.replace("editable two", "editable other")
+
+
+@pytest.mark.parametrize("new", [WITHOUT_TWO, RENAMED_TWO])
+@pytest.mark.parametrize(
+    ("old_line", "new_line"), [("v: 1", "v: 2"), ("one:\n", "one:\n  - mine\n")]
+)
+@pytest.mark.parametrize("lock_first", [False, True])
+def test_an_unlocked_edit_stops_sync_when_the_template_dropped_a_block(
+    repo: _Repo,
+    capsys: pytest.CaptureFixture,
+    new: str,
+    old_line: str,
+    new_line: str,
+    lock_first: bool,
+):
+    repo.sync(LISTS)
+    repo.edit(old_line, new_line)
+    before = repo.text, repo.lock_path.read_text(encoding="utf-8")
+    if lock_first:
+        repo.lock(new)
+    capsys.readouterr()
+
+    with pytest.raises(typer.Exit):
+        repo.sync(new)
+
+    assert (repo.text, repo.lock_path.read_text(encoding="utf-8")) == before
+    assert "the template no longer has the editable blocks two" in capsys.readouterr().err
+
+
+def test_an_unlocked_edit_syncs_when_the_dropped_block_moved(repo: _Repo):
+    repo.sync(LISTS)
+    repo.edit("v: 1", "v: 2")
+
+    moved = ManagedFile.from_text(RENAMED_TWO).move_block("two", into="other")
+
+    assert repo.sync(moved) == "v: 2\none:\ntwo:\nend: 1\n"
+
+
 def _lock_as_before_follows(repo: _Repo) -> None:
     repo.drop_lock_lines("follows.")
 

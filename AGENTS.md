@@ -24,6 +24,7 @@
 - Read `src/bake/ui/logger/README.md` before changing logging config.
 - Read `src/bake/ui/run/README.md` before changing `run()`.
 - Read `src/bakelib/factories/README.md` before changing a Factory or a file it manages.
+- Read `src/bakelib/managed_content/README.md` before changing managed content, `bake.lock` or sync.
 - Read `src/bakelib/spaces/README.md` before changing a Space or a lint step.
 - Read `tests/README.md` before writing tests or trying a Space with a real `bake` run.
 

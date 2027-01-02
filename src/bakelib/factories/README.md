@@ -50,7 +50,7 @@ Each class has the files it manages, then the files and folders it leaves to the
 
 Each managed file's entry has the same fields. In a parts table, Owner is who writes the part, Kind is fixed, patterned or editable, and Filled by names the Template hook and its seam, or the Editable block.
 
-A Factory takes over a hand-written file at a managed path (`docs/adr/0006-managed-files-and-bake-lock.md`).
+A Factory takes over a hand-written file at a managed path (`docs/adr/0006-managed-files-and-bake-lock.md`). How managed content works is in `src/bakelib/managed_content/README.md`.
 
 ## Adding or changing a file
 

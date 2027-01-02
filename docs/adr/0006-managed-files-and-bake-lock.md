@@ -2,10 +2,12 @@
 
 Managed content takes one form: a managed file, rendered by a Space from a template with editable blocks (parts the project owns) and `bakefile.*` values (parts bake fills from the Bakebook). Templates ship in the Space's package at their latest version only. `bake.lock` at the project root records which files bake wrote and the editable blocks the project changed. So hand content survives template upgrades without a three-way merge, bake can delete files it no longer produces, and nothing depends on git state or `uv.lock`. The header, the template grammar and the lock format end up in every downstream repo, which is why they are recorded here.
 
-Two rules decide how it behaves (set by the maintainer, 2027-01-02):
+## Two rules
 
-- **Who owns the text.** Fixed text always follows the template. An editable block starts at the template's default and follows it while the repo has never changed it. From its first change, the block belongs to the repo.
-- **Content is only text.** Sync, the lock and the engine never look at what a block holds: a version, a timeout and plain text are all text. So a bug is fixed in the general mechanism, for every block, never for one kind of content. What must understand the content belongs to `bake update`, Renovate or the template.
+The maintainer set two rules on 2027-01-02. The [README beside the code](../../src/bakelib/managed_content/README.md#principles) states them, and this is why they hold:
+
+- **Each text has one owner**, the template or the repo. So a repo's change survives every upgrade, and text the repo never changed keeps following the template.
+- **Content is only text.** One general mechanism works for every block and costs less to maintain than a fix for each kind of content.
 
 ## `bake.lock`
 
@@ -17,7 +19,7 @@ Every command that writes relocks first, and `bake lint` relocks too, so a stale
 
 ## Upgrades and cleanup
 
-A file that reads under the current template is the source. One that does not is checked against the locked hash: a match means the lock is current, so bake renders the new template from it (the upgrade). On a mismatch bake puts the locked content of each edited block back into the file. If that gives the locked hash, only those places changed. The hash does not say which block owned a place. So bake keeps an edit only when the block's locked content is in the lock and appears once in the locked file, and the new content cannot end at an earlier fixed line. Any other mismatch exits 2 with nothing written, naming the package to reinstall before `bake mc lock`, or `bake mc sync --force`. `--force` keeps the same proven edits. Without a proof it takes every block from the lock. Blocks carry over by name. A block the template dropped is dropped with a note, and a template that renames one keeps its edits with `.move_block(old, into=new)`, repeated when one block becomes several.
+A file that reads under the current template is the source. It counts as one that does not read when it changed since the lock and the template dropped a block the lock records, since a block could then take in the dropped text as the repo's. A file that does not read is checked against the locked hash: a match means the lock is current, so bake renders the new template from it (the upgrade). On a mismatch bake puts the locked content of each edited block back into the file. If that gives the locked hash, only those places changed. The hash does not say which block owned a place. So bake keeps an edit only when the block's locked content is in the lock and appears once in the locked file, and the new content cannot end at an earlier fixed line. Any other mismatch exits 2 with nothing written, naming the package to reinstall before `bake mc lock`, or `bake mc sync --force`. `--force` keeps the same proven edits. Without a proof it takes every block from the lock. Blocks carry over by name. A block the template dropped is dropped with a note, and a template that renames one keeps its edits with `.move_block(old, into=new)`, repeated when one block becomes several.
 
 The lock cleans up only files bake wrote: a file no Space produces is deleted while it matches its locked hash, and kept as a hand file once changed. Migrations (ADR 0008) clean up everything else, such as a prettier config (`remove-replaced-formatter-config`).
 
@@ -28,9 +30,13 @@ Managed content is designed to be run by an AI agent, which reads the diff after
 - **Fix** a bug that leaves no way forward, or that loses text git cannot bring back.
 - **Do not fix** a rare bug that an agent can see in the diff and repair with `bake mc sync --force`, a small edit or a few more commands. Record it below instead of in the backlog.
 
-Known limits, accepted on these grounds:
+### Known limits
 
-- **An edit can be stored under the wrong block.** It needs an edit that is not synced yet, and an upgrade that swaps, renames or removes a block while the new template can still read the file. Such a file counts as the source, so sync does not look for a proof, with or without `--force`. The text stays in the file. To repair it, move the text to the right block and run `bake mc sync`. To avoid it, run `bake mc sync` and commit before upgrading bakefile.
+These are accepted on the same grounds:
+
+- **An edit can be stored under the wrong block.** It needs an edit that is not synced yet, and an upgrade that swaps two blocks while the new template can still read the file. The text stays in the file. Move it to the right block and run `bake mc sync`.
+- **`--force` loses an edit that is not in the lock**, unless the lock proves its block. Redo it by hand.
+- **Old text can stay in the file** after an upgrade or a removal, when the lock is from before the `follows.` lines or the dropped fixed text held no block. It also stays, with no note, when `move_block` moves a block into an existing one while the file has an edit that is not synced. Delete it by hand.
 
 ## Headerless files
 

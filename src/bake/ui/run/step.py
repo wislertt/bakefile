@@ -295,9 +295,9 @@ class StepWindow(Window):
             with self._lock:
                 lines = self._shown.apply(EntryEnded(0, exit_code, seconds, status, note))
                 lines += self._kept
-            if exit_code:
-                lines += gutter_block(self.record)
             print_lines(console.err, lines)
+            if exit_code:
+                print_lines(console.err, gutter_block(self.record))
 
         print_end(show, self._live)
 

@@ -12,7 +12,7 @@ from functools import partial
 from typing import IO, Any, Protocol
 
 from bake.ui.open_lines import open_lines
-from bake.ui.run.output import Keep, Reader, Terminal, feed
+from bake.ui.run.output import Keep, Reader, Terminal, feed, stuck_for
 from bake.ui.run.stopping import (
     JOIN_LIMIT,
     LEAVE_AFTER,
@@ -294,12 +294,22 @@ class _Life:
     # the rest is called by the caller's thread
 
     def is_overdue(self) -> bool:
+        # before the clock: a caller held up in between would take an old time for the end
+        is_over = bool(self.over)
         now = time.monotonic()
         is_late = self._deadline is not None and now >= self._deadline
-        if self.over:
+        if is_over:
             self._over_seen_at = self._over_seen_at or now
-            is_early = is_late or self._failure is not None or self._asks.error() is not None
-            return is_early and now >= self._over_seen_at + SLOW_DISPLAY_LIMIT
+            is_asked = self._asks.error() is not None
+            is_early = is_late or self._failure is not None or is_asked
+            if not is_early or now < self._over_seen_at + SLOW_DISPLAY_LIMIT:
+                return False
+            # a display that is only slow gets more time, unless somebody waits for the stop
+            if is_asked or stuck_for() >= SLOW_DISPLAY_LIMIT:
+                return True
+            # a read failure has no deadline, or a later one
+            began = min(self._over_seen_at, self._deadline or self._over_seen_at)
+            return now >= began + LEAVE_AFTER
         since = [at for at in (self._asks.first_at(), self._deadline) if at is not None]
         return bool(since) and now >= min(since) + LEAVE_AFTER
 

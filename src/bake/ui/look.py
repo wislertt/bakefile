@@ -1,5 +1,5 @@
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from rich.color import ColorSystem
@@ -256,8 +256,9 @@ def to_ansi(line: Text) -> str:
     )
 
 
-def gutter_block(lines: list[str], *, marks: Marks = MARKS) -> list[Text]:
-    return [GutterLine(line, marks=marks) for line in lines]
+# built as it prints: a stuck terminal shows at the first rows, not after a million were built
+def gutter_block(lines: list[str], *, marks: Marks = MARKS) -> Iterator[Text]:
+    return (GutterLine(line, marks=marks) for line in lines)
 
 
 # held output with no gutter: a group or an open block frames it
@@ -285,7 +286,7 @@ def to_plain(line: Text) -> Text:
     return Text(line.plain)
 
 
-def print_lines(console: Console, lines: list[Text]) -> None:
+def print_lines(console: Console, lines: Iterable[Text]) -> None:
     for line in lines:
         shown = line if isinstance(line, GutterLine) else defuse_commands(line)
         console.print(to_plain(shown) if console.no_color else shown, highlight=False, crop=False)

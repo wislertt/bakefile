@@ -49,6 +49,6 @@ The first is about `bake lint`. The other eight say what becomes a class, what i
 4. Pick the hooks by what it brings:
     - A tool run locally: `_get_mise_tools()`, `_get_required_cli_tools()`, and a lint, test, setup or update step or a command of its own.
     - A step in a shared workflow: `_get_ci_steps()`, with `_get_ci_test_inputs()`, `_get_ci_cache_paths()` or `_get_ci_report_files()` for what the step needs.
-    - Its own config file: `_get_managed_files()` (principle 8). Set `files_only` when the class does nothing else, and `repo_root_only` when it belongs only at the repo root.
+    - Its own config file: `_get_managed_files()` (principle 8; `src/bakelib/managed_content/README.md` holds the design). Set `files_only` when the class does nothing else, and `repo_root_only` when it belongs only at the repo root.
     - Something in another class's file: that class's data hook (principle 9). Add a new hook only when the need is general, and place it by principle 6.
 5. Where it cannot work, make it fail and say what to list (principle 4).
