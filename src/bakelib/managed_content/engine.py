@@ -18,7 +18,7 @@ HEADER = "managed by bakefile; run `bake mc view <path>` to see what you may edi
 LOCK_FILE = "bake.lock"
 REPO_KEY = "repo"
 LOCK_VERSION = 1
-LOCK_REVISION = 1
+LOCK_REVISION = 2
 NEAREST_BLOCKS = 3
 LOCK_HINT = f"run `bake mc lock` to rebuild {LOCK_FILE} from the files"
 FORCE_HINT = "run `bake mc sync --force` to overwrite it (git diff shows what is dropped)"
@@ -287,6 +287,11 @@ def normalise(text: str) -> str:
 
 def content_hash(text: str) -> str:
     return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
+def default_hash(default: str) -> str:
+    # one per block, so cut short to keep the lock small
+    return content_hash(normalise(default))[:23]
 
 
 @dataclass(frozen=True)
@@ -606,6 +611,10 @@ class Template:
             if name in self.blocks and normalise(value) != normalise(self.defaults[name])
         }
 
+    def names_of(self, block: str) -> list[str]:
+        moved = [old for old, into in self.moved_blocks if into == block and old not in self.blocks]
+        return [block, *moved]
+
     def first_mismatch(self, actual: str) -> Mismatch:
         skeleton = "".join(
             p if isinstance(p, str) else _INLINE if p.inline else f"{_GAP}\n" for p in self.parts
@@ -891,7 +900,10 @@ def repo_written_text(
 class LockEntry:
     template: str
     hash: str
+    # the repo's blocks: their text
     editable: dict[str, str] = field(default_factory=dict)
+    # every other block: the hash of the default it last followed
+    follows: dict[str, str] = field(default_factory=dict)
 
     def matches(self, text: str) -> bool:
         return self.hash == content_hash(text)
@@ -922,15 +934,20 @@ def read_lock(root: Path) -> dict[str, LockEntry]:
             raise ManagedContentError(
                 f"{LOCK_FILE}: entry {path!r} needs string `template` and `hash`; {LOCK_HINT}"
             )
-        editable = entry.get("editable", {})
-        if not (isinstance(editable, dict) and all(isinstance(v, str) for v in editable.values())):
-            raise ManagedContentError(
-                f"{LOCK_FILE}: entry {path!r} needs string `editable` values; {LOCK_HINT}"
-            )
+        editable, follows = (_block_texts(path, entry, key) for key in ("editable", "follows"))
         if not _is_project_path(path):
             raise ManagedContentError(f"{LOCK_FILE}: {path!r} is outside the project; {LOCK_HINT}")
-        entries[path] = LockEntry(template=entry["template"], hash=entry["hash"], editable=editable)
+        entries[path] = LockEntry(entry["template"], entry["hash"], editable, follows)
     return entries
+
+
+def _block_texts(path: str, entry: Mapping[str, object], key: str) -> dict[str, str]:
+    blocks = entry.get(key, {})
+    if not (isinstance(blocks, dict) and all(isinstance(v, str) for v in blocks.values())):
+        raise ManagedContentError(
+            f"{LOCK_FILE}: entry {path!r} needs string `{key}` values; {LOCK_HINT}"
+        )
+    return cast("dict[str, str]", blocks)
 
 
 def _is_project_path(path: str) -> bool:
@@ -956,8 +973,9 @@ def dump_lock(entries: Mapping[str, LockEntry]) -> str:
             f"hash = {_toml_string(entry.hash)}",
         ]
         lines += [
-            f"editable.{name} = {_toml_string(value)}"
-            for name, value in sorted(entry.editable.items())
+            f"{key}.{name} = {_toml_string(value)}"
+            for key, blocks in (("editable", entry.editable), ("follows", entry.follows))
+            for name, value in sorted(blocks.items())
         ]
     return "\n".join(lines) + "\n"
 
@@ -983,27 +1001,58 @@ def read_file(root: Path, path: str) -> str | None:
         raise ManagedContentError(f"{path}: not UTF-8 text") from e
 
 
-def _lock_entry(template: Template, text: str, contents: Mapping[str, str]) -> LockEntry:
-    return LockEntry(
-        template=template.key, hash=content_hash(text), editable=template.changed(contents)
+def _lock_entry(
+    template: Template, text: str, editable: dict[str, str], contents: Mapping[str, str]
+) -> LockEntry:
+    follows = {name: default_hash(c) for name, c in contents.items() if name not in editable}
+    return LockEntry(template.key, content_hash(text), editable, follows)
+
+
+def _repo_blocks(
+    template: Template, contents: Mapping[str, str], entry: LockEntry
+) -> tuple[dict[str, str], list[str]]:
+    owned: dict[str, str] = {}
+    unknown: list[str] = []
+    for name, content in contents.items():
+        names = template.names_of(name)
+        stored = any(n in entry.editable for n in names)
+        recorded = [entry.follows[n] for n in names if n in entry.follows]
+        followed = recorded or [default_hash(template.defaults[name])]
+        if stored or default_hash(content) not in followed:
+            owned[name] = content
+            if not stored and not recorded:
+                unknown.append(name)
+    return owned, unknown
+
+
+def _unknown_note(path: str, unknown: list[str]) -> str:
+    return (
+        f"{path}: {LOCK_FILE} does not say whether you changed {', '.join(unknown)}, so bake keeps "
+        f"the text as yours; to follow the template's default again, delete the block's "
+        f"`editable.` line in {LOCK_FILE} and run `bake mc sync`"
     )
 
 
 def relock(
     root: Path, templates: Mapping[str, Template], lock: Mapping[str, LockEntry]
-) -> dict[str, LockEntry]:
+) -> tuple[dict[str, LockEntry], list[str]]:
     entries = dict(lock)
+    notes: list[str] = []
     for path, template in templates.items():
         current = read_file(root, path)
         if current is None:
             continue
         entry = lock.get(path)
         if entry is not None and entry.matches(current):
-            # unchanged since locked: an untouched block must keep following the defaults
             continue
         if (reading := template.read(current)) is not None:
-            entries[path] = _lock_entry(template, current, reading.editable)
-    return entries
+            owned, unknown = _repo_blocks(
+                template, reading.editable, entry or LockEntry(template.key, "")
+            )
+            entries[path] = _lock_entry(template, current, owned, reading.editable)
+            if unknown and entry is not None:
+                notes.append(_unknown_note(path, unknown))
+    return entries, notes
 
 
 @dataclass(frozen=True)
@@ -1051,8 +1100,8 @@ def plan_sync(
     force: bool,
     checks: Mapping[str, BlockCheck] | None = None,
 ) -> Plan:
-    lock = relock(root, templates, lock)
-    plan = Plan(lock=dict(lock))
+    lock, unknown_notes = relock(root, templates, lock)
+    plan = Plan(lock=dict(lock), notes=unknown_notes)
     for path, template in templates.items():
         current = read_file(root, path)
         plan.notes += [f"{path}: {note}" for note in _value_notes(template, current)]
@@ -1071,7 +1120,7 @@ def plan_sync(
                 plan.errors.append(f"{path}: {e}")
                 plan.relocked = dict(lock)
                 continue
-        plan.lock[path] = _lock_entry(template, text, contents)
+        plan.lock[path] = _lock_entry(template, text, contents, template.defaults)
         if current != text:
             plan.writes[path] = text
     _plan_dropped_files(root, plan, lock, dropped=set(lock) - set(templates))
@@ -1214,7 +1263,7 @@ def _take_over(
     if template.equals_defaults_without_header(current):
         return {}, ["taken over, it already equals what bake writes"]
     if (found := template.read_without_header(current)) is not None:
-        return found, ["taken over, its editable blocks kept"]
+        return template.changed(found), ["taken over, its editable blocks kept"]
     if force:
         return _taken_over_by_force(template, current)
     raise ManagedContentError(f"exists without the managed header; {FORCE_OR_DETACH_HINT}")
@@ -1222,7 +1271,7 @@ def _take_over(
 
 def _taken_over_by_force(template: Template, current: str) -> tuple[dict[str, str], list[str]]:
     if (found := template.read_without_header(current)) is not None:
-        return found, ["taken over, its editable blocks kept"]
+        return template.changed(found), ["taken over, its editable blocks kept"]
     if (kept := template.taken_over_into_block(current)) is not None:
         return kept, [f"taken over, its text kept in editable block {template.takeover_block!r}"]
     return {}, []

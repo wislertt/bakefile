@@ -635,23 +635,25 @@ Commit `bake.lock`. It is TOML, sorted by path:
 
 ```toml
 version = 1
-revision = 1
+revision = 2
 
 [managed-content.".github/renovate.json5"]
 template = "bakelib.spaces.misc:renovate.json5"
 hash = "sha256:<64 hex>"
 editable.repo = "    automerge: true,\n"
+follows.extends = "sha256:<16 hex>"
 ```
 
-`template` names the template exactly as the code declares it: `<package>:<name>` for a template from a package, `repo:<path>` for [your own](#your-own-files). `hash` is the file's content as bake last locked or wrote it, and `editable.<name>` holds each editable block you changed from its template default. A block equal to its default is left out, so it follows the default when the template changes.
+`template` names the template exactly as the code declares it: `<package>:<name>` for a template from a package, `repo:<path>` for [your own](#your-own-files). `hash` is the file's content as bake last locked or wrote it, `editable.<name>` holds the text of each editable block that is yours, and `follows.<name>` a short hash of the default that each other block last followed. A block whose text no longer has that hash was changed, so it is yours from then on.
 
-The lock catches up on its own: every command that writes relocks first, and `bake lint` (so the `lint` git hook) relocks too. So after you edit an editable block, `bake lint` leaves `bake.lock` changed: commit it with the edit. Renovate needs no config for it, and CI tolerates a stale lock. A conflicted, missing or hand-edited lock is fixed with `bake mc lock`. A lock that does not parse makes every other command exit 2 with that hint.
+The lock catches up on its own: every command that writes relocks first, and `bake lint` (so the `lint` git hook) relocks too. So after you edit an editable block, `bake lint` leaves `bake.lock` changed: commit it with the edit. Renovate needs no config for it, and CI tolerates a stale lock. A conflicted, missing or hand-edited lock is fixed with `bake mc lock`. Without an entry to compare with, a block counts as yours when it differs from its default. A lock that does not parse makes every other command exit 2 with that hint.
 
 ## Editable blocks
 
 Fixed text always follows the template. An editable block starts at the template's default, follows that default while the repo has never changed it, and belongs to the repo from its first change. Sync never picks or compares versions: `bake update` and Renovate raise them.
 
 - A block you emptied stays empty.
+- A block of yours stays yours when its text equals the default, now or after a later template change. To follow the default again, delete the block's `editable.<name>` line in `bake.lock` while the file has no other unlocked edit, then run `bake mc sync`: it writes the default over your text.
 - A Renovate or `actions-up` bump inside a block is kept on the next `setup-dev`, `lint` or `update`.
 - A block the template no longer has, or one that turned inline and no longer fits, is dropped with a note naming the file and the block and printing its text, so you can move it; a renamed block starts from its default. An empty block is dropped without a note.
 
@@ -711,7 +713,7 @@ A file that still matches the new template outside its blocks is read as it is. 
 - `bake.lock` already held your own content for each edited block, and that content appears only once in the locked file.
 - The new content has no line that starts like the fixed line below the block.
 
-Deleting or changing a label you wrote meets all three. The first edit of a block still at its default does not, since the lock holds nothing for it.
+Deleting or changing a label you wrote meets all three. The first edit of a block still at its default does not, since the lock holds only a hash of the default.
 
 Any other edit makes `sync` exit 2 instead of guessing, and the message ends with one more line: ``If bakefile was upgraded since, reinstall the previous bakefile and run `bake mc lock` first.`` It names the package the template comes from, and prints only when the content in `bake.lock` no longer gives the locked file. So a hand edit in a file the installed version wrote never prints it, and a hand edit in a file an earlier version wrote from another template does. Reinstall that version and run `bake mc lock`, or run `bake mc sync --force` and review the diff. `--force` keeps a proven edit too. Without a proof it writes every block from `bake.lock`, and only `git diff` shows the edits it dropped. An upgrade always works when the lock was current, so you do not need `bake update` for it.
 
@@ -728,6 +730,8 @@ Lines another tool appends to a managed `.gitignore` later land in its trailing 
 A file bake wrote that no Space produces any more is deleted with its lock entry, as long as it still matches the hash in `bake.lock`. An edit in one of its editable blocks, which `bake mc lock` and `bake lint` record in `bake.lock`, goes with the file, and sync prints its content in a note. If you changed it since bake last wrote or locked it, sync keeps it as it is with a one-line note and drops its lock entry, so it becomes a hand file; `--force` does not change this, and `--dry-run` lists only the files it would delete. A file you later recreate at that path is not in the lock, so bake leaves it alone.
 
 ## Upgrade note
+
+**`bake.lock` records the default each block follows.** An untouched block now keeps following its default when you edit another block of the file in the same upgrade, and a block you changed stays yours when the default reaches its text ([Editable blocks](#editable-blocks)). The next sync adds the `follows.` lines; commit them. After raising bakefile, run `bake mc sync` before `bake update` or any edit of a managed file: in a file unchanged since `bake.lock` was written, your edits stay and every other block follows its new default. In a file that did change, the old lock cannot tell an edit from an old default, so sync or `bake lint` keeps each block that differs from the new default as yours and names it once. For a block you never changed, delete its `editable.` line in `bake.lock` and run `bake mc sync`. Two things an earlier version did are not named. It may have stored a block you never changed: look through the `editable.` lines once. It may have dropped a block of yours whose text equalled the default: that block now follows the default until you change it again.
 
 **Each Registry deploys in three jobs.** The next sync splits every generated PyPI, TestPyPI, crates.io and npm deploy, so that the job with the publish token runs none of your project's code ([Deploy jobs](#what-each-space-manages)). Check each point that fits your repo:
 
@@ -1295,7 +1299,7 @@ A value is plain text: read a setting, or call a hook that child Spaces extend w
 
 A bakefile value matches anything when bake reads the file and is never stored in `bake.lock`. When the value changes, the next sync rewrites it with a note; a hand edit inside it is not kept, and `lint` reports it as drift. An empty string removes the value's lines and leaves the fixed text around it.
 
-A value with more than one line must sit alone on its line. Give it at column 0 in the shared style, and bake indents every line to the tag's column. An editable block's default may contain a value; an untouched block then follows the value, as long as `bake.lock` is current when the value changes.
+A value with more than one line must sit alone on its line. Give it at column 0 in the shared style, and bake indents every line to the tag's column. An editable block's default may contain a value; an untouched block then follows the value.
 
 #### Values from the network
 

@@ -81,9 +81,9 @@ class ManagedContent:
                 console.warning(f"{LOCK_FILE} does not parse, rebuilding it from the files")
                 locked = {}
             locked, notes = drop_detached(locked, self.managed_files)
-            for note in notes:
+            entries, unknown_notes = relock(self.root, templates, locked)
+            for note in [*notes, *unknown_notes]:
                 console.warning(note, markup=False)
-            entries = relock(self.root, templates, locked)
             if dry_run:
                 return
             if write_lock(self.root, entries):

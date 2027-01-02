@@ -9,7 +9,9 @@ Two rules decide how it behaves (set by the maintainer, 2027-01-02):
 
 ## `bake.lock`
 
-One TOML table per path holds the template key, a hash of the file as bake last locked or wrote it (after normalising line endings, BOM and final newline, so a CRLF checkout matches), and each editable block that differs from its default. The key is `<package>:<name>` as declared, or `repo:<path>` for a repo's own template. It never comes from install metadata, so the lock is the same on every machine; nothing compares keys. The lock holds no stored base, no versions and no `bakefile.*` values: settings and methods always win, so a copy would be a second source of truth. A block left at its default is not stored, so untouched defaults (a pinned tool version) follow template upgrades.
+One TOML table per path holds the template key, a hash of the file as bake last locked or wrote it (after normalising line endings, BOM and final newline, so a CRLF checkout matches), the text of each editable block the repo owns (`editable.<name>`), and for every other block a short hash of the default it last followed (`follows.<name>`). The key is `<package>:<name>` as declared, or `repo:<path>` for a repo's own template. It never comes from install metadata, so the lock is the same on every machine; nothing compares keys. The lock holds no stored base, no versions and no `bakefile.*` values: settings and methods always win, so a copy would be a second source of truth. The text of an untouched block is not stored, so its default (a pinned tool version) follows template upgrades.
+
+When the file changed since the lock, relock settles each block's owner: a stored block stays stored, even when its text equals the default, and text with the recorded hash follows. Any other text is the repo's. The current default decides only for a block with no record, and there bake keeps a text that differs and says that it cannot know. That covers every block of a lock from before the hashes (revision 1). Deleting a block's `editable.` line makes it follow again.
 
 Every command that writes relocks first, and `bake lint` relocks too, so a stale lock never overwrites a hand edit or a Renovate bump, and Renovate needs no config for the lock. A sync stopped by a block that repeats a declaration writes no managed file but keeps that relock. Dropping the declaration changes the template, and edits missing from the lock would not read under the new one.
 
@@ -60,6 +62,7 @@ Managed content is on only when the bakebook sets `bake_manage_content = True`, 
 - **A stored base or template history** for a three-way merge. Rejected: the file, the lock's blocks and a hash cover every upgrade.
 - **Bake-owned sections marked `BEGIN`/`END`** in a hand-edited file. Rejected: a template that is mostly editable blocks covers it with one parser and one lock entry.
 - **Formatting templates into repo style.** Rejected: formatter discovery per file type and placeholders that survive every formatter, for output a shared config makes equal anyway.
+- **Comparing an edited file with the current defaults**, with no hash in the lock. Dropped: an untouched block still at the old default was stored as the repo's and stopped following, and a repo's block lost its owner once the default reached its text.
 - **`--keep-defaults`**, storing every block. Rejected: untouched defaults would never upgrade.
 - **An adopt block** that moved a headerless file's text into one block. Rejected: it worked only for ignore files and markdown, the kept text repeated the managed text beside it, and in `.gitignore` it came last and overrode the managed rules.
 - **The Factory takeover for every Space.** Rejected: in config files it repeats the managed text beside the kept text, as the adopt block did.

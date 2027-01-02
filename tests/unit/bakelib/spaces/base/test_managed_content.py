@@ -7,7 +7,7 @@ import sys
 import tomllib
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 import typer
@@ -105,10 +105,11 @@ class TestSyncFresh:
         assert written == OXFMT_EXPECTED.read_text()
         lock = tomllib.loads((project / "bake.lock").read_text())
         assert lock["version"] == 1
-        assert lock["revision"] == 1
+        assert lock["revision"] == 2
         assert lock["managed-content"]["oxfmt.config.ts"] == {
             "template": "bakelib.spaces.base:oxfmt-config.ts",
             "hash": _sha(written),
+            "follows": {"repo": ANY},
         }
 
 
