@@ -269,7 +269,8 @@ def test_a_command_that_is_stopped_leaves_the_terminal_as_it_was(tmp_path: Path)
         assert termios.tcgetattr(terminal.follower)[3] != before[3]
         due.touch()
         assert wait_until(lambda: b"timed out" in terminal.screen)
-        assert termios.tcgetattr(terminal.follower)[3] == before[3]
+        # macOS marks the input as pending (PENDIN) until the program's next read
+        assert wait_until(lambda: termios.tcgetattr(terminal.follower)[3] == before[3])
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX terminals")
