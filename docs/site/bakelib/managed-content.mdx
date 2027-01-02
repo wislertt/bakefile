@@ -204,7 +204,7 @@ class GitHubReleaseSpace(BaseSpace):
 - A repo that writes its deploy jobs by hand grants each of them `contents: write` and `pull-requests: read`, passes `GH_TOKEN: ${{ github.token }}` to `bake deploy`, and `bake deploy` and `bake check-deploy` record their events.
 - `security.yml` is unchanged: the storage branch is an orphan holding no workflow file, and GitHub runs a push's workflows from the pushed commit, so a push to it starts no workflow.
 
-`RustSpace` adds no job to the security workflow, because a cargo audit job needs pinned actions and a pin bake renders would fight Renovate. Add it in the `jobs` block of `.github/workflows/security.yml`, under the `# additional jobs` line at the end of the file and indented as a job:
+`RustSpace` adds no job to the security workflow. Add a cargo audit job in the `jobs` block of `.github/workflows/security.yml`, under the `# additional jobs` line at the end of the file and indented as a job:
 
 ```yaml
 cargo-audit:
