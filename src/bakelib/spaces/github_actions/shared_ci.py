@@ -5,7 +5,13 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from bakelib.managed_content import ManagedContentError, ManagedFile
-from bakelib.spaces.base.steps import COVERAGE_DOWNLOADS, CiStep, CiWorkflow, TokenAccess
+from bakelib.spaces.base.steps import (
+    COVERAGE_DOWNLOADS,
+    ON_TARGET_LEG,
+    CiStep,
+    CiWorkflow,
+    TokenAccess,
+)
 
 from ._job_text import as_lines, indent, with_step_pins
 
@@ -310,11 +316,15 @@ def _test_job_steps() -> str:
     return as_lines(line.removeprefix(STEP_INDENT) for line in lines)
 
 
+def _target_input(axis: str) -> str:
+    return f"target_{axis.replace('-', '_')}"
+
+
 def _target_leg(stack: StackCi) -> str:
     on_target = [
         f"matrix.{axis} == inputs.{target}"
         for axis in stack.test_matrix
-        if (target := f"target_{axis.replace('-', '_')}") in stack.test_inputs
+        if (target := _target_input(axis)) in stack.test_inputs
     ]
     return f"${{{{ {' && '.join(on_target)} }}}}" if on_target else "true"
 
@@ -436,6 +446,21 @@ def _check_test_legs(workflows: Mapping[str, ManagedFile], stack: StackCi) -> No
         )
 
 
+def _check_one_target_leg(stack: StackCi) -> None:
+    scans = [name for name, step in stack.steps.items() if ON_TARGET_LEG in step.text]
+    for axis in stack.test_matrix:
+        # the two keys of a matrix that are no axis
+        if axis in ("include", "exclude") or _target_input(axis) in stack.test_inputs:
+            continue
+        if scans:
+            raise ManagedContentError(
+                f"CI step {scans[0]!r} runs on the target test run alone, and the matrix axis "
+                f"{axis!r} names no target, so it would run once per value; add the input "
+                f"{_target_input(axis)!r} in `_get_ci_test_inputs()`, with the value to run it on "
+                f"as its `default:`"
+            )
+
+
 def fill_shared_workflows(
     workflows: dict[str, ManagedFile], stack: StackCi
 ) -> dict[CiWorkflow, CallerNeeds]:
@@ -446,6 +471,7 @@ def fill_shared_workflows(
     needs: dict[CiWorkflow, CallerNeeds] = {}
     if stack.reports and workflows.get(TEST.path) == TEST.template:
         _check_test_legs(workflows, stack)
+        _check_one_target_leg(stack)
         leg, leg_inputs, needs["test"] = _fill_test_leg(stack)
         workflows[TEST_LEG.path] = leg
         workflows[TEST.path] = _fill_test_legs(stack, leg_inputs, needs["test"])

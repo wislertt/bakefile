@@ -5591,11 +5591,19 @@ OS_AXIS = "os: [ubuntu-26.04, windows-2025, macos-26]"
 VERSIONS = "${{ fromJson(inputs.python_versions) }}"
 
 
+TWO_AXES = {"python-version": VERSIONS, "extra": "[all, none, some]"}
+
+
 class PythonWithMatrix(PythonOnFlow):
     matrix: ClassVar[dict[str, str]] = {}
+    target: ClassVar[str] = ""
 
     def _get_ci_test_matrix(self) -> dict[str, str]:
         return self.matrix
+
+    def _get_ci_test_inputs(self) -> dict[str, str]:
+        target = {"target_extra": f"type: string\ndefault: {self.target}\n"}
+        return super()._get_ci_test_inputs() | (target if self.target else {})
 
 
 class DetachesFiles(PythonOnFlow):
@@ -5644,10 +5652,32 @@ class TestCodecovFile:
         assert f"os: [{systems}]" in files[TEST_WORKFLOW]
 
     def test_the_count_multiplies_every_axis(self, tmp_path: Path) -> None:
-        matrix = {"python-version": VERSIONS, "extra": "[all, none, some]"}
-        space_cls = type("TwoAxes", (PythonWithMatrix,), {"matrix": matrix})
+        space_cls = type("TwoAxes", (PythonWithMatrix,), {"matrix": TWO_AXES, "target": "all"})
 
         assert _wanted_uploads(_sync(space_cls, tmp_path)) == 2 * 5 * 3
+
+    def test_an_axis_with_no_target_fails_when_a_step_runs_on_the_target_run_alone(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        space_cls = type("TwoScans", (PythonWithMatrix,), {"matrix": TWO_AXES})
+
+        err = sync_error(space_cls, tmp_path, capsys)
+
+        assert "CI step 'sonarqube-scan' runs on the target test run alone" in err
+        assert "axis 'extra'" in err
+        assert "add the input 'target_extra' in `_get_ci_test_inputs()`" in err
+
+    def test_the_target_run_is_the_one_whose_every_axis_has_its_target(
+        self, tmp_path: Path
+    ) -> None:
+        space_cls = type("OneScan", (PythonWithMatrix,), {"matrix": TWO_AXES, "target": "all"})
+
+        job = yaml.safe_load(_sync(space_cls, tmp_path)[TEST_WORKFLOW])["jobs"]["test"]
+
+        assert job["with"]["target"] == (
+            "${{ matrix.python-version == inputs.target_python_version "
+            "&& matrix.extra == inputs.target_extra }}"
+        )
 
     @pytest.mark.parametrize(
         ("matrix", "message"),
