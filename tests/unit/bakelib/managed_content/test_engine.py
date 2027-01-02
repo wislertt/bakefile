@@ -642,6 +642,21 @@ def test_lock_without_follows_keeps_and_names_each_block_of_an_edited_file_it_ca
     assert "does not say" not in capsys.readouterr().err
 
 
+def test_a_changed_block_with_no_lock_to_ask_is_kept_and_named(
+    repo: _Repo, capsys: pytest.CaptureFixture
+):
+    repo.sync(_two_pins("1.0", "1.0"))
+    repo.lock_path.unlink()
+    capsys.readouterr()
+
+    assert repo.sync(_two_pins("1.0", "2.0")) == "first: 1.0\nsecond: 1.0\n"
+    err = " ".join(capsys.readouterr().err.split())
+    assert err.count("bake.lock does not say whether you changed second,") == 1
+
+    repo.sync(_two_pins("1.0", "2.0"))
+    assert "does not say" not in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("key", ["editable", "follows"])
 def test_lock_with_a_block_that_is_not_text_fails(repo: _Repo, key: str):
     repo.lock_path.write_text(

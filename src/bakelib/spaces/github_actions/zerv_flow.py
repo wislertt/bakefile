@@ -58,7 +58,7 @@ from ._deploy_jobs import (
     pre_deploy_step,
 )
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
-from ._shared_deploy_steps import move_shared_steps
+from ._shared_deploy_steps import check_shared_alias, move_shared_steps
 from .shared_ci import (
     BUILD,
     SHARED_WORKFLOWS,
@@ -523,11 +523,12 @@ def _check_block_jobs(
     declared: Mapping[str, str],
     generated_way_out: Mapping[str, str],
     blocks: Mapping[str, str],
-    _text: str,
+    text: str,
 ) -> None:
+    check_shared_alias(workflow_name, text)
     seen: dict[str, str] = {}
-    # only the section blocks hold jobs; the others are pins
-    for block in SECTION_TITLES:
+    # a job may also be pasted under the last step of a deploy job
+    for block in (*SECTION_TITLES, *(name for name in blocks if name.endswith("_steps"))):
         for match in BLOCK_JOB_KEY.finditer(blocks.get(block, "")):
             job = match["name"]
             if job in generated_way_out:
@@ -894,7 +895,6 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
     def _managed_content(self, fetch: Fetch) -> ManagedContent:
         with exit_on_error():
             flow = self._flow()
-            # before super(), where a Space may read test.yml as the generated one
             _check_report_steps_run(flow.jobs.workflows, self._get_ci_steps())
         token = _FLOW_OF_SYNC.set((self, flow))
         try:
@@ -918,16 +918,28 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                 checks[TEST.path] = partial(check_read_only_jobs, TEST.path, "test")
                 checks[TEST_LEG.path] = partial(check_read_only_jobs, TEST_LEG.path, "report")
             managed_files = dict(content.managed_files)
-            for path in WORKFLOW_PATHS.values():
+            for name, path in WORKFLOW_PATHS.items():
                 managed_file = managed_files.get(path)
                 if managed_file is None or managed_file.detached:
                     continue
                 if text := read_file(content.root, path):
-                    managed_files[path] = move_shared_steps(managed_file, text)
+                    own_jobs = self._own_jobs(name, flow, content.locked_blocks(path))
+                    managed_files[path] = move_shared_steps(managed_file, text, own_jobs)
         return replace(content, managed_files=managed_files, checks={**content.checks, **checks})
 
+    def _own_jobs(self, workflow: str, flow: _Flow, blocks: Mapping[str, str]) -> set[str]:
+        generated = {
+            name
+            for deploy in self._rendered_deploy_jobs()
+            if deploy.workflow == workflow
+            for name in (f"deploy-{deploy.registry}", f"check-deploy-{deploy.registry}")
+        }
+        written = {
+            job["name"] for block in blocks.values() for job in BLOCK_JOB_KEY.finditer(block)
+        }
+        return {*flow.declared[workflow]} - generated | written
+
     def _writes_ci_tests(self) -> bool:
-        # a replaced template gets none of the stack's steps
         return self.zerv_flow.workflows.get(TEST.path) == TEST.template
 
     def _get_ci_uploads_waited(self, content: ManagedContent) -> int | None:

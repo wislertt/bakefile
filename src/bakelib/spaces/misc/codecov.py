@@ -25,6 +25,10 @@ CONFIG_PATHS = tuple(
     for dot in ("", ".")
     for suffix in ("yml", "yaml")
 )
+KEEP_SETTINGS = (
+    f"copy its settings, delete it and sync again, then put them in the editable block 'repo' of "
+    f"{CODECOV_YML}"
+)
 UPLOAD = f"""\
 - name: upload-coverage-reports-to-codecov
   if: ${{{{ inputs.upload_coverage }}}}
@@ -75,7 +79,8 @@ class CodecovSpace(BaseSpace):
                 f"CodecovSpace: writes {CODECOV_YML!r}, which a Space already manages; to keep "
                 f"that Space's file, put the Space first in the bakebook's bases"
             )
-        return {**files, CODECOV_YML: ManagedFile(__package__, "codecov.yml")}
+        config = ManagedFile(__package__, "codecov.yml", hand_file_hint=KEEP_SETTINGS)
+        return {**files, CODECOV_YML: config}
 
     def _managed_content(self, fetch: Fetch) -> ManagedContent:
         content = super()._managed_content(fetch)
@@ -110,7 +115,6 @@ def _check_one_config(root: Path, _blocks: Mapping[str, str], _text: str) -> Non
     for path in CONFIG_PATHS:
         if path != CODECOV_YML and (root / path).is_file():
             raise ManagedContentError(
-                f"Codecov reads one config, and the repo has its own Codecov config {path}; copy "
-                f"its settings, delete it and sync again, then put them in the editable block "
-                f"'repo' of {CODECOV_YML}"
+                f"Codecov reads one config, and the repo has its own Codecov config {path}; "
+                f"{KEEP_SETTINGS}"
             )

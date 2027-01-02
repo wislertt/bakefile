@@ -23,4 +23,4 @@ Preconditions:
 ## Gotchas
 
 - On an older downstream, `setup-dev` warns that a bakefile value in the fixed text differs from the Bakebook and rewrites it: expected after a Space default changed, and listed per file with `!`.
-- The first `bake mc sync` after an older bakefile adds `follows.` lines to `bake.lock`. A note that `bake.lock does not say whether you changed first` names blocks it kept as the repo's: expected only for a file edited since that older lock.
+- The first `bake mc sync` after an older bakefile adds `follows.` lines to `bake.lock`. A note that starts with `bake.lock does not say whether you changed` names blocks it kept as the repo's: expected only for a file edited since that older lock, or one with no entry in `bake.lock`.

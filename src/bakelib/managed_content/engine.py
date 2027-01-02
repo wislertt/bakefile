@@ -62,6 +62,7 @@ class ManagedFile:
     hand_takeover: bool = field(default=False, kw_only=True)
     takeover_block: str | None = field(default=None, kw_only=True)
     takeover_until: str | None = field(default=None, kw_only=True)
+    hand_file_hint: str = field(default=FORCE_OR_DETACH_HINT, kw_only=True)
     # pairs, not a dict: the frozen file is a dict key in the template suite
     moved_blocks: tuple[tuple[str, str], ...] = field(default=(), kw_only=True)
     text: str | None = field(default=None, init=False)
@@ -290,7 +291,6 @@ def content_hash(text: str) -> str:
 
 
 def default_hash(default: str) -> str:
-    # one per block, so cut short to keep the lock small
     return content_hash(normalise(default))[:23]
 
 
@@ -385,6 +385,7 @@ class Template:
     hand_takeover: bool = False
     takeover_block: str | None = None
     takeover_until: str | None = None
+    hand_file_hint: str = FORCE_OR_DETACH_HINT
     moved_blocks: tuple[tuple[str, str], ...] = ()
 
     @cached_property
@@ -877,6 +878,7 @@ def load_templates(
             hand_takeover=managed_file.hand_takeover,
             takeover_block=managed_file.takeover_block,
             takeover_until=managed_file.takeover_until,
+            hand_file_hint=managed_file.hand_file_hint,
             moved_blocks=managed_file.moved_blocks,
         )
         template.check_takeover()
@@ -900,9 +902,7 @@ def repo_written_text(
 class LockEntry:
     template: str
     hash: str
-    # the repo's blocks: their text
     editable: dict[str, str] = field(default_factory=dict)
-    # every other block: the hash of the default it last followed
     follows: dict[str, str] = field(default_factory=dict)
 
     def matches(self, text: str) -> bool:
@@ -1050,7 +1050,7 @@ def relock(
                 template, reading.editable, entry or LockEntry(template.key, "")
             )
             entries[path] = _lock_entry(template, current, owned, reading.editable)
-            if unknown and entry is not None:
+            if unknown:
                 notes.append(_unknown_note(path, unknown))
     return entries, notes
 
@@ -1266,7 +1266,7 @@ def _take_over(
         return template.changed(found), ["taken over, its editable blocks kept"]
     if force:
         return _taken_over_by_force(template, current)
-    raise ManagedContentError(f"exists without the managed header; {FORCE_OR_DETACH_HINT}")
+    raise ManagedContentError(f"exists without the managed header; {template.hand_file_hint}")
 
 
 def _taken_over_by_force(template: Template, current: str) -> tuple[dict[str, str], list[str]]:

@@ -26,13 +26,13 @@ The first is about `bake lint`. The other eight say what becomes a class, what i
     - Example: `PythonLibSpace` extends `PythonSpace`. `RenovateSpace` extends `BaseSpace` alone.
     - A base no repo lists as it is, such as `BaseNodeSpace` under `NpmSpace`, need not be in the name. `ZervFlowFactory` keeps only the `ZervFlow` of `ZervFlowGitHubActionsSpace`.
 6. **A shared hook has one default, on the lowest base its users share.** The default returns nothing, or what that base itself needs, as `_get_mise_tools()` does. "Shared hooks" in `CODING_STANDARDS.md` has the rest of the rule.
-    - Test: exactly one definition does not call `super()`, and every class that overrides or calls the hook inherits it.
+    - Test: does every class that overrides or calls the hook inherit the one class that holds the default? An override may replace the default without calling `super()`.
     - Example: `SubDeployUnitsHook` holds the default for `MetaBakebook` and `RootDeployEventsSpace`, which share no other base that could.
 7. **A language names only its toolchain, a tool or service names only itself, and a flow names neither.** They meet in the hooks of `BaseSpace`. What is true only of a pair goes in a class or value named for both, such as `PythonLibSpace` for Python and PyPI or `ZERV_FLOW_PYTHON_LIB`.
     - Test: search the class's module for names from another layer.
     - Example: `PythonSpace` names `coverage.xml` in `_get_ci_report_files()` and not who reads it.
     - A language or tool may write a GitHub Actions step in a `CiStep`, with the constants in `base/steps.py`. It names no job of a flow, no section and no workflow path.
-    - Exceptions: `SecurityGitHubActionsSpace` names trivy and gitleaks in its fixed workflow. The `build.yml` of the zerv flow has a `python_version` input. A Migration may read workflow files until it expires, and an error may name the class to list.
+    - Exceptions: `SecurityGitHubActionsSpace` names trivy and gitleaks in its fixed workflow. The `build.yml` of the zerv flow has a `python_version` input. `SonarQubeSpace` turns off the scanner's own Clippy run, which would run a project's `build.rs` beside the job's `id-token`. A Migration may read workflow files until it expires, and an error may name the class to list.
 8. **The class named for the program that reads a file declares the file.**
     - Test: which program reads it?
     - Example: `CodecovSpace` declares `.codecov.yml`.

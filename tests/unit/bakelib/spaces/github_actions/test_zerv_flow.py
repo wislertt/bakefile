@@ -2587,6 +2587,33 @@ class UpgradesFromSharedSteps(BringsNpm, PicksShippedPythonLib):
         return [DeployJob("cd", "npm"), DeployJob("cd", "test-pypi"), DeployJob("cd", "pypi")]
 
 
+# each has what the generated check has: REGISTRY, a dry run and, in the last one, a pinned action
+OWN_DEPLOY_CHECK = """\
+runs-on: ubuntu-26.04
+env:
+    REGISTRY: {registry}
+steps:
+    - run: bake deploy --registry "$REGISTRY" --dry-run
+    - run: bake check-deploy --registry "$REGISTRY"
+"""
+OWN_CHECK_WITH_CHECKOUT = OWN_DEPLOY_CHECK.replace(
+    "steps:\n", "steps:\n    - uses: actions/checkout@v4\n"
+)
+
+
+class DeclaresAnOwnDeployJobFirst(UpgradesFromSharedSteps):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        own = ZervFlowJob("deploy-docs", OWN_DEPLOY_CHECK.format(registry="docs"))
+        jobs.cd.deploy_without_env.jobs.insert(0, own)
+        return jobs
+
+
+class UpgradesWithoutTestPypi(UpgradesFromSharedSteps):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "npm"), DeployJob("cd", "pypi")]
+
+
 class DeploysToNpm(BringsNpm, PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [DeployJob("cd", "npm")]
@@ -2898,6 +2925,39 @@ def _pins_of(text: str, job: str, action: str) -> list[str]:
     steps = yaml.safe_load(text)["jobs"][job]["steps"]
     uses = [step["uses"].partition("@") for step in steps if "uses" in step]
     return [ref for name, _, ref in uses if name == action]
+
+
+def _write_shared_steps(project: Path, text: str, **blocks: str) -> None:
+    (project / CD).parent.mkdir(parents=True)
+    (project / CD).write_text(text)
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    lock = re.sub(r"sha256:\w+", f"sha256:{digest}", SHARED_STEPS_LOCK.read_text())
+    lines = (f"editable.{name} = {json.dumps(content)}\n" for name, content in blocks.items())
+    (project / "bake.lock").write_text(lock + "".join(lines))
+
+
+def _own_job(name: str, body: str) -> str:
+    return f"    {name}:\n{indent(body, ' ' * 8)}"
+
+
+def _write_shared_steps_with(project: Path, section: str, job: str) -> None:
+    before, banner, after = SHARED_STEPS_CD.read_text().partition(f"    # {section}\n")
+    own_jobs = after.replace(MORE_JOBS, f"{MORE_JOBS}{job}", 1)
+    block = {"Versioning": "versioning", "Checks": "checks"}.get(section, "deploy_without_env")
+    _write_shared_steps(project, f"{before}{banner}{own_jobs}", **{block: job})
+
+
+def _assert_shared_edits_arrived(text: str) -> None:
+    shipped_download = _pins_of(text, "deploy-pypi", "actions/download-artifact")
+    for job in ("check-deploy-pypi", "check-deploy-test-pypi"):
+        assert _pins_of(text, job, "actions/checkout") == ["a" * 40, "c" * 40]
+        assert _pins_of(text, job, "actions/download-artifact") == shipped_download
+    assert _pins_of(text, "deploy-npm", "actions/checkout") == ["b" * 40]
+    assert _pins_of(text, "deploy-npm", "actions/download-artifact") == ["d" * 40]
+    assert _pins_of(text, "deploy-npm", "actions/setup-node") == ["e" * 40]
+    steps = yaml.safe_load(text)["jobs"]["deploy-npm"]["steps"]
+    assert [step["name"] for step in steps].count("notify") == 1
+    assert steps[-1]["name"] == "notify"
 
 
 def _run_check_dist(
@@ -3389,22 +3449,74 @@ class TestDeployJobs:
     def test_an_upgrade_from_shared_steps_keeps_every_raised_pin_and_own_step(
         self, tmp_path: Path
     ) -> None:
-        workflow = tmp_path / CD
-        workflow.parent.mkdir(parents=True)
-        workflow.write_text(SHARED_STEPS_CD.read_text())
-        (tmp_path / "bake.lock").write_text(SHARED_STEPS_LOCK.read_text())
+        _write_shared_steps(tmp_path, SHARED_STEPS_CD.read_text())
 
         text = _sync(UpgradesFromSharedSteps, tmp_path)[CD]
 
-        shipped_download = _pins_of(text, "deploy-pypi", "actions/download-artifact")
-        for job in ("check-deploy-pypi", "check-deploy-test-pypi"):
-            assert _pins_of(text, job, "actions/checkout") == ["a" * 40, "c" * 40]
-            assert _pins_of(text, job, "actions/download-artifact") == shipped_download
-        assert _pins_of(text, "deploy-npm", "actions/checkout") == ["b" * 40]
-        assert _pins_of(text, "deploy-npm", "actions/download-artifact") == ["d" * 40]
-        assert _pins_of(text, "deploy-npm", "actions/setup-node") == ["e" * 40]
-        assert yaml.safe_load(text)["jobs"]["deploy-npm"]["steps"][-1]["name"] == "notify"
+        _assert_shared_edits_arrived(text)
         assert _sync(UpgradesFromSharedSteps, tmp_path)[CD] == text
+
+    @pytest.mark.parametrize(
+        ("section", "name", "body"),
+        [
+            ("Versioning", "deploy-docs", OWN_DEPLOY_CHECK.format(registry="docs")),
+            ("Checks", "smoke-pypi", OWN_DEPLOY_CHECK.format(registry="pypi")),
+            ("Checks", "smoke-ghcr", OWN_CHECK_WITH_CHECKOUT.format(registry="ghcr.io")),
+        ],
+    )
+    def test_an_own_job_that_checks_a_deploy_moves_no_edit_of_a_generated_one(
+        self, tmp_path: Path, section: str, name: str, body: str
+    ) -> None:
+        job = _own_job(name, body)
+        _write_shared_steps_with(tmp_path, section, job)
+
+        text = _sync(UpgradesFromSharedSteps, tmp_path)[CD]
+
+        assert job in text
+        _assert_shared_edits_arrived(text)
+
+    def test_an_own_job_pasted_under_a_deploy_job_s_steps_moves_no_edit_of_another(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        job = _own_job("deploy-docs", OWN_DEPLOY_CHECK.format(registry="docs"))
+        own_step = "actions/checkout@cccccccccccccccccccccccccccccccccccccccc # v7.0.4\n"
+        text = SHARED_STEPS_CD.read_text().replace(own_step, own_step + job)
+        _write_shared_steps(tmp_path, text)
+        lock = tmp_path / "bake.lock"
+        stored = json.dumps(own_step)[1:-1]
+        lock.write_text(lock.read_text().replace(stored, stored + json.dumps(job)[1:-1]))
+
+        err = sync_error(UpgradesFromSharedSteps, tmp_path, capsys, records_edits=True)
+        assert "job 'deploy-docs' is written in the editable blocks 'check_deploy_" in err
+
+        text = _sync(UpgradesWithoutTestPypi, tmp_path)[CD]
+
+        assert _pins_of(text, "deploy-npm", "actions/checkout") == ["b" * 40]
+        assert yaml.safe_load(text)["jobs"]["deploy-npm"]["steps"][-1]["name"] == "notify"
+
+    def test_an_own_job_declared_before_the_generated_ones_moves_none_of_their_edits(
+        self, tmp_path: Path
+    ) -> None:
+        job = _own_job("deploy-docs", OWN_DEPLOY_CHECK.format(registry="docs"))
+        text = SHARED_STEPS_CD.read_text().replace("    build:\n", f"{job}\n    build:\n")
+        _write_shared_steps(tmp_path, text)
+
+        text = _sync(DeclaresAnOwnDeployJobFirst, tmp_path)[CD]
+
+        assert job in text
+        _assert_shared_edits_arrived(text)
+
+    def test_an_own_job_that_aliases_the_shared_steps_stops_sync_and_is_named(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        job = "    check-pypi-again:\n        runs-on: macos-latest\n        steps: *deploy-steps\n"
+        _write_shared_steps_with(tmp_path, "Deployment without environment", job)
+
+        err = sync_error(UpgradesFromSharedSteps, tmp_path, capsys, records_edits=True)
+
+        assert "zerv flow cd: job 'check-pypi-again' has the alias `*deploy-steps`" in err
+        assert "with the previous bakefile, copy the steps under `&deploy-steps` of cd.yml" in err
+        assert "in place of the alias and run `bake mc lock`, then sync with this one" in err
 
     def test_the_blocks_of_a_deploy_job_s_steps_are_named_by_its_registry(
         self, tmp_path: Path

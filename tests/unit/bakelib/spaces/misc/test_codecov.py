@@ -318,11 +318,14 @@ class TestCodecovFile:
         (tmp_path / CODECOV_YML).write_text(text + OWN_COVERAGE)
         assert _sync(CoveredPython, tmp_path)[CODECOV_YML] == text + OWN_COVERAGE
 
-    def test_a_hand_written_file_at_the_managed_path_is_treated_like_any_other(
+    def test_a_hand_written_file_at_the_managed_path_gets_the_steps_that_keep_its_settings(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
         (tmp_path / CODECOV_YML).write_text(OWN_COVERAGE)
-        assert "exists without the managed header" in sync_error(CoveredPython, tmp_path, capsys)
+        err = sync_error(CoveredPython, tmp_path, capsys)
+        assert "exists without the managed header; copy its settings, delete it and sync" in err
+        assert "editable block 'repo' of .codecov.yml" in err
+        assert "--force" not in err
 
         with in_project(tmp_path):
             CoveredPython().managed_content_sync(force=True)
