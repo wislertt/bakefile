@@ -45,7 +45,7 @@ from bakelib.spaces.github_settings._declarations import (
 from bakelib.utils import Fetch
 from bakelib.utils.deploy_units import deploy_unit_problem
 
-from ._codecov import CODECOV_ACTION, CODECOV_YML, check_codecov_file, count_uploads
+from ._codecov import CODECOV_ACTION, CODECOV_YML, check_one_config, count_uploads
 from ._deploy_jobs import (
     BUILD_JOB,
     FIRST_LEG,
@@ -824,9 +824,12 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             files[path] = ManagedFile(__package__, f"{name}.yml")
         leg = flow_jobs.workflows.get(TEST_LEG.path)
         if leg is not None and CODECOV_ACTION in leg.read_template():
-            files[CODECOV_YML] = ManagedFile(__package__, "codecov.yml").take_over_hand_file(
-                into="repo"
-            )
+            if CODECOV_YML in files:
+                raise ManagedContentError(
+                    f"zerv flow: writes {CODECOV_YML!r}, which a Space already manages; to keep "
+                    f"that Space's file, put the Space first in the bakebook's bases"
+                )
+            files[CODECOV_YML] = ManagedFile(__package__, "codecov.yml")
         if self._records_deploy_events():
             files[DEPLOY_REPORT] = self._bake_only_workflow("deploy-report.yml")
         return files
@@ -893,7 +896,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             if TEST_LEG.path in flow.jobs.workflows:
                 checks[TEST.path] = partial(check_read_only_jobs, TEST.path, "test")
                 checks[TEST_LEG.path] = partial(check_read_only_jobs, TEST_LEG.path, "report")
-                checks[CODECOV_YML] = partial(check_codecov_file, content.root)
+                checks[CODECOV_YML] = partial(check_one_config, content.root)
             values = {**content.values, **self._codecov_values(content)}
         return replace(content, values=values, checks={**content.checks, **checks})
 

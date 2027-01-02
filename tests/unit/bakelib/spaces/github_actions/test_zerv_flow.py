@@ -5626,6 +5626,20 @@ class DetachesBoth(DetachesFiles):
     detached = (TEST_WORKFLOW, CODECOV_YML)
 
 
+class CodecovOwner(BaseSpace):
+    bake_manage_content = True
+
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        own = ManagedFile.from_text("comment: false\n")
+        return {**super()._get_managed_files(), CODECOV_YML: own}
+
+
+class FlowBeforeCodecovOwner(PythonOnFlow, CodecovOwner): ...
+
+
+class CodecovOwnerBeforeFlow(CodecovOwner, PythonOnFlow): ...
+
+
 def _wanted_uploads(files: dict[str, str]) -> int:
     return yaml.safe_load(files[CODECOV_YML])["codecov"]["notify"]["after_n_builds"]
 
@@ -5636,8 +5650,13 @@ class TestCodecovFile:
 
     @pytest.mark.parametrize(
         ("systems", "waited"),
-        [("ubuntu-26.04", 5), ("ubuntu-26.04, ubuntu-26.04-arm, macos-26", 10), ("macos-26", 5)],
-        ids=["linux", "two-linux", "macos-alone"],
+        [
+            ("ubuntu-26.04", 5),
+            ("ubuntu-26.04, ubuntu-26.04-arm, macos-26", 10),
+            ("macos-26", 5),
+            ("ubuntu-26.04, macOS-26, [self-hosted, macOS]", 5),
+        ],
+        ids=["linux", "two-linux", "macos-alone", "macos-as-github-labels-it"],
     )
     def test_the_count_follows_the_systems_the_repo_writes_in_the_block(
         self, tmp_path: Path, systems: str, waited: int
@@ -5709,41 +5728,67 @@ class TestCodecovFile:
         assert f".codecov.yml: cannot count the coverage uploads, {message}" in err
         assert "`.detach()` on the entry '.codecov.yml'" in err
 
-    def test_a_hand_written_config_moves_into_the_repo_block_with_force(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    @pytest.mark.parametrize(
+        "config",
+        [
+            "codecov.yml",
+            "codecov.yaml",
+            ".codecov.yaml",
+            ".github/codecov.yml",
+            ".github/.codecov.yml",
+            ".github/codecov.yaml",
+            ".github/.codecov.yaml",
+            "dev/codecov.yml",
+            "dev/.codecov.yml",
+            "dev/codecov.yaml",
+            "dev/.codecov.yaml",
+        ],
+    )
+    def test_a_hand_written_config_stops_sync_wherever_codecov_looks(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, config: str
     ) -> None:
-        (tmp_path / CODECOV_YML).write_text(OWN_COVERAGE)
-        assert "--force" in sync_error(PythonOnFlow, tmp_path, capsys)
-
-        with in_project(tmp_path):
-            PythonOnFlow().managed_content_sync(force=True)
-
-        files = files_of(tmp_path)
-        assert _wanted_uploads(files) == 10
-        assert files[CODECOV_YML].endswith(OWN_COVERAGE)
-        assert _sync(PythonOnFlow, tmp_path) == files
-
-    def test_a_second_codecov_key_fails_naming_the_block_to_use(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        text = _sync(PythonOnFlow, tmp_path)[CODECOV_YML]
-        (tmp_path / CODECOV_YML).write_text(f"{text}codecov:\n    branch: main\n")
-
-        err = sync_error(PythonOnFlow, tmp_path, capsys, records_edits=True)
-
-        assert "the key 'codecov' is written in the editable block 'repo' and by bake" in err
-        assert "'codecov_keys'" in err
-
-    def test_a_second_config_file_fails_naming_both(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        other = tmp_path / ".github/codecov.yml"
-        other.parent.mkdir()
+        other = tmp_path / config
+        other.parent.mkdir(exist_ok=True)
         other.write_text(OWN_COVERAGE)
 
         err = sync_error(PythonOnFlow, tmp_path, capsys)
 
-        assert "Codecov reads one config, and the repo also has .github/codecov.yml" in err
+        assert f"the repo has its own Codecov config {config}" in err
+        assert "editable block 'repo' of .codecov.yml" in err
+
+        other.unlink()
+        text = _sync(PythonOnFlow, tmp_path)[CODECOV_YML]
+        (tmp_path / CODECOV_YML).write_text(text + OWN_COVERAGE)
+        assert _sync(PythonOnFlow, tmp_path)[CODECOV_YML] == text + OWN_COVERAGE
+
+    def test_a_hand_written_file_at_the_managed_path_is_treated_like_any_other(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        (tmp_path / CODECOV_YML).write_text(OWN_COVERAGE)
+        assert "exists without the managed header" in sync_error(PythonOnFlow, tmp_path, capsys)
+
+        with in_project(tmp_path):
+            PythonOnFlow().managed_content_sync(force=True)
+
+        written = _sync(PythonOnFlow, tmp_path / "new")[CODECOV_YML]
+        assert (tmp_path / CODECOV_YML).read_text() == written
+
+    def test_what_the_repo_block_holds_is_the_repo_s_own_affair(self, tmp_path: Path) -> None:
+        text = _sync(PythonOnFlow, tmp_path)[CODECOV_YML]
+        own = f"{text}codecov:\n    branch: main\n"
+        (tmp_path / CODECOV_YML).write_text(own)
+
+        assert _sync(PythonOnFlow, tmp_path)[CODECOV_YML] == own
+
+    def test_a_space_that_already_manages_the_config_is_not_overwritten(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = sync_error(FlowBeforeCodecovOwner, tmp_path / "after", capsys)
+        assert "a Space already manages" in err
+        assert f"{CODECOV_YML!r}" in err
+
+        files = _sync(CodecovOwnerBeforeFlow, tmp_path / "before")
+        assert files[CODECOV_YML].endswith("comment: false\n")
 
     def test_a_repo_that_writes_its_own_test_yml_keeps_its_own_count(
         self, tmp_path: Path, capsys: pytest.CaptureFixture

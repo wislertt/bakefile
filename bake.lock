@@ -3,7 +3,7 @@ revision = 1
 
 [managed-content.".codecov.yml"]
 template = "bakelib.spaces.github_actions:codecov.yml"
-hash = "sha256:2af461fdd0ccaca55dd5df5c1b7740e408cd931969233f7615eab1e73dc90e81"
+hash = "sha256:3132e0bf92fa8eeecfaf6fa878204356e2ab6bbb04192634fb01096bdcc4c918"
 editable.repo = "# Only unit tests run under coverage: they cover every line by design, so a patch failure means a missing unit test.\ncoverage:\n    status:\n        project:\n            default:\n                target: auto\n                threshold: 0.5%\n        patch:\n            default:\n                target: 100%\n"
 
 [managed-content.".github/renovate.json5"]
