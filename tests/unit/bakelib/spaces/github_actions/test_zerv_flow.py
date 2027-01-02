@@ -5042,6 +5042,17 @@ class PythonWithOwnTestCallerThatReports(PythonOnFlow):
     zerv_flow = _flow_with_test_job(ZervFlowJob("test", call))
 
 
+class PythonGatesTest(PythonOnFlow):
+    gate: ClassVar[str] = ""
+
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        checks = jobs.ci.checks
+        test = checks.jobs[checks.index("test")]
+        checks.jobs[checks.index("test")] = replace(test, text=self.gate + test.text)
+        return jobs
+
+
 class PythonWithRenamedTestCaller(PythonOnFlow):
     zerv_flow = _flow_with_test_job(ZervFlowJob("unit", ZERV_TEST.text))
 
@@ -5177,6 +5188,27 @@ class TestReport:
         call = f"    test:\n{indent(PythonWithOwnTestCallerThatReports.call, ' ' * 8)}"
         assert call in files[CI]
         assert call in files[CD]
+
+    @pytest.mark.parametrize(
+        ("gate", "merged"),
+        [
+            ("needs: gate # the label\nif: ${{ needs.gate.outputs.run }}\n", "gate"),
+            ("needs: [gate, build-docs]\n", "gate, build-docs"),
+            ("needs:\n    - gate\n    - build-docs\n", "gate, build-docs"),
+            ("needs: [gate, check-trust]\n", "gate"),
+        ],
+        ids=["one", "list", "lines", "names-it-too"],
+    )
+    def test_an_override_that_adds_a_second_needs_fails_naming_it_and_the_merged_line(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, gate: str, merged: str
+    ) -> None:
+        space_cls = type("Gated", (PythonGatesTest,), {"gate": gate})
+
+        err = sync_error(space_cls, tmp_path, capsys)
+
+        assert "zerv flow ci: job 'test' has 2 `needs:` keys" in err
+        assert "`_get_zerv_flow_jobs()`" in err
+        assert f"`needs: [{merged}, check-trust]`" in err
 
     def test_a_kind_s_own_caller_without_them_fails_naming_the_lines_to_add(
         self, tmp_path: Path, capsys: pytest.CaptureFixture

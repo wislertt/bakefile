@@ -87,6 +87,8 @@ JOB_NAME = r"[A-Za-z_][A-Za-z0-9_-]*"
 BLOCK_JOB_KEY = re.compile(
     rf"""^ {{4}}(?P<quote>["']?)(?P<name>{JOB_NAME})(?P=quote)[ \t]*:""", re.MULTILINE
 )
+# a job's `needs:` as one name, a list on its line or a list below it
+JOB_NEEDS = re.compile(r"^needs *:(?P<jobs>[^#\n]*(?:\n *- [^#\n]*)*)", re.MULTILINE)
 JOB_FILE_KEY = re.compile(rf"(?P<name>{JOB_NAME}):")
 # read as a package resource, since a zipped install has no folder next to this module
 JOBS_DIR = files("bakelib.spaces.github_actions") / "zerv_flow_jobs"
@@ -434,6 +436,17 @@ def _with_check_trust(jobs: ZervFlowJobs) -> ZervFlowJobs:
     return jobs
 
 
+def _check_one_needs(workflow_name: str, job: ZervFlowJob) -> None:
+    needs = JOB_NEEDS.findall(job.text)
+    if len(needs) > 1:
+        merged = ", ".join(dict.fromkeys(re.findall(JOB_NAME, "\n".join(needs))))
+        raise ManagedContentError(
+            f"zerv flow {workflow_name}: job {job.name!r} has {len(needs)} `needs:` keys, as an "
+            f"override of `_get_zerv_flow_jobs()` adds one to a job that already has it; replace "
+            f"them there with one line, `needs: [{merged}]`"
+        )
+
+
 def _declared_jobs(workflow_name: str, workflow: ZervFlowWorkflow) -> dict[str, str]:
     declared: dict[str, str] = {}
     for section in _sections_of(workflow):
@@ -449,6 +462,7 @@ def _declared_jobs(workflow_name: str, workflow: ZervFlowWorkflow) -> dict[str, 
                     f"{declared[job.name]!r} and {section.name!r}; {ONCE_PER_WORKFLOW}"
                 )
             declared[job.name] = section.name
+            _check_one_needs(workflow_name, job)
     return declared
 
 
