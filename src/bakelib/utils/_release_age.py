@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from _bake_launcher.inline import find_inline, inline_toml
+from bake._typer_compat import ClickException
 
 SECONDS_PER_DAY = 24 * 60 * 60
 EXEMPTIONS = "exclude-newer-package"
@@ -125,8 +126,14 @@ class TomlReleaseAge(WritableReleaseAgeFile):
         return table.get(self.name)
 
     def _with_line(self, text: str) -> str:
-        # pre-3.15-lazy
-        import tomlkit
+        try:
+            # pre-3.15-lazy
+            import tomlkit
+        except ModuleNotFoundError as e:
+            raise ClickException(
+                f"cannot add {self.key} to {self.path.as_posix()}: the package tomlkit is not "
+                "installed; add bakefile[lib] to this repo's dependencies, then run this again"
+            ) from e
 
         in_place = self._in_sorted_place(text, tomlkit.item(self.wanted).as_string())
         if in_place is not None and self._only_adds_line(text, in_place):

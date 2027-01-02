@@ -542,8 +542,10 @@ def _exit_fails_the_step() -> Generator[None]:
         raise typer.Exit(exit_code_of(exc)) from exc
 
 
-def _is_ctrl_c_at_a_prompt(exc: Exception) -> bool:
-    return isinstance(exc, typer.Abort) and isinstance(exc.__context__, KeyboardInterrupt)
+def _ctrl_c_at_a_prompt(exc: Exception) -> KeyboardInterrupt | None:
+    # typer raises Abort for Ctrl-C and for the end of input
+    interrupt = exc.__context__ if isinstance(exc, typer.Abort) else None
+    return interrupt if isinstance(interrupt, KeyboardInterrupt) else None
 
 
 def _run_step_showing_its_error(
@@ -555,8 +557,9 @@ def _run_step_showing_its_error(
     except (RunError, typer.Exit):
         raise
     except Exception as exc:
-        if not _is_ctrl_c_at_a_prompt(exc):
-            _show_error(exc)
+        if interrupt := _ctrl_c_at_a_prompt(exc):
+            raise interrupt from None
+        _show_error(exc)
         raise
 
 
