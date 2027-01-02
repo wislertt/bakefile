@@ -22,6 +22,7 @@ from bakelib.managed_content import ManagedContentError, ManagedFile, view
 from bakelib.managed_content.engine import _distribution
 from bakelib.refreshable_cache.fnox import FNOX_LOCAL_FILE, _ensure_gitignored
 from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base.steps import CiStep
 from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
     ZERV_FLOW_PYTHON_LIB,
@@ -2857,12 +2858,19 @@ SECURITY_PATH = ".github/workflows/security.yml"
 LINT_PATH = ".github/workflows/lint.yml"
 BUILD_PATH = ".github/workflows/build.yml"
 TEST_PATH = ".github/workflows/test.yml"
+TEST_LEG_PATH = ".github/workflows/test-leg.yml"
 
 
 class RepoWorkflowsSpace(ZervFlowGitHubActionsSpace, PythonLibSpace):
     bake_manage_content = True
 
     zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+
+class NoReportWorkflowsSpace(RepoWorkflowsSpace):
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        steps = super()._get_ci_steps()
+        return {name: step for name, step in steps.items() if "report" not in step.workflows}
 
 
 class HookToolWorkflowsSpace(RepoWorkflowsSpace, PreCommitSpace): ...
@@ -2877,7 +2885,7 @@ WORKFLOWS = [
     pytest.param(RepoWorkflowsSpace, LINT_PATH, id="lint"),
     pytest.param(HookToolWorkflowsSpace, LINT_PATH, id="lint-with-hook-tool"),
     pytest.param(RepoWorkflowsSpace, BUILD_PATH, id="build"),
-    pytest.param(RepoWorkflowsSpace, TEST_PATH, id="test"),
+    pytest.param(RepoWorkflowsSpace, TEST_LEG_PATH, id="test-leg"),
 ]
 PINNED_WORKFLOWS = [
     *WORKFLOWS,
@@ -2888,7 +2896,7 @@ TRIVY_STEP_END = "              name: run-trivy-scan\n"
 STEPS_WORKFLOWS = [
     pytest.param(RepoWorkflowsSpace, LINT_PATH, "lint_steps", None, id="lint"),
     pytest.param(RepoWorkflowsSpace, BUILD_PATH, "build_steps", None, id="build"),
-    pytest.param(RepoWorkflowsSpace, TEST_PATH, "test_steps", None, id="test"),
+    pytest.param(NoReportWorkflowsSpace, TEST_PATH, "test_steps", None, id="test"),
     pytest.param(
         ManagedSecuritySpace,
         SECURITY_PATH,
@@ -3182,7 +3190,10 @@ class TestWorkflows:
         assert workflow.read_text() == bumped
         assert "a" * 40 in "".join(_lock_entry(project, path)["editable"].values())
 
-    @pytest.mark.parametrize(("space", "path"), PINNED_WORKFLOWS)
+    @pytest.mark.parametrize(
+        ("space", "path"),
+        [*PINNED_WORKFLOWS, pytest.param(RepoWorkflowsSpace, TEST_PATH, id="test")],
+    )
     def test_repo_only_job_under_the_additional_jobs_line_is_kept(
         self, ctx: Context, project: Path, space: type[BaseSpace], path: str
     ) -> None:
