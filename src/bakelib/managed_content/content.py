@@ -43,6 +43,8 @@ def exit_on_error() -> Generator[None]:
 
 
 def _report_errors(plan: Plan, *, lock_written: bool) -> None:
+    for note in plan.relock_notes if lock_written else ():
+        console.warning(note, markup=False)
     for error in plan.errors:
         console.error(error, markup=False)
     written = f"only {LOCK_FILE} written, to record your block edits"

@@ -1081,6 +1081,7 @@ class Plan:
     lock: dict[str, LockEntry] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    relock_notes: list[str] = field(default_factory=list)
     # set when a block check fails: these edits may not read under the template that fixes it
     relocked: dict[str, LockEntry] = field(default_factory=dict)
 
@@ -1101,7 +1102,7 @@ def plan_sync(
     checks: Mapping[str, BlockCheck] | None = None,
 ) -> Plan:
     lock, unknown_notes = relock(root, templates, lock)
-    plan = Plan(lock=dict(lock), notes=unknown_notes)
+    plan = Plan(lock=dict(lock), notes=[*unknown_notes], relock_notes=unknown_notes)
     for path, template in templates.items():
         current = read_file(root, path)
         plan.notes += [f"{path}: {note}" for note in _value_notes(template, current)]

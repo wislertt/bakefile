@@ -518,6 +518,20 @@ def _show(block: str, dropped: str, declared: Mapping[str, str]) -> str:
     return f" and set `shown = True` on section {block!r}, which has no other job,"
 
 
+def _written_twice(workflow_name: str, job: str, first: str, second: str) -> ManagedContentError:
+    if first in SECTION_TITLES:
+        return ManagedContentError(
+            f"zerv flow {workflow_name}: job {job!r} is written in the editable blocks "
+            f"{first!r} and {second!r}; {ONCE_PER_WORKFLOW}"
+        )
+    return ManagedContentError(
+        f"zerv flow {workflow_name}: job {job!r} is written under the steps of two deploy jobs, "
+        f"in {first!r} and {second!r}; move it to a section's block, such as "
+        f"'deploy_without_env'. If {workflow_name}.yml still has `&deploy-steps`, do that with "
+        f"the previous bakefile and run `bake mc lock`, then sync with this one"
+    )
+
+
 def _check_block_jobs(
     workflow_name: str,
     declared: Mapping[str, str],
@@ -545,10 +559,7 @@ def _check_block_jobs(
                     f"{_show(block, job, declared)} to keep the written one)"
                 )
             if job in seen:
-                raise ManagedContentError(
-                    f"zerv flow {workflow_name}: job {job!r} is written in the editable blocks "
-                    f"{seen[job]!r} and {block!r}; {ONCE_PER_WORKFLOW}"
-                )
+                raise _written_twice(workflow_name, job, seen[job], block)
             seen[job] = block
 
 

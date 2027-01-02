@@ -3487,7 +3487,10 @@ class TestDeployJobs:
         lock.write_text(lock.read_text().replace(stored, stored + json.dumps(job)[1:-1]))
 
         err = sync_error(UpgradesFromSharedSteps, tmp_path, capsys, records_edits=True)
-        assert "job 'deploy-docs' is written in the editable blocks 'check_deploy_" in err
+        assert "job 'deploy-docs' is written under the steps of two deploy jobs" in err
+        assert "move it to a section's block" in err
+        assert "with the previous bakefile and run `bake mc lock`, then sync with this one" in err
+        assert "remove one of the two" not in err
 
         text = _sync(UpgradesWithoutTestPypi, tmp_path)[CD]
 
@@ -3506,10 +3509,33 @@ class TestDeployJobs:
         assert job in text
         _assert_shared_edits_arrived(text)
 
-    def test_an_own_job_that_aliases_the_shared_steps_stops_sync_and_is_named(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    @pytest.mark.parametrize("anchor", ["deploy-steps-mine", "deploy-steps-env"])
+    def test_an_own_anchor_or_text_that_looks_like_the_shared_one_is_kept(
+        self, tmp_path: Path, anchor: str
     ) -> None:
-        job = "    check-pypi-again:\n        runs-on: macos-latest\n        steps: *deploy-steps\n"
+        script = "echo 'note: *deploy-steps is gone'"
+        first = f"runs-on: macos-latest\nsteps: &{anchor}\n    - run: |\n          {script}\n"
+        again = f"runs-on: macos-latest\nsteps: *{anchor}\n"
+        jobs = _own_job("smoke", first) + _own_job("smoke-again", again)
+        _write_shared_steps_with(tmp_path, "Checks", jobs)
+
+        text = _sync(UpgradesFromSharedSteps, tmp_path)[CD]
+
+        assert jobs in text
+        assert yaml.safe_load(text)["jobs"]["smoke-again"]["steps"] == [{"run": f"{script}\n"}]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "steps: *deploy-steps\n",
+            "steps:\n    *deploy-steps\n",
+            "strategy:\n    matrix:\n        step: *deploy-steps\n",
+        ],
+    )
+    def test_an_own_job_that_aliases_the_shared_steps_stops_sync_and_is_named(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], body: str
+    ) -> None:
+        job = _own_job("check-pypi-again", f"runs-on: macos-latest\n{body}")
         _write_shared_steps_with(tmp_path, "Deployment without environment", job)
 
         err = sync_error(UpgradesFromSharedSteps, tmp_path, capsys, records_edits=True)
@@ -3517,6 +3543,16 @@ class TestDeployJobs:
         assert "zerv flow cd: job 'check-pypi-again' has the alias `*deploy-steps`" in err
         assert "with the previous bakefile, copy the steps under `&deploy-steps` of cd.yml" in err
         assert "in place of the alias and run `bake mc lock`, then sync with this one" in err
+
+    def test_an_own_job_that_is_no_yaml_stops_the_look_for_shared_steps(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        job = _own_job("later", "runs-on: @later # was *deploy-steps\n")
+        _write_shared_steps_with(tmp_path, "Checks", job)
+
+        err = sync_error(UpgradesFromSharedSteps, tmp_path, capsys, records_edits=True)
+
+        assert "zerv flow cd: no valid YAML, so look at its editable blocks" in err
 
     def test_the_blocks_of_a_deploy_job_s_steps_are_named_by_its_registry(
         self, tmp_path: Path

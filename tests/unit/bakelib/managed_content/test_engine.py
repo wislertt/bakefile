@@ -1,9 +1,11 @@
 import random
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+import typer
 
 from bakelib.managed_content import ManagedContentError, ManagedFile, engine
 from bakelib.managed_content.content import ManagedContent
@@ -640,6 +642,27 @@ def test_lock_without_follows_keeps_and_names_each_block_of_an_edited_file_it_ca
     repo.drop_lock_lines("editable.second")
     assert repo.sync(_two_pins("2.0", "2.0")) == "first: 1.5\nsecond: 2.0\n"
     assert "does not say" not in capsys.readouterr().err
+
+
+def test_a_stopped_sync_names_the_blocks_it_records_as_the_repos(
+    repo: _Repo, capsys: pytest.CaptureFixture
+):
+    def refuse(_blocks: Mapping[str, str], _text: str) -> None:
+        raise ManagedContentError("refused")
+
+    repo.sync(_two_pins("1.0", "1.0"))
+    _lock_as_before_follows(repo)
+    repo.edit("first: 1.0", "first: 1.5")
+    managed_files = {PATH: ManagedFile.from_text(_two_pins("2.0", "2.0"))}
+    content = ManagedContent(repo.root, managed_files, {}, checks={PATH: refuse})
+    capsys.readouterr()
+
+    with pytest.raises(typer.Exit):
+        content.sync(dry_run=False, force=False)
+
+    assert 'editable.second = "1.0"' in repo.lock_path.read_text()
+    err = " ".join(capsys.readouterr().err.split())
+    assert err.count("bake.lock does not say whether you changed first, second,") == 1
 
 
 def test_a_changed_block_with_no_lock_to_ask_is_kept_and_named(
