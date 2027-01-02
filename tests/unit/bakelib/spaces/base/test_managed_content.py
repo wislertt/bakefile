@@ -474,6 +474,34 @@ class TestDroppedFile:
         assert "deleted" not in first
         assert "notes.md" not in second
 
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_deleting_a_file_prints_the_block_edit_the_lock_held(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, dry_run: bool
+    ) -> None:
+        class JobSpace(ManagedSpace):
+            def _get_managed_files(self) -> dict[str, ManagedFile]:
+                job = ManagedFile.from_text(
+                    "timeout: {% editable timeout %}15{% endeditable %}\n"
+                    "runs-on: {% editable runs_on %}linux{% endeditable %}\n"
+                )
+                return {**super()._get_managed_files(), "job.yml": job}
+
+        job = project / "job.yml"
+        with ctx:
+            JobSpace().managed_content_sync()
+            job.write_text(job.read_text().replace("15", "88"))
+            JobSpace().managed_content_lock()
+            capsys.readouterr()
+            ManagedSpace().managed_content_sync(dry_run=dry_run)
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert job.exists() == dry_run
+        assert (
+            "job.yml: editable block 'timeout' goes with the file, its content is dropped; "
+            "move it if you need it:\n    88\n"
+        ) in err
+        assert "runs_on" not in err
+
     def test_file_deleted_by_hand_only_loses_its_lock_entry(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
