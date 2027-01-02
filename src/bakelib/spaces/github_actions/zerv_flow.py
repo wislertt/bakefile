@@ -935,6 +935,12 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                     continue
                 if text := read_file(content.root, path):
                     own_jobs = self._own_jobs(name, flow, content.locked_blocks(path))
+                    jobs = {job["name"] for job in BLOCK_JOB_KEY.finditer(text)}
+                    unknown = jobs - own_jobs - {*flow.declared[name]}
+                    if content.changed_since_lock(path, text) and any(
+                        job.startswith(("deploy-", "check-deploy-")) for job in unknown
+                    ):
+                        continue
                     managed_files[path] = move_shared_steps(managed_file, text, own_jobs)
         return replace(content, managed_files=managed_files, checks={**content.checks, **checks})
 

@@ -3492,6 +3492,35 @@ class TestDeployJobs:
         assert added not in text
         _assert_shared_edits_arrived(text)
 
+    @pytest.mark.parametrize("name", ["deploy-docs", "check-deploy-docs"])
+    def test_a_forced_sync_moves_no_edit_past_a_new_own_job_named_like_a_generated_one(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+    ) -> None:
+        _write_shared_steps(tmp_path, SHARED_STEPS_CD.read_text())
+        added = _own_job(name, OWN_DEPLOY_CHECK.format(registry="docs"))
+        workflow = tmp_path / CD
+        workflow.write_text(workflow.read_text().replace("    build:\n", f"{added}\n    build:\n"))
+
+        with in_project(tmp_path):
+            UpgradesFromSharedSteps().managed_content_sync(force=True)
+
+        jobs = yaml.safe_load(workflow.read_text())["jobs"]
+        steps = {job: [step["name"] for step in jobs[job].get("steps", [])] for job in jobs}
+        assert [job for job in steps if "notify" in steps[job]] in ([], ["deploy-npm"])
+        err = " ".join(capsys.readouterr().err.split())
+        for block in ("deploy_steps", "deploy_steps_2", "pin_deploy_actions_checkout"):
+            assert f"editable block '{block}' is no longer in the template, its content" in err
+
+    def test_an_own_deploy_job_with_no_check_is_kept_without_a_lock(self, tmp_path: Path) -> None:
+        text = _sync(UpgradesFromSharedSteps, tmp_path)[CD]
+        body = "runs-on: ubuntu-26.04\nenv:\n    REGISTRY: docs\nsteps:\n    - run: make docs\n"
+        job = _own_job("deploy-docs", body)
+        edited = text.rstrip("\n") + f"\n{job}"
+        (tmp_path / CD).write_text(edited)
+        (tmp_path / "bake.lock").unlink()
+
+        assert _sync(UpgradesFromSharedSteps, tmp_path)[CD] == edited
+
     def test_an_own_job_pasted_under_a_deploy_job_s_steps_moves_no_edit_of_another(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:

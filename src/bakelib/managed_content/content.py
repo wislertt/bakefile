@@ -73,6 +73,10 @@ class ManagedContent:
         entry = self._readable_lock().get(path)
         return entry.editable if entry else {}
 
+    def changed_since_lock(self, path: str, text: str) -> bool:
+        entry = self._readable_lock().get(path)
+        return entry is not None and not entry.matches(text)
+
     def _readable_lock(self) -> dict[str, LockEntry]:
         try:
             return read_lock(self.root)
