@@ -182,7 +182,7 @@ class ManagedFile:
         # a renamed block keeps the edits stored under the old name, instead of dropping them
         if into not in template_blocks(self.read_template()):
             raise ManagedContentError(f"template {self.key}: there is no editable block {into!r}")
-        return self._with(moved_blocks=(*self.moved_blocks, (old, into)))
+        return self._with(moved_blocks=((old, into),))
 
     def _edited(self, source: str) -> Self:
         template_hooks(self.key, source)
@@ -1291,10 +1291,15 @@ def _carry_over(template: Template, found: Mapping[str, str]) -> tuple[dict[str,
     for name, content in sorted(found.items()):
         block = template.blocks.get(name)
         if block is None:
-            moved = dict(template.moved_blocks).get(name)
-            if moved is not None and moved not in contents:
-                contents[moved] = content
-                notes.append(f"editable block {name!r} moved to {moved!r}, its content kept there")
+            moved = [
+                into
+                for old, into in template.moved_blocks
+                if old == name and into not in found and into not in contents
+            ]
+            if moved:
+                contents |= dict.fromkeys(moved, content)
+                targets = ", ".join(map(repr, moved))
+                notes.append(f"editable block {name!r} moved to {targets}, its content kept there")
                 continue
             notes += _dropped_note(name, "is no longer in the template", content)
             continue

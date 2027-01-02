@@ -153,6 +153,9 @@ DEPLOY_DOCS = (
 )
 EMPTY_EXTRA = f"\n{RULE}    # Extra\n{RULE}{MORE_JOBS}"
 COMPANY_VERSIONING = Path(__file__).parent / "company-versioning.yml"
+# what v0.0.162 wrote for pypi, test-pypi and npm, where npm has step list 2 and its own action
+SHARED_STEPS_CD = Path(__file__).parent / "shared-steps-cd.yml"
+SHARED_STEPS_LOCK = Path(__file__).parent / "shared-steps-bake.lock"
 COMPANY_ZERV_VERSIONING = """\
 needs: semantic-release
 uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@v1
@@ -1900,8 +1903,8 @@ CHECK_DEPLOY_STEPS = f"""\
 """
 
 
-ANCHORED = "steps: &deploy-steps"
-ALIASED = "steps: *deploy-steps"
+RAISED_SHA = "0123456789abcdef0123456789abcdef01234567"
+RAISED_PIN = f"{RAISED_SHA} # v7.0.2"
 
 
 DEPLOY_NEEDS = "        needs: [check-trust, build, zerv-versioning]\n"
@@ -1988,9 +1991,8 @@ def _rendered_upload(registry: str, head: str) -> str:
 
 
 def _rendered_deploy(
-    registry: str, head: str = UPLOAD_HEAD, *, steps_key: str, check: str = CHECK_DEPLOY_STEPS
+    registry: str, head: str = UPLOAD_HEAD, *, check: str = CHECK_DEPLOY_STEPS
 ) -> str:
-    steps = f"        {steps_key}\n" + ("" if steps_key == ALIASED else check)
     version = SEMVER_VERSION if registry == "crates" else PEP440_VERSION
     uploaded = f"!cancelled() && needs.deploy-{registry}.outputs.uploaded == 'true' && {TRUSTED}"
     return (
@@ -2010,11 +2012,11 @@ def _rendered_deploy(
         "        defaults:\n"
         "            run:\n"
         "                shell: bash\n"
-        f"{steps}"
+        f"        steps:\n{check}"
     )
 
 
-SHIPPED_BUILD_AND_DEPLOY = f"{SHIPPED_BUILD}\n{_rendered_deploy('pypi', steps_key='steps:')}"
+SHIPPED_BUILD_AND_DEPLOY = f"{SHIPPED_BUILD}\n{_rendered_deploy('pypi')}"
 SHIPPED_CI_BUILD = f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n{MORE_JOBS}"
 SHIPPED_DEPLOY = f"\n{DEPLOY_BANNER}{SHIPPED_BUILD_AND_DEPLOY}\n{MORE_JOBS}"
 FLOW_WORKFLOWS = {CI, CD, SEMANTIC_PR_WORKFLOW}
@@ -2402,6 +2404,11 @@ NPM_AUTH = """\
   run: echo "token=x" >> "$GITHUB_OUTPUT"
 
 """
+SETUP_NODE = f"""\
+- name: setup-node
+  uses: actions/setup-node@{"8" * 40} # v7.0.0
+
+"""
 NPM_JOB = RegistryJob(
     {"contents": TokenPermission("write", "upload the release assets")},
     publisher=NpmVersion,
@@ -2420,6 +2427,30 @@ class BringsNpm(BaseSpace):
 class DeploysToPypiTestPypiAndNpm(BringsNpm, PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [DeployJob("cd", "pypi"), DeployJob("cd", "test-pypi"), DeployJob("cd", "npm")]
+
+
+class DeploysToNpmFirst(BringsNpm, PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "npm"), DeployJob("cd", "test-pypi"), DeployJob("cd", "pypi")]
+
+
+class DeploysToTestPypiWithOtherSteps(DeploysToPypiTestPypiAndNpm):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        jobs = super()._get_registry_jobs()
+        return {**jobs, "test-pypi": replace(jobs["test-pypi"], env={"UV_HTTP_TIMEOUT": "60"})}
+
+
+class UpgradesFromSharedSteps(BringsNpm, PicksShippedPythonLib):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        jobs = super()._get_registry_jobs()
+        return {
+            **jobs,
+            "npm": replace(jobs["npm"], auth=SETUP_NODE, token=None),
+            "test-pypi": replace(jobs["test-pypi"], env={"UV_HTTP_TIMEOUT": "60"}),
+        }
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "npm"), DeployJob("cd", "test-pypi"), DeployJob("cd", "pypi")]
 
 
 class DeploysToNpm(BringsNpm, PicksShippedPythonLib):
@@ -2729,6 +2760,12 @@ def _sync_deploy_job(space: type[BaseSpace], tmp_path: Path) -> dict:
     return next(job for name, job in jobs.items() if name.startswith("deploy-"))
 
 
+def _pins_of(text: str, job: str, action: str) -> list[str]:
+    steps = yaml.safe_load(text)["jobs"][job]["steps"]
+    uses = [step["uses"].partition("@") for step in steps if "uses" in step]
+    return [ref for name, _, ref in uses if name == action]
+
+
 def _run_check_dist(
     job: dict, tmp_path: Path, *, ids: str, downloaded: list[str]
 ) -> subprocess.CompletedProcess[str]:
@@ -2785,16 +2822,16 @@ class TestDeployJobs:
 
         assert files[CD].endswith(
             f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n"
-            f"{_rendered_deploy('pypi', steps_key=ANCHORED)}\n"
-            f"{_rendered_deploy('test-pypi', CD_TEST_PYPI_HEAD, steps_key=ALIASED)}"
+            f"{_rendered_deploy('pypi')}\n"
+            f"{_rendered_deploy('test-pypi', CD_TEST_PYPI_HEAD)}"
             f"\n{MORE_JOBS}"
         )
         test_pypi_head = f"{UPLOAD_WHEN_NEEDS}        if: {PRE_RELEASE_LABEL}\n{ALLOW_FAIL}"
         pypi_head = f"{UPLOAD_WHEN_NEEDS}        if: {RELEASE_CANDIDATE}\n"
         assert files[CI].endswith(
             f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n"
-            f"{_rendered_deploy('test-pypi', test_pypi_head, steps_key=ANCHORED)}\n"
-            f"{_rendered_deploy('pypi', pypi_head, steps_key=ALIASED)}"
+            f"{_rendered_deploy('test-pypi', test_pypi_head)}\n"
+            f"{_rendered_deploy('pypi', pypi_head)}"
             f"\n{MORE_JOBS}"
         )
 
@@ -2944,20 +2981,6 @@ class TestDeployJobs:
 
         assert files[CD].endswith(SHIPPED_TEST_AND_LINT)
 
-    def test_the_deploy_jobs_of_a_workflow_share_one_pin_block_per_action(
-        self, tmp_path: Path
-    ) -> None:
-        _sync(BakefileDeploys, tmp_path)
-        workflow = tmp_path / CD
-        bumped = "0123456789abcdef0123456789abcdef01234567 # v7.0.2"
-        workflow.write_text(workflow.read_text().replace(CHECKOUT_PIN, bumped))
-
-        text = _sync(BakefileDeploys, tmp_path)[CD]
-
-        assert text.count("uses: actions/checkout@") == 1
-        assert f"uses: actions/checkout@{bumped}\n" in text
-        assert _lock(tmp_path, CD)["editable"] == {"pin_deploy_actions_checkout": bumped}
-
     def test_a_deploy_job_s_runner_timeout_and_own_steps_are_editable(self, tmp_path: Path) -> None:
         _sync(BakefileDeploys, tmp_path)
         workflow = tmp_path / CD
@@ -2968,7 +2991,7 @@ class TestDeployJobs:
         check_run = (
             '              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"\n'
         )
-        text = text.replace(check_run, f"{check_run}{own_step}")
+        text = text.replace(check_run, f"{check_run}{own_step}", 1)
         workflow.write_text(f"{before}    deploy-pypi:\n{text}")
 
         text = _sync(BakefileDeploys, tmp_path)[CD]
@@ -2979,7 +3002,7 @@ class TestDeployJobs:
         assert _lock(tmp_path, CD)["editable"] == {
             "deploy_pypi_runs_on": "macos-latest",
             "deploy_pypi_timeout": "30",
-            "deploy_steps": own_step,
+            "check_deploy_pypi_steps": own_step,
         }
 
     @posix_only
@@ -3169,21 +3192,19 @@ class TestDeployJobs:
             "              run: uv sync --all-extras --all-groups --frozen\n\n"
         )
         check = CHECK_DEPLOY_STEPS.replace(install, "")
-        crates = _rendered_deploy("crates", steps_key="steps:", check=check)
+        crates = _rendered_deploy("crates", check=check)
         assert files[CD].endswith(f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n{crates}\n{MORE_JOBS}")
         assert "    build:\n" in files[BUILD_WORKFLOW]
         assert ".github/workflows/deploy-crates.yml" not in files
 
-    def test_pypi_and_crates_in_one_workflow_share_one_build_and_the_check_steps(
-        self, tmp_path: Path
-    ) -> None:
+    def test_pypi_and_crates_in_one_workflow_share_one_build(self, tmp_path: Path) -> None:
         files = _sync(DeploysToPypiAndCrates, tmp_path)
 
         assert files[CD].endswith(
             f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n"
-            f"{_rendered_deploy('pypi', steps_key=ANCHORED)}\n"
-            f"{_rendered_deploy('test-pypi', steps_key=ALIASED)}\n"
-            f"{_rendered_deploy('crates', steps_key=ALIASED)}\n{MORE_JOBS}"
+            f"{_rendered_deploy('pypi')}\n"
+            f"{_rendered_deploy('test-pypi')}\n"
+            f"{_rendered_deploy('crates')}\n{MORE_JOBS}"
         )
 
     def test_a_crates_deploy_with_after_needs_the_earlier_deploy(self, tmp_path: Path) -> None:
@@ -3202,29 +3223,74 @@ class TestDeployJobs:
 
         assert f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n    deploy-crates:\n" in text
 
-    def test_each_distinct_step_list_gets_its_own_anchor_steps_block_and_pins(
+    def test_a_raised_pin_stays_with_its_registry_in_another_deploy_order(
         self, tmp_path: Path
     ) -> None:
-        _sync(DeploysToPypiTestPypiAndNpm, tmp_path)
         workflow = tmp_path / CD
-        bumped = "0123456789abcdef0123456789abcdef01234567 # v7.0.2"
+        before, npm = _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD].split("    deploy-npm:\n")
+        workflow.write_text(f"{before}    deploy-npm:\n{npm.replace(CHECKOUT_PIN, RAISED_PIN)}")
+        _sync(DeploysToPypiTestPypiAndNpm, tmp_path)
+
+        text = _sync(DeploysToNpmFirst, tmp_path)[CD]
+
+        shipped = CHECKOUT_PIN.split(" ")[0]
+        assert _pins_of(text, "deploy-npm", "actions/checkout") == [RAISED_SHA]
+        assert _pins_of(text, "check-deploy-pypi", "actions/checkout") == [shipped]
+        assert _pins_of(text, "check-deploy-test-pypi", "actions/checkout") == [shipped]
+
+    def test_a_raised_pin_stays_in_a_deploy_job_whose_steps_change(self, tmp_path: Path) -> None:
+        workflow = tmp_path / CD
+        text = _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD]
+        before, npm = text.split("    deploy-npm:\n")
+        workflow.write_text(f"{before.replace(CHECKOUT_PIN, RAISED_PIN)}    deploy-npm:\n{npm}")
+        _sync(DeploysToPypiTestPypiAndNpm, tmp_path)
+
+        text = _sync(DeploysToTestPypiWithOtherSteps, tmp_path)[CD]
+
+        shipped = CHECKOUT_PIN.split(" ")[0]
+        assert _pins_of(text, "check-deploy-pypi", "actions/checkout") == [RAISED_SHA]
+        assert _pins_of(text, "check-deploy-test-pypi", "actions/checkout") == [RAISED_SHA]
+        assert _pins_of(text, "deploy-npm", "actions/checkout") == [shipped]
+
+    def test_an_upgrade_from_shared_steps_keeps_every_raised_pin_and_own_step(
+        self, tmp_path: Path
+    ) -> None:
+        workflow = tmp_path / CD
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text(SHARED_STEPS_CD.read_text())
+        (tmp_path / "bake.lock").write_text(SHARED_STEPS_LOCK.read_text())
+
+        text = _sync(UpgradesFromSharedSteps, tmp_path)[CD]
+
+        shipped_download = _pins_of(text, "deploy-pypi", "actions/download-artifact")
+        for job in ("check-deploy-pypi", "check-deploy-test-pypi"):
+            assert _pins_of(text, job, "actions/checkout") == ["a" * 40, "c" * 40]
+            assert _pins_of(text, job, "actions/download-artifact") == shipped_download
+        assert _pins_of(text, "deploy-npm", "actions/checkout") == ["b" * 40]
+        assert _pins_of(text, "deploy-npm", "actions/download-artifact") == ["d" * 40]
+        assert _pins_of(text, "deploy-npm", "actions/setup-node") == ["e" * 40]
+        assert yaml.safe_load(text)["jobs"]["deploy-npm"]["steps"][-1]["name"] == "notify"
+        assert _sync(UpgradesFromSharedSteps, tmp_path)[CD] == text
+
+    def test_the_blocks_of_a_deploy_job_s_steps_are_named_by_its_registry(
+        self, tmp_path: Path
+    ) -> None:
+        workflow = tmp_path / CD
         own_step = "            - name: notify\n              run: echo done\n"
         npm_run = (
             '              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"\n'
         )
-        text = workflow.read_text()
-        first, npm = text.split("    deploy-npm:\n")
-        npm = npm.replace(CHECKOUT_PIN, bumped).replace(npm_run, f"{npm_run}{own_step}")
-        workflow.write_text(f"{first}    deploy-npm:\n{npm}")
+        first, npm = _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD].split("    deploy-npm:\n")
+        npm = npm.replace(npm_run, f"{npm_run}{own_step}")
+        raised = f"{first}    deploy-npm:\n{npm}".replace(CHECKOUT_PIN, RAISED_PIN)
+        workflow.write_text(raised)
 
-        text = _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD]
-
-        assert f"        {ANCHORED}\n" in text
-        assert f"        {ALIASED}\n" in text
-        assert text.count("uses: actions/checkout@") == 2
+        assert _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD] == raised
         assert _lock(tmp_path, CD)["editable"] == {
-            "pin_deploy_actions_checkout_2": bumped,
-            "deploy_steps_2": own_step,
+            "deploy_npm_steps": own_step,
+            "pin_check_deploy_pypi_actions_checkout": RAISED_PIN,
+            "pin_check_deploy_test_pypi_actions_checkout": RAISED_PIN,
+            "pin_deploy_npm_actions_checkout": RAISED_PIN,
         }
 
     def test_an_inline_dry_run_checks_the_deploy_with_no_write_grant(self, tmp_path: Path) -> None:

@@ -18,6 +18,7 @@ from bakelib.managed_content import (
     ManagedContentError,
     ManagedFile,
     exit_on_error,
+    read_file,
 )
 from bakelib.spaces.base.deployable import (
     DEFAULT_UNIT,
@@ -57,6 +58,7 @@ from ._deploy_jobs import (
     pre_deploy_step,
 )
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
+from ._shared_deploy_steps import move_shared_steps
 from .shared_ci import (
     BUILD,
     SHARED_WORKFLOWS,
@@ -896,7 +898,19 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                 checks[TEST_LEG.path] = partial(check_read_only_jobs, TEST_LEG.path, "report")
                 checks[CODECOV_YML] = partial(check_one_config, content.root)
             values = {**content.values, **self._codecov_values(content)}
-        return replace(content, values=values, checks={**content.checks, **checks})
+            managed_files = dict(content.managed_files)
+            for path in WORKFLOW_PATHS.values():
+                managed_file = managed_files.get(path)
+                if managed_file is None or managed_file.detached:
+                    continue
+                if text := read_file(content.root, path):
+                    managed_files[path] = move_shared_steps(managed_file, text)
+        return replace(
+            content,
+            managed_files=managed_files,
+            values=values,
+            checks={**content.checks, **checks},
+        )
 
     def _codecov_values(self, content: ManagedContent) -> dict[str, str]:
         codecov = content.managed_files.get(CODECOV_YML)

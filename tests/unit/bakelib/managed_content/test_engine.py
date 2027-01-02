@@ -587,6 +587,24 @@ def test_block_moved_in_the_template_keeps_its_owner_when_the_file_was_edited_to
     assert repo.sync(source.replace("2.0", "3.0")) == "first: 2.0\nsecond: 3.0\n"
 
 
+def test_block_moved_into_several_blocks_fills_each_one_without_an_edit_of_its_own(
+    repo: _Repo, capsys: pytest.CaptureFixture
+):
+    repo.sync(_two_pins("1.0", "1.0"))
+    repo.edit("first: 1.0", "first: 1.5")
+    repo.edit("second: 1.0", "second: 1.7")
+    repo.sync(_two_pins("1.0", "1.0"))
+    source = "".join(f"{name}: {_inline(name, '1.0')}\n" for name in ("one", "second", "two"))
+    split = ManagedFile.from_text(source)
+    for into in ("one", "second", "two"):
+        split = split.move_block("first", into=into)
+    capsys.readouterr()
+
+    assert repo.sync(split) == "one: 1.5\nsecond: 1.7\ntwo: 1.5\n"
+    err = " ".join(capsys.readouterr().err.split())
+    assert "editable block 'first' moved to 'one', 'two', its content kept there" in err
+
+
 def _lock_as_before_follows(repo: _Repo) -> None:
     repo.drop_lock_lines("follows.")
 

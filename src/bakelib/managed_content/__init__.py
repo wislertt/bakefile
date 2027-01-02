@@ -7,6 +7,7 @@ from .engine import (
     ManagedContentError,
     ManagedFile,
     read_file,
+    template_blocks,
 )
 
 __all__ = [
@@ -21,4 +22,5 @@ __all__ = [
     "ManagedFile",
     "exit_on_error",
     "read_file",
+    "template_blocks",
 ]
