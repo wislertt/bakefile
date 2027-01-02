@@ -456,8 +456,8 @@ def _check_one_target_leg(stack: StackCi) -> None:
             raise ManagedContentError(
                 f"CI step {scans[0]!r} runs on the target test run alone, and the matrix axis "
                 f"{axis!r} names no target, so it would run once per value; add the input "
-                f"{_target_input(axis)!r} in `_get_ci_test_inputs()`, with the value to run it on "
-                f"as its `default:`"
+                f"{_target_input(axis)!r} in `_get_ci_test_inputs()`, with the `type:` of "
+                f"the axis's values and, as its `default:`, the value to run it on"
             )
 
 

@@ -8,6 +8,7 @@ from bakelib.managed_content import ManagedContentError
 from .shared_ci import TEST, read_workflow
 
 CODECOV_YML = ".codecov.yml"
+CODECOV_COUNT = "codecov_after_n_builds"
 CODECOV_ACTION = "codecov/codecov-action@"
 # every path where Codecov looks for its one config
 CONFIG_PATHS = tuple(

@@ -5044,12 +5044,13 @@ class PythonWithOwnTestCallerThatReports(PythonOnFlow):
 
 class PythonGatesTest(PythonOnFlow):
     gate: ClassVar[str] = ""
+    added: ClassVar[str] = ""
 
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         checks = jobs.ci.checks
         test = checks.jobs[checks.index("test")]
-        checks.jobs[checks.index("test")] = replace(test, text=self.gate + test.text)
+        checks.jobs[checks.index("test")] = replace(test, text=self.gate + test.text + self.added)
         return jobs
 
 
@@ -5190,25 +5191,24 @@ class TestReport:
         assert call in files[CD]
 
     @pytest.mark.parametrize(
-        ("gate", "merged"),
+        ("gate", "added", "key"),
         [
-            ("needs: gate # the label\nif: ${{ needs.gate.outputs.run }}\n", "gate"),
-            ("needs: [gate, build-docs]\n", "gate, build-docs"),
-            ("needs:\n    - gate\n    - build-docs\n", "gate, build-docs"),
-            ("needs: [gate, check-trust]\n", "gate"),
+            ("needs: gate # the label\nif: ${{ needs.gate.outputs.run }}\n", "", "needs"),
+            ("'needs' :\n    # why\n    - gate\n", "", "needs"),
+            ("permissions:\n    packages: read\n", "", "permissions"),
+            ("", "with:\n    upload_coverage: false\n", "with"),
         ],
-        ids=["one", "list", "lines", "names-it-too"],
+        ids=["needs", "quoted-needs", "permissions", "with"],
     )
-    def test_an_override_that_adds_a_second_needs_fails_naming_it_and_the_merged_line(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture, gate: str, merged: str
+    def test_an_override_that_writes_a_key_a_second_time_fails_naming_the_key(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, gate: str, added: str, key: str
     ) -> None:
-        space_cls = type("Gated", (PythonGatesTest,), {"gate": gate})
+        space_cls = type("Gated", (PythonGatesTest,), {"gate": gate, "added": added})
 
         err = sync_error(space_cls, tmp_path, capsys)
 
-        assert "zerv flow ci: job 'test' has 2 `needs:` keys" in err
+        assert f"zerv flow ci: job 'test' has the key '{key}' more than once" in err
         assert "`_get_zerv_flow_jobs()`" in err
-        assert f"`needs: [{merged}, check-trust]`" in err
 
     def test_a_kind_s_own_caller_without_them_fails_naming_the_lines_to_add(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -5637,7 +5637,12 @@ class CodecovOwner(BaseSpace):
 class FlowBeforeCodecovOwner(PythonOnFlow, CodecovOwner): ...
 
 
-class CodecovOwnerBeforeFlow(CodecovOwner, PythonOnFlow): ...
+class CodecovOwnerBeforeFlow(CodecovOwner, PythonWithMatrix):
+    # a matrix bake cannot count, which the owner's file does not ask for
+    matrix: ClassVar[dict[str, str]] = {
+        "python-version": VERSIONS,
+        "include": "[{os: ubuntu-26.04-arm}]",
+    }
 
 
 def _wanted_uploads(files: dict[str, str]) -> int:
@@ -5685,6 +5690,7 @@ class TestCodecovFile:
         assert "CI step 'sonarqube-scan' runs on the target test run alone" in err
         assert "axis 'extra'" in err
         assert "add the input 'target_extra' in `_get_ci_test_inputs()`" in err
+        assert "`type:`" in err
 
     def test_the_target_run_is_the_one_whose_every_axis_has_its_target(
         self, tmp_path: Path

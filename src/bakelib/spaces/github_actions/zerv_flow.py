@@ -45,7 +45,7 @@ from bakelib.spaces.github_settings._declarations import (
 from bakelib.utils import Fetch
 from bakelib.utils.deploy_units import deploy_unit_problem
 
-from ._codecov import CODECOV_ACTION, CODECOV_YML, check_one_config, count_uploads
+from ._codecov import CODECOV_ACTION, CODECOV_COUNT, CODECOV_YML, check_one_config, count_uploads
 from ._deploy_jobs import (
     BUILD_JOB,
     FIRST_LEG,
@@ -87,8 +87,7 @@ JOB_NAME = r"[A-Za-z_][A-Za-z0-9_-]*"
 BLOCK_JOB_KEY = re.compile(
     rf"""^ {{4}}(?P<quote>["']?)(?P<name>{JOB_NAME})(?P=quote)[ \t]*:""", re.MULTILINE
 )
-# a job's `needs:` as one name, a list on its line or a list below it
-JOB_NEEDS = re.compile(r"^needs *:(?P<jobs>[^#\n]*(?:\n *- [^#\n]*)*)", re.MULTILINE)
+JOB_KEY = re.compile(rf"""^(?P<quote>["']?)(?P<name>{JOB_NAME})(?P=quote)[ \t]*:""", re.MULTILINE)
 JOB_FILE_KEY = re.compile(rf"(?P<name>{JOB_NAME}):")
 # read as a package resource, since a zipped install has no folder next to this module
 JOBS_DIR = files("bakelib.spaces.github_actions") / "zerv_flow_jobs"
@@ -436,14 +435,13 @@ def _with_check_trust(jobs: ZervFlowJobs) -> ZervFlowJobs:
     return jobs
 
 
-def _check_one_needs(workflow_name: str, job: ZervFlowJob) -> None:
-    needs = JOB_NEEDS.findall(job.text)
-    if len(needs) > 1:
-        merged = ", ".join(dict.fromkeys(re.findall(JOB_NAME, "\n".join(needs))))
+def _check_keys_once(workflow_name: str, job: ZervFlowJob) -> None:
+    keys = [found["name"] for found in JOB_KEY.finditer(job.text)]
+    if twice := [key for key in dict.fromkeys(keys) if keys.count(key) > 1]:
         raise ManagedContentError(
-            f"zerv flow {workflow_name}: job {job.name!r} has {len(needs)} `needs:` keys, as an "
-            f"override of `_get_zerv_flow_jobs()` adds one to a job that already has it; replace "
-            f"them there with one line, `needs: [{merged}]`"
+            f"zerv flow {workflow_name}: job {job.name!r} has the key {twice[0]!r} more than once, "
+            f"as when an override of `_get_zerv_flow_jobs()` adds one the job already has; write "
+            f"it once there, with what each of them holds"
         )
 
 
@@ -462,7 +460,7 @@ def _declared_jobs(workflow_name: str, workflow: ZervFlowWorkflow) -> dict[str, 
                     f"{declared[job.name]!r} and {section.name!r}; {ONCE_PER_WORKFLOW}"
                 )
             declared[job.name] = section.name
-            _check_one_needs(workflow_name, job)
+            _check_keys_once(workflow_name, job)
     return declared
 
 
@@ -904,6 +902,9 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         codecov = content.managed_files.get(CODECOV_YML)
         if codecov is None or codecov.detached:
             return {}
+        # a Space ahead of the flow in the bases may manage a file of its own, with no count
+        if CODECOV_COUNT not in codecov.read_template():
+            return {}
         test = content.managed_files.get(TEST.path)
         if test is None or test.detached:
             raise ManagedContentError(
@@ -911,4 +912,4 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                 f"here; call `.detach()` on the entry {CODECOV_YML!r} in `_get_managed_files()` too"
             )
         # the repo edits the matrix in blocks of test.yml, so the count is read from its text
-        return {"codecov_after_n_builds": str(count_uploads(content.text_of(TEST.path)))}
+        return {CODECOV_COUNT: str(count_uploads(content.text_of(TEST.path)))}
