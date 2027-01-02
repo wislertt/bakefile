@@ -607,6 +607,51 @@ def test_block_moved_into_several_blocks_fills_each_one_without_an_edit_of_its_o
     assert "editable block 'first' moved to 'one', 'two', its content kept there" in err
 
 
+TWO_LISTS = f"v: {_inline('v', '1')}\none:\n{_block('one')}two:\n{_block('two')}end: 1\n"
+ONE_LIST = f"v: {_inline('v', '1')}\none:\n{_block('one')}end: 1\n"
+
+
+@pytest.mark.parametrize("lock_first", [False, True])
+def test_a_block_that_took_in_dropped_text_stops_sync(
+    repo: _Repo, capsys: pytest.CaptureFixture, lock_first: bool
+):
+    repo.sync(TWO_LISTS)
+    repo.edit("v: 1", "v: 2")
+    before = repo.text, repo.lock_path.read_text(encoding="utf-8")
+    if lock_first:
+        repo.lock(ONE_LIST)
+    capsys.readouterr()
+
+    with pytest.raises(typer.Exit):
+        repo.sync(ONE_LIST)
+
+    assert (repo.text, repo.lock_path.read_text(encoding="utf-8")) == before
+    err = " ".join(capsys.readouterr().err.split())
+    assert "no longer has the editable blocks two." in err
+    assert "may now be in one. To keep your edits, put back what you removed" in err
+
+
+def test_a_block_that_may_have_taken_in_dropped_text_is_kept_with_a_note(
+    repo: _Repo, capsys: pytest.CaptureFixture
+):
+    repo.sync(TWO_LISTS)
+    repo.edit("one:\n", "one:\n  - mine\n")
+    capsys.readouterr()
+
+    assert repo.sync(ONE_LIST) == "v: 1\none:\n  - mine\ntwo:\nend: 1\n"
+
+    err = " ".join(capsys.readouterr().err.split())
+    assert "may now be in one, which bake keeps as yours; delete what is not" in err
+
+
+def test_an_inline_edit_beside_a_renamed_block_still_syncs(repo: _Repo):
+    repo.sync(_two_pins("1.0", "1.0"))
+    repo.edit("first: 1.0", "first: 1.5")
+    renamed = f"first: {_inline('first', '1.0')}\nsecond: {_inline('other', '1.0')}\n"
+
+    assert repo.sync(renamed) == "first: 1.5\nsecond: 1.0\n"
+
+
 def _lock_as_before_follows(repo: _Repo) -> None:
     repo.drop_lock_lines("follows.")
 

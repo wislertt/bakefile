@@ -712,7 +712,12 @@ A file `bake.lock` does not hold yet, or whose template changed since, is listed
 
 #### Block edits after a template change
 
-A file that still matches the new template outside its blocks is read as it is. Otherwise, when you edited a block since `bake.lock` was written, `sync` keeps the edit only when the lock proves which block it belongs to:
+A file that still matches the new template outside its blocks is read as it is, with one exception. When the template dropped a block, a multi-line block above it may now hold the text that went with it. For example, you raise a pin in `cd.yml`, remove a Registry from `bakefile.py` and sync: the jobs of that Registry would read as your own steps of the job above.
+
+- When only inline blocks, such as pins and timeouts, changed since `bake.lock` was written, `sync` exits 2 and names the blocks. Put the Registry back, run `bake mc lock`, then remove it again and sync.
+- Otherwise bake cannot tell that text from yours. It keeps the text as yours and prints a note that names the block, so delete there what is not yours.
+
+When the file does not match and you edited a block since `bake.lock` was written, `sync` keeps the edit only when the lock proves which block it belongs to:
 
 - With the locked content of the edited blocks put back, the file has the hash in `bake.lock`. So nothing outside those blocks changed.
 - `bake.lock` already held your own content for each edited block, and that content appears only once in the locked file.

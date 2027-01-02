@@ -2563,6 +2563,16 @@ class DeploysToPypiTestPypiAndNpm(BringsNpm, PicksShippedPythonLib):
         return [DeployJob("cd", "pypi"), DeployJob("cd", "test-pypi"), DeployJob("cd", "npm")]
 
 
+class DeploysToPypiAndTestPypi(BringsNpm, PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "pypi"), DeployJob("cd", "test-pypi")]
+
+
+class DeploysToPypiAndNpm(BringsNpm, PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "pypi"), DeployJob("cd", "npm")]
+
+
 class DeploysToNpmFirst(BringsNpm, PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [DeployJob("cd", "npm"), DeployJob("cd", "test-pypi"), DeployJob("cd", "pypi")]
@@ -3451,6 +3461,79 @@ class TestDeployJobs:
         assert _pins_of(text, "check-deploy-pypi", "actions/checkout") == [RAISED_SHA]
         assert _pins_of(text, "check-deploy-test-pypi", "actions/checkout") == [RAISED_SHA]
         assert _pins_of(text, "deploy-npm", "actions/checkout") == [shipped]
+
+    @pytest.mark.parametrize("without", [DeploysToPypiAndTestPypi, DeploysToPypiAndNpm])
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [(CHECKOUT_PIN, RAISED_PIN), ("timeout-minutes: 15\n", "timeout-minutes: 20\n")],
+        ids=["raised_pin", "timeout"],
+    )
+    def test_a_registry_removed_beside_an_unlocked_edit_stops_sync_until_the_edit_is_locked(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        without: type[BaseSpace],
+        old: str,
+        new: str,
+    ) -> None:
+        workflow = tmp_path / CD
+        before, pypi = _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD].split("    deploy-pypi:\n")
+        assert old in pypi
+        edited = f"{before}    deploy-pypi:\n{pypi.replace(old, new, 1)}"
+        workflow.write_text(edited)
+
+        err = sync_error(without, tmp_path, capsys)
+
+        removed = "npm" if without is DeploysToPypiAndTestPypi else "test-pypi"
+        assert f"deploy_{removed.replace('-', '_')}_runs_on" in err
+        assert "put back what you removed in bakefile.py" in err
+
+        with in_project(tmp_path):
+            DeploysToPypiTestPypiAndNpm().managed_content_lock()
+        assert _sync(without, tmp_path)[CD] == _without_jobs(edited, removed)
+
+    def test_a_removed_registry_takes_its_locked_raised_pin_with_a_note(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        text = _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD]
+        before, npm = text.split("    deploy-npm:\n")
+        raised = f"{before}    deploy-npm:\n{npm.replace(CHECKOUT_PIN, RAISED_PIN)}"
+        (tmp_path / CD).write_text(raised)
+        _sync(DeploysToPypiTestPypiAndNpm, tmp_path)
+        capsys.readouterr()
+
+        assert _sync(DeploysToPypiAndTestPypi, tmp_path)[CD] == _without_jobs(text, "npm")
+
+        err = " ".join(capsys.readouterr().err.split())
+        assert (
+            "editable block 'pin_deploy_npm_actions_checkout' is no longer in the template, its "
+            f"content is dropped; move it if you need it: {RAISED_PIN}"
+        ) in err
+
+    @pytest.mark.parametrize(
+        "own",
+        [
+            "            - name: notify\n              run: echo done\n",
+            "            # the release notes follow by hand\n",
+            "    # a comment at the depth of a job\n",
+        ],
+        ids=["step", "comment", "shallow_comment"],
+    )
+    def test_own_text_in_a_steps_block_syncs_beside_a_raised_pin(
+        self, tmp_path: Path, own: str
+    ) -> None:
+        text = _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD]
+        next_job = "\n    deploy-test-pypi:\n"
+        edited = text.replace(CHECKOUT_PIN, RAISED_PIN).replace(next_job, f"{own}{next_job}")
+        assert own in edited
+        (tmp_path / CD).write_text(edited)
+
+        assert _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD] == edited
+        assert _lock(tmp_path, CD)["editable"]["check_deploy_pypi_steps"] == own
+
+        edited = edited.replace(own, f"{own}{own}")
+        (tmp_path / CD).write_text(edited)
+        assert _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD] == edited
 
     def test_an_upgrade_from_shared_steps_keeps_every_raised_pin_and_own_step(
         self, tmp_path: Path

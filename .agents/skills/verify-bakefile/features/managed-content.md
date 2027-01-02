@@ -24,3 +24,4 @@ Preconditions:
 
 - On an older downstream, `setup-dev` warns that a bakefile value in the fixed text differs from the Bakebook and rewrites it: expected after a Space default changed, and listed per file with `!`.
 - The first `bake mc sync` after an older bakefile adds `follows.` lines to `bake.lock`. A note that starts with `bake.lock does not say whether you changed` names blocks it kept as the repo's: expected only for a file edited since that older lock, or one with no entry in `bake.lock`.
+- When a template dropped a block (such as a removed Registry) and the file has an edit that is not locked, `sync` exits `2` with `no longer has the editable blocks`, or keeps the text with a note when it may be the repo's: expected, and the way out is in the message.
