@@ -3475,6 +3475,23 @@ class TestDeployJobs:
         assert job in text
         _assert_shared_edits_arrived(text)
 
+    def test_a_forced_sync_drops_an_own_job_added_since_the_lock_and_moves_no_other_edit(
+        self, tmp_path: Path
+    ) -> None:
+        locked = _own_job("smoke", "runs-on: ubuntu-26.04\nsteps:\n    - run: echo smoke\n")
+        _write_shared_steps_with(tmp_path, "Checks", locked)
+        added = _own_job("smoke-pypi", OWN_DEPLOY_CHECK.format(registry="pypi"))
+        workflow = tmp_path / CD
+        workflow.write_text(workflow.read_text().replace(locked, locked + added))
+
+        with in_project(tmp_path):
+            UpgradesFromSharedSteps().managed_content_sync(force=True)
+
+        text = workflow.read_text()
+        assert locked in text
+        assert added not in text
+        _assert_shared_edits_arrived(text)
+
     def test_an_own_job_pasted_under_a_deploy_job_s_steps_moves_no_edit_of_another(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
