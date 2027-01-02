@@ -11,7 +11,7 @@ from bakelib.spaces.github_actions import (
     ZervFlowGitHubActionsSpace,
 )
 from bakelib.spaces.github_settings import GitHubSettingsSpace
-from bakelib.spaces.misc import RenovateSpace, SubmodulesSpace
+from bakelib.spaces.misc import CodecovSpace, RenovateSpace, SonarQubeSpace, SubmodulesSpace
 
 REPO_ROOT_ONLY_SPACES = [
     PreCommitSpace,
@@ -20,13 +20,16 @@ REPO_ROOT_ONLY_SPACES = [
     RenovateSpace,
     DvcSpace,
     GitHubSettingsSpace,
+    CodecovSpace,
+    SonarQubeSpace,
 ]
 REMOTE = {"dvc_remote_name": "origin", "dvc_remote_url": "s3://test-bucket/path"}
 
 
 def make_bakebook(*spaces: type[BaseSpace], **attrs: object) -> BaseSpace:
     remote = REMOTE if any(issubclass(space, DvcSpace) for space in spaces) else {}
-    return type("MyBakebook", tuple(dict.fromkeys(spaces)), {**remote, **attrs})()
+    flow = {"_writes_ci_tests": lambda _self: True}
+    return type("MyBakebook", tuple(dict.fromkeys(spaces)), {**remote, **flow, **attrs})()
 
 
 @pytest.fixture

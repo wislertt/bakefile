@@ -2,6 +2,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Generator
 from contextlib import suppress
@@ -15,6 +16,7 @@ if sys.platform == "win32":
 import termios
 
 from tests.utils.interrupt import wait_until
+from tests.utils.misc import retry_on
 from tests.utils.ways import ALL, BAKE, CAPTURE, Call, Program, Way, play, playing, ways
 
 IN_A_PROGRAM = ("plain", "captured", "shown", "collapsed", "script")
@@ -109,6 +111,10 @@ def test_a_timeout_leaves_nothing_running(way: str, tmp_path: Path) -> None:
     assert program.outcome("stop").handlers_are_back
 
 
+class KnownRunHangError(AssertionError):
+    pass
+
+
 # the first calls are stopped while they still load what they need
 @pytest.mark.parametrize(
     ("setup", "raised"),
@@ -116,21 +122,24 @@ def test_a_timeout_leaves_nothing_running(way: str, tmp_path: Path) -> None:
     ids=["handler", "ctrl-c"],
 )
 @ways([*IN_A_PROGRAM, "step"])
+@retry_on(KnownRunHangError)
 def test_an_exception_at_any_moment_leaves_nothing_running(
     way: str, setup: str, raised: str, tmp_path: Path
 ) -> None:
+    # a retry gets the same `tmp_path`
+    here = Path(tempfile.mkdtemp(dir=tmp_path))
     moments = [0.0005, 0.002, 0.004, 0.008, 0.015, 0.03, 0.06, 60]
     calls: dict[str, Call] = {}
     for number, moment in enumerate(moments):
-        (tmp_path / str(number)).mkdir()
+        (here / str(number)).mkdir()
         calls[f"alarm after {moment}"] = (GROUP, {"cwd": str(number)})
 
-    last = [tmp_path / str(len(moments) - 1) / name for name in ("command", "helper")]
+    last = [here / str(len(moments) - 1) / name for name in ("command", "helper")]
 
     def last_has_started() -> bool:
         return all(file.exists() and file.read_text().endswith("\n") for file in last)
 
-    with playing(tmp_path, way, calls, env={"WAYS_SETUP": setup}) as program:
+    with playing(here, way, calls, env={"WAYS_SETUP": setup}) as program:
         ended = program.process.poll
         wait_until(lambda: last_has_started() or ended() is not None, timeout=90)
         # the last call's own alarm is only the limit for a command that never starts
@@ -138,14 +147,19 @@ def test_an_exception_at_any_moment_leaves_nothing_running(
             program.process.send_signal(signal.SIGALRM)
         program.end()
 
+    last_outcome = program.outcome(f"alarm after {moments[-1]}")
+    # the known hang of tests/README.md: a window waits for the lock that an earlier call left held
+    is_known_hang = last_outcome.holds_log_lock and ", in apart\n" in last_outcome.held
     # where the last alarm landed tells what was slow
-    assert last_has_started(), program.outcome(f"alarm after {moments[-1]}").held
+    assert last_has_started() or is_known_hang, last_outcome.held
     assert [program.outcome(name).raised[0] for name in calls] == [raised] * len(moments)
     assert all(program.outcome(name).handlers_are_back for name in calls)
     # an early alarm may find nothing started, or a file still empty
-    texts = [file.read_text() for name in ("command", "helper") for file in tmp_path.rglob(name)]
+    texts = [file.read_text() for name in ("command", "helper") for file in here.rglob(name)]
     pids = [int(text) for text in texts if text]
     assert wait_until(lambda: not any(map(_is_running, pids)), timeout=2)
+    if not last_has_started():
+        raise KnownRunHangError(last_outcome.held)
 
 
 # Python can swallow what a signal handler raises inside an import, and the command would run on

@@ -60,6 +60,14 @@ _Avoid_: helper, Tools, Mixin
 A reusable Bakebook that holds variables only.
 _Avoid_: EnvVars, Settings, Mixin
 
+**Mixin**:
+A named set of values for one choice that several Bakebooks share, listed before the class it sets. It is not a Bakebook itself.
+_Avoid_: Vars, field bundle, preset
+
+**Hook class**:
+A class that holds only the default of a hook shared by classes with no other common base to hold it. It is not a Bakebook itself.
+_Avoid_: hook (bare; also a git hook), Mixin
+
 **Env**:
 A deployment environment a project runs against, such as dev, staging or prod.
 _Avoid_: environment variables, Python environment (for this word)

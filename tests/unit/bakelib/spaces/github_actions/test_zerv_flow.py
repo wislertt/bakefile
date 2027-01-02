@@ -74,6 +74,7 @@ from bakelib.spaces.github_actions import (
 )
 from bakelib.spaces.github_actions._deploy_jobs import DOWNLOAD_DIST, SETUP_STEPS
 from bakelib.spaces.lib import Publisher
+from bakelib.spaces.misc import CodecovSpace, SonarQubeSpace
 from bakelib.spaces.node import BunSpace, NodeLibSpace, NpmPublisher
 from bakelib.spaces.node import npm as npm_module
 from bakelib.spaces.node.npm import NPM_ARGS, PhaseReport
@@ -153,6 +154,9 @@ DEPLOY_DOCS = (
 )
 EMPTY_EXTRA = f"\n{RULE}    # Extra\n{RULE}{MORE_JOBS}"
 COMPANY_VERSIONING = Path(__file__).parent / "company-versioning.yml"
+# what v0.0.162 wrote for pypi, test-pypi and npm, where npm has step list 2 and its own action
+SHARED_STEPS_CD = Path(__file__).parent / "shared-steps-cd.yml"
+SHARED_STEPS_LOCK = Path(__file__).parent / "shared-steps-bake.lock"
 COMPANY_ZERV_VERSIONING = """\
 needs: semantic-release
 uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@v1
@@ -1632,7 +1636,7 @@ COMPANY_SERVICE = ZervFlowJobs(
 NO_VERSIONING_SET = ZervFlowJobs(ci=ZervFlowWorkflow(extra=[AFFECTED_PROJECTS]))
 
 
-class PicksPythonLib(ManagedFlow, PythonSpace):
+class PicksPythonLib(ManagedFlow, SonarQubeSpace, CodecovSpace, PythonSpace):
     zerv_flow = PYTHON_LIB
 
 
@@ -1661,11 +1665,11 @@ class CompanyServiceRepo(CompanyServiceSpace, PythonSpace): ...
 class CompanyServiceRepoFlowLast(PythonSpace, CompanyServiceSpace): ...
 
 
-class CompanyRepoWithOwnKind(CompanyServiceSpace, PythonSpace):
+class CompanyRepoWithOwnKind(CompanyServiceSpace, SonarQubeSpace, CodecovSpace, PythonSpace):
     zerv_flow = PYTHON_LIB
 
 
-class PythonLibAfterPython(PythonSpace, ManagedFlow):
+class PythonLibAfterPython(SonarQubeSpace, CodecovSpace, PythonSpace, ManagedFlow):
     zerv_flow = PYTHON_LIB
 
 
@@ -1900,8 +1904,8 @@ CHECK_DEPLOY_STEPS = f"""\
 """
 
 
-ANCHORED = "steps: &deploy-steps"
-ALIASED = "steps: *deploy-steps"
+RAISED_SHA = "0123456789abcdef0123456789abcdef01234567"
+RAISED_PIN = f"{RAISED_SHA} # v7.0.2"
 
 
 DEPLOY_NEEDS = "        needs: [check-trust, build, zerv-versioning]\n"
@@ -1988,9 +1992,8 @@ def _rendered_upload(registry: str, head: str) -> str:
 
 
 def _rendered_deploy(
-    registry: str, head: str = UPLOAD_HEAD, *, steps_key: str, check: str = CHECK_DEPLOY_STEPS
+    registry: str, head: str = UPLOAD_HEAD, *, check: str = CHECK_DEPLOY_STEPS
 ) -> str:
-    steps = f"        {steps_key}\n" + ("" if steps_key == ALIASED else check)
     version = SEMVER_VERSION if registry == "crates" else PEP440_VERSION
     uploaded = f"!cancelled() && needs.deploy-{registry}.outputs.uploaded == 'true' && {TRUSTED}"
     return (
@@ -2010,11 +2013,11 @@ def _rendered_deploy(
         "        defaults:\n"
         "            run:\n"
         "                shell: bash\n"
-        f"{steps}"
+        f"        steps:\n{check}"
     )
 
 
-SHIPPED_BUILD_AND_DEPLOY = f"{SHIPPED_BUILD}\n{_rendered_deploy('pypi', steps_key='steps:')}"
+SHIPPED_BUILD_AND_DEPLOY = f"{SHIPPED_BUILD}\n{_rendered_deploy('pypi')}"
 SHIPPED_CI_BUILD = f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n{MORE_JOBS}"
 SHIPPED_DEPLOY = f"\n{DEPLOY_BANNER}{SHIPPED_BUILD_AND_DEPLOY}\n{MORE_JOBS}"
 FLOW_WORKFLOWS = {CI, CD, SEMANTIC_PR_WORKFLOW}
@@ -2030,15 +2033,17 @@ COMPANY_LIB = ZervFlowJobs(
 )
 
 
-class PicksShippedPython(PythonSpace, ManagedFlow):
+class PicksShippedPython(SonarQubeSpace, CodecovSpace, PythonSpace, ManagedFlow):
     zerv_flow = ZERV_FLOW
 
 
-class PicksShippedPythonLib(PythonLibSpace, ManagedFlow):
+class PicksShippedPythonLib(SonarQubeSpace, CodecovSpace, PythonLibSpace, ManagedFlow):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
-class ChangesShippedPythonLib(PicksShippedPythonLib):
+class ChangesShippedPythonLib(PythonLibSpace, ManagedFlow):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         jobs.ci.deploy_without_env.jobs.insert(0, ZERV_CHECK_DEPLOY_LABEL)
@@ -2046,12 +2051,12 @@ class ChangesShippedPythonLib(PicksShippedPythonLib):
             checks = workflow.checks
             del checks.jobs[checks.index("lint")]
             checks.jobs[checks.index("test")] = COMPANY_TEST
-        for path in (*ZERV_WORKFLOWS, LEG_WORKFLOW):
+        for path in ZERV_WORKFLOWS:
             del jobs.workflows[path]
         return jobs
 
 
-class PicksCompanyLib(ManagedFlow, PythonLibSpace):
+class PicksCompanyLib(ManagedFlow, SonarQubeSpace, CodecovSpace, PythonLibSpace):
     zerv_flow = COMPANY_LIB
 
 
@@ -2179,6 +2184,137 @@ class TestShippedPythonKinds:
         assert "Checks" not in files[CI] + files[CD]
 
 
+OWN_TEST_WITH_MATRIX = ManagedFile.from_text("""\
+name: mine
+on:
+    workflow_call:
+        inputs: {}
+jobs:
+    test:
+        strategy:
+            matrix:
+                os: [ubuntu-26.04]
+        runs-on: ${{ matrix.os }}
+        steps:
+            - run: echo test
+""")
+OWN_BARE_WORKFLOW = ManagedFile.from_text("name: mine\n")
+
+
+class ChangesWorkflows(ManagedFlow, PythonSpace):
+    zerv_flow = ZERV_FLOW
+    # a path with no file is dropped
+    changed: ClassVar[dict[str, ManagedFile | None]] = {}
+    detached: ClassVar[tuple[str, ...]] = ()
+
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        for path, managed_file in self.changed.items():
+            jobs.workflows.pop(path)
+            if managed_file:
+                jobs.workflows[path] = managed_file
+        for path in self.detached:
+            jobs.workflows[path] = jobs.workflows[path].detach()
+        return jobs
+
+
+class ScannedChange(SonarQubeSpace, ChangesWorkflows): ...
+
+
+class ScannedChangeAfterTheFlow(ChangesWorkflows, SonarQubeSpace): ...
+
+
+class CoveredChange(CodecovSpace, ChangesWorkflows): ...
+
+
+class CoveredChangeAfterTheFlow(ChangesWorkflows, CodecovSpace): ...
+
+
+class OwnReportStepChange(ChangesWorkflows):
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        own = CiStep("after_test", "- run: echo publish\n", frozenset({"report"}))
+        return {**super()._get_ci_steps(), "own-report": own}
+
+
+class TestReportStepsWithNowhereToRun:
+    @pytest.mark.parametrize(
+        ("space", "step"),
+        [
+            (ScannedChange, "sonarqube-scan"),
+            (ScannedChangeAfterTheFlow, "sonarqube-scan"),
+            (CoveredChange, "upload-coverage-reports-to-codecov"),
+            (CoveredChangeAfterTheFlow, "upload-coverage-reports-to-codecov"),
+            (OwnReportStepChange, "own-report"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("changed", "named"),
+        [
+            ({TEST_WORKFLOW: None}, TEST_WORKFLOW),
+            ({TEST_WORKFLOW: None, LEG_WORKFLOW: None}, TEST_WORKFLOW),
+            ({TEST_WORKFLOW: OWN_TEST_WITH_MATRIX}, TEST_WORKFLOW),
+            ({TEST_WORKFLOW: OWN_BARE_WORKFLOW}, TEST_WORKFLOW),
+            ({LEG_WORKFLOW: None}, LEG_WORKFLOW),
+            ({LEG_WORKFLOW: OWN_BARE_WORKFLOW}, LEG_WORKFLOW),
+        ],
+        ids=[
+            "test-dropped",
+            "both-dropped",
+            "test-replaced",
+            "test-replaced-with-no-matrix",
+            "leg-dropped",
+            "leg-replaced",
+        ],
+    )
+    def test_a_hook_that_drops_or_replaces_their_workflow_fails_naming_file_and_step(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        space: type[ChangesWorkflows],
+        step: str,
+        changed: dict[str, ManagedFile | None],
+        named: str,
+    ) -> None:
+        space_cls = type("Changed", (space,), {"changed": changed})
+
+        err = sync_error(space_cls, tmp_path, capsys)
+
+        assert f"CI step {step!r} publishes the test results" in err
+        assert f"{named} is not the one bake generates" in err
+
+    def test_with_no_report_step_the_hook_may_replace_the_workflow(self, tmp_path: Path) -> None:
+        space_cls = type(
+            "Changed", (ChangesWorkflows,), {"changed": {TEST_WORKFLOW: OWN_BARE_WORKFLOW}}
+        )
+
+        assert _sync(space_cls, tmp_path)[TEST_WORKFLOW].endswith("name: mine\n")
+
+    @pytest.mark.parametrize(
+        ("space", "detached"),
+        [
+            (ScannedChange, (TEST_WORKFLOW,)),
+            (ScannedChange, (LEG_WORKFLOW,)),
+            (ScannedChange, (TEST_WORKFLOW, LEG_WORKFLOW)),
+            (CoveredChange, (LEG_WORKFLOW,)),
+        ],
+    )
+    def test_a_detached_workflow_is_the_repo_s_own_choice(
+        self, tmp_path: Path, space: type[ChangesWorkflows], detached: tuple[str, ...]
+    ) -> None:
+        space_cls = type("Detached", (space,), {"detached": detached})
+
+        files = _sync(space_cls, tmp_path)
+
+        assert {TEST_WORKFLOW, LEG_WORKFLOW} - files.keys() == set(detached)
+
+    def test_a_kind_that_detaches_test_yml_needs_no_leg(self, tmp_path: Path) -> None:
+        test = ManagedFile(github_actions.__name__, "test.yml").detach()
+        kind = ZervFlowJobs(workflows={TEST_WORKFLOW: test})
+        space_cls = type("Detached", (OwnReportStepChange,), {"zerv_flow": kind})
+
+        assert not {TEST_WORKFLOW, LEG_WORKFLOW} & _sync(space_cls, tmp_path).keys()
+
+
 NOT_BY_HAND = "github.event_name != 'workflow_dispatch'"
 DRY_RUN_LABEL = f"${{{{ needs.check-pre-release.outputs.has_label == 'true' && {TRUSTED} }}}}"
 PRE_RELEASE_LABEL = (
@@ -2262,7 +2398,7 @@ class UnknownWorkflow(PicksShippedPythonLib):
         return [DeployJob("release", "pypi")]  # ty: ignore[invalid-argument-type]
 
 
-class PicksPythonLibKindWithoutALibrary(PythonSpace, ManagedFlow):
+class PicksPythonLibKindWithoutALibrary(SonarQubeSpace, CodecovSpace, PythonSpace, ManagedFlow):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
@@ -2402,6 +2538,11 @@ NPM_AUTH = """\
   run: echo "token=x" >> "$GITHUB_OUTPUT"
 
 """
+SETUP_NODE = f"""\
+- name: setup-node
+  uses: actions/setup-node@{"8" * 40} # v7.0.0
+
+"""
 NPM_JOB = RegistryJob(
     {"contents": TokenPermission("write", "upload the release assets")},
     publisher=NpmVersion,
@@ -2420,6 +2561,57 @@ class BringsNpm(BaseSpace):
 class DeploysToPypiTestPypiAndNpm(BringsNpm, PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [DeployJob("cd", "pypi"), DeployJob("cd", "test-pypi"), DeployJob("cd", "npm")]
+
+
+class DeploysToNpmFirst(BringsNpm, PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "npm"), DeployJob("cd", "test-pypi"), DeployJob("cd", "pypi")]
+
+
+class DeploysToTestPypiWithOtherSteps(DeploysToPypiTestPypiAndNpm):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        jobs = super()._get_registry_jobs()
+        return {**jobs, "test-pypi": replace(jobs["test-pypi"], env={"UV_HTTP_TIMEOUT": "60"})}
+
+
+class UpgradesFromSharedSteps(BringsNpm, PicksShippedPythonLib):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        jobs = super()._get_registry_jobs()
+        return {
+            **jobs,
+            "npm": replace(jobs["npm"], auth=SETUP_NODE, token=None),
+            "test-pypi": replace(jobs["test-pypi"], env={"UV_HTTP_TIMEOUT": "60"}),
+        }
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "npm"), DeployJob("cd", "test-pypi"), DeployJob("cd", "pypi")]
+
+
+# each has what the generated check has: REGISTRY, a dry run and, in the last one, a pinned action
+OWN_DEPLOY_CHECK = """\
+runs-on: ubuntu-26.04
+env:
+    REGISTRY: {registry}
+steps:
+    - run: bake deploy --registry "$REGISTRY" --dry-run
+    - run: bake check-deploy --registry "$REGISTRY"
+"""
+OWN_CHECK_WITH_CHECKOUT = OWN_DEPLOY_CHECK.replace(
+    "steps:\n", "steps:\n    - uses: actions/checkout@v4\n"
+)
+
+
+class DeclaresAnOwnDeployJobFirst(UpgradesFromSharedSteps):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        own = ZervFlowJob("deploy-docs", OWN_DEPLOY_CHECK.format(registry="docs"))
+        jobs.cd.deploy_without_env.jobs.insert(0, own)
+        return jobs
+
+
+class UpgradesWithoutTestPypi(UpgradesFromSharedSteps):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "npm"), DeployJob("cd", "pypi")]
 
 
 class DeploysToNpm(BringsNpm, PicksShippedPythonLib):
@@ -2729,6 +2921,51 @@ def _sync_deploy_job(space: type[BaseSpace], tmp_path: Path) -> dict:
     return next(job for name, job in jobs.items() if name.startswith("deploy-"))
 
 
+def _pins_of(text: str, job: str, action: str) -> list[str]:
+    steps = yaml.safe_load(text)["jobs"][job]["steps"]
+    uses = [step["uses"].partition("@") for step in steps if "uses" in step]
+    return [ref for name, _, ref in uses if name == action]
+
+
+def _write_shared_steps(project: Path, text: str, **blocks: str) -> None:
+    (project / CD).parent.mkdir(parents=True)
+    (project / CD).write_text(text)
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    lock = re.sub(r"sha256:\w+", f"sha256:{digest}", SHARED_STEPS_LOCK.read_text())
+    lines = (f"editable.{name} = {json.dumps(content)}\n" for name, content in blocks.items())
+    (project / "bake.lock").write_text(lock + "".join(lines))
+
+
+def _own_job(name: str, body: str) -> str:
+    return f"    {name}:\n{indent(body, ' ' * 8)}"
+
+
+def _without_jobs(text: str, registry: str) -> str:
+    jobs = re.split(r"^(?=    \S)", text, flags=re.MULTILINE)
+    names = (f"    deploy-{registry}:", f"    check-deploy-{registry}:")
+    return "".join(job for job in jobs if not job.startswith(names))
+
+
+def _write_shared_steps_with(project: Path, section: str, job: str) -> None:
+    before, banner, after = SHARED_STEPS_CD.read_text().partition(f"    # {section}\n")
+    own_jobs = after.replace(MORE_JOBS, f"{MORE_JOBS}{job}", 1)
+    block = {"Versioning": "versioning", "Checks": "checks"}.get(section, "deploy_without_env")
+    _write_shared_steps(project, f"{before}{banner}{own_jobs}", **{block: job})
+
+
+def _assert_shared_edits_arrived(text: str) -> None:
+    shipped_download = _pins_of(text, "deploy-pypi", "actions/download-artifact")
+    for job in ("check-deploy-pypi", "check-deploy-test-pypi"):
+        assert _pins_of(text, job, "actions/checkout") == ["a" * 40, "c" * 40]
+        assert _pins_of(text, job, "actions/download-artifact") == shipped_download
+    assert _pins_of(text, "deploy-npm", "actions/checkout") == ["b" * 40]
+    assert _pins_of(text, "deploy-npm", "actions/download-artifact") == ["d" * 40]
+    assert _pins_of(text, "deploy-npm", "actions/setup-node") == ["e" * 40]
+    steps = yaml.safe_load(text)["jobs"]["deploy-npm"]["steps"]
+    assert [step["name"] for step in steps].count("notify") == 1
+    assert steps[-1]["name"] == "notify"
+
+
 def _run_check_dist(
     job: dict, tmp_path: Path, *, ids: str, downloaded: list[str]
 ) -> subprocess.CompletedProcess[str]:
@@ -2785,16 +3022,16 @@ class TestDeployJobs:
 
         assert files[CD].endswith(
             f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n"
-            f"{_rendered_deploy('pypi', steps_key=ANCHORED)}\n"
-            f"{_rendered_deploy('test-pypi', CD_TEST_PYPI_HEAD, steps_key=ALIASED)}"
+            f"{_rendered_deploy('pypi')}\n"
+            f"{_rendered_deploy('test-pypi', CD_TEST_PYPI_HEAD)}"
             f"\n{MORE_JOBS}"
         )
         test_pypi_head = f"{UPLOAD_WHEN_NEEDS}        if: {PRE_RELEASE_LABEL}\n{ALLOW_FAIL}"
         pypi_head = f"{UPLOAD_WHEN_NEEDS}        if: {RELEASE_CANDIDATE}\n"
         assert files[CI].endswith(
             f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n"
-            f"{_rendered_deploy('test-pypi', test_pypi_head, steps_key=ANCHORED)}\n"
-            f"{_rendered_deploy('pypi', pypi_head, steps_key=ALIASED)}"
+            f"{_rendered_deploy('test-pypi', test_pypi_head)}\n"
+            f"{_rendered_deploy('pypi', pypi_head)}"
             f"\n{MORE_JOBS}"
         )
 
@@ -2944,20 +3181,6 @@ class TestDeployJobs:
 
         assert files[CD].endswith(SHIPPED_TEST_AND_LINT)
 
-    def test_the_deploy_jobs_of_a_workflow_share_one_pin_block_per_action(
-        self, tmp_path: Path
-    ) -> None:
-        _sync(BakefileDeploys, tmp_path)
-        workflow = tmp_path / CD
-        bumped = "0123456789abcdef0123456789abcdef01234567 # v7.0.2"
-        workflow.write_text(workflow.read_text().replace(CHECKOUT_PIN, bumped))
-
-        text = _sync(BakefileDeploys, tmp_path)[CD]
-
-        assert text.count("uses: actions/checkout@") == 1
-        assert f"uses: actions/checkout@{bumped}\n" in text
-        assert _lock(tmp_path, CD)["editable"] == {"pin_deploy_actions_checkout": bumped}
-
     def test_a_deploy_job_s_runner_timeout_and_own_steps_are_editable(self, tmp_path: Path) -> None:
         _sync(BakefileDeploys, tmp_path)
         workflow = tmp_path / CD
@@ -2968,7 +3191,7 @@ class TestDeployJobs:
         check_run = (
             '              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"\n'
         )
-        text = text.replace(check_run, f"{check_run}{own_step}")
+        text = text.replace(check_run, f"{check_run}{own_step}", 1)
         workflow.write_text(f"{before}    deploy-pypi:\n{text}")
 
         text = _sync(BakefileDeploys, tmp_path)[CD]
@@ -2979,7 +3202,7 @@ class TestDeployJobs:
         assert _lock(tmp_path, CD)["editable"] == {
             "deploy_pypi_runs_on": "macos-latest",
             "deploy_pypi_timeout": "30",
-            "deploy_steps": own_step,
+            "check_deploy_pypi_steps": own_step,
         }
 
     @posix_only
@@ -3169,21 +3392,19 @@ class TestDeployJobs:
             "              run: uv sync --all-extras --all-groups --frozen\n\n"
         )
         check = CHECK_DEPLOY_STEPS.replace(install, "")
-        crates = _rendered_deploy("crates", steps_key="steps:", check=check)
+        crates = _rendered_deploy("crates", check=check)
         assert files[CD].endswith(f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n{crates}\n{MORE_JOBS}")
         assert "    build:\n" in files[BUILD_WORKFLOW]
         assert ".github/workflows/deploy-crates.yml" not in files
 
-    def test_pypi_and_crates_in_one_workflow_share_one_build_and_the_check_steps(
-        self, tmp_path: Path
-    ) -> None:
+    def test_pypi_and_crates_in_one_workflow_share_one_build(self, tmp_path: Path) -> None:
         files = _sync(DeploysToPypiAndCrates, tmp_path)
 
         assert files[CD].endswith(
             f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n"
-            f"{_rendered_deploy('pypi', steps_key=ANCHORED)}\n"
-            f"{_rendered_deploy('test-pypi', steps_key=ALIASED)}\n"
-            f"{_rendered_deploy('crates', steps_key=ALIASED)}\n{MORE_JOBS}"
+            f"{_rendered_deploy('pypi')}\n"
+            f"{_rendered_deploy('test-pypi')}\n"
+            f"{_rendered_deploy('crates')}\n{MORE_JOBS}"
         )
 
     def test_a_crates_deploy_with_after_needs_the_earlier_deploy(self, tmp_path: Path) -> None:
@@ -3202,29 +3423,242 @@ class TestDeployJobs:
 
         assert f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n    deploy-crates:\n" in text
 
-    def test_each_distinct_step_list_gets_its_own_anchor_steps_block_and_pins(
+    def test_a_raised_pin_stays_with_its_registry_in_another_deploy_order(
         self, tmp_path: Path
     ) -> None:
-        _sync(DeploysToPypiTestPypiAndNpm, tmp_path)
         workflow = tmp_path / CD
-        bumped = "0123456789abcdef0123456789abcdef01234567 # v7.0.2"
+        before, npm = _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD].split("    deploy-npm:\n")
+        workflow.write_text(f"{before}    deploy-npm:\n{npm.replace(CHECKOUT_PIN, RAISED_PIN)}")
+        _sync(DeploysToPypiTestPypiAndNpm, tmp_path)
+
+        text = _sync(DeploysToNpmFirst, tmp_path)[CD]
+
+        shipped = CHECKOUT_PIN.split(" ")[0]
+        assert _pins_of(text, "deploy-npm", "actions/checkout") == [RAISED_SHA]
+        assert _pins_of(text, "check-deploy-pypi", "actions/checkout") == [shipped]
+        assert _pins_of(text, "check-deploy-test-pypi", "actions/checkout") == [shipped]
+
+    def test_a_raised_pin_stays_in_a_deploy_job_whose_steps_change(self, tmp_path: Path) -> None:
+        workflow = tmp_path / CD
+        text = _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD]
+        before, npm = text.split("    deploy-npm:\n")
+        workflow.write_text(f"{before.replace(CHECKOUT_PIN, RAISED_PIN)}    deploy-npm:\n{npm}")
+        _sync(DeploysToPypiTestPypiAndNpm, tmp_path)
+
+        text = _sync(DeploysToTestPypiWithOtherSteps, tmp_path)[CD]
+
+        shipped = CHECKOUT_PIN.split(" ")[0]
+        assert _pins_of(text, "check-deploy-pypi", "actions/checkout") == [RAISED_SHA]
+        assert _pins_of(text, "check-deploy-test-pypi", "actions/checkout") == [RAISED_SHA]
+        assert _pins_of(text, "deploy-npm", "actions/checkout") == [shipped]
+
+    def test_an_upgrade_from_shared_steps_keeps_every_raised_pin_and_own_step(
+        self, tmp_path: Path
+    ) -> None:
+        _write_shared_steps(tmp_path, SHARED_STEPS_CD.read_text())
+
+        text = _sync(UpgradesFromSharedSteps, tmp_path)[CD]
+
+        _assert_shared_edits_arrived(text)
+        assert _sync(UpgradesFromSharedSteps, tmp_path)[CD] == text
+
+    @pytest.mark.parametrize(
+        ("section", "name", "body"),
+        [
+            ("Versioning", "deploy-docs", OWN_DEPLOY_CHECK.format(registry="docs")),
+            ("Checks", "smoke-pypi", OWN_DEPLOY_CHECK.format(registry="pypi")),
+            ("Checks", "smoke-ghcr", OWN_CHECK_WITH_CHECKOUT.format(registry="ghcr.io")),
+        ],
+    )
+    def test_an_own_job_that_checks_a_deploy_moves_no_edit_of_a_generated_one(
+        self, tmp_path: Path, section: str, name: str, body: str
+    ) -> None:
+        job = _own_job(name, body)
+        _write_shared_steps_with(tmp_path, section, job)
+
+        text = _sync(UpgradesFromSharedSteps, tmp_path)[CD]
+
+        assert job in text
+        _assert_shared_edits_arrived(text)
+
+    def test_a_forced_sync_drops_an_own_job_added_since_the_lock_and_moves_no_other_edit(
+        self, tmp_path: Path
+    ) -> None:
+        locked = _own_job("smoke", "runs-on: ubuntu-26.04\nsteps:\n    - run: echo smoke\n")
+        _write_shared_steps_with(tmp_path, "Checks", locked)
+        added = _own_job("smoke-pypi", OWN_DEPLOY_CHECK.format(registry="pypi"))
+        workflow = tmp_path / CD
+        workflow.write_text(workflow.read_text().replace(locked, locked + added))
+
+        with in_project(tmp_path):
+            UpgradesFromSharedSteps().managed_content_sync(force=True)
+
+        text = workflow.read_text()
+        assert locked in text
+        assert added not in text
+        _assert_shared_edits_arrived(text)
+
+    @pytest.mark.parametrize("name", ["deploy-docs", "check-deploy-docs"])
+    def test_a_forced_sync_moves_no_edit_past_a_new_own_job_named_like_a_generated_one(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+    ) -> None:
+        _write_shared_steps(tmp_path, SHARED_STEPS_CD.read_text())
+        added = _own_job(name, OWN_DEPLOY_CHECK.format(registry="docs"))
+        workflow = tmp_path / CD
+        workflow.write_text(workflow.read_text().replace("    build:\n", f"{added}\n    build:\n"))
+
+        with in_project(tmp_path):
+            UpgradesFromSharedSteps().managed_content_sync(force=True)
+
+        jobs = yaml.safe_load(workflow.read_text())["jobs"]
+        steps = {job: [step["name"] for step in jobs[job].get("steps", [])] for job in jobs}
+        assert [job for job in steps if "notify" in steps[job]] in ([], ["deploy-npm"])
+        err = " ".join(capsys.readouterr().err.split())
+        for block in ("deploy_steps", "deploy_steps_2", "pin_deploy_actions_checkout"):
+            assert f"editable block '{block}' is no longer in the template, its content" in err
+
+    def test_a_forced_sync_says_which_job_a_misplaced_step_was_in(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        text = _without_jobs(SHARED_STEPS_CD.read_text(), "test-pypi")
+        _write_shared_steps(tmp_path, text)
+        added = _own_job("check-deploy-test-pypi", OWN_DEPLOY_CHECK.format(registry="test-pypi"))
+        (tmp_path / CD).write_text(text.replace("    build:\n", f"{added}\n    build:\n"))
+
+        with in_project(tmp_path):
+            UpgradesFromSharedSteps().managed_content_sync(force=True)
+
+        err = " ".join(capsys.readouterr().err.split())
+        assert (
+            "editable block 'deploy_steps' moved to 'check_deploy_test_pypi_steps', its content "
+            "kept there "
+            "(the file had it in jobs.check-deploy-pypi.steps)"
+        ) in err
+
+    def test_a_forced_sync_says_which_job_lost_an_edit_when_a_registry_was_removed(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        text = SHARED_STEPS_CD.read_text()
+        _write_shared_steps(tmp_path, text)
+        (tmp_path / CD).write_text(text.replace("e" * 40, "f" * 40))
+
+        with in_project(tmp_path):
+            UpgradesWithoutTestPypi().managed_content_sync(force=True)
+
+        err = " ".join(capsys.readouterr().err.split())
+        assert (
+            "editable block 'deploy_steps' is no longer in the template, its content "
+            "is dropped (the file had it in jobs.check-deploy-pypi.steps); move it if you need it"
+        ) in err
+
+    def test_an_own_deploy_job_with_no_check_is_kept_without_a_lock(self, tmp_path: Path) -> None:
+        text = _sync(UpgradesFromSharedSteps, tmp_path)[CD]
+        body = "runs-on: ubuntu-26.04\nenv:\n    REGISTRY: docs\nsteps:\n    - run: make docs\n"
+        job = _own_job("deploy-docs", body)
+        edited = text.rstrip("\n") + f"\n{job}"
+        (tmp_path / CD).write_text(edited)
+        (tmp_path / "bake.lock").unlink()
+
+        assert _sync(UpgradesFromSharedSteps, tmp_path)[CD] == edited
+
+    def test_an_own_job_pasted_under_a_deploy_job_s_steps_moves_no_edit_of_another(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        job = _own_job("deploy-docs", OWN_DEPLOY_CHECK.format(registry="docs"))
+        own_step = "actions/checkout@cccccccccccccccccccccccccccccccccccccccc # v7.0.4\n"
+        text = SHARED_STEPS_CD.read_text().replace(own_step, own_step + job)
+        _write_shared_steps(tmp_path, text)
+        lock = tmp_path / "bake.lock"
+        stored = json.dumps(own_step)[1:-1]
+        lock.write_text(lock.read_text().replace(stored, stored + json.dumps(job)[1:-1]))
+
+        err = sync_error(UpgradesFromSharedSteps, tmp_path, capsys, records_edits=True)
+        assert "job 'deploy-docs' is written under the steps of two deploy jobs" in err
+        assert "move it to a section's block" in err
+        assert "with the previous bakefile and run `bake mc lock`, then sync with this one" in err
+        assert "remove one of the two" not in err
+
+        text = _sync(UpgradesWithoutTestPypi, tmp_path)[CD]
+
+        assert _pins_of(text, "deploy-npm", "actions/checkout") == ["b" * 40]
+        assert yaml.safe_load(text)["jobs"]["deploy-npm"]["steps"][-1]["name"] == "notify"
+
+    def test_an_own_job_declared_before_the_generated_ones_moves_none_of_their_edits(
+        self, tmp_path: Path
+    ) -> None:
+        job = _own_job("deploy-docs", OWN_DEPLOY_CHECK.format(registry="docs"))
+        text = SHARED_STEPS_CD.read_text().replace("    build:\n", f"{job}\n    build:\n")
+        _write_shared_steps(tmp_path, text)
+
+        text = _sync(DeclaresAnOwnDeployJobFirst, tmp_path)[CD]
+
+        assert job in text
+        _assert_shared_edits_arrived(text)
+
+    @pytest.mark.parametrize("anchor", ["deploy-steps-mine", "deploy-steps-env"])
+    def test_an_own_anchor_or_text_that_looks_like_the_shared_one_is_kept(
+        self, tmp_path: Path, anchor: str
+    ) -> None:
+        script = "echo 'note: *deploy-steps is gone'"
+        first = f"runs-on: macos-latest\nsteps: &{anchor}\n    - run: |\n          {script}\n"
+        again = f"runs-on: macos-latest\nsteps: *{anchor}\n"
+        jobs = _own_job("smoke", first) + _own_job("smoke-again", again)
+        _write_shared_steps_with(tmp_path, "Checks", jobs)
+
+        text = _sync(UpgradesFromSharedSteps, tmp_path)[CD]
+
+        assert jobs in text
+        assert yaml.safe_load(text)["jobs"]["smoke-again"]["steps"] == [{"run": f"{script}\n"}]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "steps: *deploy-steps\n",
+            "steps:\n    *deploy-steps\n",
+            "strategy:\n    matrix:\n        step: *deploy-steps\n",
+        ],
+    )
+    def test_an_own_job_that_aliases_the_shared_steps_stops_sync_and_is_named(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], body: str
+    ) -> None:
+        job = _own_job("check-pypi-again", f"runs-on: macos-latest\n{body}")
+        _write_shared_steps_with(tmp_path, "Deployment without environment", job)
+
+        err = sync_error(UpgradesFromSharedSteps, tmp_path, capsys, records_edits=True)
+
+        assert "zerv flow cd: job 'check-pypi-again' has the alias `*deploy-steps`" in err
+        assert "with the previous bakefile, copy the steps under `&deploy-steps` of cd.yml" in err
+        assert "in place of the alias and run `bake mc lock`, then sync with this one" in err
+
+    def test_an_own_job_that_is_no_yaml_stops_the_look_for_shared_steps(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        job = _own_job("later", "runs-on: @later # was *deploy-steps\n")
+        _write_shared_steps_with(tmp_path, "Checks", job)
+
+        err = sync_error(UpgradesFromSharedSteps, tmp_path, capsys, records_edits=True)
+
+        assert "zerv flow cd: no valid YAML, so look at its editable blocks" in err
+
+    def test_the_blocks_of_a_deploy_job_s_steps_are_named_by_its_registry(
+        self, tmp_path: Path
+    ) -> None:
+        workflow = tmp_path / CD
         own_step = "            - name: notify\n              run: echo done\n"
         npm_run = (
             '              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"\n'
         )
-        text = workflow.read_text()
-        first, npm = text.split("    deploy-npm:\n")
-        npm = npm.replace(CHECKOUT_PIN, bumped).replace(npm_run, f"{npm_run}{own_step}")
-        workflow.write_text(f"{first}    deploy-npm:\n{npm}")
+        first, npm = _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD].split("    deploy-npm:\n")
+        npm = npm.replace(npm_run, f"{npm_run}{own_step}")
+        raised = f"{first}    deploy-npm:\n{npm}".replace(CHECKOUT_PIN, RAISED_PIN)
+        workflow.write_text(raised)
 
-        text = _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD]
-
-        assert f"        {ANCHORED}\n" in text
-        assert f"        {ALIASED}\n" in text
-        assert text.count("uses: actions/checkout@") == 2
+        assert _sync(DeploysToPypiTestPypiAndNpm, tmp_path)[CD] == raised
         assert _lock(tmp_path, CD)["editable"] == {
-            "pin_deploy_actions_checkout_2": bumped,
-            "deploy_steps_2": own_step,
+            "deploy_npm_steps": own_step,
+            "pin_check_deploy_pypi_actions_checkout": RAISED_PIN,
+            "pin_check_deploy_test_pypi_actions_checkout": RAISED_PIN,
+            "pin_deploy_npm_actions_checkout": RAISED_PIN,
         }
 
     def test_an_inline_dry_run_checks_the_deploy_with_no_write_grant(self, tmp_path: Path) -> None:
@@ -4284,15 +4718,12 @@ class BunOnFlow(ManagedFlow, BunSpace):
     zerv_flow = ZERV_FLOW
 
 
-class PythonOnFlow(ManagedFlow, PythonSpace):
+class PythonOnFlow(ManagedFlow, SonarQubeSpace, CodecovSpace, PythonSpace):
     zerv_flow = ZERV_FLOW
 
 
-class PythonWithoutSonar(PythonOnFlow):
-    def _get_ci_steps(self) -> dict[str, CiStep]:
-        steps = super()._get_ci_steps()
-        del steps["sonarqube-scan"]
-        return steps
+class PythonWithoutSonar(ManagedFlow, CodecovSpace, PythonSpace):
+    zerv_flow = ZERV_FLOW
 
 
 class RustOnFlow(ManagedFlow, RustSpace):
@@ -4315,7 +4746,7 @@ class RustWithOwnNightlyStepOfAnotherName(RustWithOwnNightlyStep):
     step_name: ClassVar[str] = "nightly"
 
 
-class PythonAndBunOnFlow(ManagedFlow, PythonSpace, BunSpace):
+class PythonAndBunOnFlow(ManagedFlow, SonarQubeSpace, CodecovSpace, PythonSpace, BunSpace):
     zerv_flow = ZERV_FLOW
 
 
@@ -4822,7 +5253,7 @@ class TestSharedWorkflows:
             assert len(grants) == 1
             assert SONAR_OIDC in grants[0]
 
-    def test_dropping_sonarqube_scan_by_name_drops_its_step_and_permission_everywhere(
+    def test_without_sonarqube_space_no_file_names_its_step_or_permission(
         self, tmp_path: Path
     ) -> None:
         files = _sync(PythonWithoutSonar, tmp_path)
@@ -4959,11 +5390,8 @@ REPORT_ONLY: frozenset[CiWorkflow] = frozenset({"report"})
 PUBLISH_RESULTS = "- name: publish-results\n  run: echo\n"
 
 
-class PythonWithoutReports(PythonWithoutSonar):
-    def _get_ci_steps(self) -> dict[str, CiStep]:
-        steps = super()._get_ci_steps()
-        del steps["upload-coverage-reports-to-codecov"]
-        return steps
+class PythonWithoutReports(ManagedFlow, PythonSpace):
+    zerv_flow = ZERV_FLOW
 
 
 class PythonInFolder(PythonOnFlow):
@@ -5584,13 +6012,7 @@ class TestPlaceCoverage:
         assert (checkout / "coverage.xml").read_text() == "tracked"
 
 
-OWN_COVERAGE = (
-    "coverage:\n    status:\n        patch:\n            default:\n                target: 100%\n"
-)
-OS_AXIS = "os: [ubuntu-26.04, windows-2025, macos-26]"
 VERSIONS = "${{ fromJson(inputs.python_versions) }}"
-
-
 TWO_AXES = {"python-version": VERSIONS, "extra": "[all, none, some]"}
 
 
@@ -5606,80 +6028,7 @@ class PythonWithMatrix(PythonOnFlow):
         return super()._get_ci_test_inputs() | (target if self.target else {})
 
 
-class DetachesFiles(PythonOnFlow):
-    detached: ClassVar[tuple[str, ...]] = ()
-
-    def _get_managed_files(self) -> dict[str, ManagedFile]:
-        files = super()._get_managed_files()
-        return files | {path: files[path].detach() for path in self.detached}
-
-
-class DetachesTest(DetachesFiles):
-    detached = (TEST_WORKFLOW,)
-
-
-class DetachesCodecov(DetachesFiles):
-    detached = (CODECOV_YML,)
-
-
-class DetachesBoth(DetachesFiles):
-    detached = (TEST_WORKFLOW, CODECOV_YML)
-
-
-class CodecovOwner(BaseSpace):
-    bake_manage_content = True
-
-    def _get_managed_files(self) -> dict[str, ManagedFile]:
-        own = ManagedFile.from_text("comment: false\n")
-        return {**super()._get_managed_files(), CODECOV_YML: own}
-
-
-class FlowBeforeCodecovOwner(PythonOnFlow, CodecovOwner): ...
-
-
-class CodecovOwnerBeforeFlow(CodecovOwner, PythonWithMatrix):
-    # a matrix bake cannot count, which the owner's file does not ask for
-    matrix: ClassVar[dict[str, str]] = {
-        "python-version": VERSIONS,
-        "include": "[{os: ubuntu-26.04-arm}]",
-    }
-
-
-def _wanted_uploads(files: dict[str, str]) -> int:
-    return yaml.safe_load(files[CODECOV_YML])["codecov"]["notify"]["after_n_builds"]
-
-
-class TestCodecovFile:
-    def test_codecov_waits_for_the_linux_and_windows_runs(self, tmp_path: Path) -> None:
-        assert _wanted_uploads(_sync(PythonOnFlow, tmp_path)) == 2 * 5
-
-    @pytest.mark.parametrize(
-        ("systems", "waited"),
-        [
-            ("ubuntu-26.04", 5),
-            ("ubuntu-26.04, ubuntu-26.04-arm, macos-26", 10),
-            ("macos-26", 5),
-            ("ubuntu-26.04, macOS-26, [self-hosted, macOS]", 5),
-        ],
-        ids=["linux", "two-linux", "macos-alone", "macos-as-github-labels-it"],
-    )
-    def test_the_count_follows_the_systems_the_repo_writes_in_the_block(
-        self, tmp_path: Path, systems: str, waited: int
-    ) -> None:
-        text = _sync(PythonOnFlow, tmp_path)[TEST_WORKFLOW]
-        assert OS_AXIS in text
-        (tmp_path / TEST_WORKFLOW).write_text(text.replace(OS_AXIS, f"os: [{systems}]"))
-
-        files = _sync(PythonOnFlow, tmp_path)
-
-        assert _wanted_uploads(files) == waited
-        assert f"os: [{systems}]" in files[TEST_WORKFLOW]
-
-    def test_the_count_multiplies_every_axis(self, tmp_path: Path) -> None:
-        space_cls = type("TwoAxes", (PythonWithMatrix,), {"matrix": TWO_AXES, "target": "all"})
-
-        assert _wanted_uploads(_sync(space_cls, tmp_path)) == 2 * 5 * 3
-
+class TestTargetRun:
     def test_an_axis_with_no_target_fails_when_a_step_runs_on_the_target_run_alone(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
@@ -5703,115 +6052,6 @@ class TestCodecovFile:
             "${{ matrix.python-version == inputs.target_python_version "
             "&& matrix.extra == inputs.target_extra }}"
         )
-
-    @pytest.mark.parametrize(
-        ("matrix", "message"),
-        [
-            (
-                {"python-version": VERSIONS, "include": "[{os: ubuntu-26.04-arm}]"},
-                "as 'include' in the matrix",
-            ),
-            (
-                {"python-version": VERSIONS, "exclude": "[{os: windows-2025}]"},
-                "as 'exclude' in the matrix",
-            ),
-            ({"python-version": "${{ fromJson(vars.VERSIONS) }}"}, "as 'python-version' in the"),
-            ({"python-version": "${{ fromJson(inputs.unknown) }}"}, "as 'python-version' in the"),
-        ],
-        ids=["include", "exclude", "other-expression", "unknown-input"],
-    )
-    def test_a_matrix_bake_cannot_count_fails_naming_the_way_out(
-        self,
-        tmp_path: Path,
-        capsys: pytest.CaptureFixture,
-        matrix: dict[str, str],
-        message: str,
-    ) -> None:
-        space_cls = type("OddMatrix", (PythonWithMatrix,), {"matrix": matrix})
-
-        err = sync_error(space_cls, tmp_path, capsys)
-
-        assert f".codecov.yml: cannot count the coverage uploads, {message}" in err
-        assert "`.detach()` on the entry '.codecov.yml'" in err
-
-    @pytest.mark.parametrize(
-        "config",
-        [
-            "codecov.yml",
-            "codecov.yaml",
-            ".codecov.yaml",
-            ".github/codecov.yml",
-            ".github/.codecov.yml",
-            ".github/codecov.yaml",
-            ".github/.codecov.yaml",
-            "dev/codecov.yml",
-            "dev/.codecov.yml",
-            "dev/codecov.yaml",
-            "dev/.codecov.yaml",
-        ],
-    )
-    def test_a_hand_written_config_stops_sync_wherever_codecov_looks(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture, config: str
-    ) -> None:
-        other = tmp_path / config
-        other.parent.mkdir(exist_ok=True)
-        other.write_text(OWN_COVERAGE)
-
-        err = sync_error(PythonOnFlow, tmp_path, capsys)
-
-        assert f"the repo has its own Codecov config {config}" in err
-        assert "editable block 'repo' of .codecov.yml" in err
-
-        other.unlink()
-        text = _sync(PythonOnFlow, tmp_path)[CODECOV_YML]
-        (tmp_path / CODECOV_YML).write_text(text + OWN_COVERAGE)
-        assert _sync(PythonOnFlow, tmp_path)[CODECOV_YML] == text + OWN_COVERAGE
-
-    def test_a_hand_written_file_at_the_managed_path_is_treated_like_any_other(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        (tmp_path / CODECOV_YML).write_text(OWN_COVERAGE)
-        assert "exists without the managed header" in sync_error(PythonOnFlow, tmp_path, capsys)
-
-        with in_project(tmp_path):
-            PythonOnFlow().managed_content_sync(force=True)
-
-        written = _sync(PythonOnFlow, tmp_path / "new")[CODECOV_YML]
-        assert (tmp_path / CODECOV_YML).read_text() == written
-
-    def test_what_the_repo_block_holds_is_the_repo_s_own_affair(self, tmp_path: Path) -> None:
-        text = _sync(PythonOnFlow, tmp_path)[CODECOV_YML]
-        own = f"{text}codecov:\n    branch: main\n"
-        (tmp_path / CODECOV_YML).write_text(own)
-
-        assert _sync(PythonOnFlow, tmp_path)[CODECOV_YML] == own
-
-    def test_a_space_that_already_manages_the_config_is_not_overwritten(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        err = sync_error(FlowBeforeCodecovOwner, tmp_path / "after", capsys)
-        assert "a Space already manages" in err
-        assert f"{CODECOV_YML!r}" in err
-
-        files = _sync(CodecovOwnerBeforeFlow, tmp_path / "before")
-        assert files[CODECOV_YML].endswith("comment: false\n")
-
-    def test_a_repo_that_writes_its_own_test_yml_keeps_its_own_count(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        err = sync_error(DetachesTest, tmp_path / "test", capsys)
-
-        assert ".codecov.yml counts the test runs in .github/workflows/test.yml" in err
-        assert CODECOV_YML not in _sync(DetachesCodecov, tmp_path / "codecov")
-        assert not {CODECOV_YML, TEST_WORKFLOW} & _sync(DetachesBoth, tmp_path / "both").keys()
-
-    def test_a_lock_bake_cannot_read_is_named_by_the_sync_that_follows(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        _sync(PythonOnFlow, tmp_path)
-        (tmp_path / "bake.lock").write_text("<<<<<<<")
-
-        assert "bake.lock" in sync_error(PythonOnFlow, tmp_path, capsys)
 
 
 CI_EVENTS = (

@@ -1,6 +1,7 @@
 # plays calls of run() in one way; started by its path or as a bakefile, never imported by a test
 import contextlib
 import io
+import logging
 import os
 import pickle
 import signal
@@ -98,6 +99,8 @@ def _play_one(
     told["handlers_are_back"] = not on_main or all(
         a is b for a, b in zip(before, _handlers(), strict=True)
     )
+    # still held after the call, it makes the first use of a window hang
+    told["holds_log_lock"] = logging._lock._is_owned()  # ty: ignore[missing-attribute]
     told["more_open_files"] = _open_files() - files
     told["variables_are_unchanged"] = variables == dict(os.environ)
     told["terminal_is_as_it_was"] = terminal == _terminal()
@@ -157,8 +160,6 @@ def _exits_from_a_handler(_signum: int, _frame: object) -> None:
 
 
 def _log_to_a_file() -> None:
-    import logging
-
     root = logging.getLogger()
     root.addHandler(logging.FileHandler(HERE / "log", encoding="utf-8"))
     root.setLevel(logging.DEBUG)

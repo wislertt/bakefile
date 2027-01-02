@@ -1,0 +1,12 @@
+version = 1
+revision = 1
+
+[managed-content.".github/workflows/cd.yml"]
+template = "bakelib.spaces.github_actions:cd.yml"
+hash = "sha256:35ffe273ff99c151ea3d5e0a954881c3218a5859003aa5a7c00bd531562b2ffd"
+editable.deploy_steps = "            - name: own-checkout\n              uses: actions/checkout@cccccccccccccccccccccccccccccccccccccccc # v7.0.4\n"
+editable.deploy_steps_2 = "            - name: notify\n              run: echo done\n"
+editable.pin_deploy_actions_checkout = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v7.0.2"
+editable.pin_deploy_actions_checkout_2 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb # v7.0.3"
+editable.pin_deploy_actions_download_artifact_2 = "dddddddddddddddddddddddddddddddddddddddd # v8.0.3"
+editable.pin_deploy_actions_setup_node = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee # v7.1.0"

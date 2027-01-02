@@ -7,7 +7,7 @@ import sys
 import tomllib
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 import typer
@@ -31,7 +31,7 @@ from bakelib.spaces.github_actions import (
     ZervFlowGitHubActionsSpace,
     ZervFlowJobs,
 )
-from bakelib.spaces.misc import RenovateSpace
+from bakelib.spaces.misc import CodecovSpace, RenovateSpace, SonarQubeSpace
 from bakelib.spaces.python.lib import PythonLibSpace
 from bakelib.spaces.python.space import PythonSpace
 from bakelib.spaces.rust.space import RustSpace
@@ -105,10 +105,11 @@ class TestSyncFresh:
         assert written == OXFMT_EXPECTED.read_text()
         lock = tomllib.loads((project / "bake.lock").read_text())
         assert lock["version"] == 1
-        assert lock["revision"] == 1
+        assert lock["revision"] == 2
         assert lock["managed-content"]["oxfmt.config.ts"] == {
             "template": "bakelib.spaces.base:oxfmt-config.ts",
             "hash": _sha(written),
+            "follows": {"repo": ANY},
         }
 
 
@@ -2889,7 +2890,7 @@ TEST_PATH = ".github/workflows/test.yml"
 TEST_LEG_PATH = ".github/workflows/test-leg.yml"
 
 
-class RepoWorkflowsSpace(ZervFlowGitHubActionsSpace, PythonLibSpace):
+class RepoWorkflowsSpace(ZervFlowGitHubActionsSpace, SonarQubeSpace, CodecovSpace, PythonLibSpace):
     bake_manage_content = True
 
     zerv_flow = ZERV_FLOW_PYTHON_LIB

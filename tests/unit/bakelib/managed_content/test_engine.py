@@ -1,11 +1,14 @@
 import random
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+import typer
 
 from bakelib.managed_content import ManagedContentError, ManagedFile, engine
+from bakelib.managed_content.content import ManagedContent
 from bakelib.managed_content.engine import LockEntry, Plan, Template, load_templates, plan_sync
 
 PATH = "conf.yml"
@@ -457,9 +460,15 @@ def test_sync_never_stores_an_edit_under_another_block_after_a_random_template_c
         plan = _sync_in_memory(files_in_memory, change, force=False)
         if plan.errors:
             continue
-        reading = _template(ManagedFile.from_text(change.old)).read(HEADER + change.current)
+        old = _template(ManagedFile.from_text(change.old))
+        reading = old.read(HEADER + change.current)
+        locked = old.read(HEADER + change.locked)
         assert reading is not None, change
-        assert plan.lock[PATH].editable == new.changed(reading.editable), change
+        assert locked is not None, change
+        # a block changed once stays the repo's, even when its text is the default again
+        owned = old.changed(locked.editable) | old.changed(reading.editable)
+        expected = {name: reading.editable[name] for name in owned if name in new.blocks}
+        assert plan.lock[PATH].editable == expected, change
         kept_edits += change.current != change.locked
 
     assert kept_edits > 0
@@ -487,3 +496,237 @@ def test_force_writes_the_blocks_of_the_lock_when_a_random_change_leaves_no_proo
         assert plan.writes.get(PATH, HEADER + change.current) == new.render(kept), change
 
     assert unproven > 0
+
+
+def _two_pins(first: str, second: str) -> str:
+    return f"first: {_inline('first', first)}\nsecond: {_inline('second', second)}\n"
+
+
+class _Repo:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.lock_path = root / engine.LOCK_FILE
+
+    def _content(self, source: str | ManagedFile) -> ManagedContent:
+        managed_file = ManagedFile.from_text(source) if isinstance(source, str) else source
+        return ManagedContent(self.root, {PATH: managed_file}, {})
+
+    def sync(self, source: str | ManagedFile) -> str:
+        self._content(source).sync(dry_run=False, force=False)
+        return self.text
+
+    def lock(self, source: str | ManagedFile) -> None:
+        self._content(source).lock(dry_run=False)
+
+    @property
+    def text(self) -> str:
+        return (self.root / PATH).read_text(encoding="utf-8").removeprefix(HEADER)
+
+    def edit(self, old: str, new: str) -> None:
+        assert old in self.text
+        (self.root / PATH).write_text(HEADER + self.text.replace(old, new), encoding="utf-8")
+
+    def drop_lock_lines(self, start: str) -> None:
+        lines = self.lock_path.read_text(encoding="utf-8").splitlines(keepends=True)
+        kept = [line for line in lines if not line.startswith(start)]
+        assert kept != lines
+        self.lock_path.write_text("".join(kept), encoding="utf-8")
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> _Repo:
+    return _Repo(tmp_path)
+
+
+def test_untouched_block_follows_a_new_default_that_comes_with_an_edit_of_another_block(
+    repo: _Repo,
+):
+    repo.sync(_two_pins("1.0", "1.0"))
+    repo.edit("first: 1.0", "first: 1.5")
+
+    assert repo.sync(_two_pins("1.0", "2.0")) == "first: 1.5\nsecond: 2.0\n"
+    assert repo.sync(_two_pins("3.0", "3.0")) == "first: 1.5\nsecond: 3.0\n"
+
+
+def test_changed_block_stays_the_repos_after_the_default_reaches_its_text(repo: _Repo):
+    repo.sync(_two_pins("1.0.5", "1"))
+    repo.edit("first: 1.0.5", "first: 1.0.7")
+    repo.sync(_two_pins("1.0.5", "1"))
+    repo.sync(_two_pins("1.0.7", "1"))
+
+    assert repo.sync(_two_pins("1.0.9", "1")) == "first: 1.0.7\nsecond: 1\n"
+
+
+def test_block_changed_to_the_text_of_the_new_default_is_the_repos(repo: _Repo):
+    repo.sync(_two_pins("1.0", "1"))
+    repo.edit("first: 1.0", "first: 1.5")
+    repo.sync(_two_pins("1.5", "1"))
+
+    assert repo.sync(_two_pins("2.0", "1")) == "first: 1.5\nsecond: 1\n"
+
+
+def test_block_follows_again_once_its_line_is_deleted_from_the_lock(repo: _Repo):
+    repo.sync(_two_pins("1.0", "1"))
+    repo.edit("first: 1.0", "first: 1.5")
+    repo.lock(_two_pins("1.0", "1"))
+    repo.drop_lock_lines("editable.first")
+
+    assert repo.sync(_two_pins("2.0", "1")) == "first: 2.0\nsecond: 1\n"
+    assert repo.sync(_two_pins("3.0", "1")) == "first: 3.0\nsecond: 1\n"
+
+
+def test_block_moved_in_the_template_keeps_its_owner_when_the_file_was_edited_too(repo: _Repo):
+    repo.sync(_two_pins("1.0", "1.0"))
+    repo.edit("first: 1.0", "first: 1.5")
+    repo.lock(_two_pins("1.0", "1.0"))
+    repo.edit("first: 1.5", "first: 2.0")
+    source = f"first: {_inline('one', '2.0')}\nsecond: {_inline('two', '2.0')}\n"
+    renamed = (
+        ManagedFile.from_text(source).move_block("first", into="one").move_block("second", "two")
+    )
+
+    assert repo.sync(renamed) == "first: 2.0\nsecond: 2.0\n"
+    assert repo.sync(source.replace("2.0", "3.0")) == "first: 2.0\nsecond: 3.0\n"
+
+
+def test_block_moved_into_several_blocks_fills_each_one_without_an_edit_of_its_own(
+    repo: _Repo, capsys: pytest.CaptureFixture
+):
+    repo.sync(_two_pins("1.0", "1.0"))
+    repo.edit("first: 1.0", "first: 1.5")
+    repo.edit("second: 1.0", "second: 1.7")
+    repo.sync(_two_pins("1.0", "1.0"))
+    source = "".join(f"{name}: {_inline(name, '1.0')}\n" for name in ("one", "second", "two"))
+    split = ManagedFile.from_text(source)
+    for into in ("one", "second", "two"):
+        split = split.move_block("first", into=into)
+    capsys.readouterr()
+
+    assert repo.sync(split) == "one: 1.5\nsecond: 1.7\ntwo: 1.5\n"
+    err = " ".join(capsys.readouterr().err.split())
+    assert "editable block 'first' moved to 'one', 'two', its content kept there" in err
+
+
+def _lock_as_before_follows(repo: _Repo) -> None:
+    repo.drop_lock_lines("follows.")
+
+
+def test_lock_without_follows_keeps_an_edit_and_lets_the_untouched_block_follow(
+    repo: _Repo, capsys: pytest.CaptureFixture
+):
+    repo.sync(_two_pins("1.0", "1.0"))
+    repo.edit("first: 1.0", "first: 1.5")
+    repo.lock(_two_pins("1.0", "1.0"))
+    _lock_as_before_follows(repo)
+    capsys.readouterr()
+
+    assert repo.sync(_two_pins("2.0", "2.0")) == "first: 1.5\nsecond: 2.0\n"
+    assert "does not say" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("lock_first", [False, True])
+def test_lock_without_follows_keeps_and_names_each_block_of_an_edited_file_it_cannot_place(
+    repo: _Repo, capsys: pytest.CaptureFixture, lock_first: bool
+):
+    repo.sync(_two_pins("1.0", "1.0"))
+    _lock_as_before_follows(repo)
+    repo.edit("first: 1.0", "first: 1.5")
+    capsys.readouterr()
+    if lock_first:
+        repo.lock(_two_pins("2.0", "2.0"))
+
+    assert repo.sync(_two_pins("2.0", "2.0")) == "first: 1.5\nsecond: 1.0\n"
+    err = " ".join(capsys.readouterr().err.split())
+    assert err.count("bake.lock does not say whether you changed first, second,") == 1
+
+    repo.drop_lock_lines("editable.second")
+    assert repo.sync(_two_pins("2.0", "2.0")) == "first: 1.5\nsecond: 2.0\n"
+    assert "does not say" not in capsys.readouterr().err
+
+
+def test_a_stopped_sync_names_the_blocks_it_records_as_the_repos(
+    repo: _Repo, capsys: pytest.CaptureFixture
+):
+    def refuse(_blocks: Mapping[str, str], _text: str) -> None:
+        raise ManagedContentError("refused")
+
+    repo.sync(_two_pins("1.0", "1.0"))
+    _lock_as_before_follows(repo)
+    repo.edit("first: 1.0", "first: 1.5")
+    managed_files = {PATH: ManagedFile.from_text(_two_pins("2.0", "2.0"))}
+    content = ManagedContent(repo.root, managed_files, {}, checks={PATH: refuse})
+    capsys.readouterr()
+
+    with pytest.raises(typer.Exit):
+        content.sync(dry_run=False, force=False)
+
+    assert 'editable.second = "1.0"' in repo.lock_path.read_text()
+    err = " ".join(capsys.readouterr().err.split())
+    assert err.count("bake.lock does not say whether you changed first, second,") == 1
+
+
+def test_a_changed_block_with_no_lock_to_ask_is_kept_and_named(
+    repo: _Repo, capsys: pytest.CaptureFixture
+):
+    repo.sync(_two_pins("1.0", "1.0"))
+    repo.lock_path.unlink()
+    capsys.readouterr()
+
+    assert repo.sync(_two_pins("1.0", "2.0")) == "first: 1.0\nsecond: 1.0\n"
+    err = " ".join(capsys.readouterr().err.split())
+    assert err.count("bake.lock does not say whether you changed second,") == 1
+
+    repo.sync(_two_pins("1.0", "2.0"))
+    assert "does not say" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("key", ["editable", "follows"])
+def test_lock_with_a_block_that_is_not_text_fails(repo: _Repo, key: str):
+    repo.lock_path.write_text(
+        f'version = 1\n[managed-content."{PATH}"]\ntemplate = "t"\nhash = "h"\n{key}.first = 1\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ManagedContentError, match=f"needs string `{key}` values"):
+        engine.read_lock(repo.root)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_blocks_follow_the_default_until_the_first_change_through_random_syncs(
+    files_in_memory: dict[str, str], seed: int
+):
+    rng = random.Random(seed)
+    names = ["a", "v", "b", "w"]
+    fixed = ["top: 1\n", "one: 1\n", "two: 1\n", "three: 1\n", "end: 1\n"]
+    frozen_at_the_default = 0
+    for _ in range(100):
+        defaults = {name: _random_content(rng, name) for name in names}
+        shown, template = (
+            defaults,
+            _template(ManagedFile.from_text(_source(names, fixed, defaults))),
+        )
+        owned: dict[str, str] = {}
+        lock: dict[str, LockEntry] = {}
+        files_in_memory.clear()
+        for _ in range(8):
+            if files_in_memory:
+                for name in rng.sample(names, rng.choice([0, 0, 1, 2])):
+                    # half the edits take the coming default, which the rule must not confuse
+                    edit = rng.choice([defaults[name], _random_content(rng, name)])
+                    if edit != {**shown, **owned}[name]:
+                        owned[name] = edit
+                files_in_memory[PATH] = template.render({**shown, **owned})
+            template = _template(ManagedFile.from_text(_source(names, fixed, defaults)))
+            plan = plan_sync(Path(), {PATH: template}, lock, force=False)
+            files_in_memory.update(plan.writes)
+            lock, shown = plan.lock, defaults
+
+            assert plan.errors == []
+            assert plan.notes == []
+            assert files_in_memory[PATH] == template.render(owned)
+            assert lock[PATH].editable == owned
+            frozen_at_the_default += any(owned[name] == defaults[name] for name in owned)
+            changed = rng.sample(names, rng.randint(0, 3))
+            defaults = defaults | {name: _random_content(rng, name) for name in changed}
+
+    assert frozen_at_the_default > 0

@@ -16,7 +16,7 @@ from bakelib.spaces.base.steps import (
     RegistryJob,
 )
 
-from ._job_text import as_lines, indent, pin_blocks
+from ._job_text import as_lines, indent
 from .shared_ci import BUILD, Grant, install_step, permissions_key
 
 if TYPE_CHECKING:
@@ -27,8 +27,6 @@ if TYPE_CHECKING:
 BUILD_JOB = "build"
 VERSIONING_JOB = "zerv-versioning"
 PRE_RELEASE_JOB = "check-pre-release"
-STEPS_ANCHOR = "deploy-steps"
-STEPS_BLOCK = "deploy_steps"
 REGISTRY = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 WHEN_CONDITIONS: dict[DeployWhen, str] = {
     "pre-release-label": f"needs.{PRE_RELEASE_JOB}.outputs.has_label == 'true'",
@@ -505,10 +503,9 @@ def _upload_job(
         f"{permissions_key(grants, checkout=False)}{UPLOAD_OUTPUTS}"
     )
     steps = f"steps:\n{indent(_upload_steps(registry_job, publisher))}"
-    pinned = "".join(line for line, _ in pin_blocks(job, steps, set()))
     timeout = registry_job.timeout_minutes
     head = DEPLOY_HEAD.format(job=job, gates=gates, block=block, timeout=timeout, keys=keys)
-    return head + pinned
+    return head + steps
 
 
 def _check_head(deploy: DeployJob, registry_job: RegistryJob, event_unit: str | None) -> str:
@@ -533,34 +530,6 @@ def _inline_steps(
         else DeployStepsConfig(block, event_unit=event_unit)
     )
     return deploy_steps(registry_job, install, config)
-
-
-def _with_steps(
-    registry_jobs: Mapping[str, RegistryJob],
-    deploys: list[DeployJob],
-    install: str,
-    event_unit: str | None,
-) -> dict[str, str]:
-    # a later job with the same list aliases it
-    def steps_of(deploy: DeployJob, block: str) -> str:
-        return _inline_steps(deploy, registry_jobs[deploy.registry], install, block, event_unit)
-
-    lists: dict[str, list[DeployJob]] = {}
-    for deploy in deploys:
-        lists.setdefault(steps_of(deploy, STEPS_BLOCK), []).append(deploy)
-    taken: set[str] = set()
-    steps: dict[str, str] = {}
-    for number, sharing in enumerate(lists.values(), 1):
-        suffix = "" if number == 1 else f"-{number}"
-        anchor = f"{STEPS_ANCHOR}{suffix}" if len(sharing) > 1 else ""
-        text = steps_of(sharing[0], STEPS_BLOCK + suffix.replace("-", "_"))
-        # later jobs alias these steps for one pin block each; an unaliased anchor fails lint
-        key = f"steps: &{anchor}" if anchor else "steps:"
-        pinned = "".join(line for line, _ in pin_blocks("deploy", f"{key}\n{indent(text)}", taken))
-        steps[sharing[0].registry] = pinned
-        for later in sharing[1:]:
-            steps[later.registry] = f"steps: *{anchor}\n"
-    return steps
 
 
 def _reject_missing_versioning(
@@ -603,7 +572,6 @@ def deploy_jobs(
     gating = [] if build_always else downloading
     jobs = [(BUILD_JOB, _build_job(gating))] if build_always or downloading else []
     install = install_step(install_commands)
-    steps = _with_steps(registry_jobs, deploys, install, event_unit)
     versioned_cd = workflow == "cd" and VERSIONING_JOB in declared
     deployed: dict[str, _Deployed] = {}
     for deploy in deploys:
@@ -615,9 +583,10 @@ def deploy_jobs(
             publisher = publishers[deploy.registry]
             jobs.append((names[0], _upload_job(deploy, registry_job, gates, publisher)))
             names = _check_job(deploy.registry)
-            text = _check_head(deploy, registry_job, event_unit) + steps[deploy.registry]
+            head = _check_head(deploy, registry_job, event_unit)
         else:
-            text = _head(names, deploy, registry_job, gates, event_unit) + steps[deploy.registry]
-        jobs.append((names[0], text))
+            head = _head(names, deploy, registry_job, gates, event_unit)
+        steps = _inline_steps(deploy, registry_job, install, f"{names[1]}_steps", event_unit)
+        jobs.append((names[0], f"{head}steps:\n{indent(steps)}"))
         deployed[deploy.registry] = _deployed(names[0], deploy, registry_job, after)
     return jobs

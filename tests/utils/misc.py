@@ -90,6 +90,25 @@ def flaky_on_windows_ci(max_retries: int = 5):
     return _flaky_on_ci("win32", max_retries)
 
 
+def retry_on(error: type[BaseException], attempts: int = 3):
+    def decorator(func):
+        @wraps(func)
+        def wrapper(*args, **kwargs):
+            for attempt in range(1, attempts):
+                try:
+                    return func(*args, **kwargs)
+                except error as raised:
+                    warnings.warn(
+                        f"{func.__name__}: attempt {attempt} of {attempts} failed: {raised!r}",
+                        stacklevel=2,
+                    )
+            return func(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
+
 @contextlib.contextmanager
 def xfail_on_local_failure(warning: str | None = None) -> Generator[None, None, None]:
     """xfail if a wrapped assertion fails locally; enforce in CI."""

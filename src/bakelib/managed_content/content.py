@@ -10,6 +10,7 @@ from bake.ui import console
 from .engine import (
     LOCK_FILE,
     BlockCheck,
+    LockEntry,
     ManagedContentError,
     ManagedFile,
     Plan,
@@ -42,6 +43,8 @@ def exit_on_error() -> Generator[None]:
 
 
 def _report_errors(plan: Plan, *, lock_written: bool) -> None:
+    for note in plan.relock_notes if lock_written else ():
+        console.warning(note, markup=False)
     for error in plan.errors:
         console.error(error, markup=False)
     written = f"only {LOCK_FILE} written, to record your block edits"
@@ -61,14 +64,25 @@ class ManagedContent:
     # as the next sync leaves the file, its block edits included
     def text_of(self, path: str) -> str:
         templates = load_templates({path: self.managed_files[path]}, self.values)
-        try:
-            locked = read_lock(self.root)
-        except ManagedContentError:
-            # only `lock` may rebuild it, and the command that runs next says so
-            locked = {}
+        locked = self._readable_lock()
         entries = {path: locked[path]} if path in locked else {}
         plan = plan_sync(self.root, templates, entries, force=True)
         return plan.writes.get(path) or read_file(self.root, path) or ""
+
+    def locked_blocks(self, path: str) -> Mapping[str, str]:
+        entry = self._readable_lock().get(path)
+        return entry.editable if entry else {}
+
+    def changed_since_lock(self, path: str, text: str) -> bool:
+        entry = self._readable_lock().get(path)
+        return entry is not None and not entry.matches(text)
+
+    def _readable_lock(self) -> dict[str, LockEntry]:
+        try:
+            return read_lock(self.root)
+        except ManagedContentError:
+            # only `lock` may rebuild it, and the command that runs next says so
+            return {}
 
     def lock(self, *, dry_run: bool, rebuild: bool = False) -> None:
         with exit_on_error():
@@ -81,9 +95,9 @@ class ManagedContent:
                 console.warning(f"{LOCK_FILE} does not parse, rebuilding it from the files")
                 locked = {}
             locked, notes = drop_detached(locked, self.managed_files)
-            for note in notes:
+            entries, unknown_notes = relock(self.root, templates, locked)
+            for note in [*notes, *unknown_notes]:
                 console.warning(note, markup=False)
-            entries = relock(self.root, templates, locked)
             if dry_run:
                 return
             if write_lock(self.root, entries):
