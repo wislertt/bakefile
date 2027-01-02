@@ -26,7 +26,7 @@ from tests.utils.interrupt import wait_until
 if sys.platform == "win32":
     pytest.skip("the commands here need a POSIX shell", allow_module_level=True)
 
-from tests.utils.terminal import on_an_unread_terminal
+from tests.utils.terminal import on_a_terminal, on_an_unread_terminal
 
 pytestmark = pytest.mark.usefixtures("default_sigint")
 
@@ -700,6 +700,20 @@ except subprocess.TimeoutExpired:
     with on_an_unread_terminal(script):
         assert wait_until(took.exists)
     assert float(took.read_text()) < 6
+
+
+def test_a_killed_command_gets_its_terminal_reset_and_leaves_no_write_on_record() -> None:
+    script = """
+import sys
+from bake.ui import run
+from bake.ui.run.output import stuck_for
+# no echo: a result row after the reset would clear the record too
+run("kill -KILL $$", check=False, echo=False)
+sys.exit(7 if stuck_for() > 0 else 0)
+"""
+    with on_a_terminal(script) as terminal:
+        assert terminal.program.wait(timeout=30) == 0
+        assert wait_until(lambda: output.SHOW_CURSOR_AND_RESET_COLOUR in terminal.screen, timeout=5)
 
 
 def test_a_display_that_blocks_unseen_is_left_at_the_last_limit_after_a_timeout(
