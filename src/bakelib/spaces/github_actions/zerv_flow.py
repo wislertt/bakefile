@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, ClassVar, Literal, get_args
 from bake import Step, Steps
 from bake.utils.exceptions import ContextNotAvailableError
 from bakelib.managed_content import (
+    BlockCheck,
     ManagedContent,
     ManagedContentError,
     ManagedFile,
@@ -29,6 +30,7 @@ from bakelib.spaces.base.deployable import (
 from bakelib.spaces.base.steps import (
     CHECK_TRUST_JOB,
     OWN_REPO,
+    TRUSTED,
     BuildTarget,
     CiWorkflow,
     DeployJob,
@@ -43,6 +45,7 @@ from bakelib.spaces.github_settings._declarations import (
 from bakelib.utils import Fetch
 from bakelib.utils.deploy_units import deploy_unit_problem
 
+from ._codecov import CODECOV_ACTION, CODECOV_YML, check_codecov_file, count_uploads
 from ._deploy_jobs import (
     BUILD_JOB,
     FIRST_LEG,
@@ -58,10 +61,13 @@ from .shared_ci import (
     BUILD,
     SHARED_WORKFLOWS,
     TEST,
+    TEST_LEG,
     CallerNeeds,
     StackCi,
+    check_read_only_jobs,
     fill_shared_workflows,
     install_step,
+    passed_secrets,
     permissions_key,
 )
 from .space import GitHubActionsSpace
@@ -285,7 +291,8 @@ ZERV_FLOW_BASE = ZervFlowJobs(
 _CHECKS = {job.name: job for job in read_zerv_flow_jobs(JOBS_DIR / "checks.yml")}
 ZERV_TEST = _CHECKS["test"]
 ZERV_LINT = _CHECKS["lint"]
-_REPORT = _CHECKS["report"]
+PLAIN_TEST_CALL = re.compile(rf"uses: [.$]/{re.escape(TEST.path)}\n")
+PASSED_REPORT = f"with:\n    report: ${{{{ {TRUSTED} }}}}\n"
 _CHECK_JOBS = (ZERV_TEST, ZERV_LINT)
 SHARED_CI_CALLERS: dict[CiWorkflow, ZervFlowJob] = {
     "test": ZERV_TEST,
@@ -305,10 +312,6 @@ ZERV_FLOW_PYTHON_LIB = ZervFlowJobs(
     ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, checks=_CHECK_JOBS),
     cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING, checks=_CHECK_JOBS),
     workflows=ZERV_PYTHON_LIB_WORKFLOWS,
-)
-TAKE_OVER_SECRETS = (
-    "# repository secrets; to use an environment, take this job over in the section's block "
-    "and drop the ignore\n# arbitre ignore=secrets-outside-env\n"
 )
 
 
@@ -350,13 +353,29 @@ def _with_pin_blocks(workflow_name: str, job: ZervFlowJob, block_jobs: dict[str,
 
 
 def _caller_job(job: ZervFlowJob, needs: CallerNeeds) -> ZervFlowJob:
-    text = permissions_key(needs.permissions) + job.text
-    if needs.secrets:
-        passed = as_lines(
-            f"    {name}: ${{{{ secrets.{name} }}}}" for name in sorted(needs.secrets)
-        )
-        text += f"{TAKE_OVER_SECRETS}secrets:\n{passed}"
+    text = job.text
+    if needs.reports:
+        text = f"needs: {CHECK_TRUST_JOB}\n{text}{PASSED_REPORT}"
+    text = permissions_key(needs.permissions) + text + passed_secrets(needs.secrets)
     return ZervFlowJob(job.name, text, job.labels)
+
+
+def _check_own_test_caller(workflow_name: str, job: ZervFlowJob, needs: CallerNeeds) -> None:
+    grants = {"contents": "read"} | {
+        scope: grant.access for scope, grant in needs.permissions.items()
+    }
+    held = all(
+        re.search(rf"\b{scope}: *(?:{access}|write)\b", job.text)
+        for scope, access in grants.items()
+    )
+    if held and re.search(r"\breport: ", job.text):
+        return
+    permissions = "permissions:\n" + as_lines(f"    {name}: {grants[name]}" for name in grants)
+    raise ManagedContentError(
+        f"zerv flow {workflow_name}: job {job.name!r} calls {TEST.path} with its own text, and "
+        f"that workflow also publishes the results; give the job these lines:\n"
+        f"{permissions}needs: {CHECK_TRUST_JOB}\n{PASSED_REPORT.rstrip()}"
+    )
 
 
 def _package(declared: object) -> str:
@@ -384,6 +403,22 @@ def _skipped_override(
 
 def _is_caller(job: ZervFlowJob, caller: ZervFlowJob) -> bool:
     return (job.name, job.text) == (caller.name, caller.text)
+
+
+def _filled_caller(
+    workflow_name: str, job: ZervFlowJob, needs_of: Mapping[CiWorkflow, CallerNeeds]
+) -> ZervFlowJob:
+    test = needs_of.get("test")
+    if test is not None and test.reports and TEST.path in job.text:
+        # whatever its job name, as GitHub refuses a run whose caller grants less than it needs
+        if PLAIN_TEST_CALL.fullmatch(job.text):
+            return _caller_job(job, test)
+        _check_own_test_caller(workflow_name, job, test)
+        return job
+    for workflow, needs in needs_of.items():
+        if _is_caller(job, SHARED_CI_CALLERS[workflow]):
+            return _caller_job(job, needs)
+    return job
 
 
 def _with_check_trust(jobs: ZervFlowJobs) -> ZervFlowJobs:
@@ -679,19 +714,9 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             report_files=self._get_ci_report_files(),
         )
         needs_of = fill_shared_workflows(jobs.workflows, stack)
-        report = needs_of.pop("report", None)
-        for section in (*_sections_of(jobs.ci), *_sections_of(jobs.cd)):
-            # a kind may call test.yml with its own job name and text
-            testers = [job.name for job in section.jobs if TEST.path in job.text]
-            for workflow, needs in needs_of.items():
-                caller = SHARED_CI_CALLERS[workflow]
-                section.jobs = [
-                    _caller_job(job, needs) if _is_caller(job, caller) else job
-                    for job in section.jobs
-                ]
-            if testers and report is not None:
-                text = _REPORT.text.replace("test]", f"{', '.join(testers)}]")
-                section.jobs.append(_caller_job(replace(_REPORT, text=text), report))
+        for name in WORKFLOW_PATHS:
+            for section in _sections_of(getattr(jobs, name)):
+                section.jobs = [_filled_caller(name, job, needs_of) for job in section.jobs]
 
     def _get_github_labels(self) -> list[GitHubLabel]:
         declared = _job_labels(self._flow().jobs)
@@ -783,6 +808,11 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             files[path] = managed_file
         for name, path in WORKFLOW_PATHS.items():
             files[path] = ManagedFile(__package__, f"{name}.yml")
+        leg = flow_jobs.workflows.get(TEST_LEG.path)
+        if leg is not None and CODECOV_ACTION in leg.read_template():
+            files[CODECOV_YML] = ManagedFile(__package__, "codecov.yml").take_over_hand_file(
+                into="repo"
+            )
         if self._records_deploy_events():
             files[DEPLOY_REPORT] = self._bake_only_workflow("deploy-report.yml")
         return files
@@ -837,7 +867,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                     raise _already_managed(path)
         # two declared jobs of one name raised above; one written in a block shows in the plan
         with exit_on_error():
-            checks = {
+            checks: dict[str, BlockCheck] = {
                 path: partial(
                     _check_block_jobs,
                     name,
@@ -846,4 +876,22 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                 )
                 for name, path in WORKFLOW_PATHS.items()
             }
-        return replace(content, checks={**content.checks, **checks})
+            if TEST_LEG.path in flow.jobs.workflows:
+                checks[TEST.path] = partial(check_read_only_jobs, TEST.path, "test")
+                checks[TEST_LEG.path] = partial(check_read_only_jobs, TEST_LEG.path, "report")
+                checks[CODECOV_YML] = partial(check_codecov_file, content.root)
+            values = {**content.values, **self._codecov_values(content)}
+        return replace(content, values=values, checks={**content.checks, **checks})
+
+    def _codecov_values(self, content: ManagedContent) -> dict[str, str]:
+        codecov = content.managed_files.get(CODECOV_YML)
+        if codecov is None or codecov.detached:
+            return {}
+        test = content.managed_files.get(TEST.path)
+        if test is None or test.detached:
+            raise ManagedContentError(
+                f"{CODECOV_YML} counts the test runs in {TEST.path}, which bake does not write "
+                f"here; call `.detach()` on the entry {CODECOV_YML!r} in `_get_managed_files()` too"
+            )
+        # the repo edits the matrix in blocks of test.yml, so the count is read from its text
+        return {"codecov_after_n_builds": str(count_uploads(content.text_of(TEST.path)))}

@@ -2,6 +2,11 @@
 
 Managed content takes one form: a managed file, rendered by a Space from a template with editable blocks (parts the project owns) and `bakefile.*` values (parts bake fills from the Bakebook). Templates ship in the Space's package at their latest version only. `bake.lock` at the project root records which files bake wrote and the editable blocks the project changed. So hand content survives template upgrades without a three-way merge, bake can delete files it no longer produces, and nothing depends on git state or `uv.lock`. The header, the template grammar and the lock format end up in every downstream repo, which is why they are recorded here.
 
+Two rules decide how it behaves (set by the maintainer, 2027-01-02):
+
+- **Who owns the text.** Fixed text always follows the template. An editable block starts at the template's default and follows it while the repo has never changed it. From its first change, the block belongs to the repo.
+- **Content is only text.** Sync, the lock and the engine never look at what a block holds: a version, a timeout and plain text are all text. So a bug is fixed in the general mechanism, for every block, never for one kind of content. What must understand the content belongs to `bake update`, Renovate or the template.
+
 ## `bake.lock`
 
 One TOML table per path holds the template key, a hash of the file as bake last locked or wrote it (after normalising line endings, BOM and final newline, so a CRLF checkout matches), and each editable block that differs from its default. The key is `<package>:<name>` as declared, or `repo:<path>` for a repo's own template. It never comes from install metadata, so the lock is the same on every machine; nothing compares keys. The lock holds no stored base, no versions and no `bakefile.*` values: settings and methods always win, so a copy would be a second source of truth. A block left at its default is not stored, so untouched defaults (a pinned tool version) follow template upgrades.

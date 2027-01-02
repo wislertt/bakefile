@@ -1,0 +1,189 @@
+# managed by bakefile; run `bake mc view <path>` to see what you may edit
+name: test-leg
+
+on:
+    workflow_call:
+        inputs:
+            matrix:
+                type: string
+                required: true
+            artifact:
+                type: string
+                required: true
+            target:
+                type: boolean
+                required: true
+            report:
+                type: boolean
+                required: true
+            upload_coverage:
+                type: boolean
+                required: true
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    test:
+        # an expression, or GitHub puts the matrix values in the name a second time
+        name: ${{ matrix.os && 'test' }}
+        permissions:
+            contents: read
+        strategy:
+            matrix:
+                include: ${{ fromJson(format('[{0}]', inputs.matrix)) }}
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 30
+        outputs:
+            target: ${{ inputs.target && runner.os == 'Linux' }}
+            coverage_artifact_id: ${{ steps.upload-coverage.outputs.artifact-id }}
+
+        steps:
+            - name: checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - name: set-python-version
+              env:
+                  PYTHON_VERSION: ${{ matrix.python-version }}
+              run: echo "$PYTHON_VERSION" > .python-version
+
+            - name: setup-mise
+              uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
+
+            - name: cache-deps
+              env:
+                  CACHE_KEY_PREFIX: deps-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}-${{ matrix.python-version }}
+                  CACHE_KEY_DEPS: ${{ hashFiles('bun.lock', 'package.json', 'uv.lock') }}
+              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: |
+                      ${{ github.workspace }}/.venv
+                      node_modules
+                      ~/.bun/install/cache
+                      ~/.cache/ruff
+                      ~/.cache/uv
+                      ~/.local/share/uv
+                  key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  restore-keys: |
+                      ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-
+                      ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-
+                      ${{ env.CACHE_KEY_PREFIX }}-
+
+            - name: install-dependencies
+              run: |
+                  bun install --frozen-lockfile --ignore-scripts
+                  uv sync --all-extras --all-groups --frozen
+
+            - name: setup-path
+              run: |
+                  if [ "$RUNNER_OS" == "Windows" ]; then
+                      echo "$GITHUB_WORKSPACE/.venv/Scripts" >> "$GITHUB_PATH"
+                  else
+                      echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+                  fi
+
+            - name: run-tests
+              run: bake test --tier unit
+
+            - name: upload-coverage
+              id: upload-coverage
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: ${{ inputs.artifact }}
+                  path: |
+                      coverage.xml
+                  if-no-files-found: error
+
+    # holds the rights to publish, so it runs none of the project's code
+    report:
+        name: report
+        needs: test
+        if: ${{ inputs.report }}
+        permissions:
+            contents: read
+            id-token: write # upload coverage to Codecov by OIDC; SonarQube Cloud secretless analysis
+        runs-on: ubuntu-26.04
+        timeout-minutes: 15
+
+        steps:
+            - name: checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - name: download-coverage
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  artifact-ids: ${{ needs.test.outputs.coverage_artifact_id }}
+                  path: ${{ runner.temp }}/coverage
+
+            - name: place-coverage
+              env:
+                  DOWNLOADED: ${{ runner.temp }}/coverage
+                  ROOT: .
+                  FILES: coverage.xml
+                  TARGET: ${{ needs.test.outputs.target }}
+              run: |
+                  read -ra files <<< "$FILES"
+                  declared=(-false)
+                  for file in "${files[@]}"; do
+                      declared+=(-o -path "./$file")
+                  done
+                  allowed=(-type f "(" "${declared[@]}" ")")
+                  undeclared=$(cd "$DOWNLOADED" && find . ! -type d ! "(" "${allowed[@]}" ")" -print -quit)
+                  if [ -n "$undeclared" ]; then
+                      echo "::error::the coverage artifact holds something other than the files $FILES"
+                      exit 1
+                  fi
+                  # only the scans read the files in the checkout, and they run on the target leg alone
+                  [ "$TARGET" = true ] || exit 0
+                  for file in "${files[@]}"; do
+                      tracked=$(git ls-files -- "$ROOT/$file")
+                      if [ -n "$tracked" ]; then
+                          echo "::error::$file is tracked by git, so the one a test run saved cannot replace it"
+                          exit 1
+                      fi
+                      if [ ! -f "$DOWNLOADED/$file" ]; then
+                          echo "::error::the target test run saved no $file"
+                          exit 1
+                      fi
+                      mkdir -p "$(dirname "$ROOT/$file")"
+                      cp "$DOWNLOADED/$file" "$ROOT/$file"
+                  done
+
+            - name: upload-coverage-reports-to-codecov
+              if: ${{ inputs.upload_coverage }}
+              uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+              with:
+                  directory: ${{ runner.temp }}/coverage
+                  fail_ci_if_error: true
+                  plugins: noop
+                  use_oidc: true
+                  # the default, latest, would run any new release beside the token
+                  version: v11.4.0
+                  verbose: true
+
+            - name: sonarqube-auth
+              id: sonarqube-auth
+              if: ${{ needs.test.outputs.target == 'true' }}
+              uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+
+            - name: sonarqube-scan
+              if: ${{ needs.test.outputs.target == 'true' }}
+              uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+              with:
+                  # Clippy would compile the project, so its build.rs would run beside the id-token
+                  args: >-
+                      -Dsonar.organization=${{ steps.sonarqube-auth.outputs.organization }}
+                      -Dsonar.projectKey=${{ steps.sonarqube-auth.outputs.project-key }}
+                      -Dsonar.rust.clippy.enabled=false
+
+    # additional jobs

@@ -1,0 +1,50 @@
+# managed by bakefile; run `bake mc view <path>` to see what you may edit
+name: test
+
+on:
+    workflow_call:
+        inputs:
+            report:
+                type: boolean
+                default: false
+                description: "Whether to publish the results, never for a pull request from a fork"
+            python_versions:
+                type: string
+                default: "['3.11', '3.12', '3.13', '3.14', '3.15']"
+                description: "JSON array of Python versions to test"
+            target_python_version:
+                type: string
+                default: "3.15"
+                description: "Python version to use for coverage and SonarQube scans"
+            upload_coverage:
+                type: boolean
+                default: true
+                description: "Whether to upload coverage reports"
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    test:
+        name: test
+        permissions:
+            contents: read
+            id-token: write # upload coverage to Codecov by OIDC
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-26.04, windows-2025, macos-26]
+                python-version: ${{ fromJson(inputs.python_versions) }}
+        uses: $/.github/workflows/test-leg.yml
+        with:
+            matrix: ${{ toJson(matrix) }}
+            artifact: coverage-${{ strategy.job-index }}
+            target: ${{ matrix.python-version == inputs.target_python_version }}
+            report: ${{ inputs.report }}
+            upload_coverage: ${{ inputs.upload_coverage }}
+
+    # additional jobs

@@ -22,4 +22,4 @@ Preconditions:
 
 ## Gotchas
 
-- On an older downstream, `setup-dev` warns that a bakefile value inside an editable block differs from the Bakebook and rewrites it: expected after a Space default changed, and listed per file with `!`.
+- On an older downstream, `setup-dev` warns that a bakefile value in the fixed text differs from the Bakebook and rewrites it: expected after a Space default changed, and listed per file with `!`.

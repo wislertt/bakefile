@@ -1,0 +1,80 @@
+# managed by bakefile; run `bake mc view <path>` to see what you may edit
+name: test-leg
+
+on:
+    workflow_call:
+        inputs:
+            matrix:
+                type: string
+                required: true
+            report:
+                type: boolean
+                required: true
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    test:
+        # an expression, or GitHub puts the matrix values in the name a second time
+        name: ${{ matrix.os && 'test' }}
+        permissions:
+            contents: read
+        strategy:
+            matrix:
+                include: ${{ fromJson(format('[{0}]', inputs.matrix)) }}
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 30
+
+        steps:
+            - name: checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - name: setup-mise
+              uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
+
+            - name: cache-deps
+              env:
+                  CACHE_KEY_PREFIX: deps-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}
+                  CACHE_KEY_DEPS: ${{ hashFiles('') }}
+              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: |
+                  key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  restore-keys: |
+                      ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-
+                      ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-
+                      ${{ env.CACHE_KEY_PREFIX }}-
+
+            - name: run-tests
+              run: bake test --tier unit
+
+    # holds the rights to publish, so it runs none of the project's code
+    report:
+        name: report
+        needs: test
+        if: ${{ inputs.report }}
+        permissions:
+            contents: read
+            id-token: write # request an OIDC token
+        runs-on: ubuntu-26.04
+        timeout-minutes: 15
+
+        steps:
+            - name: checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - name: request-oidc-token
+              run: echo "$ACTIONS_ID_TOKEN_REQUEST_URL"
+
+    # additional jobs

@@ -22,6 +22,7 @@ from bakelib.managed_content import ManagedContentError, ManagedFile, view
 from bakelib.managed_content.engine import _distribution
 from bakelib.refreshable_cache.fnox import FNOX_LOCAL_FILE, _ensure_gitignored
 from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base.steps import CiStep
 from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
     ZERV_FLOW_PYTHON_LIB,
@@ -472,6 +473,34 @@ class TestDroppedFile:
         ) in first
         assert "deleted" not in first
         assert "notes.md" not in second
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_deleting_a_file_prints_the_block_edit_the_lock_held(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, dry_run: bool
+    ) -> None:
+        class JobSpace(ManagedSpace):
+            def _get_managed_files(self) -> dict[str, ManagedFile]:
+                job = ManagedFile.from_text(
+                    "timeout: {% editable timeout %}15{% endeditable %}\n"
+                    "runs-on: {% editable runs_on %}linux{% endeditable %}\n"
+                )
+                return {**super()._get_managed_files(), "job.yml": job}
+
+        job = project / "job.yml"
+        with ctx:
+            JobSpace().managed_content_sync()
+            job.write_text(job.read_text().replace("15", "88"))
+            JobSpace().managed_content_lock()
+            capsys.readouterr()
+            ManagedSpace().managed_content_sync(dry_run=dry_run)
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert job.exists() == dry_run
+        assert (
+            "job.yml: editable block 'timeout' goes with the file, its content is dropped; "
+            "move it if you need it:\n    88\n"
+        ) in err
+        assert "runs_on" not in err
 
     def test_file_deleted_by_hand_only_loses_its_lock_entry(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
@@ -2857,12 +2886,19 @@ SECURITY_PATH = ".github/workflows/security.yml"
 LINT_PATH = ".github/workflows/lint.yml"
 BUILD_PATH = ".github/workflows/build.yml"
 TEST_PATH = ".github/workflows/test.yml"
+TEST_LEG_PATH = ".github/workflows/test-leg.yml"
 
 
 class RepoWorkflowsSpace(ZervFlowGitHubActionsSpace, PythonLibSpace):
     bake_manage_content = True
 
     zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+
+class NoReportWorkflowsSpace(RepoWorkflowsSpace):
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        steps = super()._get_ci_steps()
+        return {name: step for name, step in steps.items() if "report" not in step.workflows}
 
 
 class HookToolWorkflowsSpace(RepoWorkflowsSpace, PreCommitSpace): ...
@@ -2877,7 +2913,7 @@ WORKFLOWS = [
     pytest.param(RepoWorkflowsSpace, LINT_PATH, id="lint"),
     pytest.param(HookToolWorkflowsSpace, LINT_PATH, id="lint-with-hook-tool"),
     pytest.param(RepoWorkflowsSpace, BUILD_PATH, id="build"),
-    pytest.param(RepoWorkflowsSpace, TEST_PATH, id="test"),
+    pytest.param(RepoWorkflowsSpace, TEST_LEG_PATH, id="test-leg"),
 ]
 PINNED_WORKFLOWS = [
     *WORKFLOWS,
@@ -2888,7 +2924,7 @@ TRIVY_STEP_END = "              name: run-trivy-scan\n"
 STEPS_WORKFLOWS = [
     pytest.param(RepoWorkflowsSpace, LINT_PATH, "lint_steps", None, id="lint"),
     pytest.param(RepoWorkflowsSpace, BUILD_PATH, "build_steps", None, id="build"),
-    pytest.param(RepoWorkflowsSpace, TEST_PATH, "test_steps", None, id="test"),
+    pytest.param(NoReportWorkflowsSpace, TEST_PATH, "test_steps", None, id="test"),
     pytest.param(
         ManagedSecuritySpace,
         SECURITY_PATH,
@@ -3182,7 +3218,10 @@ class TestWorkflows:
         assert workflow.read_text() == bumped
         assert "a" * 40 in "".join(_lock_entry(project, path)["editable"].values())
 
-    @pytest.mark.parametrize(("space", "path"), PINNED_WORKFLOWS)
+    @pytest.mark.parametrize(
+        ("space", "path"),
+        [*PINNED_WORKFLOWS, pytest.param(RepoWorkflowsSpace, TEST_PATH, id="test")],
+    )
     def test_repo_only_job_under_the_additional_jobs_line_is_kept(
         self, ctx: Context, project: Path, space: type[BaseSpace], path: str
     ) -> None:
