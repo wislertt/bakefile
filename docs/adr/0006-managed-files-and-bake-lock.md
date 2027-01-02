@@ -36,7 +36,7 @@ These are accepted on the same grounds:
 
 - **An edit can be stored under the wrong block.** It needs an edit that is not synced yet, and an upgrade that swaps two blocks while the new template can still read the file. The text stays in the file. Move it to the right block and run `bake mc sync`.
 - **`--force` loses an edit that is not in the lock**, unless the lock proves its block. Redo it by hand.
-- **Old text can stay in the file** after an upgrade or a removal, when the lock is from before the `follows.` lines or the dropped fixed text held no block. Delete it by hand.
+- **Old text can stay in the file** after an upgrade or a removal, when the lock is from before the `follows.` lines or the dropped fixed text held no block. It also stays, with no note, when `move_block` moves a block into an existing one while the file has an edit that is not synced. Delete it by hand.
 
 ## Headerless files
 

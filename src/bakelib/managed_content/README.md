@@ -2,7 +2,7 @@
 
 The design the managed content code follows. Read it before changing managed content, `bake.lock` or sync.
 
-The guide for users is [Managed content](../../../docs/site/bakelib/managed-content.mdx). It holds the commands, the exit codes, the [lock format](../../../docs/site/bakelib/managed-content.mdx#bakelock) and the [template grammar](../../../docs/site/bakelib/managed-content.mdx#template-grammar). Why it works this way, what was turned down and the known limits are in [ADR 0006](../../../docs/adr/0006-managed-files-and-bake-lock.md). This page links to them and does not repeat them.
+The guide for users is [Managed content](../../../docs/site/bakelib/managed-content.mdx). It holds the commands, the exit codes, the [lock format](../../../docs/site/bakelib/managed-content.mdx#bakelock) and the [template grammar](../../../docs/site/bakelib/managed-content.mdx#template-grammar). Why it works this way, what was turned down and the known limits are in [ADR 0006](../../../docs/adr/0006-managed-files-and-bake-lock.md). This page only summarises them.
 
 ## How it works
 

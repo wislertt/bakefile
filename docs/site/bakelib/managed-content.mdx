@@ -722,9 +722,9 @@ When a file does not match, `sync` keeps an edit made since `bake.lock` was writ
 
 Deleting or changing a label you wrote meets all three. The first edit of a block still at its default does not, since the lock holds only a hash of the default.
 
-Any other edit makes `sync` exit 2 instead of guessing, and the message ends with one more line: ``If bakefile was upgraded since, reinstall the previous bakefile and run `bake mc lock` first.`` It names the package the template comes from, and prints only when the content in `bake.lock` no longer gives the locked file. So a hand edit in a file the installed version wrote never prints it, and a hand edit in a file an earlier version wrote from another template does. Reinstall that version and run `bake mc lock`, or run `bake mc sync --force` and review the diff. `--force` keeps a proven edit too. Without a proof it writes every block from `bake.lock`, and only `git diff` shows the edits it dropped. An upgrade always works when the lock was current, so you do not need `bake update` for it.
+Any other edit makes `sync` exit 2 instead of guessing, and the message ends with one more line: ``If bakefile was upgraded since, reinstall the previous bakefile and run `bake mc lock` first.`` It names the package the template comes from, and prints only when the content in `bake.lock` no longer gives the locked file. So a hand edit alone never prints it while the template is unchanged. A template changed by an upgrade, or by your own `bakefile.py`, does. Reinstall that version and run `bake mc lock`, or run `bake mc sync --force` and review the diff. `--force` keeps a proven edit too. Without a proof it writes every block from `bake.lock`, and only `git diff` shows the edits it dropped. An upgrade always works when the lock was current, so you do not need `bake update` for it.
 
-To keep an edit that a dropped block stops, put back what you removed in `bakefile.py`, run `bake mc lock`, remove it again and sync.
+To keep an edit that a dropped block stops, put back what you removed in `bakefile.py`, run `bake mc lock`, remove it again and sync. If you also deleted its text from the file by hand, such as the jobs of a Registry, restore that text from git before `bake mc lock`. Without it, `bake mc lock` cannot read the file and records nothing.
 
 ## Files without the header
 
