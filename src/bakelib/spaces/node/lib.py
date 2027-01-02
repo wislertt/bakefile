@@ -44,8 +44,8 @@ NPM_JOB = RegistryJob(
     {"id-token": TokenPermission("write", "upload by trusted publishing")},
     publisher=NpmPublisher,
     publish_step=PUBLISH_STEP,
-    # check-deploy-npm needs the most: setup, 13 minutes of npm waits and 5 of recording the event
-    timeout_minutes=25,
+    # check-deploy-npm needs the most: setup, 33 minutes of npm waits and 5 of recording the event
+    timeout_minutes=45,
 )
 NO_OIDC = (
     "npm uploads by trusted publishing, which needs the OIDC token only GitHub Actions gives "

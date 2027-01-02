@@ -1,6 +1,11 @@
+from collections.abc import Collection
+from pathlib import PurePosixPath
+
 from bakelib.spaces.github_actions import ZervFlowGitHubActionsSpace
+from bakelib.spaces.github_actions.zerv_flow import SEMANTIC_PULL_REQUEST
 
 from .core import FactoryPart
+from .steering import CHECKS_HOOK
 
 CHECKS_SECTION = "checks"
 ZERV_VERSIONING_JOB = "zerv-versioning"
@@ -13,10 +18,7 @@ class ZervFlowFactory(ZervFlowGitHubActionsSpace, FactoryPart):
         branch = self.release_branch
         ci = self._declared_zerv_flow_jobs("ci")
         cd = self._declared_zerv_flow_jobs("cd")
-        checks = ", ".join(f"`{job}`" for job, section in ci.items() if section == CHECKS_SECTION)
-        lines = [f"- Releases are cut from the `{branch}` branch."]
-        if checks:
-            lines.append(f"- CI runs these checks on a pull request: {checks}.")
+        lines = [f"- Releases are cut from the `{branch}` branch.", CHECKS_HOOK]
         if ZERV_VERSIONING_JOB in ci:
             lines.append("- CI gives each pull request a version with zerv.")
         if TAG_PRE_RELEASE_JOB in ci:
@@ -30,3 +32,10 @@ class ZervFlowFactory(ZervFlowGitHubActionsSpace, FactoryPart):
                 "and a GitHub release when one is due."
             )
         return "\n".join(lines)
+
+    def _get_pull_request_checks(self, managed_paths: Collection[str]) -> list[str]:
+        ci = self._declared_zerv_flow_jobs("ci")
+        checks = [job for job, section in ci.items() if section == CHECKS_SECTION]
+        if SEMANTIC_PULL_REQUEST in managed_paths:
+            checks.append(PurePosixPath(SEMANTIC_PULL_REQUEST).stem)
+        return [*super()._get_pull_request_checks(managed_paths), *checks]

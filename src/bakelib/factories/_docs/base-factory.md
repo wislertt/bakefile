@@ -41,8 +41,8 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 - **No `(editable)` comments.** The template leaves them out. A fixed heading follows every block, so bake reads the blocks without them, and where to edit is needed only by the task that edits the file, which reads `docs/agents/steering.md` first (principle 6). That file says to edit only the Editable blocks. The first line is the one every managed file gets, which points to `bake mc view <path>`.
 - **Commands.** Three commands, the same in every repo because the base Space defines them:
     - Quick automated checks (before you commit): `bake lint`.
-    - Automated checks (before you open a pull request): `bake test`. Leave `bake lint --all-tiers` to the pull request's CI. Run it locally only to reproduce a CI failure or when CI does not run it.
-    - One line pointing to `CONTRIBUTING.md` for the rest (`bake setup-dev`, `bake update`, `bake --help`).
+    - Automated checks (before you open a pull request): `bake test`. A new worktree needs `bake setup-dev` first. Leave `bake lint --all-tiers` to the pull request's CI. Run it locally only to reproduce a CI failure or when CI does not run it.
+    - One line pointing to `CONTRIBUTING.md` for the rest (the options of `bake setup-dev`, `bake update`, `bake --help`).
     - The file never tells an agent to read `bake --help` for the daily commands: its output is longer than the whole budget.
     - A command only this repo has, such as how to run one test, is a line in the repo's Rules.
 - **Bake's pointers.** `CODING_STANDARDS.md` before writing code or reviewing a diff, and `docs/agents/steering.md` before editing a Steering file.
@@ -127,7 +127,8 @@ The parts, in file order. Fixed parts come in the same place in every repo.
     - **Filled by `ZervFlowFactory`:** a class in `src/bakelib/factories/` that inherits `ZervFlowGitHubActionsSpace` and `FactoryPart`. A repo lists it in place of `ZervFlowGitHubActionsSpace`. The Space itself knows nothing of the Factory.
     - **Filled by another class or the repo:** a class for a different flow overrides the same seam, and so can the repo's own bakebook class (principle 4).
     - **Filled by nobody:** the file has no Workflow section. A repo that lists plain `ZervFlowGitHubActionsSpace` gets no section and no error.
-    - **What the text holds:** only what the class derives from its settings, so it cannot go stale. That is the release branch (`release_branch`), the check jobs CI declares, one line each for how a version and a release come about, and one on the jobs a fork's pull request skips. The version line is written only when CI declares the `zerv-versioning` job, the release line only when CD declares the `semantic-release` job, and the fork line only when CI declares `tag-pre-release`, which carries the own-repo gate. The wording is a draft. A check job written by hand in the `checks` block of `ci.yml` is not listed, because counting it would make this file depend on the text of another one. A repo declares the job in `_get_zerv_flow_jobs()` instead, which writes it to `ci.yml` and to this line.
+    - **What the text holds:** only what the class derives from its settings, so it cannot go stale. That is the release branch (`release_branch`), the check jobs CI declares and `semantic-pull-request` while the repo keeps its workflow file, one line each for how a version and a release come about, and one on the jobs a fork's pull request skips. The version line is written only when CI declares the `zerv-versioning` job, the release line only when CD declares the `semantic-release` job, and the fork line only when CI declares `tag-pre-release`, which carries the own-repo gate. The wording is a draft. A check job written by hand in the `checks` block of `ci.yml` is not listed, because counting it would make this file depend on the text of another one. A repo declares the job in `_get_zerv_flow_jobs()` instead, which writes it to `ci.yml` and to this line.
+    - **The checks line is `BaseFactory`'s:** the text only marks its place with the hook `pull_request_checks`, and a class names its checks in `_get_pull_request_checks(managed_paths)`. `BaseFactory` calls it once every class has given its files, since only then does it show whether the repo dropped a check's workflow.
     - **Not in this part:** the commit message convention and the merge method. They are not settings of the flow.
 - **What the file does not hold:**
     - A release procedure, CI internals, or any step only a maintainer runs: `docs/reference/`.
@@ -221,6 +222,7 @@ A repo adds no term here. A child class may add a topic through the seam.
 | Retro: the close step                           | `BaseFactory`             | fixed     | template                                            |
 | Which home for which content                    | `BaseFactory`             | fixed     | template                                            |
 | Retro: prune steps from classes                 | any class                 | patterned | hook `retro_prune`, from `_get_retro_prune_steps()` |
+| Docs beside the code: the README of an area     | `BaseFactory`             | fixed     | template                                            |
 | Which home: lines from classes                  | any class                 | patterned | hook `homes`, from `_get_content_homes()`           |
 | Steering map: bake's rows                       | `BaseFactory`             | patterned | hook `rows`, from `BAKE_ROWS` (`steering.py`)       |
 | Steering map: rows from classes                 | ticket tracker, any class | patterned | hook `rows`, from `_get_steering_rows()`            |

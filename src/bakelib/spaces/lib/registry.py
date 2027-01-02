@@ -18,6 +18,10 @@ PYPI_JSON = {
 CRATES_VERSION = "https://crates.io/api/v1/crates/{package}/{version}"
 NPM_REGISTRY = "https://registry.npmjs.org/"
 NPM_VERSION = NPM_REGISTRY + "{package}/{version}"
+NPM_REVIEW_ADVICE = (
+    'While npm reviews a version, its Versions page on npmjs.com shows "Validating" when you are '
+    "signed in. After an hour, contact npm Support or release a new version."
+)
 # a Registry's API can serve a stale copy for a while after an upload
 RETRY_SECONDS = 15
 RETRY_LIMIT_SECONDS = 180
@@ -46,11 +50,12 @@ class Retry:
             self.waited += now - self._counted_until
             self._counted_until = now
 
-    def again(self, notice: str, *, cause: str = "") -> bool:
+    def again(self, notice: str = "", *, cause: str = "") -> bool:
         self._count_lookups()
         if self.waited >= self.limit_seconds:
             return False
-        console.info(notice, markup=False)
+        if notice:
+            console.info(notice, markup=False)
         console.details(cause)
         _sleep(self.seconds)
         self.waited += self.seconds
@@ -246,6 +251,28 @@ def _lookup(registry: str, package: str, version: str) -> _Lookup:
     return _Lookup(_State.MISSING) if release is None else _PRESENT
 
 
+def _wait_for_packages(
+    registry: str, packages: Sequence[str], version: str, retry: Retry
+) -> dict[str, _Lookup]:
+    shown: dict[str, str] = {}
+    with retry.waiting():
+        unconfirmed = _unconfirmed(registry, packages, version)
+        for package in unconfirmed:
+            console.info(f"waiting for {registry} to serve {package}@{version}", markup=False)
+        while unconfirmed:
+            errors = {name: lookup.error for name, lookup in unconfirmed.items() if lookup.error}
+            for package, error in errors.items():
+                if error != shown.get(package):
+                    console.warning(
+                        f"lookup of {package}@{version} on {registry} failed: {error}", markup=False
+                    )
+            shown |= errors
+            if not retry.again():
+                break
+            unconfirmed = _unconfirmed(registry, unconfirmed, version)
+    return unconfirmed
+
+
 def check_registry_has_packages(
     ctx: Context,
     registry: str,
@@ -258,17 +285,10 @@ def check_registry_has_packages(
         for package in packages:
             console.info(f"Would check {registry} for {package} {version}", markup=False)
         return
-    with nullcontext() if retry is None else retry.waiting():
+    if retry is None:
         unconfirmed = _unconfirmed(registry, packages, version)
-        while (
-            unconfirmed
-            and retry is not None
-            and retry.again(
-                f"Not on {registry} yet: {len(unconfirmed)} of {len(packages)} packages. "
-                f"Retrying in {retry.seconds}s."
-            )
-        ):
-            unconfirmed = _unconfirmed(registry, unconfirmed, version)
+    else:
+        unconfirmed = _wait_for_packages(registry, packages, version, retry)
     for package in packages:
         unconfirmed.get(package, _PRESENT).echo(package, version)
     if unconfirmed:
@@ -277,4 +297,6 @@ def check_registry_has_packages(
             f"at {version}.",
             markup=False,
         )
+        if registry == "npm":
+            console.details(NPM_REVIEW_ADVICE)
         raise typer.Exit(1)

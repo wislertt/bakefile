@@ -77,6 +77,7 @@ class FakeNpm:
         self.view_failure: str | None = None
         self.publish_lag = 0
         self.hidden: dict[str, int] = {}
+        self.publish_refusal = "npm error code E403\n"
         self.hidden_at_main_publish: list[str] = []
         self.containers: set[str] = set()
         self.verdaccio_configs: list[str] = []
@@ -168,7 +169,7 @@ class FakeNpm:
         spec = f"{manifest['name']}@{manifest['version']}"
         self.attempts.append(spec)
         if spec in self.served:
-            return _done(args, code=1, stderr="npm error code E403\n")
+            return _done(args, code=1, stderr=self.publish_refusal)
         if manifest["name"] == MAIN:
             self.hidden_at_main_publish = [
                 known for known, misses in self.hidden.items() if misses > 0 and known != spec
@@ -607,6 +608,26 @@ def test_a_publish_npm_refuses_for_a_version_it_does_not_serve_fails(
 
 
 @pytest.mark.usefixtures("in_github_actions")
+def test_a_rerun_while_npm_still_holds_a_version_waits_for_it_and_goes_on(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    spec = f"{PLATFORMS[0]}@1.2.3-rc.1"
+    npm.served[spec] = "1.2.3-rc.1"
+    npm.hidden[spec] = 5
+    npm.publish_refusal = (
+        "npm error code E409\nnpm error 409 Conflict - PUT https://registry.npmjs.org/x - "
+        'Cannot publish over previously staged version "1.2.3-rc.1".\n'
+    )
+
+    code, output = _deploy(real_ctx, "1.2.3-rc.1", "npm")
+
+    assert code == 0, output
+    assert f"- Skipped {spec}: npm holds it from an earlier run" in output
+    assert npm.hidden_at_main_publish == []
+    assert npm.uploaded[-1] == f"{MAIN}@1.2.3-rc.1"
+
+
+@pytest.mark.usefixtures("in_github_actions")
 def test_waits_until_npm_serves_every_package_of_a_phase_before_the_next(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
@@ -632,8 +653,11 @@ def test_a_package_npm_never_serves_fails_before_the_next_phase(
     assert code == 1
     assert f"{MAIN}@1.2.3-rc.1" not in npm.attempts
     assert set(npm.sleeps) == {10}
-    assert sum(npm.sleeps) == 600
-    assert "not served after 600s of waiting, summed over the deploy" in " ".join(output.split())
+    assert sum(npm.sleeps) == 1800
+    said = " ".join(output.split())
+    assert "not served after 1800s of waiting, summed over the deploy" in said
+    assert 'Versions page on npmjs.com shows "Validating"' in said
+    assert "contact npm Support or release a new version" in said
 
 
 @pytest.mark.usefixtures("in_github_actions")
@@ -926,11 +950,11 @@ def test_post_deploy_waits_until_npm_serves_the_last_phase(npm: FakeNpm, real_ct
 
     assert code == 0, output
     assert npm.sleeps == [10] * 24
-    assert output.count("● Not on npm yet: 1 of 1 packages. Retrying in 10s.") == 24
+    assert output.count(f"● waiting for npm to serve {MAIN}@1.2.3\n") == 1
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_post_deploy_fails_after_ten_minutes_when_npm_never_serves_the_last_phase(
+def test_post_deploy_fails_after_thirty_minutes_when_npm_never_serves_the_last_phase(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
     npm.api_lag[f"{MAIN}@1.2.3"] = 10_000
@@ -938,27 +962,27 @@ def test_post_deploy_fails_after_ten_minutes_when_npm_never_serves_the_last_phas
     code, output = _deploy(real_ctx, "1.2.3", "npm")
 
     assert code == 1
-    assert npm.sleeps == [10] * 60
+    assert npm.sleeps == [10] * 180
     assert f"✗ {MAIN}@1.2.3  missing" in output
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_the_waits_of_every_phase_and_post_deploy_share_ten_minutes(
+def test_the_waits_of_every_phase_and_post_deploy_share_thirty_minutes(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
-    npm.publish_lag = 41
+    npm.publish_lag = 121
     npm.api_lag[f"{MAIN}@1.2.3"] = 10_000
 
     code, output = _deploy(real_ctx, "1.2.3", "npm")
 
     assert code == 1
     assert npm.uploaded[-1] == f"{MAIN}@1.2.3"
-    assert sum(npm.sleeps) == 600
+    assert sum(npm.sleeps) == 1800
     assert f"✗ {MAIN}@1.2.3  missing" in output
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_slow_lookups_count_towards_the_ten_minutes(
+def test_slow_lookups_count_towards_the_thirty_minutes(
     npm: FakeNpm, clock: Clock, real_ctx: Context, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def slow_lookup(registry_name: str, package: str, version: str) -> RegistryRelease | None:
@@ -971,11 +995,11 @@ def test_slow_lookups_count_towards_the_ten_minutes(
     code, _ = _deploy(real_ctx, "1.2.3", "npm")
 
     assert code == 1
-    assert 600 <= clock.now <= 630
+    assert 1800 <= clock.now <= 1830
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_slow_lookups_between_phases_count_towards_the_ten_minutes(
+def test_slow_lookups_between_phases_count_towards_the_thirty_minutes(
     npm: FakeNpm, clock: Clock, real_ctx: Context
 ) -> None:
     _slow_down(npm, clock, "view", 20)
@@ -985,14 +1009,14 @@ def test_slow_lookups_between_phases_count_towards_the_ten_minutes(
 
     assert code == 1
     first_lookup, each_retry = 40, 50
-    assert f"not served after {first_lookup + 12 * each_retry}s" in " ".join(output.split())
+    assert f"not served after {first_lookup + 36 * each_retry}s" in " ".join(output.split())
 
 
 @pytest.mark.usefixtures("in_github_actions")
-def test_slow_uploads_use_up_none_of_the_ten_minutes(
+def test_slow_uploads_use_up_none_of_the_thirty_minutes(
     npm: FakeNpm, clock: Clock, real_ctx: Context
 ) -> None:
-    _slow_down(npm, clock, "publish", 600)
+    _slow_down(npm, clock, "publish", 1800)
     npm.publish_lag = 1
     npm.api_lag[f"{MAIN}@1.2.3"] = 1
 
@@ -1000,7 +1024,7 @@ def test_slow_uploads_use_up_none_of_the_ten_minutes(
 
     assert code == 0, output
     assert npm.uploaded == [f"{name}@1.2.3" for name in [*PLATFORMS, MAIN]]
-    assert clock.now == 3 * 600 + 2 * 10
+    assert clock.now == 3 * 1800 + 2 * 10
 
 
 class AddsProvenance(NpmPublisher):
@@ -1062,20 +1086,20 @@ def test_a_wait_override_that_takes_no_retry_shares_the_limit_of_its_deploy(
     assert retry.waited == 20
 
 
-def test_publish_phases_without_a_retry_shares_ten_minutes_between_its_waits(
+def test_publish_phases_without_a_retry_shares_thirty_minutes_between_its_waits(
     npm: FakeNpm, real_ctx: Context, tmp_path: Path
 ) -> None:
-    npm.publish_lag = 41
+    npm.publish_lag = 121
     phases = [[_tarball(tmp_path, name, "1.2.3")] for name in [*PLATFORMS, MAIN]]
 
     with pytest.raises(typer.Exit):
         NpmPublisher("npm").publish_phases(real_ctx, phases, "1.2.3", [])
 
     assert len(npm.uploaded) == 2
-    assert sum(npm.sleeps) == 600
+    assert sum(npm.sleeps) == 1800
 
 
-def test_each_direct_wait_without_a_retry_has_its_own_ten_minutes(
+def test_each_direct_wait_without_a_retry_has_its_own_thirty_minutes(
     npm: FakeNpm, real_ctx: Context, tmp_path: Path
 ) -> None:
     publisher = NpmPublisher("npm")
@@ -1085,10 +1109,10 @@ def test_each_direct_wait_without_a_retry_has_its_own_ten_minutes(
     )
 
     for _ in range(2):
-        npm.hidden[f"{MAIN}@1.2.3"] = 41
+        npm.hidden[f"{MAIN}@1.2.3"] = 121
         publisher.wait_until_served(real_ctx, [MAIN], "1.2.3", [])
 
-    assert npm.sleeps == [10] * 82
+    assert npm.sleeps == [10] * 242
 
 
 @pytest.mark.usefixtures("in_github_actions")
@@ -1107,12 +1131,12 @@ def test_post_deploy_retries_a_failed_lookup_like_a_missing_package(
 def test_post_deploy_reports_a_lookup_that_keeps_failing_with_its_error(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
-    npm.api_failures[f"{MAIN}@1.2.3"] = 99
+    npm.api_failures[f"{MAIN}@1.2.3"] = 10_000
 
     code, output = _deploy(real_ctx, "1.2.3", "npm")
 
     assert code == 1
-    assert sum(npm.sleeps) == 600
+    assert sum(npm.sleeps) == 1800
     assert f"✗ {MAIN}@1.2.3  lookup failed" in output
     assert "│ connection reset" in output
 

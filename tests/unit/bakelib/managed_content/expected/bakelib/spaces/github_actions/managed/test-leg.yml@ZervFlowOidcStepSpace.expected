@@ -20,8 +20,7 @@ defaults:
 
 jobs:
     test:
-        # an expression, or GitHub puts the matrix values in the name a second time
-        name: ${{ matrix.os && 'test' }}
+        name: test (${{ matrix.os }})
         permissions:
             contents: read
         strategy:
@@ -58,7 +57,7 @@ jobs:
 
     # holds the rights to publish, so it runs none of the project's code
     report:
-        name: report
+        name: report (${{ fromJson(inputs.matrix).os }})
         needs: test
         if: ${{ inputs.report }}
         permissions:

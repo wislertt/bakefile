@@ -1,5 +1,5 @@
 import os
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from functools import cache, partial
 from pathlib import Path
 from typing import Any, ClassVar
@@ -13,6 +13,7 @@ from bakelib.managed_content.engine import load_templates, read_lock, repo_writt
 from bakelib.spaces.base import BaseSpace, LintStep, LintSteps, ManagedSyncStep
 from bakelib.utils import Fetch
 
+from .doc_links import check_doc_links
 from .glossary import GlossaryTopic, render_topic
 from .steering import (
     AGENTS_INTRO,
@@ -20,6 +21,8 @@ from .steering import (
     AGENTS_POINTERS,
     AGENTS_RULES,
     BAKE_ROWS,
+    CHECKS_HOOK,
+    CHECKS_HOOK_NAME,
     CODING_STANDARDS_MD,
     COMMENTS_MD,
     CONTRIBUTING_MD,
@@ -85,6 +88,10 @@ class FactoryPart(BaseSpace):
     def _get_contributing_workflow(self) -> str | None:
         return None
 
+    def _get_pull_request_checks(self, managed_paths: Collection[str]) -> list[str]:
+        _ = managed_paths
+        return []
+
     def _get_contributing_tickets(self) -> str | None:
         return None
 
@@ -143,6 +150,21 @@ class BaseFactory(FactoryPart):
             DEBRIEF_MD: self._debrief_md(),
             **kept_folders(ADR_FOLDER, REFERENCE_FOLDER),
         }
+
+    def _assembled_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._assembled_managed_files()
+        contributing = files.get(CONTRIBUTING_MD)
+        if (
+            contributing is None
+            or contributing.detached
+            or CHECKS_HOOK not in contributing.read_template()
+        ):
+            return files
+        if checks := self._get_pull_request_checks(files):
+            names = ", ".join(f"`{check}`" for check in checks)
+            line = f"- CI runs these checks on a pull request: {names}.\n"
+            files[CONTRIBUTING_MD] = contributing.insert(CHECKS_HOOK_NAME, line)
+        return files
 
     def _debrief_md(self) -> ManagedFile:
         labels = {**DEBRIEF_LABELS, **self._get_debrief_labels()}
@@ -235,10 +257,13 @@ class BaseFactory(FactoryPart):
         steering = fast_check(
             self._check_steering, help="Check the Steering files' budgets, paths and pointers"
         )
+        links = fast_check(check_doc_links, help="Check the links to files in READMEs and ADRs")
         return (
             super()
             ._get_lint_steps(**options)
-            .add(self._if_managed({"claude-md-link": link, "steering": steering}))
+            .add(
+                self._if_managed({"claude-md-link": link, "steering": steering, "doc-links": links})
+            )
         )
 
     def _char_limit(self, setting: str) -> CharLimit:

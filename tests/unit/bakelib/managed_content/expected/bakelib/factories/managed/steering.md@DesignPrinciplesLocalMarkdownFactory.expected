@@ -65,6 +65,13 @@ A retro runs when the maintainer asks.
 - Work in progress (specs, tickets, research): the ticket tracker. It is temporary, so nothing outside it links into it: a doc that needs a finding from it states the finding itself.
 - A design rule that holds in two or more areas: `docs/reference/design-principles.md`. A rule for one area: the Principles section of its README.
 
+## Docs beside the code
+
+- An area with its own design rules has a README in its folder: how the area works, its files and its principles. An area without such rules needs none.
+- Each fact has one home, and the other docs link to it: the README holds the rules, the ADR the reasons, the user docs how to use it.
+- A reader can trace both ways: `AGENTS.md` and the ADR lead to the README, and each principle there links to its reason and names its test, or says that it has none. Name code by its function, not by line number.
+- Docs change in the same pull request as the code.
+
 ## Steering map
 
 Load: pushed (in every context), pointed (reached through a pointer), skill (loaded with a skill) or check (run by the lint command). Read by: the task that needs the file. Edit when: the debrief labels that route to it.

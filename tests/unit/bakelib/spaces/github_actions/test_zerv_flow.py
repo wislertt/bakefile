@@ -1967,7 +1967,7 @@ PUBLISH_CRATE = """\
 {unpack}
                   # a rerun passes when the version is there from an earlier run
                   {command} 2>&1 | tee "$RUNNER_TEMP/publish.log" ||
-                      grep -qF "already exists on crates.io" "$RUNNER_TEMP/publish.log"
+                      grep -qF -e "already exists on crates.io" "$RUNNER_TEMP/publish.log"
 """
 
 
@@ -3929,7 +3929,7 @@ NPM_PUBLISH = (
     'npm publish "$tarball" --tag "$tag" --registry https://registry.npmjs.org/ '
     "--access public --ignore-scripts"
 )
-# it stores what it is sent in $FAKE_NPM, and shows a version only after $LAG lookups
+# it stores what it is sent in $FAKE_NPM, and holds a version back for $LAG lookups
 FAKE_NPM = """\
 #!/bin/bash
 if [ "$1" = --version ]; then echo "${NPM_CLI-11.5.1}"; exit 0; fi
@@ -3938,14 +3938,42 @@ echo "$*" >> "$FAKE_NPM/calls"
 case "$1" in
     view)
         known="$FAKE_NPM/${2//\\//_}"
-        if [ ! -e "$known" ]; then echo "npm error code E404" >&2; exit 1; fi
         echo x >> "$known.lookups"
-        if [ "$(wc -l < "$known.lookups")" -gt "${LAG:-0}" ]; then echo "${2##*@}"; fi
+        lookups=$(($(wc -l < "$known.lookups")))
+        if [ -n "${EARLY_ANSWER:-}" ]; then echo "${2##*@}"; fi
+        if [ "${SLOW:-0}" -gt "${TIME_LIMIT:-9999}" ]; then
+            echo "$TIME_LIMIT" >> "$FAKE_NPM/clock"
+            exit 124
+        fi
+        echo "${SLOW:-0}" >> "$FAKE_NPM/clock"
+        if [ -n "${VIEW_ERROR:-}" ] && [ "$lookups" -le "${VIEW_ERRORS:-1}" ]; then
+            if [ "$lookups" -gt 3 ]; then echo "$LATER_ERROR" >&2; else echo "$VIEW_ERROR" >&2; fi
+            if [[ "$*" != *--logs-max=0* ]]; then
+                echo "npm error A complete log of this run can be found in: $lookups.log" >&2
+            fi
+            exit 1
+        fi
+        if [ ! -e "$known" ] || [ "$lookups" -le "${LAG:-0}" ]; then
+            echo "npm error code E404" >&2
+            echo "npm error 404 No match found for version ${2##*@}" >&2
+            exit 1
+        fi
+        echo "${2##*@}"
         ;;
     publish)
         spec=$(tar -xzOf "$2" package/package.json | jq -r '.name + "@" + .version')
-        if [ "$spec" = "${REFUSED:-}" ]; then echo "npm error code ENEEDAUTH" >&2; exit 1; fi
+        if [ "$spec" = "${REFUSED:-}" ]; then
+            echo "${REFUSAL:-npm error code ENEEDAUTH}" >&2
+            exit 1
+        fi
         known="$FAKE_NPM/${spec//\\//_}"
+        touch "$known.lookups"
+        if [ -e "$known" ] && [ "$(wc -l < "$known.lookups")" -lt "${LAG:-0}" ]; then
+            echo "npm error code E409" >&2
+            echo "npm error 409 Conflict - PUT https://registry.npmjs.org/${spec%@*} -" \
+                "Cannot publish over previously staged version \\"${spec##*@}\\"." >&2
+            exit 1
+        fi
         if [ -e "$known" ]; then
             echo "npm error You cannot publish over the previously published versions: 1." >&2
             exit 1
@@ -3954,6 +3982,15 @@ case "$1" in
         ;;
 esac
 """
+# each sleep passes on a clock of its own, so no test waits
+FAKE_SLEEP = '#!/bin/sh\necho "$1" >> "$FAKE_NPM/clock"\n'
+FAKE_DATE = """\
+#!/bin/bash
+if [ "$*" != +%s ]; then exec /bin/date "$@"; fi
+awk '{ now += $1 } END { print 1000 + now }' "$FAKE_NPM/clock"
+"""
+# the fake npm reads the limit, so a lookup that hangs takes no time here
+FAKE_TIMEOUT = '#!/bin/bash\n[ "$1" = -k ] || exit 125\nTIME_LIMIT=$3 exec "${@:4}"\n'
 REAL_NPM = shutil.which("npm")
 LINUX, MAC, MAIN = "@demo/cli-linux", "@demo/cli-mac", "demo-cli"
 
@@ -3968,7 +4005,13 @@ class NpmUpload:
         self.served.mkdir()
         fakes = tmp_path / "bin"
         fakes.mkdir()
-        for name, text in {"npm": FAKE_NPM, "sleep": "#!/bin/sh\n"}.items():
+        (self.served / "clock").touch()
+        for name, text in {
+            "npm": FAKE_NPM,
+            "sleep": FAKE_SLEEP,
+            "date": FAKE_DATE,
+            "timeout": FAKE_TIMEOUT,
+        }.items():
             (fakes / name).write_text(text)
             (fakes / name).chmod(0o755)
         self.path = f"{fakes}:{os.environ['PATH']}"
@@ -4019,6 +4062,9 @@ class NpmUpload:
         calls = self.served / "calls"
         lines = calls.read_text().splitlines() if calls.exists() else []
         return [line.split() for line in lines if line.startswith(f"{command} ")]
+
+    def clock(self) -> int:
+        return sum(map(int, (self.served / "clock").read_text().split()))
 
     def published(self) -> list[str]:
         return [Path(call[1]).name for call in self.calls("publish")]
@@ -4093,14 +4139,143 @@ class TestNpmUploadScript:
         served = {path.name for path in upload.served.iterdir() if path.name.endswith("@1.2.3")}
         assert served == {"@demo_cli-linux@1.2.3", "@demo_cli-mac@1.2.3", "demo-cli@1.2.3"}
 
-    def test_a_platform_package_npm_never_serves_keeps_the_main_one_back(
+    def test_a_rerun_while_npm_still_holds_a_version_waits_for_it_and_goes_on(
+        self, upload: NpmUpload
+    ) -> None:
+        stopped = upload.run(LAG="1000", REFUSED=f"{MAC}@1.2.3")
+        assert stopped.returncode != 0
+        assert upload.published() == ["demo-cli-linux-1.2.3.tgz", "demo-cli-mac-1.2.3.tgz"]
+
+        rerun = upload.run(LAG="3")
+
+        assert rerun.returncode == 0, rerun.stdout + rerun.stderr
+        assert "Cannot publish over previously staged version" in rerun.stdout
+        assert len([call for call in upload.calls("view") if call[1] == f"{LINUX}@1.2.3"]) == 4
+        assert upload.published()[-1] == "demo-cli-1.2.3.tgz"
+        assert (upload.served / "demo-cli@1.2.3").exists()
+
+    def test_a_rerun_while_npm_holds_the_last_package_passes(self, upload: NpmUpload) -> None:
+        assert upload.run(LAG="2").returncode == 0
+
+        rerun = upload.run(LAG="2")
+
+        assert rerun.returncode == 0, rerun.stdout + rerun.stderr
+        assert 'previously staged version "1.2.3"' in rerun.stdout
+
+    @pytest.mark.parametrize(
+        "refusal",
+        [
+            "npm error code E409\nnpm error 409 Conflict - PUT https://registry.npmjs.org/x - Busy",
+            "npm error code E500\nnpm error 500 Internal Server Error",
+        ],
+        ids=["another-conflict", "unknown"],
+    )
+    def test_any_other_refusal_fails_the_job(self, upload: NpmUpload, refusal: str) -> None:
+        result = upload.run(REFUSED=f"{LINUX}@1.2.3", REFUSAL=refusal)
+
+        assert result.returncode != 0
+        assert refusal in result.stdout
+        assert upload.published() == ["demo-cli-linux-1.2.3.tgz"]
+
+    def test_a_wait_says_once_which_package_it_is_for_and_hides_its_404(
+        self, upload: NpmUpload
+    ) -> None:
+        result = upload.run(LAG="3")
+
+        assert result.returncode == 0, result.stderr
+        waits = [line for line in result.stdout.splitlines() if line.startswith("waiting")]
+        assert waits == [f"waiting for npm to serve {name}@1.2.3" for name in [LINUX, MAC]]
+        assert "404" not in result.stdout + result.stderr
+
+    def test_a_package_npm_serves_at_once_is_not_waited_for(self, upload: NpmUpload) -> None:
+        result = upload.run()
+
+        assert result.returncode == 0, result.stderr
+        assert "waiting for" not in result.stdout
+
+    def test_any_other_error_of_a_lookup_shows(self, upload: NpmUpload) -> None:
+        error = "npm error code E503\nnpm error 503 Service Unavailable"
+
+        result = upload.run(VIEW_ERROR=error)
+
+        assert result.returncode == 0, result.stderr
+        assert error in result.stderr
+
+    def test_an_error_that_stays_shows_when_it_first_comes_and_when_it_changes(
+        self, upload: NpmUpload
+    ) -> None:
+        forbidden, busy = "npm error code E403", "npm error code E503"
+
+        result = upload.run(VIEW_ERROR=forbidden, LATER_ERROR=busy, VIEW_ERRORS="6")
+
+        assert result.returncode == 0, result.stderr
+        # once for each of the two platform packages
+        assert result.stderr.splitlines() == [forbidden, busy] * 2
+
+    def test_a_lookup_that_hangs_is_cut_off_so_the_error_line_comes_in_time(
+        self, upload: NpmUpload
+    ) -> None:
+        result = upload.run(SLOW="971")
+
+        assert result.returncode == 1
+        assert f"::error::could not confirm in 30 minutes that npm serves {LINUX}" in result.stdout
+        assert result.stderr.splitlines() == [f"npm view {LINUX}@1.2.3 gave no answer in 60s"]
+        assert 1800 <= upload.clock() <= 1870
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            {"VIEW_ERROR": "npm error", "LATER_ERROR": "npm error", "VIEW_ERRORS": "1000"},
+            {"SLOW": "971"},
+        ],
+        ids=["exits-1", "cut-off"],
+    )
+    def test_a_lookup_that_prints_the_version_and_then_fails_is_no_answer(
+        self, upload: NpmUpload, failure: dict[str, str]
+    ) -> None:
+        result = upload.run(EARLY_ANSWER="1", **failure)
+
+        assert result.returncode == 1
+        assert f"::error::could not confirm in 30 minutes that npm serves {LINUX}" in result.stdout
+        assert "demo-cli-1.2.3.tgz" not in upload.published()
+
+    def test_slow_lookups_that_succeed_meet_the_limit_too(self, upload: NpmUpload) -> None:
+        for index in range(32):
+            upload.pack("01", f"@demo/cli-{index}")
+
+        result = upload.run(SLOW="59")
+
+        assert result.returncode == 1
+        assert "::error::could not confirm in 30 minutes that npm serves " in result.stdout
+        assert "demo-cli-1.2.3.tgz" not in upload.published()
+        assert 1800 <= upload.clock() <= 1870
+
+    def test_a_platform_package_npm_never_serves_keeps_the_main_one_back_after_thirty_minutes(
         self, upload: NpmUpload
     ) -> None:
         result = upload.run(LAG="1000")
 
         assert result.returncode == 1
-        assert f"::error::npm does not serve {LINUX}@1.2.3" in result.stdout
+        assert (
+            f"::error::could not confirm in 30 minutes that npm serves {LINUX}@1.2.3. "
+            "Rerun this job once npm serves it. "
+            "While npm reviews a version, its Versions page on npmjs.com shows "
+            '"Validating" when you are signed in. After an hour, contact npm Support or release '
+            "a new version.\n"
+        ) in result.stdout
         assert "demo-cli-1.2.3.tgz" not in upload.published()
+        assert upload.clock() == 1800
+
+    def test_the_packages_share_the_thirty_minutes_with_slow_lookups_counted(
+        self, upload: NpmUpload
+    ) -> None:
+        result = upload.run(LAG="40", SLOW="20")
+
+        assert result.returncode == 1
+        assert f"::error::could not confirm in 30 minutes that npm serves {MAC}@1.2.3" in (
+            result.stdout
+        )
+        assert 1800 <= upload.clock() <= 1830
 
     @pytest.mark.parametrize(
         ("version", "tag"), [("1.2.3", "latest"), ("1.2.3-rc.1", "pre-release")]
@@ -5712,6 +5887,11 @@ class TestReport:
         assert jobs["test"]["strategy"]["matrix"] == {
             "include": "${{ fromJson(format('[{0}]', inputs.matrix)) }}"
         }
+        assert jobs["test"]["name"] == "test (${{ matrix.os }}, ${{ matrix.python-version }})"
+        assert jobs["report"]["name"] == (
+            "report (${{ fromJson(inputs.matrix).os }}, "
+            "${{ fromJson(inputs.matrix).python-version }})"
+        )
         assert jobs["report"]["needs"] == "test"
         assert jobs["report"]["if"] == "${{ inputs.report }}"
         assert jobs["report"]["runs-on"].startswith("ubuntu-")
@@ -5835,6 +6015,9 @@ class TestReport:
         call = yaml.safe_load(files[TEST_WORKFLOW])["jobs"]["test"]
         assert call["strategy"]["matrix"].keys() == {"os"}
         assert call["with"]["target"] is True
+        legs = yaml.safe_load(files[LEG_WORKFLOW])["jobs"]
+        assert legs["test"]["name"] == "test (${{ matrix.os }})"
+        assert legs["report"]["name"] == "report (${{ fromJson(inputs.matrix).os }})"
         save = _steps(files, LEG_WORKFLOW, "test")["upload-coverage"]["with"]
         assert save["path"] == "web/junit/unit.xml\nweb/lcov.info\n"
 

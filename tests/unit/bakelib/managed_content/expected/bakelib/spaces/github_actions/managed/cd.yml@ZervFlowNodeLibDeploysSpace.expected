@@ -94,7 +94,7 @@ jobs:
         needs: [check-trust, build]
         if: ${{ needs.check-trust.outputs.trusted == 'true' }}
         runs-on: ubuntu-26.04
-        timeout-minutes: 25
+        timeout-minutes: 45
         # it may upload, so it runs no project code: no checkout, no install, no cache
         environment: npm
         permissions:
@@ -131,17 +131,14 @@ jobs:
 
             - name: publish
               run: |
+                  fail() { echo "::error::$1"; exit 1; }
                   npm_version=$(npm --version)
                   if ! printf '%s\n' 11.5.1 "$npm_version" | sort -V -C; then
-                      echo "::error::npm $npm_version is older than 11.5.1; trusted publishing needs it"
-                      exit 1
+                      fail "npm $npm_version is older than 11.5.1; trusted publishing needs it"
                   fi
                   shopt -s nullglob
                   phases=(./dist/npm/*/)
-                  if [ "${#phases[@]}" -eq 0 ]; then
-                      echo "::error::build packed no tarball in dist/npm/"
-                      exit 1
-                  fi
+                  [ "${#phases[@]}" -gt 0 ] || fail "build packed no tarball in dist/npm/"
                   npm_cli=$(npm exec -c "node -p process.env.npm_execpath")
                   node -e '
                   const [npm, registry, ...tarballs] = process.argv.slice(1);
@@ -187,20 +184,38 @@ jobs:
                       }
                   })();
                   ' "$npm_cli" https://registry.npmjs.org/ ./dist/npm/*/*.tgz
+                  view_log=$RUNNER_TEMP/view.log
+                  npm_serves() {
+                      local answer error code=0
+                      answer=$(timeout -k 5 60 npm view "$1" version --prefer-online \
+                          --fetch-retries=0 --logs-max=0 --registry https://registry.npmjs.org/ 2> "$view_log") || code=$?
+                      [ "$code" -lt 124 ] ||
+                          echo "npm view $1 gave no answer in 60s" >> "$view_log"
+                      # a version npm does not serve yet is the one error to expect here
+                      if grep -qF E404 "$view_log"; then return 1; fi
+                      error=$(cat "$view_log")
+                      if [ -n "$error" ] && [ "$error" != "$shown_error" ]; then echo "$error" >&2; fi
+                      shown_error=${error:-$shown_error}
+                      [ "$code" -eq 0 ] && [ -n "$answer" ]
+                  }
                   specs=()
+                  shown_error=""
+                  waiting_for=""
                   waited=0
                   for phase in "${phases[@]}"; do
+                      waits_since=$(($(date +%s) - waited))
                       # a package needs those of the phase before, which npm serves minutes after their upload
                       for spec in "${specs[@]}"; do
-                          until [ -n "$(npm view "$spec" version --prefer-online --registry https://registry.npmjs.org/)" ]; do
-                              if [ "$waited" -ge 600 ]; then
-                                  echo "::error::npm does not serve $spec yet; rerun this job once it does"
-                                  exit 1
-                              fi
+                          while true; do
+                              waited=$(($(date +%s) - waits_since))
+                              [ "$waited" -lt 1800 ] || fail "could not confirm in 30 minutes that npm serves $spec. Rerun this job once npm serves it. "'While npm reviews a version, its Versions page on npmjs.com shows "Validating" when you are signed in. After an hour, contact npm Support or release a new version.'
+                              if npm_serves "$spec"; then break; fi
+                              [ "$waiting_for" = "$spec" ] || echo "waiting for npm to serve $spec"
+                              waiting_for=$spec
                               sleep 10
-                              waited=$((waited + 10))
                           done
                       done
+                      waited=$(($(date +%s) - waits_since))
                       specs=()
                       for tarball in "$phase"*.tgz; do
                           manifest=$(tar -xzOf "$tarball" package/package.json)
@@ -209,12 +224,11 @@ jobs:
                           tag=latest
                           if [[ "$version" == *-* ]]; then tag=pre-release; fi
                           if [ "$tag $GITHUB_EVENT_NAME" = "latest pull_request" ]; then
-                              echo "::error::$version would publish under $tag from a pull_request run"
-                              exit 1
+                              fail "$version would publish under $tag from a pull_request run"
                           fi
                           # a rerun passes when the version is there from an earlier run
                           npm publish "$tarball" --tag "$tag" --registry https://registry.npmjs.org/ --access public --ignore-scripts 2>&1 | tee "$RUNNER_TEMP/publish.log" ||
-                              grep -qF "cannot publish over the previously published versions" "$RUNNER_TEMP/publish.log"
+                              grep -qF -e "cannot publish over the previously published versions" -e "Cannot publish over previously staged version" "$RUNNER_TEMP/publish.log"
                       done
                   done
 
@@ -227,7 +241,7 @@ jobs:
         needs: [check-trust, build, zerv-versioning, deploy-npm]
         if: ${{ !cancelled() && needs.deploy-npm.outputs.uploaded == 'true' && needs.check-trust.outputs.trusted == 'true' }}
         runs-on: ubuntu-26.04
-        timeout-minutes: 25
+        timeout-minutes: 45
         permissions:
             contents: read
         env:

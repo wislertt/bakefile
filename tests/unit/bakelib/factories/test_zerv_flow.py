@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,8 @@ from bakelib import (
     ZervFlowFactory,
     ZervFlowGitHubActionsSpace,
 )
+from bakelib.factories.steering import CHECKS_HOOK
+from bakelib.managed_content import ManagedFile
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
     ZERV_CI_VERSIONING,
@@ -51,6 +54,38 @@ class ForeachChecksBakebook(ZervFlowBakebook):
 
 class NoChecksBakebook(ZervFlowFactory, LocalMarkdownTrackerFactory, BaseFactory):
     bake_manage_content = True
+
+
+class OwnWorkflowOverFlowBakebook(ZervFlowBakebook):
+    def _get_contributing_workflow(self) -> str | None:
+        return OWN_WORKFLOW
+
+
+class OwnChecksBakebook(LocalMarkdownTrackerFactory, BaseFactory):
+    bake_manage_content = True
+
+    def _get_contributing_workflow(self) -> str | None:
+        return f"{OWN_WORKFLOW}{CHECKS_HOOK}"
+
+    def _get_pull_request_checks(self, managed_paths: Collection[str]) -> list[str]:
+        return ["my-check"] if CONTRIBUTING in managed_paths else []
+
+
+class DetachedContributingBakebook(ZervFlowBakebook):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        return {**files, CONTRIBUTING: files[CONTRIBUTING].detach()}
+
+
+class NoTitleCheckBakebook(ZervFlowBakebook):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        del files[".github/workflows/semantic-pull-request.yml"]
+        return files
+
+
+class NoCheckAtAllBakebook(NoTitleCheckBakebook):
+    zerv_flow = ZervFlowJobs()
 
 
 class NoCiVersionBakebook(ZervFlowBakebook):
@@ -102,13 +137,33 @@ class TestWorkflowPart:
         assert result.exit_code == 0, result.output
         assert _section(project, "Workflow") == (
             "- Releases are cut from the `main` branch.\n"
-            "- CI runs these checks on a pull request: `test`, `lint`.\n"
+            "- CI runs these checks on a pull request: `test`, `lint`, `semantic-pull-request`.\n"
             "- CI gives each pull request a version with zerv.\n"
             "- On a pull request from a fork, CI skips the generated jobs that deploy or write, "
             "such as `tag-pre-release`. A skipped job there is not a failure.\n"
             "- A push to `main` runs CD: semantic-release cuts the next `vX.Y.Z` tag and a "
             "GitHub release when one is due.\n"
         )
+
+    def test_a_bakebooks_own_workflow_text_replaces_the_flows(self, project: Path) -> None:
+        result = _sync(project, OwnWorkflowOverFlowBakebook)
+
+        assert result.exit_code == 0, result.output
+        assert _section(project, "Workflow") == OWN_WORKFLOW
+
+    def test_the_base_factory_writes_the_checks_any_class_declares(self, project: Path) -> None:
+        result = _sync(project, OwnChecksBakebook)
+
+        assert result.exit_code == 0, result.output
+        assert _section(project, "Workflow") == (
+            f"{OWN_WORKFLOW}- CI runs these checks on a pull request: `my-check`.\n"
+        )
+
+    def test_a_detached_contributing_file_is_left_to_the_repo(self, project: Path) -> None:
+        result = _sync(project, DetachedContributingBakebook)
+
+        assert result.exit_code == 0, result.output
+        assert not (project / CONTRIBUTING).exists()
 
     def test_the_release_branch_setting_changes_the_text(self, project: Path) -> None:
         _sync(project, DevelopBakebook)
@@ -123,14 +178,31 @@ class TestWorkflowPart:
     ) -> None:
         _sync(project, ForeachChecksBakebook)
 
-        assert "- CI runs these checks on a pull request: `test`, `lint`, `foreach`.\n" in _section(
+        assert (
+            "- CI runs these checks on a pull request: "
+            "`test`, `lint`, `foreach`, `semantic-pull-request`.\n"
+        ) in _section(project, "Workflow")
+
+    def test_a_flow_with_no_check_jobs_lists_the_title_check_alone(self, project: Path) -> None:
+        _sync(project, NoChecksBakebook)
+
+        assert "- CI runs these checks on a pull request: `semantic-pull-request`.\n" in _section(
             project, "Workflow"
         )
 
-    def test_a_flow_with_no_check_jobs_writes_no_checks_line(self, project: Path) -> None:
-        _sync(project, NoChecksBakebook)
+    def test_a_bakebook_without_the_title_check_does_not_list_it(self, project: Path) -> None:
+        _sync(project, NoTitleCheckBakebook)
 
-        assert "checks" not in _section(project, "Workflow")
+        assert "- CI runs these checks on a pull request: `test`, `lint`.\n" in _section(
+            project, "Workflow"
+        )
+
+    def test_a_flow_with_no_check_at_all_writes_no_checks_line(self, project: Path) -> None:
+        _sync(project, NoCheckAtAllBakebook)
+
+        workflow = _section(project, "Workflow")
+        assert "checks" not in workflow
+        assert "{%" not in workflow
 
     def test_a_flow_with_no_zerv_versioning_job_in_ci_writes_no_version_line(
         self, project: Path
@@ -139,6 +211,7 @@ class TestWorkflowPart:
 
         assert _section(project, "Workflow") == (
             "- Releases are cut from the `main` branch.\n"
+            "- CI runs these checks on a pull request: `semantic-pull-request`.\n"
             "- A push to `main` runs CD: semantic-release cuts the next `vX.Y.Z` tag and a "
             "GitHub release when one is due.\n"
         )
@@ -150,6 +223,7 @@ class TestWorkflowPart:
 
         assert _section(project, "Workflow") == (
             "- Releases are cut from the `main` branch.\n"
+            "- CI runs these checks on a pull request: `semantic-pull-request`.\n"
             "- CI gives each pull request a version with zerv.\n"
             "- On a pull request from a fork, CI skips the generated jobs that deploy or write, "
             "such as `tag-pre-release`. A skipped job there is not a failure.\n"

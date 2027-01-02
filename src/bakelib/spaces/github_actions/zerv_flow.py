@@ -84,6 +84,7 @@ CD = ".github/workflows/cd.yml"
 DEPLOY_REPORT = ".github/workflows/deploy-report.yml"
 WORKFLOW_PATHS = {"ci": CI, "cd": CD}
 REGRESSED_IN = ".github/workflows/regressed-in.yml"
+SEMANTIC_PULL_REQUEST = ".github/workflows/semantic-pull-request.yml"
 SECTIONS_HOOK = "zerv_flow_sections"
 RULE = "# ===================================================="
 JOB_NAME = r"[A-Za-z_][A-Za-z0-9_-]*"
@@ -853,9 +854,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         files = {
             **super()._get_managed_files(),
             ".releaserc.mjs": ManagedFile(__package__, "releaserc.mjs"),
-            ".github/workflows/semantic-pull-request.yml": ManagedFile(
-                __package__, "semantic-pull-request.yml"
-            ),
+            SEMANTIC_PULL_REQUEST: ManagedFile(__package__, "semantic-pull-request.yml"),
         }
         if self._records_deploy_events():
             files[REGRESSED_IN] = self._bake_only_workflow("regressed-in.yml")

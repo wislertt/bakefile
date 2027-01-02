@@ -1,6 +1,6 @@
 # Bakebook pattern and API
 
-Coding rules live in `CODING_STANDARDS.md`.
+Coding rules live in `CODING_STANDARDS.md`. The principles for designing a bakebook class are in [`src/bakelib/spaces/README.md`](../../bakelib/spaces/README.md#principles).
 
 ## Bakebook Pattern
 

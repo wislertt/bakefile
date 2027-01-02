@@ -77,7 +77,7 @@ class TestSync:
         rows = _map_rows(steering)
         assert rows[f"`{DOC}`"] == ["pointed", "Explore", "Human correction, Stale steering"]
         assert "`docs/agents/issue-tracker.md`" in rows
-        assert f"{HOME}\n## Steering map\n" in steering
+        assert f"{HOME}\n## Docs beside the code\n" in steering
         prune, step, report = (
             steering.index(text) for text in ("- **Prune**", RETRO_STEP, "- **Report**")
         )
