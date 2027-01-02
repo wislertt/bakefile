@@ -522,7 +522,7 @@ These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import
 
 | Phase        | Steps                                                                                                                                                                    |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pre-format` | `expired-migrations`, `pending-migrations`, `managed-content-drift`, `claude-md-link`, `steering`, `tracker-layout`, `design-principles`                                 |
+| `pre-format` | `expired-migrations`, `pending-migrations`, `managed-content-drift`, `claude-md-link`, `steering`, `doc-links`, `tracker-layout`, `design-principles`                    |
 | `format`     | `uv-lock`, `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`, `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `cargo-sort`, `cargo-fmt`, `lint-script`, `pre-commit` |
 | `check`      | `ty`, `deptry`, `clippy`, `typecheck-script`, `stray-lockfiles`, `arbitre`, `arbitre-online`, `docs-check`, `dvc-check`, `release-age`                                   |
 
@@ -537,7 +537,7 @@ These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import
 | `DvcSpace`                      | `dvc-check`†                                                                                                              | `dvc-check`†     |
 | `BaseNodeSpace`                 | `stray-lockfiles`, `lint-script`, `typecheck-script`                                                                      |                  |
 | `MintlifySpace`                 |                                                                                                                           | `docs-check`     |
-| `BaseFactory`                   | `claude-md-link`, `steering`                                                                                              |                  |
+| `BaseFactory`                   | `claude-md-link`, `steering`, `doc-links`                                                                                 |                  |
 | `DesignPrinciplesFactory`       | `design-principles`                                                                                                       |                  |
 | `LocalMarkdownTrackerFactory`   | `tracker-layout`                                                                                                          |                  |
 

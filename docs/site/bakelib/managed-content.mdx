@@ -749,6 +749,8 @@ A file bake wrote that no Space produces any more is deleted with its lock entry
 
 **Raise bakefile for the whole repo at once**, on every computer and in CI. A `bake mc sync`, `setup-dev` or `update` by bakefile 0.0.163 or older undoes part of this upgrade: it drops your edits in the new deploy blocks (raised pins and added steps) with a note, and removes the `follows.` lines. A block of yours whose text equals its default stops being yours, with no note. Raising bakefile again brings none of it back, so restore the files and `bake.lock` from git.
 
+**`bake lint` checks the links in READMEs and ADRs.** In a repo on [the Factories](/bakelib/factories#budgets-and-checks), the new fast step `doc-links` fails on a link to a file that does not exist, so a repo with such a link fails lint after the upgrade. Fix each link it names. To fix them later, drop the step in `_get_lint_steps()` with `super()._get_lint_steps(**options).remove("doc-links")`.
+
 **Each Registry deploys in three jobs.** The next sync splits every generated PyPI, TestPyPI, crates.io and npm deploy, so that the job with the publish token runs none of your project's code ([Deploy jobs](#what-each-space-manages)). Check each point that fits your repo:
 
 - **Trusted publishers.** Each entry names the workflow that deploys (`cd.yml`, `ci.yml`). Set its environment to the Registry's name: `pypi`, `test-pypi`, `crates` or `npm`. The order matters: change a Registry's entry only right before the release that uses it. An entry that names an environment refuses the deploy jobs from before this upgrade, and a new npm entry expires unless it publishes within 2 days.

@@ -49,7 +49,7 @@ The other files are written with default blocks, so review the diff. After a for
 | `docs/agents/pstack/comment-sicko.md` | The comment rules a review applies, one comment at a time             |                              |
 | `docs/agents/pstack/unslop.md`        | The prose rules for docs, commit messages, PR bodies and tickets      |                              |
 | `CONTRIBUTING.md`                     | **Read first**, **Setup and checks**, **Workflow**, **Tickets**       | `intro`, `repo`              |
-| `docs/agents/steering.md`             | Steering rules, retro steps, **Steering map**                         | `repo`                       |
+| `docs/agents/steering.md`             | Steering rules, retro steps, where docs go, **Steering map**          | `repo`                       |
 | `docs/agents/debrief.md`              | The debrief format and labels, and where debriefs go                  |                              |
 | `docs/agents/domain.md`               | How agents read the glossaries and `docs/adr/`                        |                              |
 | `GLOSSARY-MAP.md`                     | The Shared glossary entry, when there is one                          | `repo`                       |
@@ -209,9 +209,9 @@ class MyBakebook(ZervFlowFactory, PythonLibSpace, LocalMarkdownTrackerFactory, B
     bake_manage_content = True
 ```
 
-The section then states the release branch (`release_branch`), the check jobs CI runs on a pull request, and how a version and a release come about. bake derives each line from the flow's settings, so the section follows them when they change: the version line is written only when CI declares the `zerv-versioning` job, and the release line only when CD declares the `semantic-release` job.
+The section then states the release branch (`release_branch`), the checks CI runs on a pull request, and how a version and a release come about. bake derives each line from the flow's settings, so the section follows them when they change: the version line is written only when CI declares the `zerv-versioning` job, and the release line only when CD declares the `semantic-release` job.
 
-The check jobs are the ones declared in ci's `checks` section. A job you write by hand in the `checks` block of `ci.yml` is not listed. To list it, declare it in [`_get_zerv_flow_jobs()`](/bakelib/managed-content#the-zerv-flow) instead and delete it from the block; sync then writes it to both files:
+The checks are the jobs declared in ci's `checks` section, then `semantic-pull-request` unless your bakebook drops `semantic-pull-request.yml`. A job you write by hand in the `checks` block of `ci.yml` is not listed. To list it, declare it in [`_get_zerv_flow_jobs()`](/bakelib/managed-content#the-zerv-flow) instead and delete it from the block; sync then writes it to both files:
 
 ```python
 from bakelib import BaseFactory, LocalMarkdownTrackerFactory, ZervFlowFactory
@@ -248,7 +248,7 @@ class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
 
 `CONTRIBUTING.md` has no budget. A file over its budget fails `bake lint`: cut text, or move it to a doc behind a pointer.
 
-A Factory adds three fast lint steps, and a fourth with `DesignPrinciplesFactory`. Each failure names the file and the fix.
+A Factory adds four fast lint steps, and a fifth with `DesignPrinciplesFactory`. Each failure names the file and the fix.
 
 - **`steering`** fails when:
     - a file is over its budget
@@ -258,6 +258,7 @@ A Factory adds three fast lint steps, and a fourth with `DesignPrinciplesFactory
     - a map row with Load `pointed` is not reachable from `AGENTS.md` within two pointers
     - a debrief is malformed (see below)
 - **`claude-md-link`** fails when `.claude/CLAUDE.md` is missing, is a regular file, or points anywhere but `AGENTS.md`. `bake mc sync --force` fixes it.
+- **`doc-links`** fails on a Markdown link to a file or folder that does not exist, in any tracked `README.md` or ADR in `docs/adr/`. It skips code, web addresses, paths git ignores and links that lead out of the repo, and does not check the `#heading` part.
 - **`design-principles`** (from [`DesignPrinciplesFactory`](#designprinciplesfactory)) fails on a design rule no agent would reach, or a doc over its budget.
 - **`tracker-layout`** (from `LocalMarkdownTrackerFactory`) fails when `.tracker/` has a top-level entry other than `backlog`, `active`, `archive`, `state` and `.scratch` that git does not ignore, a ticket not named `NN-<slug>.md` or without a `Status:` line, or a debrief with a name `docs/agents/debrief.md` does not allow.
 

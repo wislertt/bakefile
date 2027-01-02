@@ -13,6 +13,7 @@ from bakelib.managed_content.engine import load_templates, read_lock, repo_writt
 from bakelib.spaces.base import BaseSpace, LintStep, LintSteps, ManagedSyncStep
 from bakelib.utils import Fetch
 
+from .doc_links import check_doc_links
 from .glossary import GlossaryTopic, render_topic
 from .steering import (
     AGENTS_INTRO,
@@ -235,10 +236,13 @@ class BaseFactory(FactoryPart):
         steering = fast_check(
             self._check_steering, help="Check the Steering files' budgets, paths and pointers"
         )
+        links = fast_check(check_doc_links, help="Check the links to files in READMEs and ADRs")
         return (
             super()
             ._get_lint_steps(**options)
-            .add(self._if_managed({"claude-md-link": link, "steering": steering}))
+            .add(
+                self._if_managed({"claude-md-link": link, "steering": steering, "doc-links": links})
+            )
         )
 
     def _char_limit(self, setting: str) -> CharLimit:

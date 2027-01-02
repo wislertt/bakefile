@@ -66,7 +66,13 @@ class TestLint:
 
         rows = plan_rows(capsys.readouterr().out)
         documented = documented_lint_steps()
-        for name in ("claude-md-link", "steering", "tracker-layout", "design-principles"):
+        for name in (
+            "claude-md-link",
+            "steering",
+            "doc-links",
+            "tracker-layout",
+            "design-principles",
+        ):
             phase, tier, _ = rows[name]
             assert documented[name] == (phase, {tier}), name
 

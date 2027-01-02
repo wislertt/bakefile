@@ -51,6 +51,7 @@ class TestSteering:
             "Maintenance rules",
             "Running a retro",
             "Which home for which content",
+            "Docs beside the code",
             "Steering map",
         ]
 
