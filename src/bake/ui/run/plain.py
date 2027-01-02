@@ -155,8 +155,8 @@ def how_it_ended(end: End) -> tuple[int, str]:
 def last_lines(end: End) -> list[str]:
     # a progress bar redraws with \r, so only \n ends a line
     return [
-        line.rstrip("\r")
+        line.decode("utf-8", "replace").rstrip("\r")
         for data in (end.stdout, end.stderr)
         if data
-        for line in data.decode("utf-8", "replace").rstrip("\r\n").split("\n")
+        for line in data.rstrip(b"\r\n").rsplit(b"\n", TAIL_LINES)[-TAIL_LINES:]
     ][-TAIL_LINES:]

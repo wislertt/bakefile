@@ -132,6 +132,25 @@ execute(sh(f"sleep 60; : {sys.argv[1]}"), Hangs())
     assert running(mark) == []
 
 
+def test_sigterm_ends_the_wait_for_a_display_after_a_timeout(start: Start, tmp_path: Path) -> None:
+    source = """
+class Hangs(Heard):
+    def ended(self, end):
+        # the wait is past its first second by then
+        time.sleep(1.5)
+        open(sys.argv[1], "w").close()
+        time.sleep(1000)
+execute(sh("sleep 60", timeout=0.1), Hangs())
+"""
+    waits = tmp_path / "waits"
+    proc = start(source, str(waits))
+    assert wait_until(waits.exists)
+    proc.terminate()
+
+    _output(proc, within=4)
+    assert proc.returncode == -signal.SIGTERM
+
+
 def test_blocked_sigterm_raises_without_a_wait(start: Start) -> None:
     source = """
 from bake.ui.run.stopping import SigtermInterrupt

@@ -294,4 +294,9 @@ class Terminal:
                     later._before = self._before
             screen = next((fd for fd in (1, 2) if os.isatty(fd)), None)
             if resets_screen and screen is not None:
-                write_all(screen, SHOW_CURSOR_AND_RESET_COLOUR)
+                # a frozen terminal blocks here first, before the display writes
+                _writing[threading.get_ident()] = time.monotonic()
+                try:
+                    write_all(screen, SHOW_CURSOR_AND_RESET_COLOUR)
+                finally:
+                    _writing.pop(threading.get_ident(), None)
