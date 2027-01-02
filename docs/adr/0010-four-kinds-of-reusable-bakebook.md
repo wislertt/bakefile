@@ -6,6 +6,8 @@ The line between Space and the rest is `BaseSpace`, not whether a class has comm
 
 Factory is the one named sub-kind of Space, with its own suffix: a Space that sets up part of a Factory (`BaseFactory`, `LocalMarkdownTrackerFactory`, `ZervFlowFactory`) ends in `Factory`. Factory classes multiply (slot variants and parts), and a class line should show which bases make up the Factory. A project picks one variant per slot by listing its class as a base, and `BaseFactory` checks that each required slot is filled exactly once, since inheritance alone silently merges two variants.
 
+Two more suffixes mark a base that is not a Bakebook itself. A `Mixin` extends `BakebookMixin` and only sets values that other classes declare, where a Vars declares its own. A `Hook` is a plain class that holds only the default of a hook, for classes that share no other base that could hold it (`SubDeployUnitsHook`, `CleanExcludesHook`). Two names end in no kind: `StorageBranchSetting`, a plain class that holds one shared setting, and `FactoryPart`, the Space that every Factory class builds on.
+
 ## Considered Options
 
 - **No sub-kinds: factory classes end in `Space`.** Rejected: the variant classes are the ones that multiply, and `Space` on all of them hides which bases form the Factory.

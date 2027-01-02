@@ -71,7 +71,7 @@ PYTHON_TEST_INPUTS = {
     "target_python_version": """\
 type: string
 default: "{% editable target_python_version %}3.15{% endeditable %}"
-description: "Python version to use for coverage and SonarQube scans"
+description: "Python version whose test run takes the steps that must run once"
 """,
 }
 

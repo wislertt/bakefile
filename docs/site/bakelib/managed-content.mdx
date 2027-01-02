@@ -358,7 +358,7 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
 | `ZERV_LINT` | `lint` | `lint.yml`, passing the secrets of its CI steps                                   |
 
 - `ZERV_WORKFLOWS` holds `test.yml` and `lint.yml`, and `ZERV_PYTHON_LIB_WORKFLOWS` adds `build.yml`. Each is a dict of project path to `ManagedFile`, ready for `ZervFlowJobs(workflows=...)`. The flow adds `test-leg.yml` when a CI step names the `report` workflow.
-- Stack Spaces such as `PythonSpace` know nothing about GitHub or the flow: your bakebook composes the flow Space and its stack Spaces and picks the kind, and the stack Spaces fill the shared workflows.
+- Stack Spaces such as `PythonSpace` name no job, section or workflow file of the flow, though they may return a GitHub Actions step from `_get_ci_steps()`: your bakebook composes the flow Space and its stack Spaces and picks the kind, and the stack Spaces fill the shared workflows.
 - The jobs call their reusable workflows by local path, so they have no pin and no pin block. They read repository secrets; to read them from an environment instead, take the job over in the section's block ("Taking a job over" below).
 - Neither kind has a deployment gate. Add the gate in the hook, as "Changes on top" below does, and write your job in the section's block. A TestPyPI or release-candidate deploy job is one more entry in `_get_deploy_jobs()`.
 
