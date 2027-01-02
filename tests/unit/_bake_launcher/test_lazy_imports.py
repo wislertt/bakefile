@@ -163,6 +163,13 @@ def test_main_prints_a_traceback_that_is_no_live_command_in_github_actions(
     assert capsys.readouterr().err.splitlines()[-1] == said
 
 
+def test_main_runs_the_cli_as_the_main_module(run_main: Callable[[str], None]) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        run_main("if __name__ == '__main__':\n    raise SystemExit(4)\n")
+
+    assert exit_info.value.code == 4
+
+
 def test_main_passes_a_task_exit_code_through(run_main: Callable[[str], None]) -> None:
     with pytest.raises(SystemExit) as exit_info:
         run_main("raise SystemExit(3)\n")

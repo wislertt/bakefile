@@ -2530,8 +2530,12 @@ class DeploysWithOwnPublishCommand(PicksShippedPythonLib):
         return TwoLinePublisher(registry)
 
 
-class NoCommandPublisher(PyPIPublisher):
-    publish_command = None
+class NoCommandPublisher(Publisher):
+    valid_registries = ("pypi", "test-pypi")
+    _upload_command = PyPIPublisher._upload_command
+    _token_env = PyPIPublisher._token_env
+    _is_already_exists_error = PyPIPublisher._is_already_exists_error
+    _is_auth_failure = PyPIPublisher._is_auth_failure
 
 
 class DeploysWithoutPublishCommand(PicksShippedPythonLib):
