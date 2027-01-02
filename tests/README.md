@@ -88,6 +88,9 @@ These rare failures are known. Report one that looks different, or one whose cau
 - **Exit code -6, on Linux.** Python itself aborts when it exits while a thread still prints a traceback. It came in 1 of 300 runs, and no command was left. Look at it again when it appears outside the stress test, or when a command is left.
 - **`release unlocked lock`, from Rich.** The cause is unknown. It came in 1 of 640 runs, and in none of about 500 on macOS.
 - **A nested bake that hangs on Python 3.11 after a Ctrl-C while it starts.** The cause is unknown. It came once: the bake hung for over 6 minutes, until a SIGTERM, and had started no command.
+- **A `run()` that hangs after an exception from a signal handler landed in an earlier one.** The exception lands in a log call and leaves the lock of `logging` held. The next `run()` that loads a window waits for that lock. Python 3.11, 3.12 and 3.14 can leave it held, 3.13 and 3.15 do not.
+
+`test_an_exception_at_any_moment_leaves_nothing_running` in `test_run_stops.py` retries on that last hang only, up to 3 attempts, and warns each time. This retry hides no fault: the cause is known, and the [run() page](/docs/site/usage/run.mdx#smaller-differences-from-subprocess-run) lists the limit. The test raises `KnownRunHangError` only when the program still holds the lock and its other checks pass. Any other failure fails at once.
 
 A test that starts bake with `python -c "from bake.cli.bake.main import main; main()"` skips the launcher. When such a bake is blocked while it writes its summary to a full pipe, a Ctrl-C does not end it. The real `bake` ends with 130, so test that case with the real one.
 
@@ -125,7 +128,7 @@ The modules of `tests/utils/` whose use the name does not show:
 - `deploy_events.py` - `older_format`: a deploy event's JSON without its `unit`, the format bake no longer reads
 - `markdown.py` - `section`: the text of one `## ` section of a Markdown file
 - `interrupt.py` - `SecondCtrlC`: sends a second Ctrl-C at a chosen point after the first, so a test of a signal race needs no timing. `STOP_QUICKLY`: the first lines of a test's own script, which shorten the seconds `run()` waits before each further signal, as the `quick_stops` fixture does in the test process
-- `misc.py` - the `mock_ctx` fixture (a dry-run context), the `flaky_on_macos_ci` and `flaky_on_windows_ci` marks, and `xfail_on_local_failure`
+- `misc.py` - the `mock_ctx` fixture (a dry-run context), the `flaky_on_macos_ci` and `flaky_on_windows_ci` marks, `retry_on` (retries on one exception class, with a warning each time), and `xfail_on_local_failure`
 - `names.py` - `canonical_name`: a distribution name normalised as PEP 503 says
 - `quick_cases.py` - `mark_slow_except`: mark every case slow but the ones named quick. It fails when a quick name matches no case
 - `runs.py` - `Run` and `record_runs`: patch `Context.run` to record each command with its `cwd`, which a dry run does not print; the `runs` fixture in `tests/unit/bakelib/spaces/conftest.py` wraps it for the Project folder tests
