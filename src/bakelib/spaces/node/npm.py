@@ -16,7 +16,7 @@ from bake import console
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base.steps import DIST_DOWNLOAD_DIRS
 from bakelib.spaces.lib.publisher import Publisher
-from bakelib.spaces.lib.registry import NPM_REGISTRY, Retry
+from bakelib.spaces.lib.registry import NPM_REGISTRY, NPM_REVIEW_ADVICE, Retry
 from bakelib.utils.dry_run import remove_tree
 
 if TYPE_CHECKING:
@@ -39,8 +39,13 @@ PULL_REQUEST_EVENT = "pull_request"
 NOT_FOUND = "E404"
 # npm serves an upload minutes later; the waits of one job share this
 NPM_RETRY_SECONDS = 10
-NPM_RETRY_LIMIT_SECONDS = 600
+NPM_RETRY_LIMIT_SECONDS = 1800
+NPM_LOOKUP_LIMIT_SECONDS = 60
+# npm's own retries outlast that limit, and its log file has a new name in every error
+NPM_LOOKUP_ARGS = "--fetch-retries=0 --logs-max=0"
 ALREADY_EXISTS = "cannot publish over the previously published versions"
+# the words, since npm answers other conflicts with the same E409
+STILL_HELD = "Cannot publish over previously staged version"
 # npm publish takes each publishConfig key as its config, so https-proxy could send the token away
 CHECK_TARBALLS = """\
 npm_cli=$(npm exec -c "node -p process.env.npm_execpath")
@@ -207,6 +212,7 @@ class NpmPublisher(Publisher):
     version_format: ClassVar["zerv.OutputFormat"] = "semver"
     needs_version: ClassVar[bool] = True
     already_exists_message: ClassVar[str | None] = ALREADY_EXISTS
+    still_held_message: ClassVar[str | None] = STILL_HELD
     _phases_retry: Retry | None = None
 
     # publish_script and _publish_tarball set both variables for each tarball
@@ -216,33 +222,52 @@ class NpmPublisher(Publisher):
 
     # npm runs beside dist/, since it reads .npmrc and package.json from its working folder
     def publish_script(self, publish: str) -> str:
+        at_limit = (
+            f'"could not confirm in {NPM_RETRY_LIMIT_SECONDS // 60} minutes that npm serves $spec. '
+            f'Rerun this job once npm serves it. "{shlex.quote(NPM_REVIEW_ADVICE)}'
+        )
         return f"""\
+fail() {{ echo "::error::$1"; exit 1; }}
 npm_version=$(npm --version)
 if ! printf '%s\\n' {MIN_NPM_CLI_TEXT} "$npm_version" | sort -V -C; then
-    echo "::error::npm $npm_version is older than {MIN_NPM_CLI_TEXT}; trusted publishing needs it"
-    exit 1
+    fail "npm $npm_version is older than {MIN_NPM_CLI_TEXT}; trusted publishing needs it"
 fi
 shopt -s nullglob
 phases=(./{NPM_DIR}/*/)
-if [ "${{#phases[@]}}" -eq 0 ]; then
-    echo "::error::build packed no tarball in {NPM_DIR}/"
-    exit 1
-fi
+[ "${{#phases[@]}}" -gt 0 ] || fail "build packed no tarball in {NPM_DIR}/"
 {CHECK_TARBALLS}{NPM_REGISTRY} ./{NPM_DIR}/*/*.tgz
+view_log=$RUNNER_TEMP/view.log
+npm_serves() {{
+    local answer error code=0
+    answer=$(timeout -k 5 {NPM_LOOKUP_LIMIT_SECONDS} npm view "$1" version --prefer-online \\
+        {NPM_LOOKUP_ARGS} --registry {NPM_REGISTRY} 2> "$view_log") || code=$?
+    [ "$code" -lt 124 ] ||
+        echo "npm view $1 gave no answer in {NPM_LOOKUP_LIMIT_SECONDS}s" >> "$view_log"
+    # a version npm does not serve yet is the one error to expect here
+    if grep -qF {NOT_FOUND} "$view_log"; then return 1; fi
+    error=$(cat "$view_log")
+    if [ -n "$error" ] && [ "$error" != "$shown_error" ]; then echo "$error" >&2; fi
+    shown_error=${{error:-$shown_error}}
+    [ "$code" -eq 0 ] && [ -n "$answer" ]
+}}
 specs=()
+shown_error=""
+waiting_for=""
 waited=0
 for phase in "${{phases[@]}}"; do
+    waits_since=$(($(date +%s) - waited))
     # a package needs those of the phase before, which npm serves minutes after their upload
     for spec in "${{specs[@]}}"; do
-        until [ -n "$(npm view "$spec" version --prefer-online --registry {NPM_REGISTRY})" ]; do
-            if [ "$waited" -ge {NPM_RETRY_LIMIT_SECONDS} ]; then
-                echo "::error::npm does not serve $spec yet; rerun this job once it does"
-                exit 1
-            fi
+        while true; do
+            waited=$(($(date +%s) - waits_since))
+            [ "$waited" -lt {NPM_RETRY_LIMIT_SECONDS} ] || fail {at_limit}
+            if npm_serves "$spec"; then break; fi
+            [ "$waiting_for" = "$spec" ] || echo "waiting for npm to serve $spec"
+            waiting_for=$spec
             sleep {NPM_RETRY_SECONDS}
-            waited=$((waited + {NPM_RETRY_SECONDS}))
         done
     done
+    waited=$(($(date +%s) - waits_since))
     specs=()
     for tarball in "$phase"*.tgz; do
         manifest=$(tar -xzOf "$tarball" package/package.json)
@@ -251,8 +276,7 @@ for phase in "${{phases[@]}}"; do
         tag={RELEASE_TAG}
         if [[ "$version" == *-* ]]; then tag={PRERELEASE_TAG}; fi
         if [ "$tag $GITHUB_EVENT_NAME" = "{RELEASE_TAG} {PULL_REQUEST_EVENT}" ]; then
-            echo "::error::$version would publish under $tag from a {PULL_REQUEST_EVENT} run"
-            exit 1
+            fail "$version would publish under $tag from a {PULL_REQUEST_EVENT} run"
         fi
 {textwrap.indent(publish, " " * 8)}
     done
@@ -365,6 +389,10 @@ done"""
                 console.success(f"Uploaded {spec} under {tag}", markup=False)
                 report.uploaded.append(spec)
                 return name
+            if STILL_HELD in (result.stderr or ""):
+                console.skip(f"Skipped {spec}: npm holds it from an earlier run", markup=False)
+                report.skipped.append(spec)
+                return name
             # a re-run inside npm's publish lag sees the version missing, then npm refuses it
             if not self.has_version(ctx, name, version, npm_args):
                 console.error(f"Publishing {spec} to {self.registry} failed.", markup=False)
@@ -400,6 +428,8 @@ done"""
                 "job once npm serves them.",
                 markup=False,
             )
+            if self.registry == NPM:
+                console.details(NPM_REVIEW_ADVICE)
             raise typer.Exit(1)
 
     def _unserved(

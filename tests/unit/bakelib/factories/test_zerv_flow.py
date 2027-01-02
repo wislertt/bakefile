@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from bakelib import (
     ZervFlowFactory,
     ZervFlowGitHubActionsSpace,
 )
+from bakelib.factories.steering import CHECKS_HOOK
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
@@ -57,6 +59,16 @@ class NoChecksBakebook(ZervFlowFactory, LocalMarkdownTrackerFactory, BaseFactory
 class OwnWorkflowOverFlowBakebook(ZervFlowBakebook):
     def _get_contributing_workflow(self) -> str | None:
         return OWN_WORKFLOW
+
+
+class OwnChecksBakebook(LocalMarkdownTrackerFactory, BaseFactory):
+    bake_manage_content = True
+
+    def _get_contributing_workflow(self) -> str | None:
+        return f"{OWN_WORKFLOW}{CHECKS_HOOK}"
+
+    def _get_pull_request_checks(self, managed_paths: Collection[str]) -> list[str]:
+        return ["my-check"] if CONTRIBUTING in managed_paths else []
 
 
 class DetachedContributingBakebook(ZervFlowBakebook):
@@ -138,6 +150,14 @@ class TestWorkflowPart:
 
         assert result.exit_code == 0, result.output
         assert _section(project, "Workflow") == OWN_WORKFLOW
+
+    def test_the_base_factory_writes_the_checks_any_class_declares(self, project: Path) -> None:
+        result = _sync(project, OwnChecksBakebook)
+
+        assert result.exit_code == 0, result.output
+        assert _section(project, "Workflow") == (
+            f"{OWN_WORKFLOW}- CI runs these checks on a pull request: `my-check`.\n"
+        )
 
     def test_a_detached_contributing_file_is_left_to_the_repo(self, project: Path) -> None:
         result = _sync(project, DetachedContributingBakebook)

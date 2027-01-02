@@ -52,6 +52,8 @@ LEG_INPUTS = {
     "target": "type: boolean\nrequired: true\n",
     "report": "type: boolean\nrequired: true\n",
 }
+# the two keys of a matrix that are no axis
+MATRIX_KEYS = ("include", "exclude")
 INPUT_LIST_OPEN = "${{ fromJson(inputs."
 INPUT_LIST_CLOSE = ") }}"
 INPUT_TYPE = re.compile(r"^type: (?P<type>\w+)$", re.MULTILINE)
@@ -332,6 +334,12 @@ def _target_leg(stack: StackCi) -> str:
     return f"${{{{ {' && '.join(on_target)} }}}}" if on_target else "true"
 
 
+# GitHub's checks list cuts the middle of a name, so the last part tells the runs apart
+def _leg_name(job: str, leg: str, stack: StackCi) -> str:
+    axes = ["os", *(axis for axis in stack.test_matrix if axis not in MATRIX_KEYS)]
+    return f"name: {job} ({', '.join(f'${{{{ {leg}.{axis} }}}}' for axis in axes)})\n"
+
+
 def _leg_input(name: str, body: str) -> str:
     declared = INPUT_TYPE.search(body)
     if declared is None:
@@ -344,6 +352,9 @@ def _leg_input(name: str, body: str) -> str:
 
 def _fill_test_leg(stack: StackCi) -> tuple[ManagedFile, list[str], CallerNeeds]:
     managed_file = TEST_LEG.template.insert("test_job_steps", _test_job_steps())
+    managed_file = managed_file.insert("test_name", _leg_name("test", "matrix", stack))
+    report_name = _leg_name("report", "fromJson(inputs.matrix)", stack)
+    managed_file = managed_file.insert("report_name", report_name)
     test, report = CallerNeeds(), CallerNeeds()
     managed_file = _fill_project_job(managed_file, "test", stack, test)
     managed_file = _add_steps(managed_file, "report", stack, report)
@@ -444,7 +455,7 @@ def count_uploads(test_workflow: str) -> int:
     # YAML 1.1 reads the key `on` as true
     inputs = workflow[True]["workflow_call"]["inputs"]
     matrix = workflow["jobs"]["test"]["strategy"]["matrix"]
-    for key in ("include", "exclude"):
+    for key in MATRIX_KEYS:
         if key in matrix:
             raise _cannot_count(f"{key!r}", "changes the runs one by one")
     axes = {axis: _axis_values(axis, value, inputs) for axis, value in matrix.items()}
@@ -486,8 +497,7 @@ def _check_test_legs(workflows: Mapping[str, ManagedFile], stack: StackCi) -> No
 def _check_one_target_leg(stack: StackCi) -> None:
     scans = [name for name, step in stack.steps.items() if ON_TARGET_LEG in step.text]
     for axis in stack.test_matrix:
-        # the two keys of a matrix that are no axis
-        if axis in ("include", "exclude") or _target_input(axis) in stack.test_inputs:
+        if axis in MATRIX_KEYS or _target_input(axis) in stack.test_inputs:
             continue
         if scans:
             raise ManagedContentError(

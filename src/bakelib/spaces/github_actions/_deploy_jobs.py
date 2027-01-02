@@ -356,11 +356,13 @@ def _publish_script(publisher: "Publisher") -> str:
     command = publisher.publish_command or ""
     if publisher.already_exists_message is None:
         return publisher.publish_script(command)
+    accepted = [publisher.already_exists_message, publisher.still_held_message]
+    patterns = " ".join(f'-e "{message}"' for message in accepted if message is not None)
     before, newline, upload = command.rpartition("\n")
     return publisher.publish_script(
         f"{before}{newline}# a rerun passes when the version is there from an earlier run\n"
         f'{upload} 2>&1 | tee "$RUNNER_TEMP/publish.log" ||\n'
-        f'    grep -qF "{publisher.already_exists_message}" "$RUNNER_TEMP/publish.log"'
+        f'    grep -qF {patterns} "$RUNNER_TEMP/publish.log"'
     )
 
 

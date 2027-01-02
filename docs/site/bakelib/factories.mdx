@@ -258,7 +258,7 @@ A Factory adds four fast lint steps, and a fifth with `DesignPrinciplesFactory`.
     - a map row with Load `pointed` is not reachable from `AGENTS.md` within two pointers
     - a debrief is malformed (see below)
 - **`claude-md-link`** fails when `.claude/CLAUDE.md` is missing, is a regular file, or points anywhere but `AGENTS.md`. `bake mc sync --force` fixes it.
-- **`doc-links`** fails on a Markdown link to a file or folder that does not exist, in any tracked `README.md` or ADR in `docs/adr/`. It skips code, web addresses, paths git ignores and links that lead out of the repo, and does not check the `#heading` part.
+- **`doc-links`** fails on a Markdown link to a file or folder that does not exist, in any tracked `README.md` or ADR in `docs/adr/`. It reads only the links Markdown renders, so not those in code, comments or an unused reference. It skips web addresses, paths git ignores and links that lead out of the repo, and does not check the `#heading` part.
 - **`design-principles`** (from [`DesignPrinciplesFactory`](#designprinciplesfactory)) fails on a design rule no agent would reach, or a doc over its budget.
 - **`tracker-layout`** (from `LocalMarkdownTrackerFactory`) fails when `.tracker/` has a top-level entry other than `backlog`, `active`, `archive`, `state` and `.scratch` that git does not ignore, a ticket not named `NN-<slug>.md` or without a `Status:` line, or a debrief with a name `docs/agents/debrief.md` does not allow.
 

@@ -33,6 +33,8 @@ class Publisher(ABC):
     needs_version: ClassVar[bool] = False
     # how publish_command fails on a version the Registry has; None when it skips one by itself
     already_exists_message: ClassVar[str | None] = None
+    # how it fails on a version the Registry took and does not serve yet
+    still_held_message: ClassVar[str | None] = None
 
     def __init__(self, registry: str) -> None:
         from bake import console

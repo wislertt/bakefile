@@ -15,8 +15,7 @@ defaults:
 
 jobs:
     test:
-        # an expression, or GitHub puts the matrix values in the name a second time
-        name: ${{ matrix.os && 'test' }}
+        {% hook test_name %}
         {% hook job_permissions %}
         strategy:
             matrix:
@@ -30,7 +29,7 @@ jobs:
 
     # holds the rights to publish, so it runs none of the project's code
     report:
-        name: report
+        {% hook report_name %}
         needs: test
         if: ${{ inputs.report }}
         {% hook report_permissions %}

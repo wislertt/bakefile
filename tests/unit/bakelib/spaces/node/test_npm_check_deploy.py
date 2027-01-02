@@ -143,8 +143,33 @@ def test_the_rows_are_the_answer_on_stdout_and_the_rest_goes_to_stderr(
         f"✓ {MAIN}@1.2.3  present",
     ]
     assert strip_ansi(captured.err).splitlines() == [
-        "● Not on npm yet: 2 of 3 packages. Retrying in 15s.",
+        *[f"● waiting for npm to serve {name}@1.2.3" for name in PLATFORMS],
+        f"! lookup of {PLATFORMS[0]}@1.2.3 on npm failed: connection reset",
         "✗ 2 of 3 packages are unconfirmed on npm at 1.2.3.",
+        f"  │ {registry.NPM_REVIEW_ADVICE}",
+    ]
+
+
+def test_an_error_that_stays_shows_when_it_first_comes_and_when_it_changes(
+    real_ctx: Context, npm: FakeRegistry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish(npm, "1.2.3")
+    answers = iter(["403 Forbidden"] * 3 + [""] * 2 + ["403 Forbidden"] * 2 + ["503 Busy"] * 2)
+
+    def lookup(name: str, package: str, version: str) -> RegistryRelease | None:
+        answer = next(answers, None) if package == MAIN else None
+        if answer:
+            raise OSError(answer)
+        return None if answer == "" else npm.lookup(name, package, version)
+
+    monkeypatch.setattr(registry, "lookup_release", lookup)
+
+    code, lines = check(real_ctx, "1.2.3")
+
+    assert code == 0, lines
+    assert [line for line in lines if "lookup of" in line] == [
+        f"! lookup of {MAIN}@1.2.3 on npm failed: 403 Forbidden",
+        f"! lookup of {MAIN}@1.2.3 on npm failed: 503 Busy",
     ]
 
 

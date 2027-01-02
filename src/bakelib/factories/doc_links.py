@@ -9,16 +9,7 @@ from bakelib.utils._checks import gitignored, report_problems, tracked
 from .steering_check import READMES
 
 ADRS = ":(glob)docs/adr/*.md"
-_CODE = re.compile(
-    r"^[ \t]*(?P<fence>`{3,}|~{3,}).*?^[ \t]*(?P=fence)"
-    r"|(?P<ticks>`+)(?!`)[^\n]*?(?<!`)(?P=ticks)(?!`)",
-    re.MULTILINE | re.DOTALL,
-)
-_LINK = re.compile(
-    r"\]\(\s*(?:<(?P<angled>[^>\n]*)>|(?P<inline>(?:[^()\s]|\([^()\s]*\))+))"
-    r"|^ {0,3}\[[^\]^][^\]]*\]:[ \t]+(?P<reference>\S+)",
-    re.MULTILINE,
-)
+_LINE_BREAKS = ("softbreak", "hardbreak")
 _ELSEWHERE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:|//|#")
 
 
@@ -43,16 +34,33 @@ def _dead_links(root: Path, doc: str) -> Iterator[tuple[int, str, str]]:
     # git still lists a file deleted from disk, and a symlink's links are relative to its target
     if file.is_symlink() or not file.is_file():
         return
-    text = _CODE.sub(_blank, file.read_text(encoding="utf-8", errors="replace"))
-    for match in _LINK.finditer(text):
-        link = match["angled"] or match["inline"] or match["reference"] or ""
-        path = _repo_path(doc, link.strip("<>"))
+    for line, link in _links(file.read_text(encoding="utf-8", errors="replace")):
+        path = _repo_path(doc, link)
         if path and not (root / path).exists():
-            yield text.count("\n", 0, match.end()) + 1, link, path
+            yield line, unquote(link), path
 
 
-def _blank(code: re.Match[str]) -> str:
-    return "\n" * code[0].count("\n")
+def _links(text: str) -> Iterator[tuple[int, str]]:
+    # pre-3.15-lazy
+    from rich.markdown import Markdown
+
+    for block in Markdown(text).parsed:
+        line = block.map[0] + 1 if block.map else 1
+        parts = block.children or []
+        for index, part in enumerate(parts):
+            if part.type in _LINE_BREAKS:
+                line += 1
+            elif part.type == "link_open" and not _footnote(
+                parts[index + 1].content, block.content
+            ):
+                yield line, str(part.attrs["href"])
+            elif part.type == "image":
+                yield line, str(part.attrs["src"])
+
+
+# GitHub renders `[^1]` as a footnote, which CommonMark reads as a link
+def _footnote(label: str, source: str) -> bool:
+    return label.startswith("^") and f"[{label}](" not in source
 
 
 def _repo_path(doc: str, link: str) -> str | None:

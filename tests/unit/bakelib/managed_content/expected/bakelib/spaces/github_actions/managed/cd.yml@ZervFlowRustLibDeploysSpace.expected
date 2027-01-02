@@ -165,7 +165,7 @@ jobs:
                   git -C "$crate" add -Af
                   # a rerun passes when the version is there from an earlier run
                   cargo publish --no-verify --locked --allow-dirty --manifest-path "$crate/Cargo.toml" 2>&1 | tee "$RUNNER_TEMP/publish.log" ||
-                      grep -qF "already exists on crates.io" "$RUNNER_TEMP/publish.log"
+                      grep -qF -e "already exists on crates.io" "$RUNNER_TEMP/publish.log"
 
             - name: set-uploaded
               id: set-uploaded

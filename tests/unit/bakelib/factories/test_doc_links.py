@@ -62,6 +62,7 @@ class TestDocLinks:
             "[a](/docs/gone.md)\n",
             "[a](gone/)\n",
             "`[code](x.md)` then [a](gone.md)\n",
+            "[^top](gone.md)\n",
         ],
     )
     def test_every_form_of_a_dead_link_fails(
@@ -100,6 +101,60 @@ class TestDocLinks:
         )
 
         assert _lint_error(synced, capsys) == ""
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "[Note]: Run this first.\n",
+            "<!-- [a](gone.md) -->\n",
+            "<!--\n[a](gone.md)\n-->\n",
+            "Run:\n\n    [a](gone.md)\n",
+            "> ```md\n> [a](gone.md)\n> ```\n",
+            "A `span over\ntwo [a](gone.md) lines` here\n",
+            "```md\n[a](gone.md)\n",
+            "\\[a](gone.md)\n",
+            "A note.[^1]\n\n[^1]: Word\n",
+        ],
+        ids=[
+            "sentence",
+            "comment",
+            "long-comment",
+            "indented-code",
+            "quoted-fence",
+            "two-line-span",
+            "open-fence",
+            "escaped",
+            "footnote",
+        ],
+    )
+    def test_text_markdown_renders_as_no_link_passes(
+        self, synced: Path, capsys: pytest.CaptureFixture, text: str
+    ) -> None:
+        _write(synced, AREA_README, text)
+
+        assert _lint_error(synced, capsys) == ""
+
+    def test_each_dead_link_names_its_own_line(
+        self, synced: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _write(
+            synced,
+            AREA_README,
+            "# Area\n\nOne\n[a](one.md) and\n[![b](two.svg)](three.md).\n\n"
+            "- item\n  - [c](four.md)\n\n"
+            "| a | b |\n| - | - |\n| x | [d](<five six.md>) |\n",
+        )
+
+        err = _lint_error(synced, capsys)
+
+        found = re.findall(rf"{AREA_README}:(\d+): links to `([^`]+)`", err)
+        assert found == [
+            ("4", "one.md"),
+            ("5", "three.md"),
+            ("5", "two.svg"),
+            ("8", "four.md"),
+            ("12", "five six.md"),
+        ]
 
     def test_other_docs_are_left_alone(self, synced: Path, capsys: pytest.CaptureFixture) -> None:
         _write(synced, "docs/notes.md", "[a](gone.md)\n")

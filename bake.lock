@@ -164,7 +164,7 @@ follows.workflow_keys = "sha256:a69c58a7d99a3238"
 
 [managed-content.".github/workflows/test-leg.yml"]
 template = "bakelib.spaces.github_actions:test-leg.yml"
-hash = "sha256:352b352849f6de79b9e683038508a07bdd113e7c4a774a28b973289454675f43"
+hash = "sha256:04eb87322dfe9f2987c44bb6af41ee36cfccaf07d6a4f070338c8dddb4ea0a33"
 follows.jobs = "sha256:e3b0c44298fc1c14"
 follows.pin_report_actions_checkout = "sha256:c931931973a916fd"
 follows.pin_report_actions_download_artifact = "sha256:0b648398a9348615"
