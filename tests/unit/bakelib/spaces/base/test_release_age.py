@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -156,6 +157,49 @@ def test_setup_dev_adds_the_line_keeps_the_rest_and_relocks_once(
     assert file.read_text() == tool.after
     assert len(runs) == len(tool.relock)
     assert "s3cret" not in "".join(capsys.readouterr())
+
+
+TOML_TOOLS = [name for name in TOOLS if name != "npm"]
+
+
+@pytest.mark.parametrize("command", ["setup_dev", "post_update"])
+@pytest.mark.parametrize("name", TOML_TOOLS)
+def test_adding_a_line_without_tomlkit_stops_with_one_plain_error(
+    name: str,
+    command: str,
+    runs: list[Run],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setitem(sys.modules, "tomlkit", None)
+    tool = TOOLS[name]
+    write(tool.path, tool.before)
+    before = files()
+
+    assert run_by_default(tool.space, command) == 1
+
+    err = " ".join(strip_ansi("".join(capsys.readouterr())).split())
+    assert "the package tomlkit is not installed" in err
+    assert "add bakefile[lib] to this repo's dependencies" in err
+    assert "Traceback" not in err
+    assert files() == before
+    assert runs == []
+
+
+@pytest.mark.parametrize("name", TOML_TOOLS)
+def test_a_line_already_there_needs_no_tomlkit(
+    name: str, runs: list[Run], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "tomlkit", None)
+    tool = TOOLS[name]
+    write(tool.path, tool.after)
+    before = files()
+
+    for command in ("setup_dev", "post_update"):
+        assert not run_by_default(tool.space, command)
+    assert not lint(tool.space)
+    assert files() == before
+    assert runs == []
 
 
 def test_setup_dev_holds_the_mise_lock_while_it_relocks_mise(

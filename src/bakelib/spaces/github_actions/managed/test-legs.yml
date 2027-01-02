@@ -1,0 +1,32 @@
+name: test
+
+on:
+    workflow_call:
+        {% hook workflow_call %}
+
+{% editable workflow_keys %}
+permissions:
+    contents: read
+{% endeditable %}
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    test:
+        name: test
+        {% hook job_permissions %}
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [{% editable test_os %}ubuntu-26.04, windows-2025, macos-26{% endeditable %}]
+                {% hook test_matrix %}
+        uses: $/.github/workflows/test-leg.yml
+        with:
+            {% hook leg_inputs %}
+        {% hook leg_secrets %}
+
+    # additional jobs
+{% editable jobs %}
+{% endeditable %}

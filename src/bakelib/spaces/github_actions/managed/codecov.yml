@@ -1,0 +1,11 @@
+codecov:
+    notify:
+        # macOS runs count only when there is no other, so one with no runner holds back no result
+        after_n_builds: {{ bakefile.codecov_after_n_builds }}
+        # your own keys of `notify`, or of `codecov` four spaces in
+{% editable codecov_keys %}
+{% endeditable %}
+
+# your own settings go below
+{% editable repo %}
+{% endeditable %}

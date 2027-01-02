@@ -362,7 +362,7 @@ def test_lint_shows_a_click_error_of_a_step_without_a_traceback(
     assert "Traceback" not in err
 
 
-def test_ctrl_c_at_a_prompt_inside_a_step_fails_the_step_without_a_traceback(
+def test_ctrl_c_at_a_prompt_inside_a_step_stops_the_later_steps_without_a_traceback(
     real_ctx: Context, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class CtrlC(io.StringIO):
@@ -375,13 +375,17 @@ def test_ctrl_c_at_a_prompt_inside_a_step_fails_the_step_without_a_traceback(
             return steps.replace("format-a", run=lambda: typer.prompt("Name"), interactive=True)
 
     monkeypatch.setattr(sys, "stdin", CtrlC())
-    with real_ctx, pytest.raises(typer.Exit) as exc_info:
+    with real_ctx, pytest.raises(KeyboardInterrupt):
         Asking().lint()
 
-    assert exc_info.value.exit_code == 1
     err = strip_ansi(capsys.readouterr().err)
-    assert f"{MARKS.fail} format-a  exit 1" in err
+    assert commands_ran(err) == []
     assert "Traceback" not in err
+    [entry] = real_ctx.summary.entries
+    first, *rest = plain_text(entry).splitlines()
+    assert first.startswith("lint  0 passed, 1 failed, 2 skipped, 1 not run  ")
+    assert first.endswith(" (interrupted)")
+    assert rest == ["  ✗ format-a (exit 130)"]
 
 
 def _abort_from_an_error() -> None:

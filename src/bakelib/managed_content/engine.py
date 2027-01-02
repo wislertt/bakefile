@@ -1087,6 +1087,9 @@ def _plan_dropped_files(
             continue
         if _unchanged_since_locked(root, path, lock[path]):
             plan.deletes.append(path)
+            for name, content in sorted(lock[path].editable.items()):
+                notes = _dropped_note(name, "goes with the file", content)
+                plan.notes += [f"{path}: {note}" for note in notes]
         else:
             plan.notes.append(
                 f"{path}: kept, changed since bake wrote it and no Space produces it any more; "

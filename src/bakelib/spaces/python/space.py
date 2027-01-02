@@ -32,7 +32,7 @@ from bakelib.spaces.base import (
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.steps import COVERAGE_DOWNLOADS, CiWorkflow
+from bakelib.spaces.base.steps import COVERAGE_DOWNLOADS, ON_TARGET_LEG, CiWorkflow
 from bakelib.spaces.python._test_times import warn_over_limit
 from bakelib.utils._release_age import ReleaseAgeFile, UvReleaseAge, in_days
 from bakelib.utils.project_dir import in_project_dir, project_cwd
@@ -77,18 +77,20 @@ CODECOV = f"""\
       version: {{% editable report_codecov_version %}}v11.4.0{{% endeditable %}}
       verbose: true
 """
-SONARQUBE_SCAN = """\
+SONARQUBE_SCAN = f"""\
 - name: sonarqube-auth
   id: sonarqube-auth
+  if: ${{{{ {ON_TARGET_LEG} }}}}
   uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
 
 - name: sonarqube-scan
+  if: ${{{{ {ON_TARGET_LEG} }}}}
   uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
   with:
       # Clippy would compile the project, so its build.rs would run beside the id-token
       args: >-
-          -Dsonar.organization=${{ steps.sonarqube-auth.outputs.organization }}
-          -Dsonar.projectKey=${{ steps.sonarqube-auth.outputs.project-key }}
+          -Dsonar.organization=${{{{ steps.sonarqube-auth.outputs.organization }}}}
+          -Dsonar.projectKey=${{{{ steps.sonarqube-auth.outputs.project-key }}}}
           -Dsonar.rust.clippy.enabled=false
 """
 PYTHON_TEST_INPUTS = {

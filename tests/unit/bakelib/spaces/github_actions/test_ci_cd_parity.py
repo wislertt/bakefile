@@ -283,9 +283,16 @@ MUTATIONS = {
     ),
     "a called check lets a step fail": (
         _in(
-            "test.yml", lambda w: w["jobs"]["test"]["steps"][0].update({"continue-on-error": True})
+            "demo.yml", lambda w: w["jobs"]["demo"]["steps"][0].update({"continue-on-error": True})
         ),
-        [f"{OWN}/test.yml.jobs.test.steps[0]: {UNSEEN_PROBLEM}"],
+        [f"{OWN}/demo.yml.jobs.demo.steps[0]: {UNSEEN_PROBLEM}"],
+    ),
+    "a check called by a called check lets a step fail": (
+        _in(
+            "test-leg.yml",
+            lambda w: w["jobs"]["test"]["steps"][0].update({"continue-on-error": True}),
+        ),
+        [f"{OWN}/test-leg.yml.jobs.test.steps[0]: {UNSEEN_PROBLEM}"],
     ),
     "a called check reads the event by index": (
         _in("demo.yml", lambda w: w["jobs"]["demo"].update({"if": ON_INDEXED_EVENT})),

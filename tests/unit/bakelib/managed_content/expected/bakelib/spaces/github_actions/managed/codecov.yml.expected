@@ -1,0 +1,8 @@
+# managed by bakefile; run `bake mc view <path>` to see what you may edit
+codecov:
+    notify:
+        # macOS runs count only when there is no other, so one with no runner holds back no result
+        after_n_builds: 10
+        # your own keys of `notify`, or of `codecov` four spaces in
+
+# your own settings go below

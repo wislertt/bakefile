@@ -1,4 +1,4 @@
-name: report
+name: test-leg
 
 on:
     workflow_call:
@@ -14,10 +14,26 @@ defaults:
         shell: bash
 
 jobs:
+    test:
+        # an expression, or GitHub puts the matrix values in the name a second time
+        name: ${{ matrix.os && 'test' }}
+        {% hook job_permissions %}
+        strategy:
+            matrix:
+                include: ${{ fromJson(format('[{0}]', inputs.matrix)) }}
+        runs-on: {% editable test_runs_on %}${{ matrix.os }}{% endeditable %}
+        timeout-minutes: {% editable test_timeout %}30{% endeditable %}
+        {% hook test_outputs %}
+
+        steps:
+            {% hook test_job_steps %}
+
     # holds the rights to publish, so it runs none of the project's code
     report:
         name: report
-        {% hook job_permissions %}
+        needs: test
+        if: ${{ inputs.report }}
+        {% hook report_permissions %}
         runs-on: {% editable report_runs_on %}ubuntu-26.04{% endeditable %}
         timeout-minutes: {% editable report_timeout %}15{% endeditable %}
 
@@ -27,7 +43,7 @@ jobs:
               with:
                   fetch-depth: 0
                   persist-credentials: false
-            {% hook after_test %}
+            {% hook report_steps %}
 {% editable report_steps %}
 {% endeditable %}
 

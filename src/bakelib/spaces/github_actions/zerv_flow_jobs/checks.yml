@@ -3,8 +3,3 @@ test:
 
 lint:
     uses: $/.github/workflows/lint.yml
-
-report:
-    needs: [check-trust, test]
-    if: ${{ needs.check-trust.outputs.trusted == 'true' }}
-    uses: $/.github/workflows/report.yml

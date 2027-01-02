@@ -1,0 +1,34 @@
+# managed by bakefile; run `bake mc view <path>` to see what you may edit
+name: test
+
+on:
+    workflow_call:
+        inputs:
+            report:
+                type: boolean
+                default: false
+                description: "Whether to publish the results, never for a pull request from a fork"
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    test:
+        name: test
+        permissions:
+            contents: read
+            id-token: write # request an OIDC token
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-26.04, windows-2025, macos-26]
+        uses: $/.github/workflows/test-leg.yml
+        with:
+            matrix: ${{ toJson(matrix) }}
+            report: ${{ inputs.report }}
+
+    # additional jobs
